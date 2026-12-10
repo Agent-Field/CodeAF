@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -548,16 +549,18 @@ func pickTalk(service modelsource.Connected, models []catalog.Model) catalog.Mod
 	return ranked[len(ranked)-1]
 }
 
-// pickFallback is the strongest model on service other than main, qualified,
-// or "" when service offers only main. A variant of main (`glm-5.3[1m]`, the
-// same model with a longer window) is used only when nothing else is offered,
-// because a fallback is for when main itself is failing.
+// pickFallback follows a fixed plan's catalog order, or uses the strongest
+// model on a listed service. A variant of main is used only when nothing
+// else is offered, because a fallback is for when main itself is failing.
 func pickFallback(service modelsource.Connected, models []catalog.Model, main string) string {
-	ranked := rankByStrength(models)
+	ordered := slices.All(models)
+	if len(service.Door.Models) == 0 {
+		ordered = slices.Backward(rankByStrength(models))
+	}
 	mainID := strings.ToLower(stripLevel(main))
 	variant := ""
-	for index := len(ranked) - 1; index >= 0; index-- {
-		id := service.Qualify(ranked[index].ID)
+	for _, row := range ordered {
+		id := service.Qualify(row.ID)
 		lower := strings.ToLower(id)
 		if lower == mainID {
 			continue

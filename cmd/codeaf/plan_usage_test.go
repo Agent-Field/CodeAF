@@ -96,6 +96,8 @@ func TestRunUsageSubprocess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The package's test startup clears inherited profile overrides.
+	t.Setenv(config.ProfileDirEnv, os.Getenv("CODEAF_TEST_QUOTA_PROFILE"))
 	http.DefaultTransport = quotaTestTransport{server: target, direct: &http.Transport{}}
 	os.Args = append([]string{"codeaf", "usage"}, os.Args[slices.Index(os.Args, "--")+1:]...)
 	main()
@@ -150,7 +152,7 @@ func TestUsageCommandReadsOneQuotaAndKeepsTheKeyPrivate(t *testing.T) {
 			}
 			args := []string{"-test.run=^TestRunUsageSubprocess$", "--"}
 			cmd := exec.CommandContext(t.Context(), os.Args[0], append(args, strings.Fields(tc.args)...)...)
-			cmd.Env = []string{"HOME=" + dir, "CODEAF_HOME=" + dir, "CODEAF_PROFILE_DIR=" + dir, "CODEAF_TEST_QUOTA_SERVER=" + server.URL}
+			cmd.Env = []string{"HOME=" + dir, "CODEAF_HOME=" + dir, "CODEAF_TEST_QUOTA_PROFILE=" + dir, "CODEAF_TEST_QUOTA_SERVER=" + server.URL}
 			output, err := cmd.CombinedOutput()
 			if bytes.Contains(output, []byte(fakeQuotaKey)) {
 				t.Fatal("the command disclosed the fake credential")
