@@ -206,6 +206,7 @@ func parseFirecrawlRPCPayload(payload string) (string, error) {
 			Message string `json:"message"`
 		} `json:"error"`
 		Result *struct {
+			IsError bool `json:"isError"`
 			Content []struct {
 				Type string `json:"type"`
 				Text string `json:"text"`
@@ -231,6 +232,9 @@ func parseFirecrawlRPCPayload(payload string) (string, error) {
 	first := response.Result.Content[0]
 	if first.Type != "text" || strings.TrimSpace(first.Text) == "" {
 		return "", fmt.Errorf("firecrawl answered without readable text")
+	}
+	if response.Result.IsError {
+		return "", errors.New(strings.TrimSpace(first.Text))
 	}
 	return first.Text, nil
 }
