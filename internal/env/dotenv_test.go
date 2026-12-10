@@ -109,9 +109,9 @@ func TestLoadDotEnvNeverLeaksAValueIntoItsAnswer(t *testing.T) {
 	if _, present := os.LookupEnv("KENARI_API_KEY"); !present {
 		t.Fatal("the valid line was not loaded beside the malformed one")
 	}
-	if _, skipped := LoadDotEnv(filepath.Join(dir, "missing.env")); !strings.Contains(skipped, "missing.env") {
-		t.Errorf("skipped = %q, want the unreadable path named", skipped)
+	if _, skipped := LoadDotEnv(filepath.Join(dir, "missing.env")); skipped != "" {
+		t.Errorf("skipped = %q for an absent file, want silence: no .env in a folder is the ordinary case, not a failure", skipped)
 	} else if strings.Contains(skipped, secret) {
-		t.Fatal("the unreadable-file answer carries the secret")
+		t.Fatal("the absent-file answer carries the secret")
 	}
 }

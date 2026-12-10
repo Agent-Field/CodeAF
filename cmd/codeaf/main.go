@@ -96,11 +96,11 @@ func main() {
 // [env.LoadDotEnv]); the order only decides which unset name a file gets to
 // answer first.
 //
-// A file that cannot be read is named, never its contents: the sentence a
-// person sees says WHICH file did not answer so they can fix the path or
-// the permissions, and says nothing about any line in it. A file that sets
-// nothing new is silent — an absent `.env` is the ordinary case on most
-// machines and must not become launch noise.
+// A file that exists but cannot be read is named, never its contents: the
+// sentence a person sees says WHICH file did not answer so they can fix the
+// path or the permissions. A folder with no `.env` at all is the ordinary
+// case and stays silent — [env.LoadDotEnv] reports nothing for an absent
+// file, so launch noise never greets a person in every folder they open.
 func loadStartupDotEnv() {
 	cwd, err := os.Getwd()
 	if err == nil && cwd != "" {

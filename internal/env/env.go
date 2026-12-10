@@ -63,13 +63,17 @@ func Get(name string) string {
 // on the next launch — the same rule every other variable here already
 // lives by ("variables are read when a process starts").
 //
-// WHAT A MALFORMED FILE COSTS. A file that cannot be read — missing, a
-// directory, unreadable — sets nothing and reports its path in the returned
-// skipped list, so the caller can say why the file did not answer. A single
-// malformed LINE costs that line only: [parseDotEnvLine] answers "" for it
-// and the rest of the file still loads. No value, and no other part of any
-// line, is ever returned, logged, or included in an error: a secret in a
-// malformed line must not become more visible for being malformed.
+// WHAT A FILE THAT DOES NOT ANSWER COSTS. A file that is simply ABSENT —
+// the ordinary case in a folder that keeps no `.env` — sets nothing and
+// reports nothing: skipped comes back empty, because "there is no file" is
+// not a failure and must never become launch noise in every folder a person
+// opens. A file that EXISTS but cannot be read — a directory in its place,
+// unreadable permissions — reports its path in skipped, so the caller can
+// say why the file that is there did not answer. A single malformed LINE
+// costs that line only: [parseDotEnvLine] answers "" for it and the rest of
+// the file still loads. No value, and no other part of any line, is ever
+// returned, logged, or included in an error: a secret in a malformed line
+// must not become more visible for being malformed.
 var dotEnvLoaded sync.Map // path -> struct{}{}
 
 func LoadDotEnv(path string) (set []string, skipped string) {
@@ -86,6 +90,9 @@ func LoadDotEnv(path string) (set []string, skipped string) {
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, ""
+		}
 		return nil, path
 	}
 	for _, line := range strings.Split(string(raw), "\n") {
