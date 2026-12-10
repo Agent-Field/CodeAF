@@ -277,6 +277,7 @@ type Config struct {
 
 // Handler keeps the seam and host identity together for every response.
 type Handler struct {
+	tokenFile     tokenRowsCache
 	passiveReads  map[passiveRoute]passiveCredential
 	passiveGitHub map[passiveRoute]bool
 	handoffMu     sync.Mutex

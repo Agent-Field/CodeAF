@@ -144,10 +144,9 @@ func (st *Store) ListShared() ([]factory.Item, error) {
 			if it, err = st.readHydrated(it); err != nil {
 				return nil, err
 			}
-			items = append(items, it)
-			continue
+		} else {
+			st.tierDetail(&it)
 		}
-		st.tierDetail(&it)
 		keep.apply(&it, now)
 		items = append(items, it)
 	}

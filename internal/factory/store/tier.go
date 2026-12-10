@@ -52,7 +52,6 @@ func (st *Store) readHydrated(it factory.Item) (factory.Item, error) {
 		it = d.Item
 	}
 	st.tierDetail(&it)
-	st.retainOutput(&it)
 	return it, nil
 }
 

@@ -293,6 +293,7 @@ func (st *Store) get(id int, hydrate, readOnly bool) (factory.Item, int, error) 
 	}
 	if hydrate {
 		item, err := st.readHydrated(d.Item)
+		st.retainOutput(&item)
 		return item, d.Revision, err
 	}
 	st.retainOutput(&d.Item)
@@ -329,6 +330,9 @@ func (st *Store) list(hydrate, readOnly bool) ([]factory.Item, error) {
 	items := make([]factory.Item, 0, len(entries))
 	var ids repositoryIDs
 	loadedIDs := false
+	var keep outputKeep
+	readKeep := false
+	now := st.now()
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
@@ -365,8 +369,14 @@ func (st *Store) list(hydrate, readOnly bool) ([]factory.Item, error) {
 				return nil, err
 			}
 			d.Item = it
-		} else {
-			st.retainOutput(&d.Item)
+		}
+		if d.Item.Stream != nil {
+			// Retention is one policy snapshot for this listing, regardless of
+			// how many jobs have output. The next listing reads it afresh.
+			if !readKeep {
+				keep, readKeep = st.outputKeep(), true
+			}
+			keep.apply(&d.Item, now)
 		}
 		items = append(items, d.Item)
 	}

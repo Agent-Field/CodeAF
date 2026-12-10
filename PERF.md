@@ -49,6 +49,45 @@ is diagnostic; regression gates count deterministic work, bytes, allocations,
 request fanout, retained data and cache reuse. Do not gate on wall-clock thresholds.
 Use scripted providers and explicit synchronization rather than real sleeps.
 
+### Organization server reads and event delivery
+
+`TestListReadsRetentionOnceAndRefreshesIt` bounds retention-policy reads to one
+per listing, independent of the number of logged jobs. `List`, `ListSaved` and
+`ListReadOnly` still return independent job copies; every listing rereads its
+policy, and tier hydration keeps its existing lookup and reload behavior.
+
+`TestLiveBatchReadsFloorOnceAndRefreshesAccess` bounds full-floor loads to one
+per finite event delivery, shared by activity filtering and job ticks. The next
+delivery starts fresh, including on the same long-lived event connection, and
+the test changes shares, team membership and a role's verbs between deliveries.
+No floor snapshot or authorization decision is retained across deliveries.
+
+`TestTokenRowsReuseAnUnchangedFileAndSeeReplacement` covers decoded-token reuse,
+same-size atomic replacement with a preserved modification time, revocation,
+malformed files, removal and recreation. Each access checks the file's identity,
+change time, modification time, size and mode; failures discard the cached rows.
+The handler retains only its current token document, shared read-only internally.
+Linux and macOS supply the change time; other hosts continue rereading the file.
+
+Reproduce the benchmarks with Go 1.26.5 on darwin/arm64 (Apple M4 Pro):
+
+```sh
+go test ./internal/factory/store ./internal/factory/serve -run '^$' \
+  -bench 'Benchmark(ListLoggedFloor|EventsLoggedFloor)$' -benchmem -count=3
+```
+
+Both fixtures contain 200 logged jobs and persisted runner settings; event
+delivery sends 20 job notifications through the real delivery function. These
+benchmarks measure independent listing copies and event serialization, including
+the store and authorization checks. Timing is diagnostic, not a test gate.
+
+Median of three runs on that fixture:
+
+| Benchmark | Before ns/op | After ns/op | Before allocs/op | After allocs/op |
+| --- | ---: | ---: | ---: | ---: |
+| `BenchmarkListLoggedFloor` | 6,106,154 | 3,171,387 | 6,244 | 3,458 |
+| `BenchmarkEventsLoggedFloor` | 119,175,370 | 3,361,445 | 125,439 | 3,586 |
+
 Keyed vault restores read the sealed vault at most twice when no selection
 policy is needed, and at most three times when incoming model choices need
 provider and revision checks. These caps are independent of the number of keys;

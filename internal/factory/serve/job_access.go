@@ -129,6 +129,23 @@ type jobSightBatch struct {
 	readable    map[int]bool
 	repos       map[string]bool
 	allReadable *bool
+	// floor is shared only by this finite delivery/filter batch. A later
+	// delivery reads again, including after a share or membership change.
+	floorRead bool
+	floor     factory.Snapshot
+	floorErr  error
+}
+
+// eventFloor avoids loading and copying the whole queue for every event.
+func (h *Handler) eventFloor(r *http.Request) (factory.Snapshot, error) {
+	if batch, ok := r.Context().Value(jobSightKey{}).(*jobSightBatch); ok {
+		if !batch.floorRead {
+			batch.floor, batch.floorErr = h.seam.Load()
+			batch.floorRead = true
+		}
+		return batch.floor, batch.floorErr
+	}
+	return h.seam.Load()
 }
 
 // withJobSight shares membership, job and repository verdicts within one filter batch.

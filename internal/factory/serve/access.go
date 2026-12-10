@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
 
@@ -324,18 +327,45 @@ func (h *Handler) floorToken(token string) bool {
 	return h.sameSecret(h.config.AccessToken, got)
 }
 
-// tokenRows is the file named by TokensPath. A missing file is no rows. A
-// read or parse failure fails closed for those rows; the host token still
-// works. The file is small and read every time so two writes in one second
-// cannot hide a revoke behind a stale mtime.
+type tokenRowsCache struct {
+	mu   sync.Mutex
+	file os.FileInfo
+	rows []tokens.Token
+}
+
+// tokenRows shares an immutable decoding while the file is unchanged. Every
+// call checks identity, size, mtime, ctime and mode, so an atomic replacement
+// or an in-place revoke invalidates it even at the same size and mtime.
+// Missing, unreadable and malformed files fail closed, never using old rows.
 func (h *Handler) tokenRows() []tokens.Token {
 	if h.config.TokensPath == "" {
 		return nil
 	}
-	rows, err := tokens.Load(h.config.TokensPath)
+	// FileStamp has change time on these hosts. Elsewhere reread, so an
+	// in-place edit preserving size and mtime cannot hide a revocation.
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		rows, _ := tokens.Load(h.config.TokensPath)
+		return rows
+	}
+	c := &h.tokenFile
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	info, err := os.Stat(h.config.TokensPath)
 	if err != nil {
+		c.file, c.rows = nil, nil
 		return nil
 	}
+	if c.file != nil && os.SameFile(c.file, info) && store.FileStamp(c.file) == store.FileStamp(info) && c.file.Mode() == info.Mode() {
+		return c.rows
+	}
+	rows, err := tokens.Load(h.config.TokensPath)
+	if err != nil {
+		c.file, c.rows = nil, nil
+		return nil
+	}
+	// Stat precedes the read. A concurrent replacement can only associate
+	// newer rows with an older stamp, causing another read on the next call.
+	c.file, c.rows = info, rows
 	return rows
 }
 

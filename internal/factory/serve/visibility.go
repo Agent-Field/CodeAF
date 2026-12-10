@@ -714,7 +714,7 @@ func (h *Handler) filterAudit(r *http.Request, events []record.Event) []record.E
 	if h.seam.Load == nil {
 		return []record.Event{}
 	}
-	snap, err := h.seam.Load()
+	snap, err := h.eventFloor(r)
 	if err != nil {
 		return []record.Event{}
 	}
@@ -764,7 +764,7 @@ func (h *Handler) viewerWantsTick(r *http.Request, data string) bool {
 	if err != nil || h.seam.Load == nil {
 		return false
 	}
-	snap, err := h.seam.Load()
+	snap, err := h.eventFloor(r)
 	if err != nil {
 		return false
 	}
