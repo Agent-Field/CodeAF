@@ -251,6 +251,10 @@ request from the machine's own address ("Trying it on one machine" in the operat
 and variables to set, how to get the source onto Railway, the operator link and the checks. Railway serves the HTTPS name, so
 steps 1 to 3 below are replaced by that section, and steps 4 and 5 are the same.
 
+**On Kubernetes or a cloud (GKE, EKS, AKS)?** Use the [Kubernetes guide](../deploy/org/kubernetes/README.md): "Your own
+organization on GKE, step by step" goes from an empty Google Cloud project to the owner link with Terraform, and the same chart
+installs on a cluster you already run on another cloud. It replaces steps 1 to 3 below.
+
 **1. Get the files and set it up.** The files are this repository, and the images are built from your checkout.
 
 ```sh

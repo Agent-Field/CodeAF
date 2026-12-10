@@ -6,6 +6,88 @@ Terraform installs it on an existing cluster, or creates a guarded GKE cluster f
 explains accounts, spend, HTTPS, backups and the relay. This recipe preserves local disk
 state and singleton boundaries; it does not turn the application into a highly available service.
 
+## Your own organization on GKE, step by step
+
+The short path from an empty Google Cloud project to signing in as the owner. Each step links to the
+detail further down. You need gcloud, Terraform >= 1.6 (or OpenTofu), kubectl and Helm, and a project
+with billing that sits directly under your company's Google Cloud organization. A personal project is
+refused, and for now so is a project inside a folder. Run every command from the repository root.
+
+1. **Sign in and choose the project.** Note the organization ID it prints; the guardrail refuses every other.
+
+   ```sh
+   gcloud auth login && gcloud auth application-default login
+   gcloud config set project PROJECT && gcloud auth application-default set-quota-project PROJECT
+   gcloud services enable compute.googleapis.com container.googleapis.com iam.googleapis.com \
+     cloudresourcemanager.googleapis.com gkebackup.googleapis.com
+   gcloud projects describe PROJECT --format='value(parent.type,parent.id)'   # organization 123456789012
+   ```
+
+2. **Make a private bucket for Terraform state.** State holds the generated secrets.
+
+   ```sh
+   gcloud storage buckets create gs://PROJECT-codeaf-tfstate --location=REGION \
+     --uniform-bucket-level-access --public-access-prevention
+   gcloud storage buckets update gs://PROJECT-codeaf-tfstate --versioning
+   ```
+
+   In `terraform/environments/gke/cluster` and `terraform/environments/gke/app`, copy `backend.tf.example`
+   to `backend.tf` and set that bucket, with a different `prefix` for each.
+
+3. **Create the cluster.**
+   - Copy `terraform.tfvars.example` to `terraform.tfvars` in `gke/cluster`.
+   - Set `project_id`, `allowed_organization_id`, `zone` and `owner`.
+   - Optional: `machine_type`, `max_nodes`, and `backup_enabled = true` for daily backups.
+   - If your role is Editor rather than Owner, also set `manage_node_iam = false`.
+
+   ```sh
+   terraform -chdir=deploy/org/kubernetes/terraform/environments/gke/cluster init
+   terraform -chdir=deploy/org/kubernetes/terraform/environments/gke/cluster apply
+   ```
+
+   It prints `ingress_ips` (two fixed addresses) and `ingress_ip_names`. With `manage_node_iam = false` it
+   also prints `node_iam_grant_command`; a project Owner runs that once so the nodes can write logs and metrics.
+
+4. **Give the two addresses names.**
+   - Add an A record for each hostname at your DNS provider, pointing at its `ingress_ips` address. On
+     Cloudflare, use "DNS only" (grey cloud); a proxied record stops Google issuing the certificate.
+   - No access to DNS yet? `workaf.34-8-72-141.sslip.io` resolves to `34.8.72.141` with no setup (put
+     your own address, dashes for dots). Moving to your own domain later means everyone reconnects once.
+
+5. **Install the organization.**
+   - Copy the example tfvars in `gke/app`.
+   - Set `cluster_name` and `zone` to match step 3, `public_url` and `relay_url` to the two names, and
+     `static_ip_names` to the `ingress_ip_names` output.
+   - Pass the model key without writing it to a file or your shell history.
+
+   ```sh
+   read -rs KEY && export TF_VAR_provider_keys="{OPENROUTER_API_KEY=\"$KEY\"}" && unset KEY
+   terraform -chdir=deploy/org/kubernetes/terraform/environments/gke/app init
+   terraform -chdir=deploy/org/kubernetes/terraform/environments/gke/app apply
+   ```
+
+6. **Wait for HTTPS.** Google issues each certificate 15 to 60 minutes after its name points at its address.
+
+   ```sh
+   gcloud components install gke-gcloud-auth-plugin
+   export KUBECONFIG="$PWD/gke.kubeconfig"   # a file of its own; ~/.kube/config is never touched
+   gcloud container clusters get-credentials CLUSTER --zone ZONE
+   kubectl get managedcertificate -n codeaf-org   # wait for Active
+   ```
+
+7. **Claim it.** In a private terminal, print the one-time owner link and open it in WorkAF with
+   "Join with a link". You are the owner; invite everyone else from the app.
+
+   ```sh
+   KUBE_CONTEXT=$(kubectl config current-context) NAMESPACE=codeaf-org ./deploy/org/kubernetes/local/operator-link.sh
+   ```
+
+   A server restart before you claim replaces the link. Run the helper again for the new one.
+
+On EKS, AKS or a cluster you already run, skip steps 1 to 3 and use `terraform/environments/existing-cluster`
+([below](#any-existing-cluster-eks-aks-or-another-provider)). Steps 4 to 7 stay the same, with your
+provider's ingress and certificates in place of Google's.
+
 ## Local in five commands
 
 Run from the repository root. Install Docker, k3d, kubectl, Helm, Terraform >= 1.6
