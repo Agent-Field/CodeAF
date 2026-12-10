@@ -3256,7 +3256,8 @@ func declineAskFirst(it *factory.Item, words string, now time.Time) error {
 	}
 	it.State = factory.StateNew
 	it.Question, it.QKind = "", ""
-	ensureStream(it, now)
+	// A job that ran before keeps the reason in its log. One that never started
+	// gets no stream: a stream would read as a run the person just declined.
 	loopSay(it, now, "said", "You chose not to start this job.")
 	if words = strings.TrimSpace(words); words != "" {
 		it.Notes = append(it.Notes, words)
