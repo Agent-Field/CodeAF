@@ -12,6 +12,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/cell/celltest"
+	"github.com/Agent-Field/codeaf/internal/cellstore"
 	cellstoretest "github.com/Agent-Field/codeaf/internal/cellstore/celltest"
 	"github.com/Agent-Field/codeaf/internal/devname"
 	"github.com/Agent-Field/codeaf/internal/home"
@@ -51,9 +52,8 @@ func restartWait(t *testing.T, what string, check func() bool) {
 }
 
 // restartFixture is a chat that moved from computer A to computer B, whose
-// files arrived, and whose two computers are both closed. B is the computer that
-// holds it (its lease is B's, released at the quit), so its next open is the
-// open of a held chat.
+// files arrived, and whose two computers are both closed. B is the last holder,
+// so its next open uses the installed chat.
 type restartFixture struct {
 	t         *testing.T
 	dirA      string
@@ -63,9 +63,10 @@ type restartFixture struct {
 	root      string // B's folder for the chat
 	workspace string // B's copy of the project
 	fence     uint64 // the fence B held when it quit
+	head      string // the head B left in the directory
 }
 
-func newRestartFixture(t *testing.T) *restartFixture {
+func newRestartFixture(t *testing.T, sealOnB bool) *restartFixture {
 	t.Helper()
 	celltest.RequireEngine(t)
 	_, workspace := wakeEnvironment(t, e2TempDir(t))
@@ -137,6 +138,10 @@ func newRestartFixture(t *testing.T) *restartFixture {
 	restartWait(t, "the moved files to arrive on B", func() bool {
 		return !cell.WorkspaceArriving(f.root) && f.filesMatch() == ""
 	})
+	if sealOnB {
+		// A turn on B makes the adopted head an ancestor of the held chat's head.
+		e2Turn(t, b, f.agent, "! echo before the restart")
+	}
 	e2Quit(t, b)
 	// B's quit released the hold, but the lease is still B's, which is what
 	// makes the chat held here.
@@ -147,7 +152,11 @@ func newRestartFixture(t *testing.T) *restartFixture {
 	if view.Cell.Lease.Device != appDeviceSync(t, dirB).Device.ID() {
 		t.Fatalf("after B quit the lease names %q, not B", view.Cell.Lease.Device)
 	}
+	if sealOnB && (view.Cell.Head == "" || view.Cell.Head == row.Seen.Head) {
+		t.Fatal("B quit without publishing its turn")
+	}
 	f.fence = view.Cell.Lease.Fence
+	f.head = view.Cell.Head
 	return f
 }
 
@@ -225,7 +234,7 @@ func (f *restartFixture) lease() (device string, fence uint64) {
 // gate opens, and the next tool call runs instead of being refused with a
 // sentence that names an action this chat has no button for.
 func TestAppOpenRestartsTheFilesOfAHeldChatWhoseArrivalWasAbandoned(t *testing.T) {
-	f := newRestartFixture(t)
+	f := newRestartFixture(t, true)
 	f.breakFiles()
 	f.abandon()
 	heldBy, _ := f.lease()
@@ -238,6 +247,10 @@ func TestAppOpenRestartsTheFilesOfAHeldChatWhoseArrivalWasAbandoned(t *testing.T
 	restartWait(t, "the abandoned files to be fetched again", func() bool {
 		return !cell.WorkspaceArriving(f.root) && f.filesMatch() == ""
 	})
+	extends, err := cellstore.Extends(cell.Cell{ID: f.chat, Root: f.root}, f.head)
+	if err != nil || !extends {
+		t.Fatalf("reopened chat lost B's saved head %s: %v", f.head, err)
+	}
 	// A workspace tool call (the scripted model runs a shell command) used to be
 	// refused with "the window that was fetching them has closed, so continue the
 	// chat here again to fetch them".
@@ -256,7 +269,7 @@ func TestAppOpenRestartsTheFilesOfAHeldChatWhoseArrivalWasAbandoned(t *testing.T
 // still there the files are on their way, and a second fetch over the same
 // folder would race the first.
 func TestAppOpenStartsNoSecondArrivalWhileALiveOwnersIsInFlight(t *testing.T) {
-	f := newRestartFixture(t)
+	f := newRestartFixture(t, false)
 	f.breakFiles()
 	// This test process is the live owner of a running arrival over B's chat.
 	owner := cell.BeginWorkspaceArrival(f.root, f.workspace, nil, nil)
@@ -295,7 +308,7 @@ func TestAppOpenStartsNoSecondArrivalWhileALiveOwnersIsInFlight(t *testing.T) {
 // the local copy aside and seal its partial tree as edits, so the refusal stands
 // until the chat is whole again: the open claims no hold and fetches nothing.
 func TestAppOpenLeavesAnAbandonedChatAloneWhenAnotherComputerHoldsIt(t *testing.T) {
-	f := newRestartFixture(t)
+	f := newRestartFixture(t, false)
 	// A takes the chat back while B is closed.
 	a := e2StartApp(t, f.dirA)
 	machineCall[appwire.TakeResult](t, a.w, "agents.take", appwire.TakeParams{Cell: f.chat, Seen: appwire.Seen{Device: appDeviceSync(t, f.dirB).Device.ID(), Fence: f.fence}})
@@ -338,7 +351,7 @@ func TestAppOpenLeavesAnAbandonedChatAloneWhenAnotherComputerHoldsIt(t *testing.
 // the door this drives: the conversation it would open never needs to exist for
 // the files to be fetched again, because the restart runs in front of it.
 func TestTerminalOpenRestartsTheFilesOfAHeldChatWhoseArrivalWasAbandoned(t *testing.T) {
-	f := newRestartFixture(t)
+	f := newRestartFixture(t, false)
 	f.breakFiles()
 	f.abandon()
 	heldBy, _ := f.lease()
