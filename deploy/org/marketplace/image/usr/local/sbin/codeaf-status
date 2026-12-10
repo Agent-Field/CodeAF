@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Report service health, the TLS name and whether the organization can be claimed.
+set -euo pipefail
+# shellcheck source=image/usr/local/lib/codeaf/common.sh
+source /usr/local/lib/codeaf/common.sh
+if [[ ${EUID} != 0 ]]; then
+  printf '%s\n' 'Run codeaf-status with sudo.' >&2
+  exit 1
+fi
+compose ps
+show_domain
+claim_status
