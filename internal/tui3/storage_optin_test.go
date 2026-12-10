@@ -1,15 +1,17 @@
 package tui3
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"context"
 	"errors"
-	"github.com/Agent-Field/codeaf/internal/blobstore"
-	"github.com/Agent-Field/codeaf/internal/syncsetup"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/Agent-Field/codeaf/internal/blobstore"
+	"github.com/Agent-Field/codeaf/internal/syncsetup"
 )
 
 type storageApprovals struct {
@@ -19,11 +21,20 @@ type storageApprovals struct {
 
 func (d *storageApprovals) RelayStorage() (string, string) { return d.code, d.state }
 
+func (d *storageApprovals) waitForAccount(r *pairRig) {
+	r.t.Helper()
+	// The account and device list arrive in separate messages.
+	r.until("relay storage account", func() bool {
+		return r.a.sheet.storageCode == d.code && r.a.sheet.storageState == d.state
+	})
+}
+
 func TestStorageOptInDevicesRequestAndStatus(t *testing.T) {
 	code := "id_" + strings.Repeat("a", 32)
 	door := &storageApprovals{fakeApprovals: devicesFake(), code: code, state: "off"}
 	a, r := openSettingsDevices(t, door, time.Now())
 	a.syncService = "http://127.0.0.1:18831"
+	door.waitForAccount(r)
 	found := false
 	for at, item := range a.sheet.items {
 		if item.dev != nil && item.dev.storage {
@@ -40,7 +51,7 @@ func TestStorageOptInDevicesRequestAndStatus(t *testing.T) {
 	processOpener = func(link string) error { opened = link; return errors.New("no browser in test") }
 	t.Cleanup(func() { processOpener = before })
 	r.press("enter")
-	r.until("storage request opener", func() bool { return opened != "" })
+	r.until("no-browser fallback", func() bool { return a.sheet.storageRequest })
 	parsed, err := url.Parse(opened)
 	if err != nil || !strings.HasPrefix(opened, syncsetup.StorageRequestURL+"?") || parsed.Query().Get("title") != "relay storage access: "+code || parsed.Query().Get("body") != "Please turn on relay storage for my account.\n\nRequest code: "+code {
 		t.Fatalf("request link: %s %v", opened, err)
@@ -75,7 +86,8 @@ func TestStorageOptInDevicesRequestAndStatus(t *testing.T) {
 
 func TestQAStorageRequestDoesNotShowFallbackWhenBrowserOpens(t *testing.T) {
 	door := &storageApprovals{fakeApprovals: devicesFake(), code: "id_" + strings.Repeat("c", 32), state: "off"}
-	a, _ := openSettingsDevices(t, door, time.Now())
+	a, r := openSettingsDevices(t, door, time.Now())
+	door.waitForAccount(r)
 	old := processOpener
 	processOpener = func(string) error { return nil }
 	t.Cleanup(func() { processOpener = old })
@@ -117,19 +129,21 @@ func TestStorageOptInStatsAfterPairingWithoutRestart(t *testing.T) {
 func TestStorageOptInSearchRequestShowsFallbackFrame(t *testing.T) {
 	code := "id_" + strings.Repeat("b", 32)
 	door := &storageApprovals{fakeApprovals: devicesFake(), code: code, state: "off"}
-	a, r := openSettingsDevices(t, door, time.Now())
+	a, r := approveApp(t, door)
 	a.syncService = "http://127.0.0.1:18831"
+	a.openSettings()
 	old := processOpener
 	processOpener = func(string) error { return errors.New("no browser") }
 	t.Cleanup(func() { processOpener = old })
-	r.press("ctrl+u")
 	r.typeText("relay storage")
-	for i, item := range a.sheet.items {
-		if item.dev != nil && item.dev.storage {
-			a.sheet.cursor = i
-			break
-		}
+	door.waitForAccount(r)
+	at := slices.IndexFunc(a.sheet.items, func(item sheetItem) bool {
+		return item.dev != nil && item.dev.storage
+	})
+	if !a.sheet.searching() || at < 0 {
+		t.Fatalf("search did not find the relay storage row:\n%s", plain(frame(a)))
 	}
+	a.sheet.cursor = at
 	r.press("enter")
 	r.until("no-browser fallback", func() bool { return a.sheet.storageRequest })
 	shown := plain(frame(a))
@@ -148,6 +162,7 @@ func TestStorageRowIsStillFoundByItsOldName(t *testing.T) {
 	a.syncService = "http://127.0.0.1:18831"
 	r.press("ctrl+u")
 	r.typeText("sync storage")
+	door.waitForAccount(r)
 	found := false
 	for _, item := range a.sheet.items {
 		if item.dev != nil && item.dev.storage {
@@ -167,6 +182,7 @@ func TestStorageOptInRequestFallbackNarrowPendingDevicesFrame(t *testing.T) {
 	door := &storageApprovals{fakeApprovals: devicesFake(), code: code, state: "off"}
 	a, r := openSettingsDevices(t, door, time.Now())
 	a.syncService = "http://127.0.0.1:18831"
+	door.waitForAccount(r)
 	a.Update(tea.WindowSizeMsg{Width: 56, Height: 40})
 	for i, item := range a.sheet.items {
 		if item.dev != nil && item.dev.storage {
