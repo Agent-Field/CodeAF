@@ -180,10 +180,11 @@ func TestProjectDecisionsOnlyDescribeReadableJobs(t *testing.T) {
 				t.Errorf("agent decisions = %v; want %v", texts, expected)
 			}
 			packet, _ := o.h.taskPacket(context.Background(), d, ordinary.ID, "Write notes")
+			modelText := packet.modelText()
 			for _, x := range full.Decisions {
 				visible := slices.Contains(expected, x.Text)
-				if strings.Contains(packet, x.Text) != visible {
-					t.Errorf("packet contains %q = %v; want %v", x.Text, strings.Contains(packet, x.Text), visible)
+				if contains := strings.Contains(modelText, x.Text); contains != visible {
+					t.Errorf("packet contains %q = %v; want %v", x.Text, contains, visible)
 				}
 			}
 			taskList, err := d.tasks(context.Background())
