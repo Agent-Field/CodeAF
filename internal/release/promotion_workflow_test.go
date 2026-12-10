@@ -364,21 +364,18 @@ func TestC19PromotionPushIsForwardOnly(t *testing.T) {
 	}
 }
 
-// C20: Full check keeps its existing triggers and checks out the requested commit in every job.
+// C20: Full check keeps its triggers and checks out the requested commit in every job.
+// Its nightly run is started by nightly.yml (C20a), so it has no schedule of its own.
 func TestC20FullCheckRunsOnRequestedRef(t *testing.T) {
 	doc := workflowDocument(t, "ci-full.yml")
 	on := obj(t, doc["on"])
-	for _, name := range []string{"push", "pull_request", "schedule", "workflow_dispatch", "workflow_call"} {
+	for _, name := range []string{"push", "pull_request", "workflow_dispatch", "workflow_call"} {
 		if _, ok := on[name]; !ok {
 			t.Errorf("missing %s", name)
 		}
 	}
-	if len(on) != 5 {
+	if len(on) != 4 {
 		t.Fatalf("triggers = %v", on)
-	}
-	schedule := list(t, on["schedule"])
-	if len(schedule) != 1 || obj(t, schedule[0])["cron"] != "0 9 * * *" {
-		t.Fatalf("full check schedule changed: %v", schedule)
 	}
 	for _, name := range []string{"push", "pull_request"} {
 		branches := list(t, obj(t, on[name])["branches"])
@@ -417,8 +414,12 @@ func TestC20FullCheckRunsOnRequestedRef(t *testing.T) {
 			t.Errorf("%s has %d checkouts, want %d", name, count, want)
 		}
 	}
-	if !strings.Contains(stringField(t, obj(t, jobs["page"])["if"]), "!inputs.ref") {
+	pageIf := stringField(t, obj(t, jobs["page"])["if"])
+	if !strings.Contains(pageIf, "!inputs.ref") {
 		t.Fatal("page condition does not exclude requested refs")
+	}
+	if !strings.Contains(pageIf, "github.ref == 'refs/heads/ci/nightly'") {
+		t.Fatal("page condition does not page for the nightly run nightly.yml starts on ci/nightly")
 	}
 	if obj(t, doc["concurrency"])["group"] != "full-check-${{ inputs.ref || github.ref }}" {
 		t.Fatal("concurrency did not follow the requested ref")
@@ -472,5 +473,48 @@ func TestC12SlackPostSummaryAndLocalWebhook(t *testing.T) {
 	out, err = cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "Slack webhook POST failed") {
 		t.Fatalf("failed webhook: %s: %v", out, err)
+	}
+}
+
+// C20a: The nightly keeps its 09:00 UTC schedule, but its checks land on ci/nightly, a commit
+// with dev's tree whose only parent is dev's head, and never on the pull request that merged last.
+func TestC20aNightlyRunsTheFullCheckOnACopyOfDev(t *testing.T) {
+	doc := workflowDocument(t, "nightly.yml")
+	on := obj(t, doc["on"])
+	schedule := list(t, on["schedule"])
+	if len(schedule) != 1 || obj(t, schedule[0])["cron"] != "0 9 * * *" {
+		t.Fatalf("nightly schedule changed: %v", schedule)
+	}
+	if _, ok := on["workflow_dispatch"]; !ok || len(on) != 2 {
+		t.Fatalf("nightly triggers = %v", on)
+	}
+	jobs := obj(t, doc["jobs"])
+	if len(jobs) != 1 {
+		t.Fatalf("nightly jobs = %v", jobs)
+	}
+	start := obj(t, jobs["start"])
+	perms := obj(t, start["permissions"])
+	if perms["contents"] != "write" || perms["actions"] != "write" || len(perms) != 2 {
+		t.Fatalf("start permissions = %v", perms)
+	}
+	steps := list(t, start["steps"])
+	if len(steps) != 1 {
+		t.Fatalf("start steps = %v", steps)
+	}
+	script := stringField(t, obj(t, steps[0])["run"])
+	for _, want := range []string{
+		`git/ref/heads/dev`,
+		`-f tree="${tree}" -f "parents[]=${dev}"`,
+		`git/refs/heads/ci/nightly`,
+		`gh workflow run ci-full.yml --ref ci/nightly`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("nightly start step lacks %q", want)
+		}
+	}
+	for _, banned := range []string{"git config", "user.email", "GIT_AUTHOR", "git push", "git/refs/heads/dev"} {
+		if strings.Contains(script, banned) {
+			t.Errorf("nightly start step must not contain %q", banned)
+		}
 	}
 }

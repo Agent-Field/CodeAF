@@ -68,6 +68,10 @@ of tests exempted from passing on a clean checkout.
 ## Full and release checks
 
 `Full check` (`ci-full.yml`) runs nightly and validates promotion candidates.
+The nightly run is started by `nightly.yml` on `ci/nightly`, a commit with
+exactly dev's tree whose parent is dev's head, so its checks appear on that
+commit and not on the pull request that merged last. A red night opens or
+updates the issue `ci: the nightly full check is red on dev`.
 It runs full tests, cross builds and container-based remote checks; binary size
 is reported separately. `Promote to staging` requires a successful fresh Full
 check on its exact candidate before moving the pointer. `Release` (`release.yml`)
