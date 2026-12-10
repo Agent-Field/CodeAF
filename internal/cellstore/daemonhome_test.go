@@ -27,14 +27,14 @@ func TestW3SocketIdentityIncludesHomeAndBuild(t *testing.T) {
 	if a == socketFor(bin) {
 		t.Fatal("distinct engine homes shared a socket")
 	}
-	relative, err := filepath.Rel(mustWorkingDir(t), first)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CODEAF_HOME", relative)
-	if a != socketFor(bin) {
-		t.Fatal("relative and absolute spellings of one home did not share")
-	}
+	t.Run("relative", func(t *testing.T) {
+		// The checkout and the temporary home can be on different drives.
+		t.Chdir(filepath.Dir(first))
+		t.Setenv("CODEAF_HOME", filepath.Base(first))
+		if a != socketFor(bin) {
+			t.Fatal("relative and absolute spellings of one home did not share")
+		}
+	})
 	alias := filepath.Join(t.TempDir(), "alias")
 	if err := os.Symlink(first, alias); err == nil {
 		t.Setenv("CODEAF_HOME", alias)
@@ -44,15 +44,6 @@ func TestW3SocketIdentityIncludesHomeAndBuild(t *testing.T) {
 	} else {
 		t.Logf("symlink alias unavailable: %v", err)
 	}
-}
-
-func mustWorkingDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dir
 }
 
 // TestW3HomeDaemonsSealConcurrentlyAndRestart proves B1/B2 with real furrow:
