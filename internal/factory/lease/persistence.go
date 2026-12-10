@@ -139,6 +139,8 @@ func RenewalShape(data []byte) (shape string, ok bool) {
 }
 
 func (d *Desk) locked(change func(*document, time.Time) error) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	lock, err := os.OpenFile(filepath.Join(d.store.Root(), "leases.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err

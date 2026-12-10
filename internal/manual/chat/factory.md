@@ -1285,11 +1285,19 @@ refuses the next paid step. A temporary Stop-after-step read failure keeps the
 stored choice. Stop also cancels the job manager’s background commands; a
 manager’s answer to your chat can still finish. A stopped manager shows the
 current Stop reason before its answer, so the status does not depend on the
-model’s wording. A transient confirmation error gets up to three attempts within two
-seconds. If confirmation still fails, publication fails with "could not confirm
-Stop"; press **Approve** again to retry. An older factory that answers 404 has no
-publish-check endpoint: publication uses its earlier behavior, without a fresh
-server check at these boundaries. Upgrade the factory to gain that check.
+model’s wording. An older factory that answers 404 has no publish-check endpoint:
+publication uses its earlier behavior, without a fresh server check at these
+boundaries. Upgrade the factory to gain that check.
+
+When a leased worker's publication check times out or the factory answers with a
+server error, the boundary waits and retries automatically with backoff. It says
+`could not confirm Stop before publishing; work held, retrying` with the read
+error. No write is attempted until confirmation succeeds. This wait does not
+fail a step, consume another round, or require another **Approve**.
+
+Each request has up to five seconds within the caller's deadline. The worker
+keeps renewing its lease during the wait; Stop or loss of the lease ends that
+wait. A refusal for Stop, a withdrawn lease, or a conflict still refuses at once.
 
 ## drop a job — Drop, delete a job's branch, uncommitted work, throw away a job's work and its conversations
 

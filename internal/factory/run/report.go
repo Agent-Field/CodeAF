@@ -999,6 +999,15 @@ func FinishReport(it *factory.Item, state factory.State, now time.Time) error {
 		it.State = state
 		it.Stream.Ended = now
 	case factory.StateNew, factory.StateDismissed:
+		if state == factory.StateNew && !factory.StoppedByPerson(*it) {
+			// The worker's separate refusal report may never have arrived.
+			// Keep an explanation with the completion that returns it to Backlog.
+			words := "Runner returned this job to Backlog without completing it. Start it to try again."
+			if it.Failure != nil {
+				words = "Runner ended this job without completing it: " + it.Failure.Detail
+			}
+			loopSay(it, now, "said", words)
+		}
 		it.State = state
 		it.Stream.Ended = now
 	default:

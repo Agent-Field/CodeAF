@@ -225,6 +225,7 @@ func identified(doc *document, id, worker string) (*Lease, error) {
 // A worker must check again at each push and immediately before its PR request.
 func (d *Desk) CheckPublish(id, worker string) error {
 	var refusal error
+	unchanged := errors.New("factory lease: publication still authorized")
 	err := d.change(func(doc *document, now time.Time) (bool, error) {
 		held, err := identified(doc, id, worker)
 		if err != nil {
@@ -238,10 +239,13 @@ func (d *Desk) CheckPublish(id, worker string) error {
 				return err
 			}
 			refusal = run.RefuseWrite(it, "write", now)
+			if refusal == nil {
+				return unchanged
+			}
 			return nil
 		})
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, unchanged) {
 		return err
 	}
 	return refusal

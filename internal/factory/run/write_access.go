@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/client"
 )
 
 // CheckWriteAccess refuses work that can write on a job without permission.
@@ -29,13 +30,58 @@ func (r *Runner) allowWrite(ctx context.Context, it factory.Item, st factory.Sta
 		return err
 	}
 	if check, ok := r.publishChecks.Load(it.ID); ok {
-		err := check.(func(context.Context) error)(ctx)
+		err := r.waitPublishCheck(ctx, it.ID, check.(func(context.Context) error))
 		if err != nil && err.Error() == refuseStrangerWrite {
 			return WriteAccessRefusal{Step: st.Name}
 		}
 		return err
 	}
 	return nil
+}
+
+// waitPublishCheck holds the boundary, not a paid round. The worker keeps
+// renewing independently and cancels this context when the lease is lost.
+func (r *Runner) waitPublishCheck(ctx context.Context, id int, check func(context.Context) error) error {
+	delay := 100 * time.Millisecond
+	noted := false
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := check(ctx)
+		if !errors.Is(err, client.ErrPublishCheckUnavailable) {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// Never keep a row lock across a network retry: Stop and the worker's
+		// reporter must be able to change the mirror while this boundary waits.
+		it, readErr := r.opts.Store.Get(id)
+		if readErr != nil {
+			return readErr
+		}
+		if err := factory.CheckPersonStop(it); err != nil {
+			return err
+		}
+		if !noted {
+			if err := r.opts.Store.Annotate(id, func(cur *factory.Item) error {
+				loopSay(cur, r.now(), "said", loopFirstLine(err.Error()))
+				return nil
+			}); err != nil {
+				return err
+			}
+			noted = true
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		delay = min(2*delay, time.Second)
+	}
 }
 
 // RefuseWrite saves the reason while leaving the job's run and spending intact.

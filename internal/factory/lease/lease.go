@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"context"
@@ -146,6 +147,9 @@ type Options struct {
 // Desk uses the store's root so every server opening the same factory shares
 // the same flock, rather than trusting a mutex in one server process.
 type Desk struct {
+	// mu keeps callers in this process off the flock wait queue. The flock
+	// still arbitrates with other desks and processes sharing this factory.
+	mu     sync.Mutex
 	store  *store.Store
 	ttl    time.Duration
 	now    func() time.Time
@@ -887,9 +891,12 @@ func (l Lease) live(now time.Time) bool {
 
 func (d *Desk) expire(doc *document, now time.Time) ([]Lease, error) {
 	var expired, kept []Lease
+	// The timeout is shared by every hold. Read settings once per sweep,
+	// rather than once per live lease under the exclusive lock.
+	ttl := d.TTL()
 	for _, held := range append([]Lease(nil), doc.Leases...) {
 		if !held.HeartbeatAt.IsZero() {
-			held.ExpiresAt = held.HeartbeatAt.Add(d.TTL())
+			held.ExpiresAt = held.HeartbeatAt.Add(ttl)
 		}
 		if held.live(now) {
 			kept = append(kept, held)
