@@ -174,11 +174,11 @@ func (h *Handler) factoryAccess(w http.ResponseWriter, r *http.Request) {
 	if tok.Human() {
 		out.MaxUses, out.Used, out.Remaining = tok.Limit(), tok.Used(), tok.Remaining()
 		if out.MaxUses > 1 {
-			out.Detail = fmt.Sprintf("Link for up to %d people · %d left", out.MaxUses, out.Remaining)
+			out.Detail = fmt.Sprintf("Link for up to %d people, %d left", out.MaxUses, out.Remaining)
 		}
 	}
 	if !tok.Expires.IsZero() {
-		out.Detail += " · expires " + tok.Expires.Format("2 Jan")
+		out.Detail += ", expires " + tok.Expires.Format("2 Jan")
 		expires := tok.Expires
 		out.ExpiresAt = &expires
 	}
