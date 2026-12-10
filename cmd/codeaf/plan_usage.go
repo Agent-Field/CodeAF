@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
@@ -274,7 +274,7 @@ func (s *zaiSeat) redact(value string) string {
 // chooses when the account has several. A failed lookup is no seat, so the
 // caller keeps the personal plan's own answer.
 func zaiTeamSeat(ctx context.Context, client *http.Client, endpoint url.URL, key string) (*zaiSeat, error) {
-	organization, project := strings.TrimSpace(os.Getenv(zaiOrgEnv)), strings.TrimSpace(os.Getenv(zaiProjectEnv))
+	organization, project := strings.TrimSpace(env.Get(zaiOrgEnv)), strings.TrimSpace(env.Get(zaiProjectEnv))
 	if organization != "" && project != "" {
 		if !zaiSeatID(organization) || !zaiSeatID(project) {
 			return nil, errors.New("invalid " + zaiOrgEnv + " or " + zaiProjectEnv)
