@@ -41,6 +41,11 @@ Connect this computer under the organization's **Runners** settings if it
 isn't listed. A project that restricts what its agents can read requires
 server-run agents and cannot open a chat on your computer.
 
+**Ask Afi** on an organization task opens a separate private conversation for
+questions about that project. You answer Afi’s questions in that chat. Use the
+task and project controls for changes, or **Work with an agent** to start
+coding work from a ready task.
+
 ## a task's brief — goal, deliverable, acceptance, inputs and constraints, so another agent can do it cold
 
 When an agent makes a task for an agent to do, it writes a brief that an agent who never saw your conversation can work from:

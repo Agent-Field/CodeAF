@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -270,6 +271,7 @@ func withFactoryOrgCanvasFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgCanvasCommand)
 		hello = withFeature(hello, FeatureOrgCanvasReply)
 		hello = withFeature(hello, api.FeatureOrgCanvasApplyChecked)
+		hello = withFeature(hello, api.FeatureOrgCanvasApplyCheckedSigned)
 	}
 	return hello
 }
@@ -380,8 +382,35 @@ func init() {
 	methods["factory.org_canvas_apply"] = filled(orgMethod[OrgCanvasApplyParams, OrgCanvasOps]("factory.org_canvas_apply", func(p OrgCanvasApplyParams) (OrgRequest, error) {
 		return canvasApply(p, false)
 	}), ops)
-	methods["factory.org_canvas_apply_checked"] = filled(orgMethod[OrgCanvasApplyParams, OrgCanvasOps]("factory.org_canvas_apply_checked", func(p OrgCanvasApplyParams) (OrgRequest, error) {
-		return canvasApply(p, true)
+	methods["factory.org_canvas_apply_checked"] = filled(typed(func(e Engine, p OrgCanvasApplyParams) (*OrgCanvasOps, error) {
+		o, err := factoryOrgOf(e, "factory.org_canvas_apply_checked")
+		if err != nil {
+			return nil, err
+		}
+		connection, err := p.id()
+		if err != nil {
+			return nil, err
+		}
+		req, err := canvasApply(p, true)
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := factoryCall()
+		defer cancel()
+		if p.ExpectedSigner != "" {
+			var features api.Features
+			if err := o.FactoryOrgCall(ctx, connection, OrgRequest{Method: http.MethodGet, Path: "/v1/features"}, &features); err != nil {
+				return nil, err
+			}
+			if !slices.Contains(features.Features, api.FeatureOrgCanvasApplyCheckedSigned) {
+				return nil, Errorf(CodeFactoryNotServing, "Update the organization server to apply reviewed Canvas edits as your signed-in account.")
+			}
+		}
+		var out OrgCanvasOps
+		if err := o.FactoryOrgCall(ctx, connection, req, &out); err != nil {
+			return nil, err
+		}
+		return &out, nil
 	}), ops)
 	methods["factory.org_canvas_versions"] = filled(orgMethod[OrgCanvasParams, OrgCanvasVersions]("factory.org_canvas_versions", func(p OrgCanvasParams) (OrgRequest, error) {
 		path, err := orgCanvasPath(p.ID)

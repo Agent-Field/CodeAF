@@ -91,7 +91,7 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if h.CanvasesServed() {
-		out.Features = append(out.Features, api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply, api.FeatureOrgCanvasApplyChecked)
+		out.Features = append(out.Features, api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply, api.FeatureOrgCanvasApplyChecked, api.FeatureOrgCanvasApplyCheckedSigned)
 	}
 	// The Factory ledger's reads are mounted with the Factory's model door.
 	if fc := h.config.FactoryMeter; fc != nil && fc.state != nil {

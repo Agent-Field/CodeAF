@@ -25,14 +25,14 @@ func TestAnOrganizationListsItsActivityAppearanceAndCanvasCommandWords(t *testin
 		}
 	}
 	// A canvas command line, and an answer to a comment through it, need canvas-core.
-	for _, word := range []string{api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply, api.FeatureOrgCanvasApplyChecked} {
+	for _, word := range []string{api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply, api.FeatureOrgCanvasApplyChecked, api.FeatureOrgCanvasApplyCheckedSigned} {
 		if slices.Contains(got.Features, word) {
 			t.Errorf("a server without canvas-core listed %q", word)
 		}
 	}
 	org.h.config.Canvas = canvasrpc.New("canvas", org.st.CanvasRoot())
 	org.do(t, "abir", http.MethodGet, "/v1/features", -1, nil, 200, &got)
-	for _, word := range []string{api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply, api.FeatureOrgCanvasApplyChecked} {
+	for _, word := range []string{api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply, api.FeatureOrgCanvasApplyChecked, api.FeatureOrgCanvasApplyCheckedSigned} {
 		if !slices.Contains(got.Features, word) {
 			t.Errorf("a server with canvas-core did not list %q: %v", word, got.Features)
 		}
@@ -41,7 +41,7 @@ func TestAnOrganizationListsItsActivityAppearanceAndCanvasCommandWords(t *testin
 	solo := peopleV2Setup(t, api.FactorySolo)
 	got = api.Features{}
 	solo.request(t, http.MethodGet, "/v1/features", "operator-secret", nil, 200, &got)
-	for _, word := range []string{api.FeatureOrgActivity, api.FeatureInboxMarks, api.FeatureOrgProfileAppearance, api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply, api.FeatureOrgCanvasApplyChecked} {
+	for _, word := range []string{api.FeatureOrgActivity, api.FeatureInboxMarks, api.FeatureOrgProfileAppearance, api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply, api.FeatureOrgCanvasApplyChecked, api.FeatureOrgCanvasApplyCheckedSigned} {
 		if slices.Contains(got.Features, word) {
 			t.Errorf("a Factory on one computer listed %q: %v", word, got.Features)
 		}

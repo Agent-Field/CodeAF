@@ -36,6 +36,8 @@ const (
 	// FeatureOrgCanvasApplyChecked applies edits only at the reviewed canvas
 	// sequence: POST /v1/canvases/{id}/ops/checked (factory.org_canvas_apply_checked).
 	FeatureOrgCanvasApplyChecked = "org_canvas_apply_checked"
+	// FeatureOrgCanvasApplyCheckedSigned also holds a reviewed write to its signed-in author.
+	FeatureOrgCanvasApplyCheckedSigned = "org_canvas_apply_checked_signed"
 	// FeatureOrgChatPayer is who pays for a chat before anyone types: GET
 	// /v1/me/chat-payer (factory.org_chat_payer).
 	FeatureOrgChatPayer = "org_chat_payer"
