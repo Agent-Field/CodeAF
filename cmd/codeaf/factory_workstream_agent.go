@@ -805,7 +805,7 @@ func factoryAgentOpening(turn serve.AgentTurn) string {
 	case turn.Space:
 		b.WriteString(", working with " + who + " in their own space inside the organization, on the organization's server. " +
 			"This space and this conversation are private to them: nobody else in the organization, the operator included, reads them. " +
-			"What you make here stays in their space until they move it into a workstream.")
+			"What you make here stays in their private space until they move it into a project.")
 	case turn.Task != nil:
 		b.WriteString(", working in the organization workstream \"" + turn.Name + "\" on the organization's server. " +
 			"Nobody is chatting with you: " + who + " started you on one task, \"" + turn.Task.Title + "\" (its id, for your tools only: " + turn.Task.ID + "), " +
@@ -1011,7 +1011,7 @@ func factoryMySpaceAgentTools(work, allWork bool) string {
 			session.WSFileSuggestTool + " and " + session.WSFileCommentTool + " suggest edits to one or comment on it. " +
 			"There are no tasks here: a task belongs in a workstream where others can see it, so " + session.WSTasksTool + ", " + session.WSTaskCreateTool + ", " +
 			session.WSTaskUpdateTool + ", " + session.WSTaskCommentTool + " and " + session.WSDecisionsTool + " have nothing to work on in My space. " +
-			"When the person wants work shared or tracked, tell them to move the document into a workstream from its menu, or to ask there."
+			"Call the shared place a project when speaking to the person. If asked about tasks or files in a project you cannot read here, explain that this private chat has no project context and direct them to Start a project chat in Work › Chats."
 	}
 	return s
 }

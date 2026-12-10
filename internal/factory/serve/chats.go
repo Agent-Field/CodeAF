@@ -59,6 +59,7 @@ type chatMeta struct {
 	// RunOn is "runner:<id>", one of the person's own computers, when the
 	// chat runs there; "" is here (chat_run_on.go).
 	RunOn         string   `json:"run_on,omitempty"`
+	Task          string   `json:"task,omitempty"`
 	DefaultSkills []string `json:"default_skills,omitempty"`
 	// DayCapUSD is the most the chat may spend in one UTC day, set when it
 	// was made ([chatAtDayCap]); nil is no cap of its own.
@@ -238,7 +239,7 @@ func (h *Handler) myChats(ws, person string, includeLiveTool bool) []api.AgentCh
 		if m.RunOn != "" && h.runOnWorking(agentSeat{ws, person, e.Name()}) {
 			state = api.AgentWorking
 		}
-		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool, MessageCount: messages, DayCapUSD: m.DayCapUSD, Model: m.Model, RunOn: m.RunOn, Parts: parts(m)}
+		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool, MessageCount: messages, DayCapUSD: m.DayCapUSD, Model: m.Model, RunOn: m.RunOn, Task: m.Task, Parts: parts(m)}
 		if a, ok := alwaysOnChatAgent(agents, person, row.ID); ok {
 			row.Agent = &api.AgentRef{ID: a.ID, Name: a.Name, Handle: a.Handle}
 			row.AlwaysOn, row.AlwaysOnRev = true, chatModeRev(a)
@@ -421,7 +422,24 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, chatRunOnStatus(err), err.Error())
 		return
 	}
-	if len(h.myChats(ws.ID, person, false)) >= api.AgentChatsMost {
+	task := strings.TrimSpace(body.Task)
+	if task != "" {
+		h.taskChatStarts.Lock()
+		defer h.taskChatStarts.Unlock()
+	}
+	chats := h.myChats(ws.ID, person, false)
+	if task != "" {
+		if !h.mayOpenTaskChat(w, r, ws, person, task, runOn) {
+			return
+		}
+		for _, chat := range chats {
+			if chat.Task == task {
+				h.write(w, http.StatusOK, chat)
+				return
+			}
+		}
+	}
+	if len(chats) >= api.AgentChatsMost {
 		h.fail(w, http.StatusConflict, "you keep 500 chats here already; delete one first")
 		return
 	}
@@ -438,7 +456,7 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	row, err := h.keepNewChat(v, ws, person, title, strings.TrimSpace(body.Agent), model, runOn, skills, body.DayCapUSD)
+	row, err := h.keepChat(v, ws, person, title, strings.TrimSpace(body.Agent), model, runOn, skills, body.DayCapUSD, nil, task)
 	if h.accessFailed(w, err) {
 		return
 	}
@@ -450,7 +468,35 @@ func (h *Handler) createAgentChat(w http.ResponseWriter, r *http.Request) {
 		h.publishAccessEvent(res.ref, v.Handle, h.audienceOf(res.item))
 	}
 	at := row.CreatedAt.Format(time.RFC3339Nano)
-	h.write(w, http.StatusCreated, api.AgentChat{ID: row.ID, Title: title, State: api.AgentIdle, CreatedAt: at, UpdatedAt: at, Agent: ref, DayCapUSD: body.DayCapUSD, Model: model, RunOn: runOn})
+	h.write(w, http.StatusCreated, api.AgentChat{ID: row.ID, Title: title, State: api.AgentIdle, CreatedAt: at, UpdatedAt: at, Agent: ref, DayCapUSD: body.DayCapUSD, Model: model, RunOn: runOn, Task: task})
+}
+
+// mayOpenTaskChat checks the handoff on the server before a runner chat can
+// be linked to it. The chat keeps its own access and never takes over the task.
+func (h *Handler) mayOpenTaskChat(w http.ResponseWriter, r *http.Request, ws factory.OrgWorkstream, person, id, runOn string) bool {
+	if !strings.HasPrefix(runOn, api.ChatRunOnRunnerPrefix) || ws.Space || isBotCall(r) {
+		h.fail(w, http.StatusUnprocessableEntity, "task work needs a project chat running on your computer")
+		return false
+	}
+	tasks, err := h.readTasks(r, ws)
+	if h.failed(w, err) {
+		return false
+	}
+	task, found := findTask(tasks, id)
+	if !found {
+		h.fail(w, http.StatusNotFound, "the task is no longer in this project")
+		return false
+	}
+	if task.Owner.Kind != factory.TaskOwnerPerson || factory.NormalizeHandle(task.Owner.ID) != person {
+		h.fail(w, http.StatusForbidden, "only the assignee can start working on this task with an agent")
+		return false
+	}
+	if task.DoneBy.Kind != factory.TaskByPerson || task.ArchivedAt != "" ||
+		(task.State != factory.TaskUpNext && task.State != factory.TaskRunning) || len(factory.UnfinishedWaits(task, tasks)) != 0 {
+		h.fail(w, http.StatusConflict, "this task is not ready to work on")
+		return false
+	}
+	return true
 }
 
 // chosenChatSkills checks the skills a chat is started with: each one the
@@ -487,12 +533,12 @@ func (h *Handler) chosenChatSkills(w http.ResponseWriter, ws factory.OrgWorkstre
 }
 
 func (h *Handler) keepNewChat(v Viewer, ws factory.OrgWorkstream, person, title, agent, model, runOn string, chosen *[]string, dayCap *float64) (store.Resource, error) {
-	return h.keepChat(v, ws, person, title, agent, model, runOn, chosen, dayCap, nil)
+	return h.keepChat(v, ws, person, title, agent, model, runOn, chosen, dayCap, nil, "")
 }
 
 // keepChat registers a new chat; a seeded chat (an Ask's private Afi thread)
 // is private and starts with the seed's entries.
-func (h *Handler) keepChat(v Viewer, ws factory.OrgWorkstream, person, title, agent, model, runOn string, chosen *[]string, dayCap *float64, seed []api.AgentEntry) (store.Resource, error) {
+func (h *Handler) keepChat(v Viewer, ws factory.OrgWorkstream, person, title, agent, model, runOn string, chosen *[]string, dayCap *float64, seed []api.AgentEntry, task string) (store.Resource, error) {
 	now := h.clock().UTC()
 	id, err := cell.NewID(now)
 	if err != nil {
@@ -519,7 +565,7 @@ func (h *Handler) keepChat(v Viewer, ws factory.OrgWorkstream, person, title, ag
 		Owner: acl.Subject{Kind: "person", ID: person}, CreatedBy: accessPrincipal(v), Label: title,
 		Visibility: policy.Visibility("chat"), CreatedAt: now}
 	row.CreatedBy.ID = firstNonEmpty(row.CreatedBy.ID, person)
-	if len(seed) != 0 {
+	if len(seed) != 0 || task != "" {
 		row.Visibility = acl.Private
 	}
 	var grant *acl.Grant
@@ -531,7 +577,7 @@ func (h *Handler) keepChat(v Viewer, ws factory.OrgWorkstream, person, title, ag
 	wrote := false
 	err = h.config.Store.RegisterResource(row, grant, policy.Rev, func() error {
 		wrote = true
-		if err := writeChatMeta(dir, chatMeta{Title: title, Agent: agent, Model: model, RunOn: runOn, DefaultSkills: defaults, DayCapUSD: dayCap, CreatedAt: at, UpdatedAt: at}); err != nil {
+		if err := writeChatMeta(dir, chatMeta{Title: title, Agent: agent, Model: model, RunOn: runOn, Task: task, DefaultSkills: defaults, DayCapUSD: dayCap, CreatedAt: at, UpdatedAt: at}); err != nil {
 			return err
 		}
 		if len(seed) == 0 {

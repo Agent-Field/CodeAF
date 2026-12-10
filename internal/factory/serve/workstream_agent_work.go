@@ -319,10 +319,11 @@ func (d *agentDoor) task(ctx context.Context, id string) (factory.WorkstreamTask
 
 func (d *agentDoor) wsTasks(ctx context.Context, args json.RawMessage) (any, error) {
 	var a struct {
-		Task  string `json:"task"`
-		State string `json:"state"`
-		Group string `json:"group"`
-		Mine  bool   `json:"mine"`
+		Task         string `json:"task"`
+		State        string `json:"state"`
+		Group        string `json:"group"`
+		Mine         bool   `json:"mine"`
+		AssignedToMe bool   `json:"assigned_to_me"`
 	}
 	if err := agentArgs(args, &a); err != nil {
 		return nil, err
@@ -355,6 +356,8 @@ func (d *agentDoor) wsTasks(ctx context.Context, args json.RawMessage) (any, err
 		case a.Group != "" && (t.Group == nil || !strings.EqualFold(t.Group.Name, strings.TrimSpace(a.Group))):
 			continue
 		case a.Mine && t.DoneBy.Kind != factory.TaskByAfi:
+			continue
+		case a.AssignedToMe && (t.Owner.Kind != factory.TaskOwnerPerson || factory.NormalizeHandle(t.Owner.ID) != d.asker):
 			continue
 		}
 		if len(picked) >= agentWorkListMost {

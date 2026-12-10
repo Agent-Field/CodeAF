@@ -101,6 +101,7 @@ type OrgWorkstreamChatNew struct {
 	OrgConn
 	ID    string `json:"id"`
 	Title string `json:"title,omitempty"`
+	Task  string `json:"task,omitempty"`
 	// Agent is a named agent to talk to instead of Afi ("org_agents").
 	Agent string `json:"agent,omitempty"`
 	// DayCapUSD is the chat's own daily cap, more than 0 and at most 1000
@@ -223,6 +224,12 @@ func init() {
 		body := map[string]any{}
 		if title != "" {
 			body["title"] = title
+		}
+		if task := strings.TrimSpace(p.Task); task != "" {
+			if _, err := orgSegment("task", task); err != nil {
+				return OrgRequest{}, err
+			}
+			body["task"] = task
 		}
 		if c := p.DayCapUSD; c != nil {
 			if math.IsNaN(*c) || *c <= 0 || *c > api.AgentChatDayCapMostUSD {

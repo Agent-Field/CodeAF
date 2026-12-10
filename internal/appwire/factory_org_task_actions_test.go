@@ -119,3 +119,23 @@ func TestJobRetryAndProofSendBackKeepTheirRequestsAndRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskAssignmentKeepsTheCrewCapabilityOutOfThePatch(t *testing.T) {
+	e := &orgTaskActionEngine{}
+	_, err := Call(e, "factory.org_workstream_task_update", json.RawMessage(`{
+		"connection":"c","ws":"ws_1","id":"task_1","rev":3,"task_crew_doer":true,
+		"owner":{"kind":"person","id":"bob"},"done_by":{"kind":"person","id":"bob"}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := e.request
+	body, err := json.Marshal(got.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"done_by":{"kind":"person","id":"bob"},"owner":{"kind":"person","id":"bob"}}`
+	if got.Method != http.MethodPatch || got.IfMatch != "3" || !got.TaskCrewDoer || string(body) != want {
+		t.Fatalf("expected the revision and capability outside the assignment patch, got %+v body %s", got, body)
+	}
+}

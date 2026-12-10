@@ -237,7 +237,7 @@ func (p *OrgTaskUpdateParams) UnmarshalJSON(data []byte) error {
 	p.Patch = map[string]json.RawMessage{}
 	for k, v := range all {
 		switch k {
-		case "connection", "factory", "ws", "id", "rev":
+		case "connection", "factory", "ws", "id", "rev", "task_crew_doer":
 		default:
 			p.Patch[k] = v
 		}

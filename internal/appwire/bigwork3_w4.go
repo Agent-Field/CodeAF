@@ -7,12 +7,16 @@ import "net/http"
 // rows carry it.
 const FeatureOrgChatRunOn = "org_chat_run_on"
 
+// FeatureOrgTaskChat links a private runner chat to its owner's assigned task.
+const FeatureOrgTaskChat = "org_task_chat"
+
 // Hello words of big-work3 lane w4. Add a line to the hook below for each
 // new word, keyed on the interface the engine must implement.
 func init() {
 	bigWork3Hooks = append(bigWork3Hooks, func(hello Hello, e Engine) Hello {
 		if _, ok := e.(FactoryOrg); ok {
 			hello = withFeature(hello, FeatureOrgChatRunOn)
+			hello = withFeature(hello, FeatureOrgTaskChat)
 		}
 		return hello
 	})

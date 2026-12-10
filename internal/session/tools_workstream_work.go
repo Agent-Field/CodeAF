@@ -174,7 +174,8 @@ var workstreamWorkTools = []WorkstreamWorkTool{
 			`"task":{"type":"string","description":"One task's id, to read it whole with its activity and comments."},` +
 			`"state":{"type":"string","enum":["up_next","running","needs","done","failed","interrupted","stopped","no_report"],"description":"Only tasks in this state."},` +
 			`"group":{"type":"string","description":"Only tasks in this group, by its name."},` +
-			`"mine":{"type":"boolean","description":"Only the tasks this conversation does."}` +
+			`"mine":{"type":"boolean","description":"Only the tasks this conversation does."},` +
+			`"assigned_to_me":{"type":"boolean","description":"Only tasks whose assignee is the person you are answering. Use this for questions about the person's own assignments."}` +
 			`},"additionalProperties":false}`)},
 	{Name: WSDecisionsTool, Category: "read",
 		Description: "List what this workstream's people have decided, newest last: each decision in one line, who made it, and where it came from (an answered Ask, a request that changed shared work, or a rule). " +
