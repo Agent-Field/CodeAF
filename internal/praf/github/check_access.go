@@ -10,7 +10,10 @@ import (
 	"time"
 )
 
-const checkPermissionFresh = time.Hour
+// checkPermissionFresh is how long a permission refusal is shared: long enough
+// that every job following a pull request stops spending calls on it, short
+// enough that a token its person fixes is read again within minutes.
+const checkPermissionFresh = 5 * time.Minute
 
 // CheckAccessError accompanies whatever results the other readable API returned.
 // A partial read must not authorize readiness or merge as if CI were complete.
@@ -35,6 +38,8 @@ type checkAccessRow struct {
 	mu          sync.Mutex
 	deniedUntil time.Time
 	denied      error
+	// readable is set once this API answered; later reads skip the row's lock.
+	readable bool
 }
 
 type checkRateRow struct {
@@ -92,9 +97,13 @@ func (c *client) noteCheckRate(err error) {
 	}
 }
 
+// checkPermissionDenied says err is GitHub refusing the token this read. An
+// organization's SAML enforcement is not a missing permission (the token needs
+// authorizing for the organization, not another scope), so it is not shared.
 func checkPermissionDenied(err error) bool {
 	var ae *APIError
-	return errors.As(err, &ae) && ae.StatusCode == http.StatusForbidden && !ae.IsRateLimited()
+	return errors.As(err, &ae) && ae.StatusCode == http.StatusForbidden && !ae.IsRateLimited() &&
+		!strings.Contains(strings.ToLower(ae.Body), "saml")
 }
 
 func (c *client) readChecks(ctx context.Context, owner, repo, area, rawurl string) ([]byte, string, error) {
@@ -109,18 +118,36 @@ func (c *client) readChecks(ctx context.Context, owner, repo, area, rawurl strin
 		checkReads.access[key] = row
 	}
 	checkReads.Unlock()
-	// Serialize first probes so simultaneous jobs learn one refusal together.
-	row.mu.Lock()
-	defer row.mu.Unlock()
 	if err := c.checkRateLimit(); err != nil {
 		return nil, "", err
 	}
+	row.mu.Lock()
 	if readCacheNow().Before(row.deniedUntil) {
-		return nil, "", row.denied
+		denied := row.denied
+		row.mu.Unlock()
+		return nil, "", denied
 	}
+	if row.readable {
+		// Known readable: jobs reading the same checks do not wait on one
+		// another's requests.
+		row.mu.Unlock()
+		body, tag, err := c.read(context.WithValue(ctx, checkPolling{}, true), rawurl, "")
+		if checkPermissionDenied(err) {
+			row.mu.Lock()
+			row.denied, row.deniedUntil, row.readable = err, readCacheNow().Add(checkPermissionFresh), false
+			row.mu.Unlock()
+		}
+		return body, tag, err
+	}
+	// A first probe, or the first after a refusal lapsed: one job asks and the
+	// others wait for its answer, so simultaneous jobs learn one refusal together.
+	defer row.mu.Unlock()
 	body, tag, err := c.read(context.WithValue(ctx, checkPolling{}, true), rawurl, "")
-	if checkPermissionDenied(err) {
+	switch {
+	case checkPermissionDenied(err):
 		row.denied, row.deniedUntil = err, readCacheNow().Add(checkPermissionFresh)
+	case err == nil:
+		row.readable = true
 	}
 	return body, tag, err
 }

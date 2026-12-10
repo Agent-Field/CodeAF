@@ -219,7 +219,9 @@ func (c *client) requestTagged(ctx context.Context, method, rawurl string, heade
 	if resp.StatusCode >= 400 {
 		e := &APIError{StatusCode: resp.StatusCode, Body: string(data), URL: rawurl, RetryAfter: retryAfter(resp.Header, readCacheNow())}
 		e.RateLimited = resp.StatusCode == 429 || (resp.StatusCode == 403 && (resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "" || strings.Contains(strings.ToLower(e.Body), "rate limit")))
-		if e.RateLimited && e.RetryAfter <= 0 {
+		// Check polling schedules its next read from this pause; every other
+		// read keeps its own short retries when GitHub named no reset.
+		if e.RateLimited && e.RetryAfter <= 0 && ctx.Value(checkPolling{}) != nil {
 			// A primary rate-limit body can name a reset without Remaining.
 			// Secondary limits use Retry-After or a conservative minute.
 			if !strings.Contains(strings.ToLower(e.Body), "secondary") {

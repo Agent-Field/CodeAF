@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -59,7 +60,7 @@ func TestCheckPermissionsAreSharedPerRepositoryAndCredential(t *testing.T) {
 				t.Fatalf("new credential did not probe: %d", n)
 			}
 			poll("one", "other", "a")
-			*now = now.Add(time.Hour + time.Second)
+			*now = now.Add(checkPermissionFresh + time.Second)
 			poll("one", "r", "a")
 			if n := f.calls(path); n != 3 {
 				t.Fatalf("expired permission did not probe: %d", n)
@@ -263,5 +264,42 @@ func TestConcurrentJobsShareOneCheckPermissionProbe(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("concurrent jobs probed check permission %d times", calls)
+	}
+}
+
+// An organization's SAML enforcement is not a missing permission: it is not
+// shared, so a token authorized afterwards is read again on the next poll.
+func TestCheckSAMLRefusalIsNotSharedAsAPermission(t *testing.T) {
+	holdReadCacheClock(t)
+	f, base := newCheckForge(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(403)
+		fmt.Fprint(w, `{"message":"Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization."}`)
+	})
+	for range 3 {
+		_, _, _ = NewClient("saml").WithBaseURL(base.baseURL).WithHTTPClient(base.httpClient).CheckRuns(context.Background(), "o", "r", "a")
+	}
+	if n := f.calls("GET /repos/o/r/commits/a/status"); n != 3 {
+		t.Fatalf("a SAML refusal was remembered as a permission: %d reads (%v)", n, f.asked)
+	}
+}
+
+// Outside check polling a rate limit that names no reset keeps RetryAfter at
+// zero, so ordinary reads keep their own short retries.
+func TestRateLimitWithoutResetOutsideCheckPollingNamesNoPause(t *testing.T) {
+	holdReadCacheClock(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(403)
+		fmt.Fprint(w, `{"message":"API rate limit exceeded"}`)
+	}))
+	t.Cleanup(srv.Close)
+	c := idleClient(t, srv)
+	_, _, err := c.requestTagged(context.Background(), http.MethodGet, srv.URL+"/repos/o/r/pulls/1", nil, nil, 10*time.Second, "")
+	var ae *APIError
+	if !errors.As(err, &ae) || !ae.IsRateLimited() || ae.RetryAfter != 0 {
+		t.Fatalf("ordinary read: %v (RetryAfter %v)", err, ae)
+	}
+	_, _, err = c.requestTagged(context.WithValue(context.Background(), checkPolling{}, true), http.MethodGet, srv.URL+"/repos/o/r/commits/a/check-runs", nil, nil, 10*time.Second, "")
+	if !errors.As(err, &ae) || ae.RetryAfter != time.Minute {
+		t.Fatalf("check polling: %v", err)
 	}
 }
