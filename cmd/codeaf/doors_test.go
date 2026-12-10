@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,6 +99,29 @@ func TestRunWebRefusesEverythingThatIsNotSearchOrFetch(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), refusal.want) {
 			t.Errorf("runWeb(%q) says %v, which never says %q", refusal.args, err, refusal.want)
 		}
+	}
+}
+
+func TestWebFetchUsesTheKeylessReaderWithoutModelCredentials(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CODEAF_HOME", dir)
+	t.Setenv("CODEAF_PROFILE_DIR", dir)
+	for _, name := range []string{"OPENROUTER_API_KEY", "OPENAI_API_KEY", "EXA_API_KEY", "JINA_API_KEY", "FIRECRAWL_API_KEY"} {
+		t.Setenv(name, "")
+	}
+	const url = "https://example.test/page"
+	const page = "Example page from a keyless reader"
+	before := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(request.URL.Path, url) || request.Header.Get("Authorization") != "" {
+			t.Errorf("unexpected keyless fetch request for %s", request.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(page))}, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = before })
+	stdout, err := captureStdout(t, func() error { return runWeb([]string{"fetch", url}) })
+	if err != nil || strings.TrimSpace(stdout) != page {
+		t.Fatalf("web fetch = %q, %v, want %q", stdout, err, page)
 	}
 }
 

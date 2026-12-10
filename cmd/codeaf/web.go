@@ -57,10 +57,7 @@ func runWebSearch(args []string) error {
 		return errors.New("what to search for — codeaf web search QUERY")
 	}
 
-	provider, _, err := webPair()
-	if err != nil {
-		return err
-	}
+	provider, _ := webPair()
 	// The tool clamps the model's ask instead of arguing about it; a shell
 	// caller is clamped by the same function.
 	said, failed := session.WebSearch(context.Background(), provider, query, session.WebSearchCount(*count))
@@ -77,10 +74,7 @@ func runWebFetch(args []string) error {
 		return errors.New("one absolute URL — codeaf web fetch URL")
 	}
 
-	_, fetcher, err := webPair()
-	if err != nil {
-		return err
-	}
+	_, fetcher := webPair()
 	said, failed := session.WebFetch(context.Background(), fetcher, positionals[0])
 	return printWebResult(said, failed)
 }
@@ -100,13 +94,9 @@ func printWebResult(said string, failed bool) error {
 // webPair resolves the provider and fetcher the session's web tools run on:
 // the four settings rows in, internal/search's live resolver out — the same
 // wiring [v3Search] gives a conversation.
-func webPair() (search.Provider, search.Fetcher, error) {
-	settings, err := config.Load()
-	if err != nil {
-		return nil, nil, err
-	}
-	provider, fetcher := search.Live(func() search.Options {
-		return config.SearchOptionsAt(settings.ProfileDir)
+func webPair() (search.Provider, search.Fetcher) {
+	profileDir := config.ProfileDir()
+	return search.Live(func() search.Options {
+		return config.SearchOptionsAt(profileDir)
 	})
-	return provider, fetcher, nil
 }
