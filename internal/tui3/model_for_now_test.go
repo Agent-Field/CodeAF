@@ -285,7 +285,7 @@ func TestServiceConnectionPersistsIdleAndDeferredMoves(t *testing.T) {
 				t.Run(connection, func(t *testing.T) {
 					a, dir := newZAIConnectTestApp(t, "")
 					configured := a.model
-					want := "z-ai-direct/glm-5.3"
+					want := "z-ai-direct/glm-5.4"
 					if connection == "reconnect" {
 						connectZAIFromPanel(t, a, "plan-test-key")
 						a.switchModel(configured, 0)

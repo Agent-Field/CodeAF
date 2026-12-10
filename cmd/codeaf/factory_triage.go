@@ -218,6 +218,7 @@ func factoryRoleModel(settings config.Config, role roles.Role) (string, error) {
 
 func profileRoleModel(settings config.Config, role roles.Role) string {
 	if source, err := v3RolesSource("", settings.ProfileDir); err == nil {
+		source = roles.WithCheapModel(source, settings.Sources.CheapModelFor(settings.Model))
 		if m, err := roles.Resolve(source, role, settings.Model); err == nil && strings.TrimSpace(m) != "" {
 			return strings.TrimSpace(m)
 		}

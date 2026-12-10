@@ -836,3 +836,26 @@ func TestOllamaClientConfigPreservesServiceIdentity(t *testing.T) {
 		t.Fatalf("Ollama identity was lost: %+v", configured)
 	}
 }
+
+func TestZAICodingPlanUsesTheConnectedRegion(t *testing.T) {
+	t.Setenv("ZHIPU_API_KEY", "")
+	for _, tc := range []struct{ region, host string }{
+		{"intl", "https://api.z.ai"},
+		{"cn", "https://open.bigmodel.cn"},
+	} {
+		t.Run(tc.region, func(t *testing.T) {
+			dir := t.TempDir()
+			row := PersistedSource{ID: "z-ai", Written: "z-ai", Key: "fixture", Region: tc.region, Door: "coding-plan"}
+			if err := persistConnectedSource(dir, row); err != nil {
+				t.Fatal(err)
+			}
+			service, ok := ResolveSources(dir, "", DefaultBaseURL).ByID("z-ai")
+			if !ok || service.Address != tc.host+"/api/coding/paas/v4" {
+				t.Fatalf("coding address = %q", service.Address)
+			}
+			if service.Door.Address != service.Address || service.Overflow == nil || service.Overflow.Address != tc.host+"/api/paas/v4" {
+				t.Fatal("billing doors did not stay in the same region")
+			}
+		})
+	}
+}

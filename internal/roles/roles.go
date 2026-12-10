@@ -812,6 +812,23 @@ func TierModel(src Source, tier Tier) (string, bool) {
 	return read(src, TierKey(tier))
 }
 
+// WithCheapModel supplies a connection's default for the two cheap tiers.
+// Role pins and configured tiers keep their usual precedence.
+func WithCheapModel(src Source, model string) Source {
+	if model == "" {
+		return src
+	}
+	return func(key string) (string, bool) {
+		if value, ok := read(src, key); ok {
+			return value, true
+		}
+		if key == TierKey(TierLow) || key == TierKey(TierReflex) {
+			return model, true
+		}
+		return "", false
+	}
+}
+
 // There are no writers here on purpose. Pinning a role and assigning a tier a
 // model are settings WRITES, and this package holds a read seam; giving it a
 // half-built writer would mean two places that know how a pin is stored. The

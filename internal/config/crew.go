@@ -704,6 +704,10 @@ type CrewProvider struct {
 	// Serves is the models a plan door serves, empty for every model the
 	// vendor lists.
 	Serves []string
+	// preferred is the fixed plan catalog's first model.
+	preferred string
+	// cheap is the plan's model for a task explicitly requested on the cheap setting.
+	cheap string
 	// On is whether the crew may route through it: every connection is, until
 	// a person turns it off ([SetCrewProviderOn]).
 	On bool
@@ -737,6 +741,7 @@ func (p CrewProvider) ownPrice(r crewroute.Route) (fact catalog.PriceFact, needs
 // which is why those two rows read the way they do. A TABLE OF FACTS: every
 // entry is a vendor somebody watched that connection serve.
 var crewVendors = map[string][]string{
+	"z-ai":     {"z-ai"},
 	"moonshot": {"moonshotai"},
 	"codex":    {"openai"},
 	// OBSERVED 2026-10-02 on a live GET https://api.aiand.com/v1/models with a
@@ -828,6 +833,10 @@ func CrewProvidersAt(profileDir string) []CrewProvider {
 		case service.Door.ID != "" && !service.Door.Metered:
 			p.Kind = crewroute.Plan
 			p.Serves = append([]string(nil), service.Door.Models...)
+			if len(p.Serves) > 0 {
+				p.preferred = p.Serves[0]
+			}
+			p.cheap = service.Door.CheapModel
 			if p.ID == "opencode-go" && len(p.Serves) == 0 {
 				for _, model := range catalog.Recall(CatalogOptionsFor(service, profileDir)).ModelsNow() {
 					p.Serves = append(p.Serves, model.ID)
@@ -903,6 +912,9 @@ func (p CrewProvider) route(id string, model crewroute.Model, known bool) (crewr
 		for _, s := range p.Serves {
 			if strings.EqualFold(crewroute.Lineage(s), crewroute.Lineage(tail)) {
 				ok = true
+				if p.preferred != "" {
+					tail = s
+				}
 				break
 			}
 		}
@@ -1035,10 +1047,28 @@ func crewCandidatesWith(rule crewroute.Allowed, providers []CrewProvider, facts 
 			}
 		}
 	}
+	// A fixed plan's models can be available before the shared catalog lists
+	// them. Supply just their plan routes until catalog rows arrive.
+	planOnly := map[string]string{}
+	for _, p := range providers {
+		for _, model := range []string{p.preferred, p.cheap} {
+			if model == "" {
+				continue
+			}
+			id := crewroute.Canonical(model)
+			if !slices.ContainsFunc(models, func(m crewroute.Model) bool { return crewroute.Lineage(m.ID) == id }) {
+				models = append(models, crewroute.Model{ID: id, Tools: true})
+				planOnly[id] = p.ID
+			}
+		}
+	}
 	var out []crewroute.Candidate
 	for _, m := range models {
 		var plans, direct, fallback []crewroute.Route
 		for _, p := range providers {
+			if only := planOnly[m.ID]; only != "" && only != p.ID {
+				continue
+			}
 			// THE RULE IS READ PER ROUTE: a model may be allowed on one
 			// provider and not another ([crewroute.Allowed.AdmitsOn]).
 			if !rule.AdmitsOn(m, p.ID) {
@@ -1507,6 +1537,14 @@ func RouteCrew(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
 		autoOverride = autoOverride || ask.AutoSeats[seat]
 	}
 	if oneMode && !autoOverride {
+		if haveOne && one.Provider == "" && ask.Effort == crewroute.EffortCheap && TaskModelsModeAt(profileDir) != crewroute.ModeOne {
+			sources := ResolveSources(profileDir, APIKeyAt(profileDir), DefaultBaseURL)
+			if cheap := sources.CheapModelFor(one.Model); cheap != "" {
+				d, err := routeOneModel(profileDir, ask, CrewPin{Model: cheap}, true)
+				d.Effort = ask.Effort
+				return d, err
+			}
+		}
 		return routeOneModel(profileDir, ask, one, haveOne)
 	}
 	reading := crewroute.Classify(ask.Task)
@@ -1571,12 +1609,13 @@ func RouteCrew(profileDir string, ask CrewAsk) (crewroute.Decision, error) {
 	// the seat down its ladder inside the task (to a free pool, when nothing
 	// paid is left), costing one refused call. Without the probe an account
 	// topped up would never be asked again.
-	candidates, notice := crewCandidatesNoticed(profileDir, health.probing())
+	candidates, notice := crewCandidatesFor(profileDir, health.probing(), providers)
 	req := crewroute.Request{
 		Task:       ask.Task,
 		Class:      reading.Class,
 		Reading:    &reading,
 		Candidates: candidates,
+		Plans:      crewPlanModels(providers),
 		Pins:       pins,
 		Effort:     ask.Effort,
 		Steps:      day.Offsets[OffsetKey(ask.Repo, reading.Class)],
@@ -1635,6 +1674,17 @@ func resolveCrewPin(pin CrewPin, providers []CrewProvider) (out crewroute.Pin) {
 		// A pinned free pool runs on that pool and is weighed as one.
 		defer func() { out.Kind = crewroute.Free }()
 	}
+	// An exact id already qualified for a fixed plan keeps the plan's spelling
+	// even if the shared catalog lists only a dated snapshot.
+	if pin.Provider == "" {
+		prefix, tail, _ := strings.Cut(pin.Model, "/")
+		for _, p := range providers {
+			if p.preferred != "" && strings.EqualFold(prefix, p.Written) && slices.Contains(p.Serves, tail) {
+				out.Provider, out.Kind = p.ID, p.Kind
+				return out
+			}
+		}
+	}
 	model, known := crewCatalogModel(pin.Model)
 	if known && !crewroute.IsFree(out.Model) && !strings.EqualFold(model.ID, stripCrewRoute(pin.Model)) {
 		// THE CATALOG DOES NOT LIST THE ID AS WRITTEN, only a variant of it:
@@ -1675,11 +1725,36 @@ func resolveCrewPin(pin CrewPin, providers []CrewProvider) (out crewroute.Pin) {
 // A profile with nothing the router can pick answers empty, which is the role
 // ladder's own floor: the model the person is talking to.
 func standingCrewSeat(profileDir string, seat crewroute.Seat) string {
-	d, err := crewroute.Decide(crewroute.Request{Class: crewroute.Other, Candidates: CrewCandidatesAt(profileDir)})
+	d, err := StandingCrewAt(profileDir)
 	if err != nil {
 		return ""
 	}
 	return d.Seat(seat).Send
+}
+
+// StandingCrewAt routes the default crew for work of no particular class.
+func StandingCrewAt(profileDir string) (crewroute.Decision, error) {
+	providers := CrewProvidersAt(profileDir)
+	candidates, _ := crewCandidatesFor(profileDir, crewHealthAt(profileDir), providers)
+	return crewroute.Decide(crewroute.Request{Class: crewroute.Other, Candidates: candidates, Plans: crewPlanModels(providers)})
+}
+
+func crewPlanModels(providers []CrewProvider) map[string]crewroute.PlanModels {
+	var plans map[string]crewroute.PlanModels
+	for _, p := range providers {
+		if p.preferred == "" {
+			continue
+		}
+		if plans == nil {
+			plans = make(map[string]crewroute.PlanModels)
+		}
+		models := crewroute.PlanModels{Preferred: p.send(p.ID, p.preferred)}
+		if p.cheap != "" {
+			models.Cheap = p.send(p.ID, p.cheap)
+		}
+		plans[p.ID] = models
+	}
+	return plans
 }
 
 // ── the gate on a tier value ────────────────────────────────────────────────

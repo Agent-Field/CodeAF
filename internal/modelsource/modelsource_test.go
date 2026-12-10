@@ -204,7 +204,7 @@ func TestVendoredListingHintsAndProbeModelsMatchTheProviderSurvey(t *testing.T) 
 		// hint and the behaviour cannot disagree. glm-5.3-flash stays as the
 		// fallback for a region that does not answer, and is the current cheap
 		// model rather than the superseded glm-4.6 the first brief named.
-		{"z-ai", ListingModels, "glm-5.3-flash", "glm-5.3"},
+		{"z-ai", ListingModels, "glm-5.3-flash", "glm-5.4"},
 		// UNOBSERVED. The survey says undocumented, which after Z.ai is known to
 		// be weak evidence — but nobody has watched this endpoint, so the hint
 		// stays what the survey says and the connect door asks anyway. The

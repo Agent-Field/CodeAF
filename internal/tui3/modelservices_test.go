@@ -298,11 +298,11 @@ func TestConnectingAServiceMovesTheConversationOntoItsPreferredModel(t *testing.
 			opening := a.model
 			connectZAIFromPanel(t, a, "plan-test-key")
 
-			want := "z-ai-direct/glm-5.3"
+			want := "z-ai-direct/glm-5.4"
 			if a.model != want || a.agent.Model() != want || a.modelWord() != want {
 				t.Fatalf("conversation model = %q/%q, status = %q, want %q", a.model, a.agent.Model(), a.modelWord(), want)
 			}
-			if got := noteSaying(t, a, "is connected"); got != "z-ai-direct is connected · coding plan · 4 models" {
+			if got := noteSaying(t, a, "is connected"); got != "z-ai-direct is connected · coding plan · 3 models" {
 				t.Fatalf("connection note = %q", got)
 			}
 			if got := noteSaying(t, a, "this conversation was on"); got != "this conversation was on "+opening+" · it is now on "+want {
@@ -365,8 +365,8 @@ func TestConnectingAServiceFromProvidersMovesTheConversationOntoItsPreferredMode
 	a.sheet.conn.entry.box.setText("new-plan-key")
 	drive(t, a, key("enter"))
 
-	wantModel := "z-ai-direct/glm-5.3"
-	wantMessage := "z-ai-direct is connected · coding plan · 4 models\n" +
+	wantModel := "z-ai-direct/glm-5.4"
+	wantMessage := "z-ai-direct is connected · coding plan · 3 models\n" +
 		"this conversation was on ~deepseek/deepseek-v4-flash-latest · it is now on " + wantModel
 	if a.model != wantModel || a.modelWord() != wantModel {
 		t.Fatalf("Providers left the conversation on %q with status %q", a.model, a.modelWord())
@@ -390,14 +390,14 @@ func TestAConnectDuringATurnMovesTheModelWhenTheTurnEnds(t *testing.T) {
 			t.Fatalf("the running turn drew its deferred move early: %q", note)
 		}
 	}
-	if a.deferredModelServiceModel != "z-ai-direct/glm-5.3" {
+	if a.deferredModelServiceModel != "z-ai-direct/glm-5.4" {
 		t.Fatalf("deferred model = %q", a.deferredModelServiceModel)
 	}
 	a.settle()
-	if a.model != "z-ai-direct/glm-5.3" || a.state != stateIdle || a.deferredModelServiceModel != "" {
+	if a.model != "z-ai-direct/glm-5.4" || a.state != stateIdle || a.deferredModelServiceModel != "" {
 		t.Fatalf("settled model/state/deferred = %q/%v/%q", a.model, a.state, a.deferredModelServiceModel)
 	}
-	if got := noteSaying(t, a, "this conversation was on"); got != "this conversation was on "+opening+" · it is now on z-ai-direct/glm-5.3" {
+	if got := noteSaying(t, a, "this conversation was on"); got != "this conversation was on "+opening+" · it is now on z-ai-direct/glm-5.4" {
 		t.Fatalf("settled move note = %q", got)
 	}
 }
@@ -423,7 +423,7 @@ func TestDisconnectingAServiceBeforeTheTurnEndsClearsItsDeferredMove(t *testing.
 func TestTheMovedModelIsTheOneTheNextLaunchOpensOn(t *testing.T) {
 	a, dir := newZAIConnectTestApp(t, "")
 	connectZAIFromPanel(t, a, "plan-test-key")
-	want := "z-ai-direct/glm-5.3"
+	want := "z-ai-direct/glm-5.4"
 	if got := config.ChatModelAt(dir); got != want {
 		t.Fatalf("the profile holds %q, want %q", got, want)
 	}
@@ -1237,7 +1237,7 @@ func TestACollidingServiceNameConnectsOnTheFirstAttemptUnderTheSuggestedName(t *
 	if _, follow := a.Update(message); follow != nil {
 		t.Fatal("the settled connection unexpectedly started another command")
 	}
-	if got := noteSaying(t, a, "is connected"); got != "z-ai-direct is connected · coding plan · 4 models" {
+	if got := noteSaying(t, a, "is connected"); got != "z-ai-direct is connected · coding plan · 3 models" {
 		t.Fatalf("connection note = %q", got)
 	}
 }
@@ -1265,7 +1265,7 @@ func TestNoSourceAsksForASecondAttemptAfterAServiceNameCollision(t *testing.T) {
 }
 
 func TestThePlanCatalogDoesNotBelieveTheWiderListing(t *testing.T) {
-	plan := sourcestub.New("glm-5.3", "glm-5.3-flash", "metered-only")
+	plan := sourcestub.New("glm-5.4", "glm-5.3-flash", "metered-only")
 	metered := sourcestub.New("metered-only")
 	defer plan.Close()
 	defer metered.Close()
@@ -1291,7 +1291,7 @@ func TestThePlanCatalogDoesNotBelieveTheWiderListing(t *testing.T) {
 			ID: source.ID, Written: source.Written, Key: "plan-test-key", Order: 1,
 		},
 	})().(modelConnectResultMsg)
-	want := []string{"glm-5.3", "glm-5.3-flash", "glm-5.3[1m]", "glm-5.3-flash[1m]"}
+	want := []string{"glm-5.4", "glm-5.3-flash", "glm-5.3"}
 	if !ok || message.err != nil || message.outcome.Door.ID != "coding-plan" ||
 		!reflect.DeepEqual(message.outcome.ModelIDs, want) || refreshed {
 		t.Fatalf("fixed plan catalog: message=%T door=%s models=%v refreshed=%t",

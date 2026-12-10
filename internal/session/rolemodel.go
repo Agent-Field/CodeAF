@@ -28,11 +28,15 @@ type roleReader struct {
 	// one is set under one model; model is then the only text model.
 	one   bool
 	model string
+	cheap string
 }
 
 // readerFor is the reader a config and its live model give.
 func readerFor(cfg Config, model string) roleReader {
-	return roleReader{source: roles.Source(cfg.RolesSource), one: cfg.OneModel, model: model}
+	return roleReader{
+		source: roles.Source(cfg.RolesSource), one: cfg.OneModel, model: model,
+		cheap: cfg.Sources.CheapModelFor(model),
+	}
 }
 
 // roleModels is this conversation's reader, on the live model so a /model typed
@@ -67,7 +71,7 @@ func (a *Agent) roleLadder(role roles.Role, floor string) ([]roles.Call, error) 
 // model can do ([roles.IsMedia]).
 func (r roleReader) Source() roles.Source {
 	if !r.one {
-		return r.source
+		return roles.WithCheapModel(r.source, r.cheap)
 	}
 	media := map[string]bool{}
 	for _, role := range roles.Vocabulary() {
@@ -92,7 +96,7 @@ func (r roleReader) Source() roles.Source {
 // caller passed; a media role has only its explicit pin.
 func (r roleReader) Ladder(role roles.Role, floor string) ([]roles.Call, error) {
 	if !r.one {
-		return roles.Ladder(r.source, role, floor)
+		return roles.Ladder(r.Source(), role, floor)
 	}
 	if roles.IsMedia(role) {
 		if pin, ok := roles.Pinned(r.source, role); ok {

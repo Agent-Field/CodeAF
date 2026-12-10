@@ -18,6 +18,8 @@ func TestCanonicalReadsEveryProvidersSpellingOfOneModel(t *testing.T) {
 		{"openrouter/z-ai/glm-5.3-flash", "z-ai/glm-5.3-flash", ""},
 		{"accounts/fireworks/models/glm-5p3-flash", "z-ai/glm-5.3-flash", ""},
 		{"zai-org/GLM-5.3-Flash", "z-ai/glm-5.3-flash", ""},
+		{"glm-5.4", "z-ai/glm-5.4", ""},
+		{"z-ai/glm-5.4-20261202", "z-ai/glm-5.4", ""},
 		{"z-ai/glm_5.3_flash", "z-ai/glm-5.3-flash", ""},
 		{"z-ai/glm-5.3-flash:free", "z-ai/glm-5.3-flash", ""},
 		{"z-ai/glm-5.3-flash:nitro", "z-ai/glm-5.3-flash", ""},
@@ -42,6 +44,7 @@ func TestCanonicalReadsEveryProvidersSpellingOfOneModel(t *testing.T) {
 func TestCanonicalNeverMergesOnALikeness(t *testing.T) {
 	for _, pair := range [][2]string{
 		{"z-ai/glm-5.3-flash", "z-ai/glm-5.3"},
+		{"z-ai/glm-5.4", "z-ai/glm-5.3"},
 		{"somelab/coder-7b", "otherlab/coder-7b"},
 		{"thinkingmachines/inkling-small", "thinkingmachines/inkling"},
 	} {

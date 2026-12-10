@@ -280,7 +280,7 @@ func TestEveryShippedProviderGetsReachableDefaultsOfItsOwn(t *testing.T) {
 			name:    "Z.ai coding plan",
 			service: modelsource.Connected{Source: zai, Key: "zai", Door: codingPlan},
 			models:  namedModels(modelsource.Connected{Source: zai, Door: codingPlan}),
-			talk:    "z-ai/" + zai.Preferred, fallback: "z-ai/glm-5.3-flash",
+			talk:    "z-ai/glm-5.4", fallback: "z-ai/glm-5.3-flash",
 		},
 		{
 			name:    "Moonshot",

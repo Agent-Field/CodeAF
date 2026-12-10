@@ -1262,7 +1262,10 @@ the operation leaves it unavailable rather than switching models.
 `codeaf do` takes three more, all for this one task:
 
 - **`--best`** — the strongest crew your allowed models make.
-- **`--cheap`** — the cheapest crew your allowed models make.
+- **`--cheap`** — the cheapest crew your allowed models make. On the Z.ai Coding
+  Plan, it uses `glm-5.3-flash` for the worker, planner and checker when
+  available and allowed. Explicit seat pins and a saved one-model choice take
+  precedence.
 - **`--pin seat=model[@provider]`** — pin one seat, `worker=`, `planner=` or `checker=`; say
   it once per seat. `--pin checker=moonshotai/kimi-k3@openrouter` sends the checker through
   that connection. A seat that is not one of the three, or a pin with no model, is refused.
@@ -2184,6 +2187,26 @@ Two things that account does not cover:
 - **`codeaf manual --help` prints its usage, then the list of pages.** The list is what
   that command can be asked for, so it is still there; it used to be *all* that was there,
   which made one verb in the binary answer `--help` differently from the other twenty-two.
+
+## codeaf usage — check plan quota, weekly usage and reset times
+
+Run `codeaf usage` to see the used percentage and reset time of each quota window
+your connected plans report. The Z.ai Coding Plan can report 5-hour, weekly and
+monthly tool-call windows. The command uses your saved connection's region. It
+makes one request per supported provider with a 10-second timeout and spends no
+model credits.
+
+`codeaf usage --json` writes one object with a `providers` array. Each provider
+has `provider`, `name`, `plan`, `level`, `asOf`, `windows`, and `error`.
+Each window has `kind`, `usedPercent` (0 to 100), and `resetsAt`. The known
+kinds are `five_hour`, `weekly`, and `monthly_tools`. Other kinds use
+`other:<TYPE>:<unit>:<number>`. Times are UTC in RFC 3339 format. Missing
+reset times and plan levels are `null`.
+
+On a provider error the command still exits 0 and includes the provider with
+an empty `windows` array and a short `error` message. Successful readings
+have `error: null`. If no connected provider reports plan quota, JSON output
+is `{"providers":[]}`.
 
 ## Why does an empty task brief say no goal was given?
 

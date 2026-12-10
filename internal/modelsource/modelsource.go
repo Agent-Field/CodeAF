@@ -98,6 +98,8 @@ type Door struct {
 	ID      string
 	Name    string
 	Address string
+	// RegionAddresses overrides the door's address for specific regions.
+	RegionAddresses map[string]string
 	// Metered marks the road whose use can create a charge outside a fixed
 	// plan. The fact lives on the door because an ID is persistence vocabulary,
 	// not a billing policy for callers to reinterpret.
@@ -108,6 +110,8 @@ type Door struct {
 	// Models is the catalog to trust when this door's own listing is wider than
 	// the models the billing product actually serves. Empty believes the listing.
 	Models []string
+	// CheapModel is the door's default for small-work and reflex calls.
+	CheapModel string
 	// Observed says somebody has watched this door answer. It never gates use.
 	Observed bool
 }
@@ -289,6 +293,22 @@ func (s Set) For(model string) (Connected, string) {
 		}
 	}
 	return s.services[0], strings.TrimSpace(model)
+}
+
+// CheapModelFor answers the selected connection's default for small work.
+func (s Set) CheapModelFor(model string) string {
+	prefix, _, qualified := strings.Cut(strings.TrimSpace(model), "/")
+	if qualified && strings.TrimSpace(prefix) != "" {
+		for _, service := range s.services {
+			if strings.EqualFold(strings.TrimSpace(prefix), strings.TrimSpace(service.Source.Written)) {
+				if service.HasCredentials() && service.Door.CheapModel != "" {
+					return service.Qualify(service.Door.CheapModel)
+				}
+				break
+			}
+		}
+	}
+	return ""
 }
 
 // OrDefault makes a scalar account one default service. It preserves a set
@@ -487,7 +507,8 @@ func LooksLikeOpenCodeKey(key string) bool {
 }
 
 const (
-	zaiPreferredModel      = "glm-5.3"
+	zaiPreferredModel      = "glm-5.4"
+	zaiFlashModel          = "glm-5.3-flash"
 	moonshotPreferredModel = "kimi-k2.7-code"
 	minimaxPreferredModel  = "MiniMax-M3"
 	opencodeGoAddress      = "https://opencode.ai/inference/go/v1"
@@ -510,7 +531,13 @@ func Vendored() []Source {
 		{
 			ID: "z-ai", Written: "z-ai", Name: "Z.ai", KeyEnv: "ZHIPU_API_KEY",
 			Doors: []Door{
-				{ID: "coding-plan", Name: "coding plan", Address: "https://api.z.ai/api/coding/paas/v4", Models: []string{zaiPreferredModel, "glm-5.3-flash", "glm-5.3[1m]", "glm-5.3-flash[1m]"}, Observed: true},
+				{
+					ID: "coding-plan", Name: "coding plan", Address: "https://api.z.ai/api/coding/paas/v4",
+					RegionAddresses: map[string]string{"cn": "https://open.bigmodel.cn/api/coding/paas/v4"},
+					Models:          []string{zaiPreferredModel, zaiFlashModel, "glm-5.3"},
+					CheapModel:      zaiFlashModel,
+					Observed:        true,
+				},
 				{ID: "metered", Name: "pay-as-you-go", Address: "https://api.z.ai/api/paas/v4", Metered: true, Observed: true},
 			},
 			Regions: []Region{
@@ -523,7 +550,7 @@ func Vendored() []Source {
 			// it cost a valid key its connection, so this row says what the
 			// endpoint actually does. The fallback model stays for the regions
 			// or the day it stops.
-			Listing: ListingModels, ProbeModel: "glm-5.3-flash", Probe: listingProbe(),
+			Listing: ListingModels, ProbeModel: zaiFlashModel, Probe: listingProbe(),
 			Preferred: zaiPreferredModel,
 		},
 		{
@@ -584,7 +611,7 @@ func Vendored() []Source {
 			// on.
 			//
 			// READ 2026-10-02 off the vendor's own manifest, which is where these
-			// two figures come from: `zai-org/glm-5.3` is the flagship and takes
+			// two figures come from: `zai-org/glm-5.3` takes
 			// text alone — `attachment: false`, `input: [text]` — so a person who
 			// dropped a screenshot into their first ai& conversation was refused by
 			// the model codeaf had just seated them on. `zai-org/glm-5.3-flash` is
