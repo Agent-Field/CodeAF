@@ -443,10 +443,15 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 	// because the model can be pinned per request by the router and the learned
 	// refusal below can change the answer mid-run.
 	dialect := c.dialectFor(model)
-	// Through the memo rather than straight at the encoders: the answer is the
-	// same bytes either way, and the unchanged prefix of a transcript this
-	// client has already sent is not re-derived to produce them (memo.go).
-	messages, err := c.encodes.encodeMessages(scrubbed.Messages, dialect)
+	encode := c.encodes.encodeMessages
+	if knobs.transient {
+		// Only recorded messages belong in the memo. Do not ask the
+		// endpoint to cache this temporary version of the transcript.
+		encode = encodeMessages
+		dialect = cacheDialectAutomatic
+		knobs.cacheKey = ""
+	}
+	messages, err := encode(scrubbed.Messages, dialect)
 	if err != nil {
 		return nil, err
 	}

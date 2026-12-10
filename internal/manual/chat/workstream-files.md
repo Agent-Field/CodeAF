@@ -114,6 +114,8 @@ A document shows its kind and change facts above its title. The title appears on
 
 In an organization project, a document shared with tasks can supply context when a task brief is drafted or a task agent starts. Restrict a document to keep its contents out of those reads. The project's agent read settings can limit even a shared document. Older documents with no setting stay out of automatic task context and keep their existing Files access. Project members keep the same permission to open the document themselves. A task-linked chat on your computer adds the currently shared context when you send. The editable message stays in your own words.
 
+When you ask Afi from a task, Afi can use the project documents currently shared with tasks. Afi checks access again as it works. The documents are kept as reference for the current answer, and the saved chat keeps your message in your own words.
+
 ## Files count and Changed by names
 
 The Files tab and All files heading count the same actual files, including files inside folded folders and inherited files. Folders and the automatically kept Decisions row are navigation, not extra files. Opening a folder does not change the total. Changed by and a document's details use display names, such as Marco and Lena, rather than lower-case handles.

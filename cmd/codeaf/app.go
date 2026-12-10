@@ -392,14 +392,15 @@ type appConsentBatchResolver interface {
 }
 
 type appConn struct {
-	firstQuote        *provider.QuoteBudget
-	consentBatch      appConsentBatchResolver
-	modelAvailability appModelAvailabilityReader
-	chatPictures      appChatPictureRenderer
-	mediaTasks        liveTaskMediaReader
-	hosted            *appHostedLink
-	Note              string
-	Interrupted       []string
+	firstQuote         *provider.QuoteBudget
+	projectTaskSubmits *appProjectTaskSubmits
+	consentBatch       appConsentBatchResolver
+	modelAvailability  appModelAvailabilityReader
+	chatPictures       appChatPictureRenderer
+	mediaTasks         liveTaskMediaReader
+	hosted             *appHostedLink
+	Note               string
+	Interrupted        []string
 	// UserMessages comes from the opener's replay, including compacted history.
 	UserMessages int
 
@@ -487,6 +488,7 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 		// carry on by itself (appinterrupted.go).
 		HoldInterruptedWork: ask.HoldInterruptedWork,
 	}
+	projectTaskSubmits := &appProjectTaskSubmits{}
 	conn, err := appOpenAssembled(hello, func(h remote.Hello) (*remote.Engine, error) {
 		// THE APP'S OWN OPENER FIRST, so a process half that failed for the
 		// want of a key before the window handed one over is opened again
@@ -497,7 +499,7 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 		}
 		eng, err := assembleEngine(h, workspace, transcript, workspace, ask.IntentSiblingNames)
 		if err == nil {
-			eng.LocalSubmitContext = appTurnQuoteContext(chatStartSubmitContext(ask.firstQuote))
+			eng.LocalSubmitContext = projectTaskSubmits.context(appTurnQuoteContext(chatStartSubmitContext(ask.firstQuote)))
 			// In-process chats are the desktop's hot path. Remote surfaces keep
 			// one frame per event until someone measures them.
 			eng.DeltaWindow = remote.DefaultDeltaWindow
@@ -514,6 +516,7 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 	})
 	if err == nil {
 		conn.firstQuote = ask.firstQuote
+		conn.projectTaskSubmits = projectTaskSubmits
 	}
 	return conn, err
 }
@@ -3038,6 +3041,15 @@ func (b *appBackend) startLocked(a *appAgent, text, clientID string, shown *appS
 type appTurnStarter func(*appLive, string) (<-chan session.Event, error)
 
 func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *appSending, start appTurnStarter) (uint64, error) {
+	var projectTaskContext appProjectTaskReader
+	if shown != nil && shown.projectTaskContext != nil {
+		projectTaskContext = shown.projectTaskContext
+		// The presentation can be saved for retry. Retain only the regular
+		// message there, even if the turn fails before or during submission.
+		plain := *shown
+		plain.projectTaskContext = nil
+		shown = &plain
+	}
 	if a.hosted == nil {
 		if err := b.workAllowed(a); err != nil {
 			return 0, err
@@ -3208,6 +3220,13 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 	var events <-chan session.Event
 	var err error
 	var composedMark *session.ComposedMark
+	if start == nil && a.hosted == nil {
+		var release func()
+		keptID, release = b.holdPrivateProjectContext(live.conn, keptID, projectTaskContext)
+		if release != nil {
+			defer release()
+		}
+	}
 	if start != nil {
 		events, err = start(live, keptID)
 	} else if composer != nil {

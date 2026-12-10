@@ -165,6 +165,9 @@ type AgentMessage struct {
 	// From names who sent the message on the person's behalf, such as "afi"
 	// ([CheckMessageFrom]); empty is the person's own message.
 	From string
+	// ProjectTaskContext is an in-process reference accepted by agents.send.
+	// It must never be part of a forwarded message.
+	ProjectTaskContext *ProjectTaskContextRef `json:"-"`
 }
 
 // MaxMessageFromBytes is the longest a message's from may be: a sender's
@@ -187,6 +190,21 @@ func CheckMessageFrom(from string) (string, error) {
 // neither goes by Send or SendWith exactly as before.
 type MessageSender interface {
 	SendMessage(agent string, message AgentMessage) (uint64, error)
+}
+
+// FeatureAgentsSendProjectTaskContext accepts a project reference on a
+// local agents.send. The engine resolves the currently permitted documents
+// for that turn rather than accepting their contents from the caller.
+const FeatureAgentsSendProjectTaskContext = "agents_send_project_task_context"
+
+type projectTaskContextSender interface {
+	MessageSender
+	SupportsProjectTaskContext() bool
+}
+
+func supportsProjectTaskContext(e Engine) bool {
+	sender, ok := e.(projectTaskContextSender)
+	return ok && sender.SupportsProjectTaskContext()
 }
 
 // FeatureTurnClientID is hello's word for an engine whose turn.done names the
@@ -239,6 +257,9 @@ const (
 func withMessageReadsFeature(hello Hello, e Engine) Hello {
 	if _, ok := e.(MessageSender); ok {
 		hello = withFeature(hello, FeatureMessageReads)
+	}
+	if supportsProjectTaskContext(e) {
+		hello = withFeature(hello, FeatureAgentsSendProjectTaskContext)
 	}
 	if _, ok := e.(MessageSteerer); ok {
 		hello = withFeature(hello, FeatureSteerReads)

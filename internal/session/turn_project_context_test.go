@@ -2,6 +2,8 @@ package session
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -41,5 +43,43 @@ func TestProjectTaskContextIsNotReplayedFromChatHistory(t *testing.T) {
 	}
 	if later := words(1); strings.Contains(later, reference) || !strings.Contains(later, "Start work.") || !strings.Contains(later, "First reply.") || !strings.Contains(later, "Keep going.") {
 		t.Fatalf("second model request replayed the context or lost the conversation: %q", later)
+	}
+}
+
+func TestPrivateProjectTaskContextRechecksEachPrimaryModelRequest(t *testing.T) {
+	const document = "Temporarily shared Overview."
+	client := &scriptedCompleter{steps: []step{
+		func(context.Context, []ai.Message) (*ai.Response, error) {
+			return toolResponse("read-note", "read", `{"path":"note.txt"}`), nil
+		},
+		func(context.Context, []ai.Message) (*ai.Response, error) { return textResponse("Done."), nil },
+	}}
+	agent, workspace := newTestAgent(t, client, nil)
+	if err := os.WriteFile(filepath.Join(workspace, "note.txt"), []byte("Local note."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	ctx := WithPrivateProjectTaskContext(watchedContext(agent), func(context.Context) string {
+		reads++
+		if reads == 1 {
+			return document
+		}
+		return ""
+	})
+	events, err := agent.Submit(ctx, "Read the note.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	collect(t, events)
+	includesDocument := func(messages []ai.Message) bool {
+		for _, message := range messages {
+			if strings.Contains(messageContentText(message), document) {
+				return true
+			}
+		}
+		return false
+	}
+	if reads != 2 || !includesDocument(client.request(0)) || includesDocument(client.request(1)) {
+		t.Fatalf("the second primary request replayed revoked evidence or skipped its recheck: reads=%d", reads)
 	}
 }

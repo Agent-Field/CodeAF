@@ -976,7 +976,11 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 		}
 		client = guard.Wrap(wire, client)
 	}
-	response, err := client.CompleteWithMessages(toldItsWindow(ctx), materializeImageRefs(messages), append(options, ai.WithModel(wire))...)
+	messages = materializeImageRefs(messages)
+	if purpose == purposeTurn && !strings.EqualFold(strings.TrimSpace(service.Source.ID), claudemodel.ID) {
+		ctx, messages = privateProjectTaskMessages(ctx, messages)
+	}
+	response, err := client.CompleteWithMessages(toldItsWindow(ctx), messages, append(options, ai.WithModel(wire))...)
 	if isGoogleRouteRefusal(err) {
 		err = googleRouteRefusal{}
 	}
@@ -992,6 +996,7 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 	if purpose == purposeTurn && (err != nil || response != nil && actual == called) {
 		a.observeModelAvailability(called, service, err)
 	}
+	err = provider.SafeModelError(ctx, err)
 	if helper != nil {
 		helper.after(ctx, model, response, held, &reservation)
 		crewTaskOf(ctx).addHelperSpend(response)

@@ -872,7 +872,8 @@ var methods = map[string]method{
 		Submission *MessageSubmission `json:"submission,omitempty"`
 		// From names who sent the message on the person's behalf, such as
 		// "afi"; the entry keeps it and the model is told in one line.
-		From string `json:"from,omitempty"`
+		From               string                 `json:"from,omitempty"`
+		ProjectTaskContext *ProjectTaskContextRef `json:"project_task_context,omitempty"`
 	}) (*TurnResult, error) {
 		if strings.TrimSpace(p.ID) == "" {
 			return nil, Errorf(CodeBadParams, "agents.send needs an id")
@@ -884,6 +885,18 @@ var methods = map[string]method{
 		// Attachments alone are a message: their words are the turn's.
 		if strings.TrimSpace(p.Text) == "" && len(p.Attachments) == 0 {
 			return nil, Errorf(CodeBadParams, "agents.send needs some text")
+		}
+		contextRef := p.ProjectTaskContext
+		if contextRef != nil {
+			if !supportsProjectTaskContext(e) {
+				contextRef = nil
+			} else if _, _, err := contextRef.Request(); err != nil {
+				return nil, err
+			}
+		}
+		message := AgentMessage{
+			Text: p.Text, Said: p.Said, ClientID: p.ClientID, Attachments: p.Attachments,
+			Reads: p.Reads, Submission: p.Submission, From: from, ProjectTaskContext: contextRef,
 		}
 		var turn uint64
 		if p.Submission != nil {
@@ -900,13 +913,13 @@ var methods = map[string]method{
 			if err := p.Submission.Check(p.Attachments); err != nil {
 				return nil, err
 			}
-			receipt, err := c.SendComposed(p.ID, AgentMessage{Text: p.Text, Said: p.Said, ClientID: p.ClientID, Attachments: p.Attachments, Reads: p.Reads, Submission: p.Submission, From: from})
+			receipt, err := c.SendComposed(p.ID, message)
 			if err != nil {
 				return nil, err
 			}
 			return &TurnResult{Turn: receipt.Turn, MessageID: receipt.MessageID, Delivery: receipt.Delivery, SeenBy: receipt.SeenBy, Queued: receipt.Queued}, nil
 		}
-		if p.Said != nil || len(p.Reads) > 0 || from != "" {
+		if p.Said != nil || len(p.Reads) > 0 || from != "" || contextRef != nil {
 			// WHAT THE MESSAGE CARRIED IS SENT WITH IT OR NOT AT ALL: an engine
 			// with no door for it refuses, rather than running the words and
 			// keeping a message the person did not send.
@@ -917,7 +930,7 @@ var methods = map[string]method{
 			if err := CheckAttachIDs(p.Attachments); err != nil {
 				return nil, err
 			}
-			turn, err = s.SendMessage(p.ID, AgentMessage{Text: p.Text, Said: p.Said, ClientID: p.ClientID, Attachments: p.Attachments, Reads: p.Reads, From: from})
+			turn, err = s.SendMessage(p.ID, message)
 		} else if len(p.Attachments) > 0 {
 			t, terr := talker(e, "agents.send with attachments")
 			if terr != nil {

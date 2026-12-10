@@ -383,7 +383,7 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 	// old bodies pin, which puts it on the line of the model-call log, or the
 	// debug record, which is where bodies are moving to (calllog.go). On every
 	// ordinary run this is nil and the person's prompts never leave the process.
-	if knobs.trace != nil && (calllog.Bodies() || trace.For(ctx) != nil) {
+	if !knobs.transient && knobs.trace != nil && (calllog.Bodies() || trace.For(ctx) != nil) {
 		knobs.trace.body = body
 	}
 	// ── THE ONE BUDGET ──────────────────────────────────────────────────────

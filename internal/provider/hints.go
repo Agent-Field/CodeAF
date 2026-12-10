@@ -68,6 +68,18 @@ func ParseEffort(value string) (Effort, bool) {
 type cacheKeyContextKey struct{}
 type effortContextKey struct{}
 
+type transientMessagesKey struct{}
+
+// WithTransientMessages keeps a request's extra context out of the encoder
+// memo, explicit cache hints, and opt-in provider body records.
+func WithTransientMessages(ctx context.Context) context.Context {
+	return context.WithValue(ctx, transientMessagesKey{}, true)
+}
+
+func transientMessages(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(transientMessagesKey{}) == true
+}
+
 // WithCacheKey pins one run's provider affinity. It is set once, at the top of
 // a run, and inherited by every nested worker and synthesis call through the
 // ordinary context tree, which is exactly the property a prefix cache needs:

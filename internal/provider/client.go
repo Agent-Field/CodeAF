@@ -386,6 +386,7 @@ type callKnobs struct {
 	quotedPrice   *maxPrice
 	quotedAttempt *bool
 	cacheKey      string
+	transient     bool
 	effort        effortRequest
 	// affordable caps the one resend after a payment refusal. Zero is no cap.
 	affordable int
@@ -502,6 +503,7 @@ func (k callKnobs) carriesTheDemand() bool {
 func knobsFrom(ctx context.Context) callKnobs {
 	knobs := callKnobs{
 		cacheKey:      CacheKeyFrom(ctx),
+		transient:     transientMessages(ctx),
 		effort:        effortFrom(ctx),
 		role:          RoleFrom(ctx),
 		intent:        routingIntentFrom(ctx),
@@ -1881,7 +1883,7 @@ func (c *Client) completeWithMessagesStreaming(
 	// in memory on every ordinary run, for nobody, is exactly the cost the
 	// switch exists to avoid.
 	var thoughtRecord *strings.Builder
-	if trace.For(ctx) != nil {
+	if !transientMessages(ctx) && trace.For(ctx) != nil {
 		thoughtRecord = &strings.Builder{}
 	}
 
@@ -2887,6 +2889,11 @@ type APIError struct {
 	// sentence, for a person to read (orgdoor.go). It is read off the error
 	// envelope's [DoorKey] field, never off the sentence.
 	OrgDoor bool
+
+	// The transient path keeps these classifications after dropping payloads.
+	redactedAccountRefusal bool
+	redactedExpiredKey     bool
+	redactedFromUpstream   bool
 }
 
 // Error keeps the SDK's exact error phrasing, and names the upstream when the
@@ -2925,7 +2932,7 @@ func (e *APIError) upstream() string {
 //
 // It is the distinction that decides whether another endpoint is worth asking.
 func (e *APIError) FromUpstream() bool {
-	return e != nil && strings.TrimSpace(e.Provider) != ""
+	return e != nil && (e.redactedFromUpstream || strings.TrimSpace(e.Provider) != "")
 }
 
 // UpstreamFault reports that THE NAMED ENDPOINT FAILED ON ITS OWN ACCOUNT: it
@@ -2967,7 +2974,7 @@ func (e *APIError) OurRequest() bool {
 	// before the two "nobody was asked" answers below. A payment refusal is a
 	// fact about the account rather than about one upstream or one list, and
 	// walking to another machine spends the identical refusal again.
-	if paymentrefusal.Matches(e.Status, []byte(e.Body)) {
+	if e.AccountCannotPay() {
 		return true
 	}
 	if e.FromUpstream() || e.Routing {
@@ -2981,7 +2988,7 @@ func (e *APIError) OurRequest() bool {
 // formatted sentence, so a plain pacing 429 cannot become terminal by wording
 // added inside this process.
 func (e *APIError) AccountCannotPay() bool {
-	return e != nil && paymentrefusal.Matches(e.Status, []byte(e.Body))
+	return e != nil && (e.redactedAccountRefusal || paymentrefusal.Matches(e.Status, []byte(e.Body)))
 }
 
 // KeyExpired reports the service refusing the key as expired: a 401 whose
@@ -2994,7 +3001,7 @@ func (e *APIError) KeyExpired() bool {
 	}
 	switch e.Status {
 	case http.StatusUnauthorized:
-		return strings.Contains(strings.ToLower(e.Message+" "+e.Body), "expired")
+		return e.redactedExpiredKey || strings.Contains(strings.ToLower(e.Message+" "+e.Body), "expired")
 	}
 	return false
 }

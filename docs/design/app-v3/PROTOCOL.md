@@ -221,7 +221,7 @@ history when the originating conversation is archived. The write
 | `agents.rewind.points` | `in.IDParams` | `ConversationPoints` |
 | `agents.rewind.undo` | `{id, token}` | `Empty` |
 | `agents.run_harness` | `in.RunHarnessParams` | `TurnResult` |
-| `agents.send` | `{attachments, client_id, from, id, reads, said, submission, text}` | `TurnResult` |
+| `agents.send` | `{attachments, client_id, from, id, project_task_context?, reads, said, submission, text}` | `TurnResult` |
 | `agents.set_approval_posture` | `{id, posture}` | `agentResult` |
 | `agents.set_effort` | `{effort, id}` | `agentResult` |
 | `agents.set_model` | `{automatic, id, model}` | `agentResult` |
@@ -3065,6 +3065,14 @@ eligibility check. A task-linked runner chat reads these pages before quoting
 and sending. A retry also revalidates the approved packet before starting.
 Automatically shared project pages travel in the current model request and
 are omitted from the recorded input, so the next turn reads the current scope.
+
+With hello `agents_send_project_task_context`, a private task-origin Afi send
+may include `project_task_context: {connection, workstream_id}` on
+`agents.send`. The engine uses its existing signed-in account to read the
+same scoped endpoint before each primary model request of that turn.
+An unavailable or refused read leaves the ordinary send intact. Project
+document evidence travels only in the current model request. Neither its
+words nor the reference enter the conversation record or a hosted transport.
 
 THE DECISION CHECK runs in the engine's session, around `ws_task_create` and around
 `ws_task_update` with `state` `done`, whichever door answers them. It calls the door's
