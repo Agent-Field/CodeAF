@@ -864,6 +864,7 @@ func (a *app) beginModelConnect(draft modelConnectDraft) tea.Cmd {
 	}
 }
 
+// modelsFromListedIDs carries the probe's canonical ids into picker rows.
 func modelsFromListedIDs(ids []string) []Model {
 	models := make([]Model, 0, len(ids))
 	for _, id := range ids {

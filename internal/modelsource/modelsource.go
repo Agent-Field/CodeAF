@@ -630,7 +630,7 @@ func Vendored() []Source {
 			Listing:  ListingNone, Probe: Probe{}, Preferred: "gpt-5.5",
 		},
 		{
-			ID: "ollama", Written: "ollama", Name: "Ollama",
+			ID: OllamaID, Written: OllamaID, Name: "Ollama",
 			Address: "http://localhost:11434/v1", KeyOptional: true, AddressOwned: true,
 			Listing: ListingModels, Probe: listingProbe(), Preferred: "",
 		},
