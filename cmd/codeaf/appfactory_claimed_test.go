@@ -87,6 +87,18 @@ func TestAppFactoryConnectionUnclaimed(t *testing.T) {
 			if reads.Load() != before {
 				t.Fatal("listing did not reuse the about cache")
 			}
+			// An unclaimed answer is asked again soon: someone may claim it
+			// elsewhere. Any other answer keeps the usual life.
+			clock.advance(appSignInMiss + time.Second)
+			list()
+			want := before
+			if tc.unclaimed {
+				want++
+			}
+			if reads.Load() != want {
+				t.Fatalf("about reads after %v = %d, want %d", appSignInMiss, reads.Load(), want)
+			}
+			before = reads.Load()
 			clock.advance(appFactoryFlowLife + time.Second)
 			list()
 			if reads.Load() != before+1 {

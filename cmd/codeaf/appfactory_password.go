@@ -59,7 +59,9 @@ func (h *appFactoryHub) signInFor(ctx context.Context, origin string) appFactory
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	life := appFactoryFlowLife
-	if !read {
+	if !read || caps.unclaimed {
+		// An unclaimed organization can be claimed from anywhere at any
+		// moment; ask again soon rather than keep offering a claim.
 		life = appSignInMiss
 	}
 	h.rememberSignInForLocked(origin, caps, life)
