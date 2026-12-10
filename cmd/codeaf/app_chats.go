@@ -53,6 +53,7 @@ type appChats struct {
 	cancel          context.CancelFunc
 	done            chan struct{}
 	closed          bool
+	publicationStop context.CancelFunc
 	publicationDone chan struct{}
 	publicationWake chan struct{}
 	notes           appNotes
@@ -71,10 +72,11 @@ type appLocalChat struct {
 // Device publication owns the paired engine's shared directory follower.
 func (b *appBackend) startLocalChatPublication() {
 	c := &b.chats
+	ctx, cancel := context.WithCancel(context.Background())
+	c.publicationStop = cancel
 	c.publicationDone = make(chan struct{})
 	guard.Go("app/existing-chats", func() {
 		defer close(c.publicationDone)
-		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		guard.Go("app/existing-chats-stop", func() {
 			select {
@@ -87,6 +89,14 @@ func (b *appBackend) startLocalChatPublication() {
 		defer ticker.Stop()
 		b.runLocalChatPublication(ctx, time.Now, ticker.C, nil)
 	})
+}
+
+// stopPublication joins the home publisher independently of open chat drives.
+func (c *appChats) stopPublication() {
+	if c.publicationStop != nil {
+		c.publicationStop()
+		<-c.publicationDone
+	}
 }
 
 func (c *appChats) wakePublication() {
@@ -833,9 +843,7 @@ func (b *appBackend) closeChats() {
 	if done != nil {
 		<-done
 	}
-	if c.publicationDone != nil {
-		<-c.publicationDone
-	}
+	c.stopPublication()
 	// Join foreground continuations and inventory reads before the remaining teardown.
 	c.takeSlot() <- struct{}{}
 	defer c.freeSlot()

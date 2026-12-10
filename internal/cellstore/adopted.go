@@ -39,11 +39,15 @@ func NoteAdopted(c cell.Cell, head string) error {
 
 // noteAdopted records that c's tree now stands at head, as materialize left it.
 func noteAdopted(c cell.Cell, head string) error {
-	return writeAdoption(c, adoption{V: schemaV, Head: head})
+	return writeAdoption(c, adoption{
+		V:             schemaV,
+		Head:          head,
+		TurnsSize:     sizeOf(rel(c, TurnsPath)),
+		TranscriptEnd: sizeOf(rel(c, cell.TranscriptPath)),
+	})
 }
 
 func writeAdoption(c cell.Cell, a adoption) error {
-	a.TurnsSize, a.TranscriptEnd = sizeOf(rel(c, TurnsPath)), sizeOf(rel(c, cell.TranscriptPath))
 	raw, err := json.Marshal(a)
 	if err != nil {
 		return err
@@ -51,8 +55,8 @@ func writeAdoption(c cell.Cell, a adoption) error {
 	return writeFile(rel(c, adoptedPath), append(raw, '\n'))
 }
 
-// AdoptedFrom says which device the chat that c adopted was sealed on. It
-// changes nothing when c has no adopted head.
+// AdoptedFrom records who sealed the adopted head. It preserves the original
+// file boundaries because a new seal may have extended the log in the meantime.
 func AdoptedFrom(c cell.Cell, device string) error {
 	a, ok := readAdoption(c)
 	if !ok {
