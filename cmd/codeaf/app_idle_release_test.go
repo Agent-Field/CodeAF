@@ -166,6 +166,11 @@ func appIdleReleaseI1I2(t *testing.T, viewed bool, stopped ...bool) {
 	t.Setenv(syncsetup.URLVar, relay.URL)
 	t.Setenv(syncsetup.IntervalVar, "50")
 	a, rec, model, workspace := appSyncBackend(t)
+	if leftover {
+		// The home publisher exchanges vault state even without an open chat.
+		// B4 measures the traffic from releasing and recovering the chat's drive.
+		a.chats.stopPublication()
+	}
 	pauseReply, replyEntered, resumeReply := appSyncHoldReply(t, model)
 	defer resumeReply()
 	_, homeB := outageHomes(t, relay.URL)
@@ -178,7 +183,10 @@ func appIdleReleaseI1I2(t *testing.T, viewed bool, stopped ...bool) {
 	// save cannot restart a store while the fixture is being dismantled.
 	t.Cleanup(func() { _ = a.Close() })
 	homeA := home.Dir()
-	_, peer, wire := appDeviceBackend(t, homeB)
+	observer, peer, wire := appDeviceBackend(t, homeB)
+	if leftover {
+		observer.chats.stopPublication()
+	}
 	t.Setenv(home.EnvVar, homeA)
 	a.snapshotCloseClaims()
 	run := a.crews()
@@ -225,17 +233,24 @@ func appIdleReleaseI1I2(t *testing.T, viewed bool, stopped ...bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A completed turn can still be saving. Baseline the peer only after its
-	// exact head has reached the directory and the working flag has cleared.
+	// Turn completion can precede a trailing seal. The idle peer must show the
+	// current local head and that seal must include the completed turn's journal.
+	journal, err := os.Stat(transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cellstore.WaitCapture(t.Context(), chat); err != nil {
 		t.Fatal(err)
 	}
-	head, err := cellstore.Head(chat)
-	if err != nil || head == nil {
-		t.Fatalf("idle setup head = %v, %v", head, err)
-	}
 	row := idleReleaseRow(t, wire, agent.ID, func(r appwire.ChatRow) bool {
-		return r.Seen.Head == head.Turn.ID && r.Seen.Head != first.Seen.Head && !r.Working
+		if r.Working || r.Seen.Head == first.Seen.Head {
+			return false
+		}
+		head, err := cellstore.Head(chat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return head != nil && head.Receipt.Transcript.End >= journal.Size() && r.Seen.Head == head.Turn.ID
 	})
 	if leftover {
 		// Model the old engine's mismatch after its final checkpoint: the
