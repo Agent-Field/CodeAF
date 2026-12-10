@@ -1357,6 +1357,8 @@ type Shift struct {
 // Snapshot is everything a frame needs, copied off the loop. A frame reads
 // memory only (framedisk law), so the seam hands over values, never a store.
 type Snapshot struct {
+	// Board identifies the immutable source of a shared local reading.
+	Board *Board `json:"-"`
 	// People holds queue identity summaries; repository reads supply the live map.
 	People  map[string]PersonSummary
 	Now     time.Time

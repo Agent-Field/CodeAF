@@ -1,6 +1,8 @@
 package store
 
 import (
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -55,16 +57,24 @@ type sharedList struct {
 	beforeWalk, onQueue func()
 	walks               atomic.Int64
 	// files is each job file the listing was made from, by name.
-	files map[string]sharedFile
+	files map[string]*sharedFile
 	// around is the identity of the documents a job's reading depends on
 	// beside its own file: the watched repositories and the checkouts, which
 	// name a legacy job's repository ([Store.migrateRepository]).
-	around string
+	around   string
+	inputs   map[string]floorFile
+	revision uint64
+}
+
+type floorFile struct {
+	stamp fileStamp
+	mode  os.FileMode
 }
 
 type sharedFile struct {
-	info os.FileInfo
-	item factory.Item
+	info     os.FileInfo
+	item     factory.Item
+	revision int
 }
 
 // sharedAround is the documents beside the jobs that a reading of one depends on.
@@ -110,14 +120,24 @@ func (st *Store) ListShared() ([]factory.Item, error) {
 }
 
 type sharedWalk struct {
-	start, done chan struct{}
-	files       map[string]sharedFile
-	err         error
+	start, done       chan struct{}
+	files             map[string]*sharedFile
+	err               error
+	around, signature string
+	inputs            map[string]floorFile
 }
 
 // sharedFiles queues a fresh walk behind any walk already in progress. Callers
 // queued together share the next walk, whose start follows all their requests.
-func (st *Store) sharedFiles() (map[string]sharedFile, error) {
+func (st *Store) sharedFiles() (map[string]*sharedFile, error) {
+	walk, err := st.sharedFloor()
+	if err != nil {
+		return nil, err
+	}
+	return walk.files, nil
+}
+
+func (st *Store) sharedFloor() (*sharedWalk, error) {
 	q := &st.shared
 	q.mu.Lock()
 	var walk *sharedWalk
@@ -145,11 +165,17 @@ func (st *Store) sharedFiles() (map[string]sharedFile, error) {
 			q.beforeWalk()
 		}
 		q.walks.Add(1)
-		next, nextAround, err := st.walkShared(files, around)
+		next, nextAround, inputs, err := st.walkShared(files, around)
+		walk.around, walk.inputs = nextAround, inputs
 		q.mu.Lock()
 		walk.files, walk.err = next, err
 		if err == nil {
 			q.files, q.around = next, nextAround
+			if q.inputs == nil || !maps.Equal(q.inputs, inputs) {
+				q.revision++
+				q.inputs = inputs
+			}
+			walk.signature = strconv.FormatUint(q.revision, 10)
 		}
 		q.running, q.pending = q.pending, nil
 		if q.running != nil {
@@ -160,38 +186,43 @@ func (st *Store) sharedFiles() (map[string]sharedFile, error) {
 	} else {
 		<-walk.done
 	}
-	return walk.files, walk.err
+	return walk, walk.err
 }
 
-func (st *Store) walkShared(files map[string]sharedFile, previousAround string) (map[string]sharedFile, string, error) {
+func (st *Store) walkShared(files map[string]*sharedFile, previousAround string) (map[string]*sharedFile, string, map[string]floorFile, error) {
 	entries, err := os.ReadDir(st.root)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, "", nil
+			return nil, "", nil, nil
 		}
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	var around strings.Builder
 	for _, name := range sharedAround {
 		if info, err := os.Stat(filepath.Join(st.root, name)); err == nil {
-			around.WriteString(name + " " + strconv.FormatInt(info.Size(), 10) + " " + strconv.FormatInt(info.ModTime().UnixNano(), 10) + "\n")
+			fmt.Fprintf(&around, "%s %s\n", name, FileStamp(info))
 		}
 	}
 	fresh := files == nil || previousAround != around.String()
-	next := make(map[string]sharedFile, len(entries))
+	next := make(map[string]*sharedFile, len(entries))
 	var ids repositoryIDs
 	loadedIDs := false
+	inputs := make(map[string]floorFile, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		// ONLY A NUMBER NAMES AN ITEM, as in [Store.list].
-		if _, err := strconv.Atoi(strings.TrimSuffix(name, ".json")); err != nil {
+		if entry.IsDir() || !strings.HasSuffix(name, ".json") || strings.HasPrefix(name, ".") {
 			continue
 		}
 		info, err := entry.Info()
 		if err != nil {
+			// A file removed during the walk is skipped, as in the ordinary listing.
+			continue
+		}
+		if name != "runners.json" && name != factory.LeaseFile {
+			inputs[name] = floorFile{FileStamp(info), info.Mode()}
+		}
+		// ONLY A NUMBER NAMES AN ITEM, as in [Store.list].
+		if _, err := strconv.Atoi(strings.TrimSuffix(name, ".json")); err != nil {
 			continue
 		}
 		if last, ok := files[name]; ok && !fresh && sameFile(last.info, info) {
@@ -207,17 +238,17 @@ func (st *Store) walkShared(files map[string]sharedFile, previousAround string) 
 		}
 		if !loadedIDs && needsRepositoryLookup(d.Item) {
 			if ids, err = st.repositoryIdentities(); err != nil {
-				return nil, "", err
+				return nil, "", nil, err
 			}
 			loadedIDs = true
 		}
 		if d, err = st.migrateRepository(d, ids); err != nil {
-			return nil, "", err
+			return nil, "", nil, err
 		}
-		next[name] = sharedFile{info: info, item: d.Item}
+		next[name] = &sharedFile{info: info, item: d.Item, revision: d.Revision}
 	}
 
-	return next, around.String(), nil
+	return next, around.String(), inputs, nil
 }
 
 // needsTier says whether a read of it may look up its author's access

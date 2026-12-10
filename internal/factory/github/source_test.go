@@ -397,6 +397,12 @@ func TestFactsNameTheSourceOnlyWhileAPollIsAlive(t *testing.T) {
 	if len(snap.Sources) != 1 || snap.Sources[0].Name != "github" {
 		t.Fatalf("the wrapped load did not name github: %+v", snap.Sources)
 	}
+	shared := Facts(factory.LocalSeam(st, t0), st, func() time.Time { return t0 })
+	reading, err := shared.ReadOnlyLoad()
+	if err != nil || len(reading.Sources) != 3 || reading.Sources[2].Name != "github" {
+		t.Fatalf("shared load lost source facts: %+v, %v", reading.Sources, err)
+	}
+
 }
 
 // Another window holding the poller lock means this one skips the tick.

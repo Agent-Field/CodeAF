@@ -37,6 +37,10 @@ type Seam struct {
 	// Load copies the floor. It is the only read.
 	Load func() (Snapshot, error)
 
+	// ReadOnlyLoad is an optional server reading whose job fields are shared.
+	// Callers must copy the slices and fields they change. Load keeps its copy contract.
+	ReadOnlyLoad func() (Snapshot, error)
+
 	// Launch puts an item on a bench, or the queue when the benches are full.
 	Launch func(id int) error
 	// Stop ends a stream and keeps its branch; the item returns to new.

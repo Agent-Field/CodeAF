@@ -474,19 +474,24 @@ func Facts(seam factory.Seam, st *store.Store, now func() time.Time) factory.Sea
 	if now == nil {
 		now = time.Now
 	}
-	load := seam.Load
-	seam.Load = func() (factory.Snapshot, error) {
-		snap, err := load()
-		if err != nil {
-			return snap, err
-		}
-		if info, ok := SourceFacts(st, now()); ok {
-			if meta, err := st.SourceMeta(Name); err == nil {
-				info.Week = meta.WeekOf(Name, snap.Items, now())
+	wrap := func(load func() (factory.Snapshot, error)) func() (factory.Snapshot, error) {
+		return func() (factory.Snapshot, error) {
+			snap, err := load()
+			if err != nil {
+				return snap, err
 			}
-			snap.Sources = append(snap.Sources, info)
+			if info, ok := SourceFacts(st, now()); ok {
+				if meta, err := st.SourceMeta(Name); err == nil {
+					info.Week = meta.WeekOf(Name, snap.Items, now())
+				}
+				snap.Sources = append(snap.Sources, info)
+			}
+			return snap, nil
 		}
-		return snap, nil
+	}
+	seam.Load = wrap(seam.Load)
+	if seam.ReadOnlyLoad != nil {
+		seam.ReadOnlyLoad = wrap(seam.ReadOnlyLoad)
 	}
 	return seam
 }

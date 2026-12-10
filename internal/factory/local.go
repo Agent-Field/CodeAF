@@ -66,36 +66,38 @@ func LocalSeam(st ItemStore, started time.Time, opts ...LocalOption) Seam {
 		made, err := st.Create(it)
 		return made.ID, err
 	}
+	load := func(shared bool) (Snapshot, error) {
+		snap, err := localRead(st, started, time.Now(), o.recipe, shared)
+		// THE RAIL IS THE STORE'S, read with the floor so the handover's
+		// money clause and the floor it sits over are one reading.
+		if keeper, ok := st.(RailKeeper); ok && err == nil {
+			snap.Rail, _ = keeper.Rail()
+		}
+		// WHAT IS IN FLIGHT IS THE STORE'S TOO, because the process doing
+		// the work (the triage worker, a refresh) is not always the one
+		// drawing it: the window reads it here, within one poll of it
+		// starting.
+		if keeper, ok := st.(BusyKeeper); ok && err == nil {
+			snap.Busy, snap.BusyAll, _ = keeper.Busy()
+		}
+		if keeper, ok := st.(ReadCoster); ok && err == nil {
+			snap.LastReadCost, _, _ = keeper.ReadCost()
+		}
+		if keeper, ok := st.(ScoutCoster); ok && err == nil {
+			snap.ScoutPrice, _ = keeper.ScoutPrice()
+		}
+		// WHERE EACH REPOSITORY IS CHECKED OUT is read with the floor, so
+		// `r` can see an item has nowhere to run before it starts one
+		// ([Snapshot.Checkouts]). Only a seam told where repositories are
+		// checked out says anything; one that was not says nothing (nil).
+		if o.dirs != nil && err == nil {
+			snap.Checkouts = localCheckouts(snap.Repos, o.dirs)
+		}
+		return snap, err
+	}
 	seam := Seam{
-		Load: func() (Snapshot, error) {
-			snap, err := localLoad(st, started, time.Now(), o.recipe)
-			// THE RAIL IS THE STORE'S, read with the floor so the handover's
-			// money clause and the floor it sits over are one reading.
-			if keeper, ok := st.(RailKeeper); ok && err == nil {
-				snap.Rail, _ = keeper.Rail()
-			}
-			// WHAT IS IN FLIGHT IS THE STORE'S TOO, because the process doing
-			// the work (the triage worker, a refresh) is not always the one
-			// drawing it: the window reads it here, within one poll of it
-			// starting.
-			if keeper, ok := st.(BusyKeeper); ok && err == nil {
-				snap.Busy, snap.BusyAll, _ = keeper.Busy()
-			}
-			if keeper, ok := st.(ReadCoster); ok && err == nil {
-				snap.LastReadCost, _, _ = keeper.ReadCost()
-			}
-			if keeper, ok := st.(ScoutCoster); ok && err == nil {
-				snap.ScoutPrice, _ = keeper.ScoutPrice()
-			}
-			// WHERE EACH REPOSITORY IS CHECKED OUT is read with the floor, so
-			// `r` can see an item has nowhere to run before it starts one
-			// ([Snapshot.Checkouts]). Only a seam told where repositories are
-			// checked out says anything; one that was not says nothing (nil).
-			if o.dirs != nil && err == nil {
-				snap.Checkouts = localCheckouts(snap.Repos, o.dirs)
-			}
-			return snap, err
-		},
+		Load:         func() (Snapshot, error) { return load(false) },
+		ReadOnlyLoad: func() (Snapshot, error) { return load(true) },
 		New: func(repo, words string) (int, error) {
 			return localNew(st, repo, words, time.Now(), o.recipe(strings.TrimSpace(repo)))
 		},
@@ -611,12 +613,27 @@ func localItem(st ItemStore, id int) (Item, error) {
 // what was made since the window opened. A FLOOR WITH NOTHING ON IT IS ALL
 // ZEROES, which the surface draws as nothing.
 func localLoad(st ItemStore, started, now time.Time, recipe func(repo string) Recipe) (Snapshot, error) {
-	items, err := st.List()
+	return localRead(st, started, now, recipe, false)
+}
+
+func localRead(st ItemStore, started, now time.Time, recipe func(string) Recipe, shared bool) (Snapshot, error) {
+	var items []Item
+	var board *Board
+	var err error
+	if reader, ok := st.(interface{ SharedBoard() (*Board, error) }); shared && ok {
+		board, err = reader.SharedBoard()
+		if err == nil {
+			items = board.Issues
+		}
+	} else {
+		items, err = st.List()
+		items = IssueJobs(items)
+	}
 	if err != nil {
 		return Snapshot{}, err
 	}
-	items = IssueJobs(items)
 	snap := Snapshot{
+		Board: board,
 		Now:   now,
 		Items: items,
 		Shift: shiftSince(items, started, now),

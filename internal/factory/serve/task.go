@@ -3,6 +3,7 @@ package serve
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -120,6 +121,7 @@ func (h *Handler) prepareHeldTasks(items []factory.Item, leases []lease.Lease) [
 			held[row.Job] = true
 		}
 	}
+	copied := false
 	for i, it := range items {
 		if it.FollowUp == nil || strings.TrimSpace(it.FollowUp.Next) == "" || held[it.ID] {
 			continue
@@ -129,6 +131,10 @@ func (h *Handler) prepareHeldTasks(items []factory.Item, leases []lease.Lease) [
 			continue
 		}
 		if fresh, e := h.config.Store.Get(it.ID); e == nil {
+			if !copied {
+				items = slices.Clone(items)
+				copied = true
+			}
 			items[i] = fresh
 		}
 	}

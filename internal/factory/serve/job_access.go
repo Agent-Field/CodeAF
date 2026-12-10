@@ -242,10 +242,16 @@ func (h *Handler) allJobsReadable(r *http.Request) bool {
 	if h.config.Store == nil {
 		return false
 	}
-	items, err := h.config.Store.List()
+	board, err := h.config.Store.SharedBoard()
 	readable := err == nil
+	var items []factory.Item
+	if board != nil {
+		items = board.Items
+	}
 	for _, it := range items {
-		if !h.jobIDReadable(r, it.ID) {
+		visible := h.jobReadable(r, it)
+		batch.readable[it.ID] = visible
+		if !visible {
 			readable = false
 			break
 		}

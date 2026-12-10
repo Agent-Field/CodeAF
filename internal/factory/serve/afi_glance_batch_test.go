@@ -99,7 +99,7 @@ func TestAfiGlanceReadsTheJobFloorOnce(t *testing.T) {
 			if want.Counts.UpNext != jobs {
 				t.Fatalf("oracle counted %d jobs, want %d", want.Counts.UpNext, jobs)
 			}
-			if expected := map[string]int{"List": visible, "JobWorkstreams": 2 * visible}; !reflect.DeepEqual(before, expected) {
+			if expected := map[string]int{"List": 0, "JobWorkstreams": visible}; !reflect.DeepEqual(before, expected) {
 				t.Fatalf("per-project reads = %v, want %v", before, expected)
 			}
 			o.h.write(oracleWriter, http.StatusOK, want)
@@ -117,7 +117,7 @@ func TestAfiGlanceReadsTheJobFloorOnce(t *testing.T) {
 			if visible > 0 {
 				batches = 1
 			}
-			if expected := map[string]int{"List": batches, "JobWorkstreams": batches}; !reflect.DeepEqual(after, expected) {
+			if expected := map[string]int{"List": 0, "JobWorkstreams": batches}; !reflect.DeepEqual(after, expected) {
 				t.Fatalf("glance reads = %v, want %v", after, expected)
 			}
 		})

@@ -381,3 +381,41 @@ func TestADroppedJobRefusesTheEditAndTalkDoors(t *testing.T) {
 		t.Fatalf("an edit of a job in Backlog = %v %v", lines, err)
 	}
 }
+
+func TestLocalSharedLoadPreservesCopiesAndPrivateMarks(t *testing.T) {
+	_, st := openLocal(t)
+	job, err := st.Create(factory.Item{Kind: factory.KindIssue, State: factory.StateNew, Stream: &factory.Stream{Log: []factory.LogLine{{Text: "original"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seam := factory.LocalSeam(st, time.Now())
+	first, err := seam.ReadOnlyLoad()
+	if err != nil || first.Board == nil {
+		t.Fatalf("shared load: %+v, %v", first, err)
+	}
+	copied, err := seam.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied.Items[0].Stream.Log[0].Text = "private"
+	if first.Items[0].Stream.Log[0].Text != "original" {
+		t.Fatal("ordinary Load changed shared storage")
+	}
+	if err := st.SetMarks([]int{job.ID}, true); err != nil {
+		t.Fatal(err)
+	}
+	marked, err := seam.ReadOnlyLoad()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !marked.Items[0].Marked || first.Board.Items[0].Marked {
+		t.Fatal("marks changed shared storage or were lost")
+	}
+	if err := st.SetMarks([]int{job.ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	unmarked, err := seam.ReadOnlyLoad()
+	if err != nil || unmarked.Items[0].Marked || !marked.Items[0].Marked {
+		t.Fatal("mark removal changed an earlier reading")
+	}
+}

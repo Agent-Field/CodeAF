@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -179,9 +180,16 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Authorization inside a workstream edit can read the committed grants.
-	// Writes still serialize under the workstreams lock.
-	db.SetMaxOpenConns(2)
+	// One writer still serializes under the workstreams lock. WAL readers
+	// must have room alongside that writer and its nested authorization reads.
+	// Bound idle connections as well, to avoid reconnecting during every burst.
+	readers := min(64, max(16, 2*runtime.NumCPU()))
+	db.SetMaxOpenConns(readers)
+	db.SetMaxIdleConns(readers)
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("the organization's workstreams cannot enable WAL: %w", err)
+	}
 	if _, err := db.Exec(workstreamsSchema + pendingWorkstreamJobSchema + workstreamTasksSchema + workstreamTaskRunsSchema + workstreamPageCommentsSchema + workstreamOrdersSchema + projectTemplatesSchema + accessSchema + afiSettingsSchema + orgTeamStateSchema + orgTeamLimitSchema + followSummarySchema + objectFollowsSchema + orgMessagesSchema + orgAgentUnfurlSchema + taskAskTimingSchema + taskRunTimingSchema + afiPlanningSchema + canvasesSchema + organizeSuggestSchema + factoryLedgerSchema + factoryGrantsSchema + activityFeedSchema + inboxMarksSchema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)

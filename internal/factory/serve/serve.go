@@ -277,11 +277,15 @@ type Config struct {
 
 // Handler keeps the seam and host identity together for every response.
 type Handler struct {
-	tokenFile     tokenRowsCache
-	passiveReads  map[passiveRoute]passiveCredential
-	passiveGitHub map[passiveRoute]bool
-	handoffMu     sync.Mutex
-	handoffQuotes map[string]handoffStartQuote
+	queueViews      queueViews
+	boardAdmission  boardAdmission
+	workstreamBoard workstreamBoard
+	settleMu        sync.Mutex
+	tokenFile       tokenRowsCache
+	passiveReads    map[passiveRoute]passiveCredential
+	passiveGitHub   map[passiveRoute]bool
+	handoffMu       sync.Mutex
+	handoffQuotes   map[string]handoffStartQuote
 
 	asideQuotes   phoneaside.Quotes
 	phoneFeed     phonefeed.Feed
@@ -435,6 +439,9 @@ func New(seam factory.Seam, config Config) *Handler {
 	}
 	h := &Handler{config: config, afiRefresh: make(chan struct{}, 1),
 		factory: api.Factory{Address: config.Address, Version: config.Version}, mux: http.NewServeMux()}
+	if config.Store != nil && seam.ReadOnlyLoad != nil {
+		seam.Load = seam.ReadOnlyLoad
+	}
 	h.seam = h.areas.remembering(seam)
 	h.factory.Name = factory.DisplayName(config.Name, h.nameRepos())
 	h.loadOrgName()
@@ -793,6 +800,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if worker || r.URL.Path == "/v1/workers/attach" || r.URL.Path == "/v1/runners/attach" {
 		defer h.machineEvents()
 	}
+	// Admission happens after authorization has released its locks and before
+	// settlement takes any. Replayed internal operations never re-enter this gate.
+	if heavyBoardRequest(r.URL.Path) {
+		leave, err := h.boardAdmission.enter(r.Context())
+		if err != nil {
+			return
+		}
+		defer leave()
+	}
 	// Settle missing or expired holds before reading job state, except on
 	// doors explicitly registered to project the persisted state.
 	if passiveReadOf(r) == nil {
@@ -899,9 +915,14 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 	}
 	// THE WHOLE FLOOR, before any filter, is what a row's waiting_on is read
 	// from: a job it waits on may be one this caller's view leaves out.
-	byID := make(map[int]factory.Item, len(s.Items))
-	for _, it := range s.Items {
-		byID[it.ID] = it
+	var byID map[int]factory.Item
+	if s.Board != nil {
+		byID = s.Board.ByID
+	} else {
+		byID = make(map[int]factory.Item, len(s.Items))
+		for _, it := range s.Items {
+			byID[it.ID] = it
+		}
 	}
 	handle, err := h.callerHandle(r)
 	if h.failed(w, err) {
@@ -918,17 +939,18 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 	var weekJobSpend *api.WeekJobSpend
 	if whole {
 		// Spend already incurred still counts when the repository is off.
-		weekJobSpend = recordedWeekJobSpend(s.Items, h.clock())
+		weekJobSpend = h.queueView(s, h.clock()).week
 	}
 	s = onlyOn(s, sw)
+	view := h.queueView(s, h.clock())
 	s, _ = h.withPeople(r, s)
 	if h.authFailed(w, r) {
 		return
 	}
 	if whole {
-		positions = lease.QueuePositions(s.Items)
+		positions = view.positions
 	}
-	performance, hasRecordedRuns, performanceTruncated := recordedPipelineRuns(s.Items)
+	performance, hasRecordedRuns, performanceTruncated := view.performance, view.hasRuns, view.truncated
 	query := r.URL.Query().Get("q")
 	match := factory.MatchAt(query, h.clock(), handle)
 	items := make([]factory.Item, 0, len(s.Items))

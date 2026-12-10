@@ -7,10 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1194,15 +1191,20 @@ func (h *Handler) listFloor() ([]factory.Item, error) {
 	if h.floorList != nil {
 		return h.floorList(h.config.Store)
 	}
-	return h.config.Store.ListShared()
+	b, err := h.config.Store.SharedBoard()
+	if err != nil {
+		return nil, err
+	}
+	return b.Items, nil
 }
 
 // floorLook is one observation that nothing needed settling. sig names the
 // documents that observation read; next is the earliest deadline that can
 // come due without those documents changing. A zero next means there is none.
 type floorLook struct {
-	sig  string
-	next time.Time
+	sig   string
+	next  time.Time
+	holds string
 }
 
 // settleJobs is run at deadlines, before reads and after a restart. Consent is
@@ -1212,7 +1214,12 @@ func (h *Handler) settleJobs(approvalsOnly bool, held []lease.Lease) {
 		return
 	}
 	settles.Add(1)
-	if h.floorUnchanged() {
+	h.settleMu.Lock()
+	defer h.settleMu.Unlock()
+	h.jobsMu.Lock()
+	sameHolds := h.floorKept.holds == holdSignature(held)
+	h.jobsMu.Unlock()
+	if sameHolds && h.floorUnchanged() {
 		return
 	}
 	// One listing serves every scan for due work. Each scan only picks
@@ -1223,7 +1230,7 @@ func (h *Handler) settleJobs(approvalsOnly bool, held []lease.Lease) {
 	// while the read is in progress must not be remembered as idle: the
 	// signature would name the new files while the deadlines came from
 	// the old ones.
-	h.rememberFloor(nil, "", time.Time{})
+	h.rememberFloor(nil, "", time.Time{}, nil)
 	before := h.floorSignature()
 	pending, err := h.listFloor()
 	if err != nil {
@@ -1289,7 +1296,7 @@ func (h *Handler) settleJobs(approvalsOnly bool, held []lease.Lease) {
 		// a document this look depends on changes or a deadline arrives.
 		// A signature that moved during the read is left unremembered.
 		if after := h.floorSignature(); sweep && after != "" && after == before {
-			h.rememberFloor(pending, after, watchNext)
+			h.rememberFloor(pending, after, watchNext, held)
 		}
 		return
 	}
@@ -1402,55 +1409,50 @@ func (h *Handler) floorUnchanged() bool {
 // rememberFloor keeps one idle look. watch is the soonest of the watchdog's
 // clocks on items, zero for none: the look is over when it comes, as it is at
 // the soonest saved deadline.
-func (h *Handler) rememberFloor(items []factory.Item, sig string, watch time.Time) {
+func (h *Handler) rememberFloor(items []factory.Item, sig string, watch time.Time, held []lease.Lease) {
 	h.jobsMu.Lock()
 	defer h.jobsMu.Unlock()
 	if sig == "" {
 		h.floorKept = floorLook{}
 		return
 	}
-	// A worker-owned step can become lost solely through the clock. Keep
-	// reading it until recovery records a deadline or its worker returns.
+	live := map[int]bool{}
+	for _, hold := range held {
+		live[hold.Job] = true
+		if watch.IsZero() || hold.ExpiresAt.Before(watch) {
+			watch = hold.ExpiresAt
+		}
+	}
+	// An unheld worker-owned step can become lost without another file write.
 	for _, it := range items {
-		if it.State == factory.StateRunning && it.WorktreeMachine != "" && !factory.RecoveryPaused(it) {
+		if it.State != factory.StateRunning || it.WorktreeMachine == "" || factory.RecoveryPaused(it) || live[it.ID] {
+			continue
+		}
+		if h.workers == nil || h.workers.desk == nil {
 			h.floorKept = floorLook{}
 			return
+		}
+		at := it.Changed.Add(h.workers.desk.TTL())
+		if !h.clock().Before(at) {
+			h.floorKept = floorLook{}
+			return
+		}
+		if watch.IsZero() || at.Before(watch) {
+			watch = at
 		}
 	}
 	next := floorNext(items)
 	if !watch.IsZero() && (next.IsZero() || watch.Before(next)) {
 		next = watch
 	}
-	h.floorKept = floorLook{sig: sig, next: next}
+	h.floorKept = floorLook{sig: sig, next: next, holds: holdSignature(held)}
 }
 
 // floorSignature is the identity of every JSON document settle consults.
-// runners.json is omitted on purpose. Presence writes it on each request,
-// and treating that as a job change would decode the floor for every heartbeat.
+// Runner presence and lease renewals are omitted. Live holds are checked
+// separately, so a heartbeat alone does not force another settlement scan.
 func (h *Handler) floorSignature() string {
-	root := h.config.Store.Root()
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return ""
-	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		name := entry.Name()
-		if name == "runners.json" || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".lock") || !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	var b strings.Builder
-	for _, name := range names {
-		info, err := os.Stat(filepath.Join(root, name))
-		if err != nil {
-			return ""
-		}
-		fmt.Fprintf(&b, "%s %s\n", name, store.FileStamp(info))
-	}
-	return b.String()
+	return h.config.Store.FloorSignature()
 }
 
 // floorNext is the earliest moment a saved deadline can come due on this
@@ -1488,11 +1490,11 @@ func (h *Handler) scheduleJobTimer() {
 		return
 	}
 	// The timer only reads deadlines, so the shared listing serves it.
-	items, err := h.config.Store.ListShared()
+	board, err := h.config.Store.SharedBoard()
 	if err != nil {
 		return
 	}
-	h.armJobTimer(items, h.clock(), h.lastFacts())
+	h.armJobTimer(board.Items, h.clock(), h.lastFacts())
 }
 
 // armJobTimer sets the job timer for the soonest deadline among items, a
@@ -1629,4 +1631,15 @@ func (h *Handler) runJobTimer() {
 	held, _ := h.leases()
 	h.settleJobs(false, held)
 	h.scheduleJobTimer()
+}
+
+// holdSignature excludes renewal timestamps: the next expiry is kept separately.
+// A reservation, release, or change of purpose invalidates the idle settle.
+func holdSignature(held []lease.Lease) string {
+	rows := make([]string, 0, len(held))
+	for _, l := range held {
+		rows = append(rows, fmt.Sprintf("%q %d %q %q %q %d %t %t %t %q %q", l.ID, l.Job, l.Worker, l.Machine, l.Handle, l.Slot, l.ThreadOnly, l.StopOnly, l.Asleep, l.Publish, l.Merge))
+	}
+	slices.Sort(rows)
+	return strings.Join(rows, "\n")
 }

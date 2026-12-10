@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -239,34 +240,40 @@ type workstreamCount struct{ needsYou, merged, total int }
 // workstream they belong to: the one that took the job in by membership, or
 // else the go-ahead group that started it, which on the desk is the workstream.
 func (h *Handler) workstreamCounts(r *http.Request, all factory.OrgWorkstreams) (map[string]workstreamCount, error) {
-	items, err := h.readableJobs(r)
-	if err != nil {
-		return nil, err
-	}
 	member := map[int]string{}
 	for id, ws := range all {
 		for _, job := range ws.Jobs {
 			member[job] = id
 		}
 	}
+	groups, counts, err := h.indexedWorkstreams(member)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]workstreamCount{}
-	for _, it := range items {
-		group, ok := member[it.ID]
-		if !ok {
-			group = it.PolicyGroup
-		}
-		if !strings.HasPrefix(group, workstreamIDPrefix) {
+	r = h.withJobSight(r)
+	sight, repoless := h.jobSightWith(r, member), h.repolessReader(r)
+	for id, jobs := range groups {
+		if !strings.HasPrefix(id, workstreamIDPrefix) {
 			continue
 		}
-		c := out[group]
-		c.total++
-		if factory.Merged(it) {
-			c.merged++
+		if h.mode() == api.FactorySolo {
+			out[id] = counts[id]
+			continue
 		}
-		if it.State == factory.StateNeedsYou {
-			c.needsYou++
+		visible := make([]int, 0, len(jobs))
+		for i, it := range jobs {
+			if (h.repoVisible(r, itemRepo(it)) || repoless(it)) && sight(it) {
+				visible = append(visible, i)
+			}
 		}
-		out[group] = c
+		if len(visible) == len(jobs) {
+			out[id] = counts[id]
+			continue
+		}
+		for _, i := range visible {
+			out[id] = countJob(out[id], jobs[i])
+		}
 	}
 	return out, nil
 }
@@ -317,9 +324,44 @@ func (h *Handler) writeWorkstream(w http.ResponseWriter, r *http.Request, status
 }
 
 func (h *Handler) workstreamBody(r *http.Request, ws factory.OrgWorkstream, v Viewer) (api.Workstream, error) {
-	items, err := h.readableJobs(r)
+	policy, hasPolicy, err := h.config.Store.Policy(ws.ID)
 	if err != nil {
 		return api.Workstream{}, err
+	}
+	board, err := h.config.Store.SharedBoard()
+	if err != nil {
+		return api.Workstream{}, err
+	}
+	// Membership and the saved policy group both count on this detail page.
+	// Read only their union, including allowance jobs whose visibility is shown.
+	candidates := map[int]factory.Item{}
+	for _, it := range board.ByPolicyGroup[ws.ID] {
+		candidates[it.ID] = it
+	}
+	add := func(ids []int) {
+		for _, id := range ids {
+			if it, ok := board.ByID[id]; ok {
+				candidates[id] = it
+			}
+		}
+	}
+	add(ws.Jobs)
+	for _, allowance := range policy.Allowances {
+		add(allowance.Jobs)
+	}
+	items := make([]factory.Item, 0, len(candidates))
+	for _, it := range candidates {
+		items = append(items, it)
+	}
+	slices.SortFunc(items, func(a, b factory.Item) int {
+		if n := b.Created.Compare(a.Created); n != 0 {
+			return n
+		}
+		return cmp.Compare(b.ID, a.ID)
+	})
+	if h.mode() != api.FactorySolo {
+		visible, _, _ := h.forViewer(r, factory.Snapshot{Items: items})
+		items = visible.Items
 	}
 	var c workstreamCount
 	for _, it := range items {
@@ -335,10 +377,8 @@ func (h *Handler) workstreamBody(r *http.Request, ws factory.OrgWorkstream, v Vi
 		}
 	}
 	goAheads := []api.PolicyAllowance{}
-	if p, ok, err := h.config.Store.Policy(ws.ID); err != nil {
-		return api.Workstream{}, err
-	} else if ok {
-		goAheads = h.policyForViewer(r, p, items).Allowances
+	if hasPolicy {
+		goAheads = h.policyForViewer(r, policy, items).Allowances
 	}
 	spend, err := h.config.Store.WorkstreamSpend()
 	if err != nil {

@@ -778,9 +778,13 @@ func (h *Handler) viewerWantsTick(r *http.Request, data string) bool {
 
 // readableJobs lists jobs with the same repository and project checks as the floor.
 func (h *Handler) readableJobs(r *http.Request) ([]factory.Item, error) {
-	items, err := h.config.Store.List()
-	if err != nil || h.mode() == api.FactorySolo {
-		return items, err
+	board, err := h.config.Store.SharedBoard()
+	if err != nil {
+		return nil, err
+	}
+	items := board.Items
+	if h.mode() == api.FactorySolo {
+		return items, nil
 	}
 	visible, _, _ := h.forViewer(r, factory.Snapshot{Items: items})
 	return visible.Items, nil

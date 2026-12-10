@@ -60,7 +60,8 @@ policy, and tier hydration keeps its existing lookup and reload behavior.
 per finite event delivery, shared by activity filtering and job ticks. The next
 delivery starts fresh, including on the same long-lived event connection, and
 the test changes shares, team membership and a role's verbs between deliveries.
-No floor snapshot or authorization decision is retained across deliveries.
+Every delivery validates the job files again; an unchanged immutable board may
+be reused, but no authorization decision is retained across deliveries.
 
 `TestTokenRowsReuseAnUnchangedFileAndSeeReplacement` covers decoded-token reuse,
 same-size atomic replacement with a preserved modification time, revocation,
@@ -103,6 +104,82 @@ Organization reads also avoid request-wide exclusive locks:
   token reads to zero cache write locks; their stats run outside the cache lock.
   `TestMemberListChecksSessionsOutsideSessionLock` checks session usability
   outside the sessions mutex, including the account and token reads it can make.
+
+Organization board reads now share one immutable, sorted `SharedBoard` for each
+version of the job files and `sharedAround` documents. Metadata validation still
+runs on every access, including atomic replacement with preserved size and mtime,
+in-place edits, removal and repository/checkouts changes. It keeps the original
+`List`, `ListSaved`, `ListReadOnly` and `LocalSeam.Load` copy contracts. The server
+selects `ReadOnlyLoad`; marking and settlement copy only the slices they replace.
+Author hydration runs outside the board lock and transient author projections are
+not retained. Disk retention is read once per settings-file version; app callbacks
+stay live, and log expiry or a clock rollback invalidates the retained projection.
+
+The board contains job-number and policy-group indexes. Workstream grouping and
+unfiltered counts are built once per board and membership reading; membership
+changes in SQLite invalidate them independently of job files. A workstream detail
+reads only the union of its policy group, membership and allowance job indexes.
+Queue positions, recorded pipeline statistics and week spend are retained for up
+to 256 actual visible job selections of the current board and calendar day.
+Repository switches and fresh authorization run before selecting these facts;
+search, dismissal, `MatchAt`, presence and `FromSnapshot` remain per request.
+The floor signature excludes runner presence and pure lease renewals, and
+advances only when the remaining stat-validated JSON inputs change;
+revision reads reuse the same validated envelopes without rereading job JSON.
+
+Deterministic regression gates:
+
+- `TestSharedBoardBuildsOncePerVersion` shares one board across 96 unchanged
+  concurrent reads, with zero job reads or additional board builds; one job edit
+  publishes one replacement. Replacement, surrounding inputs, retention deadlines,
+  settings changes, private copies and unlocked author lookup have companion
+  `TestSharedBoard*` tests. `TestSharedBoardRevisionsReuseValidatedEnvelope` bounds
+  32 unchanged revision reads to zero job-file reads and observes edits and damage.
+- `TestHotBoardReadsReuseOneVersionAndSeeOneEdit` runs repeated queue, job and
+  workstream reads through `ServeHTTP`: after warmup they add zero full listings,
+  job-file reads (including revision-only reads), board builds or queue projections;
+  one edit rebuilds once. `TestWorkstreamBoardIndexRefreshesMembershipAndAccess`
+  covers task/detail/list reads, membership changes and revocation.
+  `TestConcurrentSharedQueueReadersKeepBoardImmutable` covers simultaneous real
+  queue/job rendering without changing the source board.
+- `TestUnchangedHeldFloorSkipsSettleAndExpiredHoldSettlesNextRequest` bounds 16
+  requests over an unchanged running, held floor to zero settlement listings and
+  proves heartbeat-only rewrites add no scans and expiry settles on the next
+  request. The existing due-approval and late-wait
+  tests still prove timer-only invalidation. Settlement remembers live hold purpose,
+  the earliest expiry, saved timers and the unheld runner-recovery deadline.
+- `TestIdlePullTakesNoExclusiveStoreLocks` executes eight fresh idle pull iterations
+  with zero store file-lock attempts. `TestIdleEligibilityReadsTakeNoStoreLocksAndSeeEnqueue`
+  covers 32 simultaneous eligibility reads, enqueue, occupied jobs and busy workers.
+  Only candidates proceed to the existing locked spending/capacity/reservation checks.
+- `TestBoardAdmissionIsBoundedFIFOAndCancellationReleases` proves FIFO admission,
+  cancellation and exact slot accounting; `TestConcurrentQueueRequestsRespectBoardAdmission`
+  admits exactly two of eight requests in its configured fixture. Production bounds
+  finite queue/job/workstream requests to `NumCPU` before settlement or handler locks.
+  Worker long polls and the event stream never hold these slots.
+- `TestWorkstreamWALReadersDoNotQueueBehindTwoConnections` verifies WAL and a pool
+  of `min(64, max(16, 2*NumCPU))` connections, and reads current grants while two
+  connections are occupied. Writers keep their existing transaction/file locks.
+  Grants remain uncached so revocation, role changes and expiry remain current.
+
+Compare the shared read with the existing copy contract using the same 200-job,
+persisted-runner-settings fixture:
+
+```sh
+go test ./internal/factory/store -run '^$' \
+  -bench 'Benchmark(ListLoggedFloor|SharedBoardLoggedFloor)$' -benchmem -count=3
+```
+
+Median diagnostic results on Go 1.26.5, darwin/arm64, Apple M4 Pro:
+
+| Reading | ns/op | B/op | allocs/op |
+| --- | ---: | ---: | ---: |
+| `List` | 3,337,473 | 2,419,782 | 3,458 |
+| `SharedBoard` | 694,910 | 193,976 | 1,469 |
+
+These measure the reading, including fresh metadata validation, rather than the
+complete HTTP response or the concurrent organization stress harness. Timing is
+not a regression gate. Run the new concurrent paths with `go test -race`.
 
 `cachedRead` already stats and reads outside its process-wide cache lock.
 `readSessionHash` retains its existing session transaction lock around account

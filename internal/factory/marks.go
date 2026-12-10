@@ -28,18 +28,26 @@ func localMarks(seam *Seam, st ItemStore) {
 	if !ok || seam.Load == nil {
 		return
 	}
-	load := seam.Load
-	seam.Load = func() (Snapshot, error) {
-		snap, err := load()
-		if err != nil {
-			return snap, err
-		}
-		marks, merr := keeper.Marks()
-		if merr != nil {
+	wrap := func(load func() (Snapshot, error)) func() (Snapshot, error) {
+		return func() (Snapshot, error) {
+			snap, err := load()
+			if err != nil {
+				return snap, err
+			}
+			marks, merr := keeper.Marks()
+			if merr != nil {
+				return snap, nil
+			}
+			if len(marks) > 0 {
+				snap.Items = append([]Item(nil), snap.Items...)
+			}
+			FoldMarks(&snap, marks)
 			return snap, nil
 		}
-		FoldMarks(&snap, marks)
-		return snap, nil
+	}
+	seam.Load = wrap(seam.Load)
+	if seam.ReadOnlyLoad != nil {
+		seam.ReadOnlyLoad = wrap(seam.ReadOnlyLoad)
 	}
 	seam.Mark = func(ids []int, on bool) error {
 		if len(ids) == 0 {

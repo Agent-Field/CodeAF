@@ -9,6 +9,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/run"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -105,6 +106,7 @@ func (h *Handler) prepareAutomaticApprovals(items []factory.Item) ([]factory.Ite
 		return items, err
 	}
 	defer unlock()
+	copied := false
 	for i, candidate := range items {
 		if !h.automaticApprovalAllowed(candidate) {
 			continue
@@ -138,6 +140,10 @@ func (h *Handler) prepareAutomaticApprovals(items []factory.Item) ([]factory.Ite
 			return nil
 		}); e != nil {
 			return items, e
+		}
+		if !copied {
+			items = slices.Clone(items)
+			copied = true
 		}
 		items[i], e = h.config.Store.Get(cur.ID)
 		if e != nil {

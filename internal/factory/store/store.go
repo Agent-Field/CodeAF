@@ -70,6 +70,7 @@ type Store struct {
 	asked atomic.Pointer[factory.MainAgentAsked]
 	// shared is the last [Store.ListShared], reused while the floor is unchanged.
 	shared sharedList
+	board  boardCache
 	// clock is the store's now. A test may hold it still; it is nil in every
 	// real build, which reads as time.Now.
 	clock func() time.Time
@@ -77,7 +78,10 @@ type Store struct {
 	// THE IDLE-COST LAW IS WRITTEN AGAINST IT (PERF.md): a watcher that looks
 	// at the floor ten times a second must not decode the floor ten times a
 	// second, and a counter is how a test proves that without a clock.
-	reads atomic.Int64
+	reads          atomic.Int64
+	exclusiveLocks atomic.Int64
+	fullListings   atomic.Int64
+	revisionReads  atomic.Int64
 	// talks retains the last bounded stop lookup.
 	talks  talkIndex
 	policy policyCache
@@ -319,6 +323,7 @@ func (st *Store) ListSaved() ([]factory.Item, error) { return st.list(false, fal
 func (st *Store) ListReadOnly() ([]factory.Item, error) { return st.list(false, true) }
 
 func (st *Store) list(hydrate, readOnly bool) ([]factory.Item, error) {
+	st.fullListings.Add(1)
 	if !readOnly {
 		st.RecoverQueuedWorkstreamJobs()
 	}
@@ -716,6 +721,16 @@ func (st *Store) Revision(id int) (int, error) {
 	if err := checkID(id); err != nil {
 		return 0, ErrNotFound
 	}
+	// A shared floor already decoded this envelope. Validate its file again
+	// without copying its item or rereading the JSON just to recover an integer.
+	st.shared.mu.Lock()
+	saved := st.shared.files[strconv.Itoa(id)+".json"]
+	st.shared.mu.Unlock()
+	if saved != nil {
+		if info, err := os.Stat(st.ItemPath(id)); err == nil && sameFile(saved.info, info) {
+			return saved.revision, nil
+		}
+	}
 	data, err := os.ReadFile(st.ItemPath(id))
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -723,6 +738,7 @@ func (st *Store) Revision(id int) (int, error) {
 		}
 		return 0, err
 	}
+	st.revisionReads.Add(1)
 	var envelope struct {
 		Schema   int `json:"schema"`
 		Revision int `json:"revision"`
@@ -904,6 +920,7 @@ func (st *Store) tryItemLock(id int, write func() error) error {
 }
 
 func (st *Store) underLock(path string, write func() error) error {
+	st.exclusiveLocks.Add(1)
 	return storeLock(path, false, write)
 }
 
@@ -965,3 +982,12 @@ func checkID(id int) error {
 	}
 	return nil
 }
+
+// ExclusiveLocks counts exclusive store file-lock attempts for deterministic work gates.
+func (st *Store) ExclusiveLocks() int64 { return st.exclusiveLocks.Load() }
+
+// FullListings counts listings that copy every job through the ordinary List contract.
+func (st *Store) FullListings() int64 { return st.fullListings.Load() }
+
+// JobFileReads counts successful job document reads, including revision-only reads.
+func (st *Store) JobFileReads() int64 { return st.reads.Load() + st.revisionReads.Load() }

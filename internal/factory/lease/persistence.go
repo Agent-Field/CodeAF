@@ -107,7 +107,7 @@ func (d *Desk) countRunnerTime(ended []Lease, now time.Time) {
 }
 
 // File is the shared document's name beside the factory's numbered job files.
-const File = "leases.json"
+const File = factory.LeaseFile
 
 // Path names the shared document beside the factory's numbered job files.
 func (d *Desk) Path() string { return filepath.Join(d.store.Root(), File) }

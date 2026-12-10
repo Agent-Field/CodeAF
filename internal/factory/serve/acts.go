@@ -594,12 +594,12 @@ func (h *Handler) carryOutActs(ctx context.Context) {
 	// The bound is against a fault that would otherwise spin: every act is
 	// begun at most once per try, and tries are few.
 	for pass := 0; pass < 500 && ctx.Err() == nil; pass++ {
-		items, err := h.config.Store.ListShared()
+		board, err := h.config.Store.SharedBoard()
 		if err != nil {
 			return
 		}
 		worked := false
-		for _, it := range items {
+		for _, it := range board.Items {
 			if len(it.Acts) == 0 || ctx.Err() != nil {
 				continue
 			}

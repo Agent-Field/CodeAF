@@ -128,15 +128,17 @@ func (h *Handler) newTaskID(prefix string) func() string {
 
 // workstreamJobs are the jobs of ws the caller may see, by number.
 func (h *Handler) workstreamJobs(r *http.Request, ws factory.OrgWorkstream) (map[int]factory.Item, error) {
-	items, err := h.config.Store.List()
-	if err != nil {
-		return nil, err
-	}
 	member, err := h.config.Store.JobWorkstreams()
 	if err != nil {
 		return nil, err
 	}
-	sight := h.jobSight(r)
+	groups, _, err := h.indexedWorkstreams(member)
+	if err != nil {
+		return nil, err
+	}
+	items := groups[ws.ID]
+	r = h.withJobSight(r)
+	sight := h.jobSightWith(r, member)
 	out := map[int]factory.Item{}
 	for _, it := range items {
 		if h.jobWorkstreamOf(it, member) != ws.ID || !h.repoVisible(r, itemRepo(it)) || !sight(it) {
@@ -171,31 +173,20 @@ func (h *Handler) jobsByWorkstream(r *http.Request, scope []factory.OrgWorkstrea
 	if len(scope) == 0 {
 		return nil, nil
 	}
-	items, err := h.config.Store.List()
-	if err != nil {
-		return nil, err
-	}
 	member, err := h.config.Store.JobWorkstreams()
 	if err != nil {
 		return nil, err
 	}
-	grouped := make(map[string][]int, len(scope))
-	for _, ws := range scope {
-		grouped[ws.ID] = nil
-	}
-	for i := range items {
-		ws := h.jobWorkstreamOf(items[i], member)
-		if _, included := grouped[ws]; included {
-			grouped[ws] = append(grouped[ws], i)
-		}
+	grouped, _, err := h.indexedWorkstreams(member)
+	if err != nil {
+		return nil, err
 	}
 	sight := h.jobSightWith(r, member)
 	auth, _ := r.Context().Value(authErrorKey{}).(*authErrorState)
 	repos := map[string]bool{}
 	out := make(map[string]map[int]factory.Item, len(scope))
 	for _, ws := range scope {
-		for _, i := range grouped[ws.ID] {
-			it := items[i]
+		for _, it := range grouped[ws.ID] {
 			repo := itemRepo(it)
 			visible, known := repos[repo]
 			// A later probe can end this sign-in. In that case the current

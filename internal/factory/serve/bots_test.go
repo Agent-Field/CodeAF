@@ -123,9 +123,17 @@ func TestContractC5BotSecretAppearsOnlyOnce(t *testing.T) {
 			t.Fatal("the list contains a credential or its hash")
 		}
 		db := filepath.Join(o.st.Root(), store.WorkstreamsDB)
-		data, err := os.ReadFile(db)
-		if err != nil || !bytes.Contains(data, []byte(hash)) {
-			t.Fatalf("the SQLite file does not hold the token hash: %v", err)
+		// A committed WAL page need not have checkpointed into the main file.
+		kept := false
+		for _, path := range []string{db, db + "-wal"} {
+			data, err := os.ReadFile(path)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			kept = kept || bytes.Contains(data, []byte(hash))
+		}
+		if !kept {
+			t.Fatal("SQLite does not hold the token hash")
 		}
 		if err := filepath.WalkDir(o.st.Root(), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || !entry.Type().IsRegular() {
@@ -135,7 +143,7 @@ func TestContractC5BotSecretAppearsOnlyOnce(t *testing.T) {
 			if err == nil && bytes.Contains(data, []byte(secret)) {
 				t.Errorf("a plain credential was saved in %s", path)
 			}
-			if err == nil && path != db && bytes.Contains(data, []byte(hash)) {
+			if err == nil && path != db && path != db+"-wal" && bytes.Contains(data, []byte(hash)) {
 				t.Errorf("a credential hash was saved outside SQLite in %s", path)
 			}
 			return err

@@ -33,8 +33,8 @@ func (h *Handler) readJobBrief(w http.ResponseWriter, r *http.Request) {
 	// whose next write is a paid read of its issue.
 	if factory.BriefReadable(it) && out.Status != factory.BriefGenerating {
 		out.ReadDue = true
-		if items, err := h.config.Store.List(); err == nil {
-			out.ReadPrice = factory.FirstReadPrice(items)
+		if board, err := h.config.Store.SharedBoard(); err == nil {
+			out.ReadPrice = factory.FirstReadPrice(board.Items)
 		}
 	}
 	h.write(w, http.StatusOK, out)

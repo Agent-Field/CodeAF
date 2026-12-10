@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -377,20 +376,10 @@ func (d *Desk) PullWithSpendAdmission(worker Worker, allowOrg bool, allow func(f
 	d.store.RecoverQueuedWorkstreamJobs()
 	var taken Lease
 	err := d.change(func(doc *document, now time.Time) (bool, error) {
-		pool := append([]string{worker.Handle}, worker.Owners...)
-		for i := range pool {
-			pool[i] = factory.NormalizeHandle(pool[i])
+		full, busy := workerCapacity(worker, doc.Leases)
+		if busy {
+			return false, ErrWorkerBusy
 		}
-		occupied := 0
-		for _, held := range doc.Leases {
-			if worker.Machine != "" && held.Machine == worker.Machine && slices.Contains(pool, factory.NormalizeHandle(held.Handle)) {
-				occupied++
-			}
-			if held.Worker == worker.ID {
-				return false, ErrWorkerBusy
-			}
-		}
-		full := worker.Slots > 0 && occupied >= worker.Slots
 		// The queue is shared with every other look until the floor changes
 		// (queue.go): it is read here and never written.
 		items, err := d.floorQueue()

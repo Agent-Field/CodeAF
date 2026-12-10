@@ -668,29 +668,36 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		pullLooks.Add(1)
 		spendBlocked := false
 		var held lease.Lease
-		err = h.withWorkerSession(current, func() error {
-			return h.workers.st.WithSpendingPolicy(func(current factory.Spending, policyErr error) error {
-				// Pull asks only for a billable candidate, with the same lease
-				// lock held that settles runner reports. Read the ledger here
-				// so a charge recorded after the poll began still counts.
-				periodGate := sync.OnceValues(func() (func(string) error, error) {
-					return h.factoryPeriodGate(current)
+		eligible, lookErr := h.workers.desk.HasEligibleWork(worker, orgCapErr == nil)
+		err = lookErr
+		if err == nil && !eligible {
+			err = lease.ErrNoJob
+		}
+		if eligible && err == nil {
+			err = h.withWorkerSession(current, func() error {
+				return h.workers.st.WithSpendingPolicy(func(current factory.Spending, policyErr error) error {
+					// Pull asks only for a billable candidate, with the same lease
+					// lock held that settles runner reports. Read the ledger here
+					// so a charge recorded after the poll began still counts.
+					periodGate := sync.OnceValues(func() (func(string) error, error) {
+						return h.factoryPeriodGate(current)
+					})
+					var err error
+					held, err = h.workers.desk.PullWithSpendAdmission(worker, orgCapErr == nil, func(it factory.Item) bool {
+						allowed := false
+						if policyErr == nil {
+							gate, err := periodGate()
+							allowed = err == nil && gate(factory.RepoOf(it)) == nil && h.checkJobProjectMonthlyCap(it.ID) == nil
+						}
+						spendBlocked = spendBlocked || !allowed
+						// The server runner's own rule comes after the spend gates,
+						// so a job held at a cap is never asked about GitHub.
+						return allowed && h.serverRunnerAdmits(worker, it, githubAsks)
+					})
+					return err
 				})
-				var err error
-				held, err = h.workers.desk.PullWithSpendAdmission(worker, orgCapErr == nil, func(it factory.Item) bool {
-					allowed := false
-					if policyErr == nil {
-						gate, err := periodGate()
-						allowed = err == nil && gate(factory.RepoOf(it)) == nil && h.checkJobProjectMonthlyCap(it.ID) == nil
-					}
-					spendBlocked = spendBlocked || !allowed
-					// The server runner's own rule comes after the spend gates,
-					// so a job held at a cap is never asked about GitHub.
-					return allowed && h.serverRunnerAdmits(worker, it, githubAsks)
-				})
-				return err
 			})
-		})
+		}
 		h.workers.mu.RUnlock()
 		// A member's job the server runner left for want of its starter's
 		// GitHub access asks the starter, now the pull's locks are let go.

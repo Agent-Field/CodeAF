@@ -2,6 +2,7 @@ package serve
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -25,6 +26,7 @@ import (
 func (h *Handler) prepareAutomaticRepairs(items []factory.Item) ([]factory.Item, error) {
 	h.repairing.Lock()
 	defer h.repairing.Unlock()
+	copied := false
 	for i, candidate := range items {
 		if _, ok := factory.AutoRepairDue(candidate); !ok || !h.repoOn(candidate) {
 			continue
@@ -61,6 +63,10 @@ func (h *Handler) prepareAutomaticRepairs(items []factory.Item) ([]factory.Item,
 			}
 		}
 		if fresh, e := h.config.Store.Get(candidate.ID); e == nil {
+			if !copied {
+				items = slices.Clone(items)
+				copied = true
+			}
 			items[i] = fresh
 		}
 	}
