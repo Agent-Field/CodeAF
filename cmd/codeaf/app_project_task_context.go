@@ -76,13 +76,14 @@ func (b *appBackend) privateProjectContextReader(a *appAgent, ref *appwire.Proje
 		return turn.Err()
 	}
 	req.MaxAnswer = 2 << 20
-	result := &appProjectTaskReader{check: check, read: func(turn context.Context) string {
+	readEvidence := func(turn context.Context) string {
 		var response api.ProjectTaskContext
 		if err := read(turn, req, &response); err != nil {
 			return ""
 		}
 		return privateProjectEvidence(response.Pages)
-	}}
+	}
+	result := &appProjectTaskReader{check: check, read: readEvidence}
 	if signed == "" {
 		return result, nil
 	}
@@ -99,11 +100,15 @@ func (b *appBackend) privateProjectContextReader(a *appAgent, ref *appwire.Proje
 		if err := verify(turn); err != nil {
 			return "", err
 		}
-		evidence := result.read(turn)
+		evidence := readEvidence(turn)
 		if err := verify(turn); err != nil {
 			return "", err
 		}
 		return evidence, nil
+	}
+	result.read = func(turn context.Context) string {
+		evidence, _ := result.signed(turn)
+		return evidence
 	}
 	return result, nil
 }

@@ -161,7 +161,7 @@ func factoryWorkstreamAgent(st *store.Store, load func() (config.Config, error))
 		if turn.Org != nil {
 			cfg.Workstream, cfg.OrgSetup = nil, turn.Org.Setup
 		}
-		if sourceKey != "" {
+		if turn.SourceAllowlisted {
 			cfg.SearchProvider, cfg.SearchFetcher = nil, nil
 		}
 		// THE PROMPT SAYS WHAT THE BELT CARRIES. It is written once the search

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -278,6 +279,48 @@ func normalizeWorkstream(w factory.OrgWorkstream) factory.OrgWorkstream {
 }
 
 func putWorkstream(tx *sql.Tx, w factory.OrgWorkstream) error {
+	before, _, err := readWorkstream(tx, w.ID)
+	if err != nil {
+		return err
+	}
+	stampTaskPageReadGeneration(before, &w)
+	return writeWorkstream(tx, w)
+}
+
+// stampTaskPageReadGeneration moves forward when pages become restricted, are
+// reallowed, or are removed after a restriction. Ordinary page edits keep the key.
+func stampTaskPageReadGeneration(before factory.OrgWorkstream, w *factory.OrgWorkstream) {
+	restricted := func(pages []factory.WorkstreamPage) []string {
+		var ids []string
+		for _, page := range pages {
+			if page.TaskReadRestricted() {
+				ids = append(ids, page.ID)
+			}
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	w.TaskPageReadGeneration = max(w.TaskPageReadGeneration, before.TaskPageReadGeneration)
+	if !slices.Equal(restricted(before.Pages), restricted(w.Pages)) {
+		w.TaskPageReadGeneration++
+		return
+	}
+	if w.TaskPageReadGeneration == 0 {
+		return
+	}
+	current := make(map[string]bool, len(w.Pages))
+	for _, page := range w.Pages {
+		current[page.ID] = true
+	}
+	for _, page := range before.Pages {
+		if !current[page.ID] {
+			w.TaskPageReadGeneration++
+			return
+		}
+	}
+}
+
+func writeWorkstream(tx *sql.Tx, w factory.OrgWorkstream) error {
 	doc, err := json.Marshal(w)
 	if err != nil {
 		return err
@@ -450,6 +493,7 @@ func (st *Store) editWorkstreams(bump bool, edit func(all factory.OrgWorkstreams
 		}
 		before := make(map[string]factory.OrgWorkstream, len(all))
 		for id, w := range all {
+			w.Pages = slices.Clone(w.Pages)
 			before[id] = w
 		}
 		changed, err := edit(all)
@@ -504,8 +548,9 @@ func (st *Store) editWorkstreams(bump bool, edit func(all factory.OrgWorkstreams
 			} else {
 				w.Rev = before[id].Rev
 			}
+			stampTaskPageReadGeneration(before[id], &w)
 			all[id] = normalizeWorkstream(w)
-			if err := putWorkstream(tx, all[id]); err != nil {
+			if err := writeWorkstream(tx, all[id]); err != nil {
 				return err
 			}
 		}

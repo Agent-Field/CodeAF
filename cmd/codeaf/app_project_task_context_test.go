@@ -27,7 +27,9 @@ func TestPrivateTaskSendRechecksProjectAccessAndDoesNotReplay(t *testing.T) {
 	t.Setenv("CODEAF_SYNC_URL", "off")
 	const shared = "Make arrow keys optional."
 	const restricted = "Private budget appendix."
+	const continuation = "opaque-private-continuation"
 	var reads atomic.Int32
+	var pagesRestricted atomic.Bool
 	var switchDuringRead atomic.Bool
 	var signerChanged atomic.Bool
 	var identityUnavailable atomic.Bool
@@ -50,10 +52,10 @@ func TestPrivateTaskSendRechecksProjectAccessAndDoesNotReplay(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]string{"handle": handle})
 		case "/v1/workstreams/ws_fixture/task-context":
+			reads.Add(1)
 			if switchDuringRead.Load() {
-				reads.Add(1)
 				signerChanged.Store(true)
-			} else if reads.Add(1) > 1 {
+			} else if pagesRestricted.Load() {
 				w.WriteHeader(http.StatusNotFound)
 				_ = json.NewEncoder(w).Encode(map[string]string{"error": restricted})
 				return
@@ -67,13 +69,22 @@ func TestPrivateTaskSendRechecksProjectAccessAndDoesNotReplay(t *testing.T) {
 	t.Cleanup(org.Close)
 
 	requests := make(chan string, 12)
+	var modelSteps atomic.Int32
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, _ := io.ReadAll(r.Body)
+		frame := `{"choices":[{"index":0,"delta":{"role":"assistant","content":"I can help."},"finish_reason":"stop"}]}`
 		if strings.HasSuffix(r.URL.Path, "/chat/completions") {
 			requests <- string(data)
+			if modelSteps.Add(1) == 1 {
+				// The first model request has already received the shared page.
+				// Restrict it now, before returning a harmless directory listing call.
+				pagesRestricted.Store(true)
+				frame = `{"choices":[{"index":0,"delta":{"role":"assistant","reasoning_details":[{"type":"reasoning.encrypted","data":"` +
+					continuation + `","index":0}],"tool_calls":[{"index":0,"id":"task-list-call","type":"function","function":{"name":"ls","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`
+			}
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, "data: "+`{"choices":[{"index":0,"delta":{"role":"assistant","content":"I can help."},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+		fmt.Fprint(w, "data: "+frame+"\n\ndata: [DONE]\n\n")
 	}))
 	t.Cleanup(model.Close)
 	transcript := filepath.Join(t.TempDir(), "transcript.jsonl")
@@ -108,7 +119,7 @@ func TestPrivateTaskSendRechecksProjectAccessAndDoesNotReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := wireOver(t, b)
-	send := func(text, clientID string) string {
+	send := func(text, clientID string, steps int) []string {
 		t.Helper()
 		var turn appwire.TurnResult
 		w.must("agents.send", map[string]any{
@@ -125,27 +136,34 @@ func TestPrivateTaskSendRechecksProjectAccessAndDoesNotReplay(t *testing.T) {
 			}
 			return true
 		})
-		select {
-		case request := <-requests:
-			return request
-		default:
-			t.Fatal("send did not reach the scripted provider")
-			return ""
+		var seen []string
+		for range steps {
+			select {
+			case request := <-requests:
+				seen = append(seen, request)
+			default:
+				t.Fatalf("the scripted provider received %d requests, want %d", len(seen), steps)
+			}
 		}
+		return seen
 	}
 
-	// An omitted client id must still get the same local-only, one-shot context.
-	first := send("Start this task.", "")
-	if !strings.Contains(first, shared) || strings.Contains(first, restricted) {
-		t.Fatalf("first provider read lacks the authorized page or contains restricted words")
+	// An omitted client id still gets private context for each dispatch.
+	first := send("Start this task.", "", 2)
+	if !strings.Contains(first[0], shared) || strings.Contains(first[0], restricted) {
+		t.Fatal("first provider request lacks the authorized page or contains restricted words")
 	}
-	later := send("Keep going.", "next-task-turn")
-	if strings.Contains(later, shared) || strings.Contains(later, restricted) ||
+	if strings.Contains(first[1], shared) || strings.Contains(first[1], restricted) ||
+		strings.Contains(first[1], continuation) || !strings.Contains(first[1], `"tool_call_id":"task-list-call"`) {
+		t.Fatal("the tool continuation replayed revoked evidence or lost the tool result")
+	}
+	later := send("Keep going.", "next-task-turn", 1)[0]
+	if strings.Contains(later, shared) || strings.Contains(later, restricted) || strings.Contains(later, continuation) ||
 		!strings.Contains(later, "Start this task.") || !strings.Contains(later, "I can help.") || !strings.Contains(later, "Keep going.") {
-		t.Fatal("the next provider read replayed the page or lost the conversation")
+		t.Fatal("the next turn replayed the page or lost the conversation")
 	}
-	if reads.Load() != 2 {
-		t.Fatalf("authorized endpoint reads = %d, want 2", reads.Load())
+	if reads.Load() != 5 {
+		t.Fatalf("authorized endpoint reads = %d, want the two preflights and three dispatches", reads.Load())
 	}
 	refuse := func(text string) {
 		t.Helper()
@@ -159,7 +177,7 @@ func TestPrivateTaskSendRechecksProjectAccessAndDoesNotReplay(t *testing.T) {
 	}
 	signerChanged.Store(true)
 	refuse("mismatch-before-read")
-	if reads.Load() != 2 {
+	if reads.Load() != 5 {
 		t.Fatalf("mismatched signer opened a project read: reads=%d", reads.Load())
 	}
 	signerChanged.Store(false)
@@ -168,7 +186,7 @@ func TestPrivateTaskSendRechecksProjectAccessAndDoesNotReplay(t *testing.T) {
 	identityUnavailable.Store(false)
 	switchDuringRead.Store(true)
 	refuse("mismatch-during-read")
-	if reads.Load() != 3 || len(requests) != 0 {
+	if reads.Load() != 6 || len(requests) != 0 {
 		t.Fatalf("changing the signer during document read reached the model: project reads=%d, model calls=%d", reads.Load(), len(requests))
 	}
 
@@ -176,7 +194,7 @@ func TestPrivateTaskSendRechecksProjectAccessAndDoesNotReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(saved), shared) || strings.Contains(string(saved), restricted) ||
+	if strings.Contains(string(saved), shared) || strings.Contains(string(saved), restricted) || strings.Contains(string(saved), continuation) ||
 		strings.Contains(string(saved), "owner-fixture-token") || strings.Contains(string(saved), "org_fixture") ||
 		strings.Contains(string(saved), "mismatch-before-read") || strings.Contains(string(saved), "identity-unavailable") ||
 		strings.Contains(string(saved), "mismatch-during-read") {

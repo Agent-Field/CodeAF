@@ -327,9 +327,8 @@ func (h *Handler) launchLocked(r pendingRun) error {
 		// ended: runTaskTurn touches no workstreams database before it returns.
 		// It comes after the lease, which keeps the plain words: a resume
 		// replays them through startTaskRun, and so through a fresh packet.
-		sourceKey, err := door.ProjectSourceSessionKey(ctx)
+		sourceKey, err := stampAgentSourceScope(&run)
 		if err == nil {
-			run.SourceScopeKey = &sourceKey
 			if r.retry != nil {
 				if sourceKey != r.retryScopeKey {
 					err = errRetryQuote

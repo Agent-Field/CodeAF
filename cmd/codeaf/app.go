@@ -3080,16 +3080,10 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 		if start != nil || a.hosted != nil || !live.conn.acceptsPrivateProjectContext() {
 			return 0, taskChatSignerChanged()
 		}
-		evidence, err := projectTaskContext.signed(context.Background())
-		if err != nil {
+		// A signer change during preflight refuses the send before it reaches the journal.
+		// Each model dispatch independently reads the organization's current project access.
+		if _, err := projectTaskContext.signed(context.Background()); err != nil {
 			return 0, err
-		}
-		check := projectTaskContext.check
-		projectTaskContext.read = func(turn context.Context) string {
-			if turn.Err() != nil || check() != nil {
-				return ""
-			}
-			return evidence
 		}
 	}
 	var firstQuote *provider.QuoteBudget

@@ -1,12 +1,14 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -125,6 +127,113 @@ func TestProjectTaskContextSharesAcceptedOverviewAndProtectsOtherDocuments(t *te
 	packet, _ = o.h.taskPacket(ctx, door, task.ID, task.Title)
 	if strings.Contains(packet.modelText(), accepted) || strings.Contains(packet.modelText(), restricted) {
 		t.Fatalf("project restriction allowed protected words: %s", packet.modelText())
+	}
+}
+
+func TestTaskResumeKeepsHistoryScopedAfterLastRestrictedPageIsDeleted(t *testing.T) {
+	o := newWSOrg(t)
+	turns := make(chan AgentTurn, 1)
+	o.serverMode(t, func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error) {
+		turns <- turn
+		<-ctx.Done()
+		return AgentTurnEnd{}, ctx.Err()
+	})
+	yes, no := true, false
+	project := o.create(t, "santosh", api.WorkstreamNew{Name: "Browser game", Pages: []factory.WorkstreamPage{
+		{Title: "Overview", Kind: "overview", BodyMD: "Task checklist.", ReadByJobs: &yes},
+	}})
+	path := "/v1/workstreams/" + project.ID
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Check the game controls", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	door := &agentDoor{h: o.h, id: project.ID, asker: "santosh", runTask: task.ID}
+	taskArgs, _ := json.Marshal(map[string]string{"task": task.ID, "state": "running"})
+	if _, err := door.Work(t.Context(), "ws_task_update", taskArgs); err != nil {
+		t.Fatal(err)
+	}
+	task, err := door.task(t.Context(), task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, _, err := o.st.Workstream(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextRun := func() AgentTurn {
+		t.Helper()
+		select {
+		case turn := <-turns:
+			if !o.h.stopTaskTurn(ws.ID, task.ID) {
+				t.Fatal("could not stop the probe run")
+			}
+			o.settle()
+			if turn.SourceScopeKey == nil || turn.SourceAllowlisted {
+				t.Fatal("the task run lacks a history key or treats page sharing as a source allowlist")
+			}
+			return turn
+		case <-time.After(5 * time.Second):
+			t.Fatal("the task did not reach its runner")
+			return AgentTurn{}
+		}
+	}
+	if err := o.h.runTaskTurn(ws, task, "santosh", "Start."); err != nil {
+		t.Fatal(err)
+	}
+	if first := nextRun(); *first.SourceScopeKey != "" {
+		t.Fatal("a task with no restrictions did not use its ordinary history")
+	}
+	history := func() string {
+		t.Helper()
+		key, err := door.ProjectSourceSessionKey(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	patchPage := func(patch api.PagePatch) {
+		t.Helper()
+		page := project.Pages[0]
+		o.do(t, "santosh", http.MethodPatch, path+"/pages/"+page.ID, page.Rev, patch, 200, &project)
+	}
+	patchPage(api.PagePatch{ReadByJobs: &no})
+	firstRestricted := history()
+	if firstRestricted == "" {
+		t.Fatal("restricting the page kept the legacy history")
+	}
+	title := "Renamed checklist"
+	patchPage(api.PagePatch{Title: &title})
+	if got := history(); got != firstRestricted {
+		t.Fatal("an ordinary title edit changed the task history scope")
+	}
+	patchPage(api.PagePatch{ReadByJobs: &yes})
+	reallowed := history()
+	if reallowed == "" || reallowed == firstRestricted {
+		t.Fatal("reallowing the last page reopened an earlier history")
+	}
+	patchPage(api.PagePatch{ReadByJobs: &no})
+	restrictedAgain := history()
+	if restrictedAgain == "" || restrictedAgain == reallowed || restrictedAgain == firstRestricted {
+		t.Fatal("restricting the page again reopened an earlier history")
+	}
+	o.do(t, "santosh", http.MethodDelete, path+"/pages/"+project.Pages[0].ID, -1, nil, 200, &project)
+	if len(project.Pages) != 0 {
+		t.Fatal("the last restricted page is still present")
+	}
+	deleted := history()
+	if deleted == "" || deleted == restrictedAgain || deleted == reallowed || deleted == firstRestricted {
+		t.Fatal("deleting the last restricted page reopened an earlier history")
+	}
+	o.h.resumeTaskRun(ws, task, "santosh", "Keep going.", "")
+	if resumed := nextRun(); *resumed.SourceScopeKey != deleted {
+		t.Fatal("the resumed task did not use the deletion's history generation")
+	}
+
+	scope := factory.AgentReadScope{FileIDs: []string{}, RepositoryIDs: []string{}, CollectionIDs: []string{}}
+	run := AgentTurn{Door: libraryDoor{door}, Skills: []api.OrgSkill{{OrgSkillSummary: api.OrgSkillSummary{Name: "Review checklist"}}}}
+	if _, err := stampAgentSourceScope(&run); err != nil || run.SourceAllowlisted || len(run.Skills) != 1 {
+		t.Fatalf("page-only restrictions discarded a skill: %+v (%v)", run.Skills, err)
+	}
+	o.do(t, "santosh", http.MethodPut, path+"/agent-read-scope", project.Rev, map[string]any{"scope": scope}, 200, nil)
+	if _, err := stampAgentSourceScope(&run); err != nil || !run.SourceAllowlisted || len(run.Skills) != 0 {
+		t.Fatalf("an explicit allowlist did not restrict skills: %+v (%v)", run.Skills, err)
 	}
 }
 

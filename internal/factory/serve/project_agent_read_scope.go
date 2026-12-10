@@ -160,10 +160,23 @@ func (d *agentDoor) CanReadProjectSource(_ context.Context, kind, id string) boo
 
 // ProjectSourceSessionKey separates saved context when its source permissions change.
 func (d *agentDoor) ProjectSourceSessionKey(context.Context) (string, error) {
+	key, _, err := d.projectSourcePolicy()
+	return key, err
+}
+
+func (d *agentDoor) projectSourcePolicy() (string, bool, error) {
 	var restricted []string
+	type generation struct {
+		Project string `json:"project"`
+		Number  uint64 `json:"generation"`
+	}
+	var generations []generation
 	var visit func(factory.OrgWorkstream)
 	if d.readsForTask() {
 		visit = func(ws factory.OrgWorkstream) {
+			if ws.TaskPageReadGeneration != 0 {
+				generations = append(generations, generation{ws.ID, ws.TaskPageReadGeneration})
+			}
 			for _, page := range ws.Pages {
 				if taskPageRestricted(page) {
 					restricted = append(restricted, ws.ID+":"+page.ID)
@@ -172,22 +185,24 @@ func (d *agentDoor) ProjectSourceSessionKey(context.Context) (string, error) {
 		}
 	}
 	scopes, err := d.readableProjectScopes(visit)
-	if err != nil || len(scopes) == 0 && len(restricted) == 0 {
-		return "", err
+	allowlisted := len(scopes) > 0
+	if err != nil || !allowlisted && len(restricted) == 0 && len(generations) == 0 {
+		return "", false, err
 	}
 	var policy any = scopes
-	if len(restricted) != 0 {
+	if len(restricted) != 0 || len(generations) != 0 {
 		slices.Sort(restricted)
 		policy = struct {
-			Scopes     projectReadScopes `json:"allowlists"`
-			Restricted []string          `json:"restricted_task_pages"`
-		}{scopes, restricted}
+			Scopes      projectReadScopes `json:"allowlists"`
+			Restricted  []string          `json:"restricted_task_pages"`
+			Generations []generation      `json:"task_page_read_generations,omitempty"`
+		}{scopes, restricted, generations}
 	}
 	raw, err := json.Marshal(policy)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+	return fmt.Sprintf("%x", sha256.Sum256(raw)), allowlisted, nil
 }
 
 func (d *agentDoor) restrictProjectRead(ws *factory.OrgWorkstream) error {
@@ -258,21 +273,22 @@ func (d *agentDoor) readableProjectScopes(visit func(factory.OrgWorkstream)) (pr
 	return d.h.visitProjectReadScopes(d.id, visit)
 }
 
-// stampChatSourceScope binds the chat's prelude to the current source policy.
-func stampChatSourceScope(ctx context.Context, run *AgentTurn) error {
+// stampAgentSourceScope pins the policy for the packet and separately records whether it limits external sources.
+func stampAgentSourceScope(run *AgentTurn) (string, error) {
 	door, ok := run.Door.(interface {
-		ProjectSourceSessionKey(context.Context) (string, error)
+		projectSourcePolicy() (string, bool, error)
 	})
 	if !ok {
-		return nil
+		return "", nil
 	}
-	key, err := door.ProjectSourceSessionKey(ctx)
+	key, allowlisted, err := door.projectSourcePolicy()
 	if err != nil {
-		return err
+		return "", err
 	}
 	run.SourceScopeKey = &key
-	if key != "" {
+	run.SourceAllowlisted = allowlisted
+	if allowlisted {
 		run.Skills = nil
 	}
-	return nil
+	return key, nil
 }

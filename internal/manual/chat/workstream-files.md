@@ -127,6 +127,8 @@ When you ask Afi from a task, Afi can use the project documents currently shared
 
 In an organization, open **Task Afi** from the task to resume the chat for your signed-in account. If you switch accounts, **Task Afi** opens that account’s chat or starts a fresh one. Afi needs to confirm who is signed in before it can continue an organization task chat.
 
+A page restriction starts a new history for later server-run task attempts. Deleting or reallowing a restricted page keeps earlier task histories separate.
+
 ## Files count and Changed by names
 
 The Files tab and All files heading count the same actual files, including files inside folded folders and inherited files. Folders and the automatically kept Decisions row are navigation, not extra files. Opening a folder does not change the total. Changed by and a document's details use display names, such as Marco and Lena, rather than lower-case handles.

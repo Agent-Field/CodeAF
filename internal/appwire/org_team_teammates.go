@@ -40,11 +40,8 @@ func init() {
 			if row.ID != team {
 				continue
 			}
-			found, err := readDirectoryCandidates(ctx, o, conn, "", "")
+			found, err := readDirectoryCandidates(ctx, o, conn, "", "", row.Members)
 			if err == nil {
-				found.People = slices.DeleteFunc(found.People, func(person directoryCandidate) bool {
-					return slices.Contains(row.Members, person.Handle)
-				})
 				withCallerEvidence(ctx, o, conn, found.People)
 			}
 			return found, err

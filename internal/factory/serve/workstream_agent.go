@@ -69,7 +69,9 @@ type AgentRunner func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error)
 type AgentTurn struct {
 	// SourceScopeKey pins the policy that admitted a task packet's inputs.
 	SourceScopeKey *string
-	CrewID         string
+	// SourceAllowlisted limits external sources. Page sharing alone only isolates task history.
+	SourceAllowlisted bool
+	CrewID            string
 	// Workstream is the workstream's id, Name its name when the turn began.
 	Workstream, Name string
 	// Turn names this message; Asker is the handle of who sent it.
@@ -981,7 +983,7 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 	}
 	err := h.checkCrewMonthlyCap(run.CrewID, 0)
 	if err == nil {
-		err = stampChatSourceScope(ctx, &run)
+		_, err = stampAgentSourceScope(&run)
 	}
 	var p afiPreferenceState
 	private := run.Agent == nil && run.Org == nil

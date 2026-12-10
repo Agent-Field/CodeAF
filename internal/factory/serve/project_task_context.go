@@ -19,7 +19,7 @@ func taskPageShared(p factory.WorkstreamPage) bool {
 }
 
 func taskPageRestricted(p factory.WorkstreamPage) bool {
-	return p.ReadByJobs != nil && !*p.ReadByJobs
+	return p.TaskReadRestricted()
 }
 
 func (d *agentDoor) readsForTask() bool { return d.runTask != "" || d.taskContext }
