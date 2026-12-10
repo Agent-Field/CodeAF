@@ -69,7 +69,8 @@ After that the organization has its own window: switch to it with the switcher, 
 An organization is a server someone runs. `docs/organizations.md` says what runs where
 and who can see what, with a ten-minute path to a first hosted chat; `deploy/org/README.md`
 is the operator's guide to the published images, HTTPS, backups and upgrades. `deploy/org/compose.yaml`
-starts the organization server, AgentField, SWE-AF, PR-AF, runner and relay, with an
+starts the organization server, the AgentField control plane, the two agents that build
+an issue into a pull request and review one, and the factory's runners, with an
 optional machine for hosted chats. Clone the repository, go to `deploy/org`, run
 `./setup.sh` to generate secrets, then `docker compose up -d --build`.
 `./operator-link.sh` prints a secret link: it works once, lasts 24 hours, and whoever
@@ -89,9 +90,9 @@ projects. The existing-cluster root supports other providers. Nodes, disks,
 ingress, egress and optional Cloud NAT cost money; budget alerts do not cap spending.
 Before destroying GKE, set `deletion_protection = false` and apply.
 
-The server, AgentField, relay, PR-AF and optional hosted-chats machine remain
-singletons. Runners have separate homes and pod-derived identities. Multiple SWE-AF
-replicas require explicit opt-in and AgentField node-instance support. Hosted chats
+Every service but the runners runs as one copy. Runners have separate homes and
+pod-derived identities. More than one copy of the build agent requires explicit opt-in
+and AgentField node-instance support. Hosted chats
 default off and require UID switching and fencing; leave them off when the cluster
 cannot provide both. Keys belong in the existing Kubernetes Secret, never Helm values.
 
