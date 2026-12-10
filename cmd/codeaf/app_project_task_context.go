@@ -118,15 +118,26 @@ type appProjectTaskSubmit struct {
 func (p *appProjectTaskSubmits) hold(clientID string, read appProjectTaskReader) func() {
 	hold := &appProjectTaskSubmit{clientID: clientID, read: read}
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.pending = hold
-	p.mu.Unlock()
 	return func() {
 		p.mu.Lock()
+		defer p.mu.Unlock()
 		if p.pending == hold {
 			p.pending = nil
 		}
-		p.mu.Unlock()
 	}
+}
+
+func (p *appProjectTaskSubmits) take(clientID string) *appProjectTaskSubmit {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	hold := p.pending
+	if hold == nil || hold.clientID != clientID {
+		return nil
+	}
+	p.pending = nil
+	return hold
 }
 
 func (p *appProjectTaskSubmits) context(next func(context.Context, string) (context.Context, error)) func(context.Context, string) (context.Context, error) {
@@ -135,15 +146,8 @@ func (p *appProjectTaskSubmits) context(next func(context.Context, string) (cont
 		if err != nil {
 			return nil, err
 		}
-		p.mu.Lock()
-		hold := p.pending
-		if hold == nil || hold.clientID != clientID {
-			p.mu.Unlock()
-			return ctx, nil
-		}
-		p.pending = nil
-		p.mu.Unlock()
-		if provider.QuoteBudgetFrom(ctx) != nil {
+		hold := p.take(clientID)
+		if hold == nil || provider.QuoteBudgetFrom(ctx) != nil {
 			return ctx, nil
 		}
 		return session.WithPrivateProjectTaskContext(ctx, hold.read), nil
