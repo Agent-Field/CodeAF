@@ -34,6 +34,12 @@ type AgentFieldRun struct {
 	URL string `json:"url,omitempty"`
 	// Host is the machine the node said it runs on when the run began.
 	Host string `json:"host,omitempty"`
+	// NodeInstance identifies the process that accepted this run.
+	NodeInstance string `json:"node_instance,omitempty"`
+	// ProgressAt and ProgressKey survive a follower restart without treating
+	// another reading of an unchanged tree as progress.
+	ProgressAt  time.Time `json:"progress_at,omitzero"`
+	ProgressKey string    `json:"progress_key,omitempty"`
 	// EndOwed says this run is an agentfield step's whose end the step has
 	// not yet taken as its outcome: set when the step starts the run, cleared
 	// when the step reads the run's end. A RUN WHOSE END IS OWED IS THE STEP'S

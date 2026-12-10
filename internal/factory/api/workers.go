@@ -313,8 +313,10 @@ func WorkerJob(it factory.Item) Job {
 // WorkerDone names the final product state; ready distinguishes proof that
 // still needs a person from another open question.
 type WorkerDone struct {
-	State string `json:"state,omitempty"`
-	Ready bool   `json:"ready,omitempty"`
+	// Reason travels with a refusal's completion even if its separate report failed.
+	Reason string `json:"reason,omitempty"`
+	State  string `json:"state,omitempty"`
+	Ready  bool   `json:"ready,omitempty"`
 }
 
 // ToWorkerReport is the single vocabulary boundary for worker writes.

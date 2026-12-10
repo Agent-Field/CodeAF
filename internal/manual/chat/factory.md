@@ -868,7 +868,7 @@ A repository says it with `adapt:` in its `.codeaf/factory.yaml`: one word for e
 
 Issues are the factory's only work items, including briefs handed over from chat. GitHub imports issues only; pull requests never become queue rows or review jobs. New jobs cannot select a PR or standalone CI pipeline.
 
-An issue keeps the PR it opens, its checks, reviews and merge status. One final Follow PR step handles bounded CI, requested-review and conflict repairs until merge or closure. Initial publication approval permits checked maintenance pushes to the same PR within budget; merge remains your decision. Take over pauses automation for an ordinary working conversation; Resume pipeline checks that work and continues. On upgrade, the factory permanently removes old standalone PR jobs, their factory-owned conversations, local worktrees, generated local branches and activity records, including worker copies. No archive of those jobs is kept. Issue jobs and their linked PR information remain. Nothing on GitHub is deleted or changed by this cleanup.
+An issue keeps the PR it opens, its checks, reviews and merge status. One final Follow PR step handles bounded CI, requested-review and conflict repairs until merge or closure. Initial publication approval permits checked maintenance pushes to the same PR within budget; merge remains your decision. Take over is available when this app engine serves the factory's chats. It pauses automation for an ordinary working conversation; Resume pipeline checks that work and continues. Organization jobs whose chats are on the machine running them do not offer Take over. On upgrade, the factory permanently removes old standalone PR jobs, their factory-owned conversations, local worktrees, generated local branches and activity records, including worker copies. No archive of those jobs is kept. Issue jobs and their linked PR information remain. Nothing on GitHub is deleted or changed by this cleanup.
 
 ## step label — readable names without changing step ids
 
@@ -2005,3 +2005,28 @@ already took can still report its spending.
 Add this computer starts the usual runner under your Factory sign-in.
 Check the runner list to confirm that it joined. Another runner already using
 this computer's worker lock must release it before this runner can start.
+
+## a started job returned to Backlog — runner refusal, lost lease, budget, job log
+
+A started job returned to Backlog keeps a plain log line explaining why.
+A runner that could not start it sends the reason with its completion, even
+when its separate report was lost. An older runner that sends no reason gets
+an incomplete-work explanation. Stop, a budget stop and unassignment keep
+their explanations too. A runner handing work back, or losing its lease,
+records why the job is waiting again.
+
+Bring back deliberately clears a dropped job's run and log. It leaves a fresh
+Backlog job with no fallback explanation. If a runner's lease expires before
+its first report, the job keeps its question and failure without creating a run.
+
+## a stalled queued job needs you — no computer picked it up, idle runner slots
+
+When the stall watchdog hands a job to its person, the job appears in
+Needs you and its count. It has no queue position while it waits on you.
+Its log and wait explain why, including when the factory has no manager
+to ask. When the stall clears, its normal queue state returns.
+
+Free slots alone do not make a runner eligible. A native pipeline rerun
+keeps the computer that owns its worktree; a different computer cannot
+resume files it does not have. The runner must also have permission and
+budget to take the job.

@@ -722,8 +722,9 @@ The job waits for its runner again ("Waiting to start"), never shown as stopped
 by you, and the next lease of the job follows that same run (same run id) to
 its end without dispatching a second build. There is no "interrupted" round, no
 "trying <step> again", and no automatic retry is spent, however many times it
-restarts or re-attaches. Only a person's Stop cancels the run, posting
-cancel-tree once.
+restarts or re-attaches. A person's Stop cancels the run, posting
+cancel-tree once. A lost execution is also cancelled as part of ending it
+(see "lost SWE-AF build" below).
 
 This holds wherever the job was when its runner went away: running, or
 waiting in Needs you on the run's approval. A job whose run goes on with no
@@ -862,3 +863,21 @@ On Windows the default base is `%LOCALAPPDATA%`. The socket directory grants
 access to the current user. The runner uses a shorter name when needed to fit
 the Windows Unix socket limit, then tries the default base if the override
 still exceeds the limit. Choose a short, private override if neither fits.
+
+## lost SWE-AF build — node restarted, unknown execution, failed step, Try again
+
+A build ends as a failed step when AgentField says its execution failed,
+was cancelled, timed out or is unknown or missing. The factory also detects
+that the node registered a new instance. For example, the log says
+"The SWE-AF build was lost when its node restarted."
+
+A run with no change to its execution tree or relayed transcript and no new
+progress note for 30 minutes also fails. Repeated reads do not count as progress. Waiting for your approval
+has no inactivity deadline; a missing execution or changed node instance still
+ends that wait. A brief connection failure alone does not prove a lost build.
+
+The job keeps its work and spending, releases its runner and model access,
+and waits in Needs you with the failed step. **Try again** runs that step again.
+It is never presented as an unread new job. When codeaf reconnects at startup,
+it checks saved executions; a runner that reattaches to an organization's job
+checks its execution too. An old worker cannot restore a reconciled run.

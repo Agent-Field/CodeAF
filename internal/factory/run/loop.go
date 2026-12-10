@@ -2910,7 +2910,11 @@ func endRun(it *factory.Item, now time.Time, why *factory.Failure) *factory.Step
 		loopSay(it, now, "said", stoppedPRWords(it.PullRequest.URL))
 		return cut
 	}
-	loopSay(it, now, "fail", "stopped · branch kept")
+	words := "stopped · branch kept"
+	if why != nil && why.Code != factory.CodeStopped {
+		words = why.Detail
+	}
+	loopSay(it, now, "fail", words)
 	return cut
 }
 
@@ -3202,7 +3206,7 @@ func (r *Runner) Answer(id int, yes bool, words string) error {
 			return r.Launch(id)
 		}
 		return r.opts.Store.Update(id, func(cur *factory.Item) error {
-			return declineAskFirst(cur, words)
+			return declineAskFirst(cur, words, r.now())
 		})
 	}
 	lp := r.loop()
@@ -3246,12 +3250,14 @@ func (r *Runner) Answer(id int, yes bool, words string) error {
 
 // declineAskFirst is a no to a job that asked before it starts: it goes back
 // to new, with the person's words on its notes.
-func declineAskFirst(it *factory.Item, words string) error {
+func declineAskFirst(it *factory.Item, words string, now time.Time) error {
 	if it.QKind != factory.QKindAskFirst {
 		return errors.New("job is no longer asking first")
 	}
 	it.State = factory.StateNew
 	it.Question, it.QKind = "", ""
+	ensureStream(it, now)
+	loopSay(it, now, "said", "You chose not to start this job.")
 	if words = strings.TrimSpace(words); words != "" {
 		it.Notes = append(it.Notes, words)
 	}

@@ -133,9 +133,10 @@ type appFactoryCheckCap struct {
 }
 
 type appFactoryHub struct {
-	dir    func() string
-	client *http.Client
-	now    func() time.Time
+	localChats func(string) bool
+	dir        func() string
+	client     *http.Client
+	now        func() time.Time
 
 	// resume, when set, brings the local factory back before a read of its
 	// connection is answered (appfactory_setup.go). It takes the local factory's
@@ -240,6 +241,10 @@ func (b *appBackend) factoryHub() *appFactoryHub {
 	b.factoryOnce.Do(func() {
 		b.factories = newAppFactoryHub()
 		b.factories.resume = b.resumeLocal
+		b.factories.localChats = func(id string) bool {
+			_, err := b.localHostOf(id)
+			return err == nil
+		}
 		b.factories.keptChanged = func() { b.emit.Emit(appwire.EventFactorySessionsChanged, appwire.Empty{}) }
 		b.factories.orgChanged = func(e appwire.FactoryOrgChanged) { b.emit.Emit(appwire.EventFactoryOrgChanged, e) }
 		b.factories.orgPresence = func(e appwire.FactoryOrgPresence) { b.emit.Emit(appwire.EventFactoryOrgPresence, e) }
@@ -777,6 +782,14 @@ func (h *appFactoryHub) readWithCredential(ctx context.Context, row appFactoryRo
 	}
 	if json.Unmarshal(r.body, out) != nil {
 		return appwire.Errorf(appwire.CodeEngine, "the factory sent an answer this app cannot read")
+	}
+	switch got := out.(type) {
+	case *api.Job:
+		h.presentJobControl(id, got)
+	case *api.Queue:
+		for i := range got.Jobs {
+			h.presentJobControl(id, &got.Jobs[i])
+		}
 	}
 	h.touch(id)
 	return nil
@@ -1850,4 +1863,10 @@ func (a appUserAgent) CloseIdleConnections() {
 	if c, ok := a.next.(interface{ CloseIdleConnections() }); ok {
 		c.CloseIdleConnections()
 	}
+}
+
+// presentJobControl uses the same local-host rule as FactoryJobControl.
+func (h *appFactoryHub) presentJobControl(id string, job *api.Job) {
+	publishing := job.Publishing != nil && (job.Publishing.State == "queued" || job.Publishing.State == "pushing")
+	job.Can.TakeOver = h.localChats != nil && h.localChats(id) && job.Can.Close && !job.Manual && job.State != api.StateDone && !publishing
 }

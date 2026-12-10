@@ -470,7 +470,9 @@ func answerFollow(it *factory.Item, question, answer string, now time.Time) {
 }
 
 // DeclineAskFirst is a no to a job that asked before it starts.
-func DeclineAskFirst(it *factory.Item, words string) error { return declineAskFirst(it, words) }
+func DeclineAskFirst(it *factory.Item, words string) error {
+	return declineAskFirst(it, words, time.Now())
+}
 
 // SendBackItem queues a landed job again with one more step, prove.
 func SendBackItem(it *factory.Item, words string, now time.Time) error {

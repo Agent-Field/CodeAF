@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -35,6 +36,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/buildinfo"
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/agentfield"
 	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
@@ -98,6 +100,17 @@ func (h *appFactoryHost) startAgentField() {
 		return
 	}
 	_ = node.Start(h.ctx)
+	h.reconcileAgentField()
+}
+
+// reconcileAgentField checks saved builds after startup and a fresh connection.
+func (h *appFactoryHost) reconcileAgentField() {
+	h.chore("app/factory reconcile AgentField", func() {
+		remote := &afRemote{items: h.floor, floor: h.floor, conn: h.agentFieldConn, meter: newFactoryMeterClient(env.Get)}
+		if err := remote.Reconcile(h.ctx); err != nil && h.ctx.Err() == nil {
+			log.Printf("factory: could not reconcile AgentField builds: %v", err)
+		}
+	})
 }
 
 // agentFieldKeyMoved restarts this machine's node with an AgentField secret
@@ -235,6 +248,7 @@ func (b *appBackend) FactoryAgentFieldConnect(ctx context.Context, p appwire.Fac
 		_ = node.Conn.Disconnect()
 		return appwire.FactoryAgentFieldStatus{}, appwire.Errorf(appwire.CodeEngine, "%s", err.Error())
 	}
+	host.reconcileAgentField()
 	// THE ANSWER SAYS WHETHER THE CONTROL PLANE TOOK THE REGISTRATION: a
 	// connect waits for the first one, and a refusal is the connect's.
 	deadline := time.Now().Add(registerWait)

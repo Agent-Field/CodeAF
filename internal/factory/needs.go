@@ -341,6 +341,11 @@ func NeedsKind(it Item) string {
 			return NeedsRunnerOffline
 		}
 		return NeedsFailed
+	case it.Stall != nil && it.Stall.GaveUp:
+		if it.Stall.Kind == StallRunner || it.Stall.Kind == StallUnheld {
+			return NeedsRunnerOffline
+		}
+		return NeedsQuestion
 	case FollowUpUpdateWaiting(it):
 		return NeedsApproveProof
 	case it.PullRequest != nil && it.PullRequest.Conflict:

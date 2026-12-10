@@ -1238,7 +1238,7 @@ func (j *job) refuse(ctx context.Context, why error) {
 		report.Stages = []factory.StageReport{{Name: refused.Step, State: factory.PhaseFailed, Failure: &failure}}
 	}
 	_ = j.w.Report(ctx, j.lease, api.FromRunReport(report))
-	_ = j.w.Done(ctx, j.lease, api.WorkerDone{State: api.StateBacklog})
+	_ = j.w.Done(ctx, j.lease, api.WorkerDone{State: api.StateBacklog, Reason: line.Text})
 }
 
 // final is the state the job ended in, as done says it. Landing is decided

@@ -1113,6 +1113,8 @@ type RoundModelCost struct {
 // and retry publishing; anyone who can see the repo for a plain question
 // and for reply. false is the app hiding the button.
 type Can struct {
+	// TakeOver is set by the app engine only when it serves this factory's chats.
+	TakeOver       bool `json:"take_over"`
 	PublishAnyway  bool `json:"publish_anyway"`
 	Run            bool `json:"run"`
 	StartNow       bool `json:"start_now"`
