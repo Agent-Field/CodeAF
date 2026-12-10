@@ -1,0 +1,64 @@
+"""Check the rendered Kubernetes API objects against compose, including disabled profiles."""
+import subprocess
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent
+
+def render(*args):
+    return list(yaml.safe_load_all(subprocess.check_output(
+        ['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), *args], text=True)))
+
+def test():
+    docs = render('--set', 'stub.enabled=true,stub.git.enabled=true,sessionhost.enabled=true')
+    workloads = {d['metadata']['name']: d for d in docs if d and d['kind'] in ('StatefulSet', 'Deployment')}
+    compose = yaml.safe_load((ROOT.parent / 'compose.yaml').read_text())['services']
+    for name, service in compose.items():
+        pod = workloads[name]['spec']['template']['spec']
+        env = {e['name']: e for e in pod['containers'][0]['env']}
+        assert not set(service.get('environment', {})) - env.keys(), (name, 'missing compose env')
+        for key in ('CODEAF_SERVER_KEY', 'CODEAF_FACTORY_TOKEN', 'AGENTFIELD_API_KEY', 'GH_TOKEN', 'OPENROUTER_API_KEY'):
+            if key in env:
+                assert 'secretKeyRef' in env[key].get('valueFrom', {}), (name, key)
+        assert pod['automountServiceAccountToken'] is False
+        assert pod['containers'][0]['securityContext']['seccompProfile']['type'] == 'RuntimeDefault'
+        assert workloads[name]['kind'] == ('Deployment' if name in ('modelstub', 'gitstub') else 'StatefulSet')
+    for name in ('agentfield', 'codeaf', 'relay', 'sessionhost', 'pr-af'):
+        assert len(workloads[name]['spec']['volumeClaimTemplates']) == 1
+        refused('--set', name.replace('pr-af', 'prAf') + '.replicas=2')
+    refused('--set', 'sweAf.replicas=2')
+    render('--set', 'sweAf.replicas=2,sweAf.multiInstance=true,runner.replicas=2')
+    runner_service = next(d for d in docs if d and d['kind'] == 'Service' and d['metadata']['name'] == 'runner')
+    assert runner_service['spec']['clusterIP'] == 'None' and not runner_service['spec'].get('ports')
+    for name in ('runner', 'swe-af'):
+        assert len(workloads[name]['spec']['volumeClaimTemplates']) == 1
+    runner_env = workloads['runner']['spec']['template']['spec']['containers'][0]['env']
+    assert next(e for e in runner_env if e['name'] == 'CODEAF_FACTORY_NODE_ID')['valueFrom']['fieldRef']['fieldPath'] == 'metadata.name'
+    cap = workloads['sessionhost']['spec']['template']['spec']['containers'][0]['securityContext']['capabilities']
+    assert cap == {'drop': ['ALL'], 'add': ['SETUID', 'SETGID', 'CHOWN', 'KILL', 'SETPCAP']}
+    assert 'sessionhost' not in {d['metadata']['name'] for d in render() if d and d['kind'] == 'StatefulSet'}
+    policies = {d['metadata']['name']: d['spec'] for d in docs if d and d['kind'] == 'NetworkPolicy'}
+    session = policies['sessionhost']
+    peers = [p.get('podSelector', {}).get('matchLabels', {}).get('app.kubernetes.io/component')
+             for e in session['egress'] for p in e['to'] if 'podSelector' in p and 'namespaceSelector' not in p]
+    assert peers == ['codeaf'], peers
+    for values in ('values.yaml', 'values-local.yaml', 'values-gke.yaml'):
+        subprocess.run(['helm', 'lint', str(ROOT / 'chart'), '-f', str(ROOT / 'chart' / values)], check=True)
+        render('-f', str(ROOT / 'chart' / values))
+    secret = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), '--set',
+                             'runner.env.OPENROUTER_API_KEY=unsafe'], capture_output=True, text=True)
+    assert secret.returncode and 'existingSecret' in secret.stderr
+    gke = render('-f', str(ROOT / 'chart/values-gke.yaml'))
+    health = {d['metadata']['name']: d['spec']['healthCheck']['requestPath'] for d in gke if d and d['kind'] == 'BackendConfig'}
+    assert health == {'codeaf': '/v1/about', 'relay': '/p/health'}
+    for mode in ('none', 'nodePort', 'loadBalancer', 'ingress'):
+        render('--set', f'expose.type={mode}')
+    print('PASS chart: compose environment parity, secrets, storage, identities, fencing, policies, refusals and all values')
+
+def refused(*args):
+    out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), *args], capture_output=True, text=True)
+    assert out.returncode and any(word in out.stderr.lower() for word in ('singleton', 'multiinstance')), out.stderr
+
+if __name__ == '__main__':
+    test()

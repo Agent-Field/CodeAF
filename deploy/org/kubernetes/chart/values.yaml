@@ -1,0 +1,61 @@
+# Pin tag to a published 12-character commit tag for a reproducible deployment.
+registry: agentfield
+tag: dev
+pullPolicy: IfNotPresent
+# Full image references (including a tag or digest) override registry/tag per image.
+images: {codeaf: '', agentfield: '', swe-af: '', pr-af: '', modelstub: '', gitstub: ''}
+existingSecret: codeaf-org
+storageClass: '' # Empty selects the cluster default; existing PVCs are never migrated.
+# Requests are scheduling reservations; limits bound each pod's CPU/memory usage.
+resources:
+  requests: {cpu: 50m, memory: 96Mi}
+  limits: {cpu: '2', memory: 1Gi}
+persistence: {size: 5Gi}
+codeaf:
+  replicas: 1
+  publicUrl: '' # HTTPS URL; its authority becomes CODEAF_PUBLIC_DOMAIN.
+  relayUrl: '' # Public relay URL, with scheme and its own hostname.
+  orgName: codeaf organization
+  trustedProxies: '' # Comma-separated CIDRs of proxies that set X-Forwarded-For.
+  env: {}
+agentfield:
+  replicas: 1
+  # Mounted YAML is a first-class control-plane configuration surface. No secrets here.
+  config: {}
+  env: {}
+relay:
+  replicas: 1
+  env: {}
+runner:
+  replicas: 1
+  env: {}
+sweAf:
+  replicas: 1
+  multiInstance: false # Requires AgentField node-instance support; see README.
+  gomaxprocs: 2
+  maxConcurrent: 2 # AFORGE_MAX_CONCURRENT; legacy-name: upstream runtime identifier.
+  env: {}
+prAf:
+  replicas: 1
+  env: {}
+sessionhost:
+  enabled: false
+  replicas: 1
+  env: {}
+stub:
+  enabled: false
+  git: {enabled: false}
+  env: {}
+networkPolicy:
+  enabled: true
+  # Add non-RFC1918 Pod/Service CIDRs here. Internet rules exclude private networks.
+  extraPrivateCidrs: []
+expose:
+  type: none # none | nodePort | loadBalancer | ingress; default for the services below.
+  codeaf: {enabled: true, type: '', nodePort: 30787, host: org.example.com, annotations: {}}
+  relay: {enabled: true, type: '', nodePort: 30788, host: relay.example.com, annotations: {}}
+  agentfield: {enabled: false, type: '', nodePort: 30080, host: agentfield.example.com, annotations: {}}
+  ingress:
+    className: ''
+    annotations: {}
+    tlsSecret: '' # Existing TLS Secret; or use annotations for cert-manager/GKE certificates.

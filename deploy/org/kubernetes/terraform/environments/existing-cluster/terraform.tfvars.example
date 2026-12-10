@@ -1,0 +1,13 @@
+kubeconfig_path = "/path/to/organization-kubeconfig"
+kube_context    = "organization-cluster"
+storage_class   = "YOUR-RWO-STORAGE-CLASS"
+public_url      = "https://org.example.com"
+relay_url       = "https://relay.example.com"
+trusted_proxies = "10.0.0.0/8" # Replace with your ingress proxy source CIDRs; narrow to what you trust.
+expose = {
+  type = "ingress"
+  ingress = { className = "nginx", tlsSecret = "org-tls" }
+  codeaf = { host = "org.example.com" }
+  relay  = { host = "relay.example.com" }
+}
+# Set TF_VAR_provider_keys privately, or create an existing Secret with the module option.

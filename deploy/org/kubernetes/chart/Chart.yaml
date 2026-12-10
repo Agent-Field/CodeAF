@@ -1,0 +1,6 @@
+apiVersion: v2
+name: codeaf-org
+description: A self-hosted codeaf organization with isolated persistent services
+type: application
+version: 0.1.0
+appVersion: dev

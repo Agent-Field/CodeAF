@@ -1,0 +1,17 @@
+# Copy to backend.tf and fill in an organization-owned, access-controlled bucket.
+# State contains secrets: encrypt it, restrict access, and enable versioning.
+# terraform {
+#   backend "gcs" {
+#     bucket = "YOUR-ORGANIZATION-TERRAFORM-STATE"
+#     prefix = "codeaf-org/ENVIRONMENT/ROOT"
+#   }
+# }
+# Or on another cloud (with state locking configured for your Terraform/Tofu version):
+# terraform {
+#   backend "s3" {
+#     bucket = "YOUR-ORGANIZATION-TERRAFORM-STATE"
+#     key    = "codeaf-org/ENVIRONMENT/terraform.tfstate"
+#     region = "YOUR-REGION"
+#     encrypt = true
+#   }
+# }
