@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/provider"
@@ -178,5 +179,111 @@ func TestUsageCommandReadsOneQuotaAndKeepsTheKeyPrivate(t *testing.T) {
 				t.Logf("sample usage output: %s", output)
 			}
 		})
+	}
+}
+
+const teamQuotaFixture = `{"code":200,"msg":"Operation successful","data":{"limits":[
+	{"type":"CREDIT_LIMIT","unit":3,"number":5,"usage":15000,"currentValue":136,"remaining":14863,"percentage":1,"nextResetTime":1796937737930},
+	{"type":"CREDIT_LIMIT","unit":6,"number":1,"usage":66000,"currentValue":136,"remaining":65863,"percentage":1,"nextResetTime":1796943772984}
+],"level":"pro"},"success":true}`
+
+func teamCustomerFixture(teamProjects ...string) string {
+	projects := []string{`{"projectId":"proj_fixture-personal","organizationId":"org-fixture-personal","projectType":1,"status":"active"}`}
+	for _, id := range teamProjects {
+		projects = append(projects, fmt.Sprintf(`{"projectId":%q,"projectType":2,"status":"ACTIVE"}`, id))
+	}
+	projects = append(projects, `{"projectId":"proj_fixture-closed","organizationId":"org-fixture-team","projectType":2,"status":"disabled"}`)
+	return `{"code":200,"success":true,"data":{"organizations":[{"organizationId":"org-fixture-team","projects":[` + strings.Join(projects, ",") + `]}]}}`
+}
+
+func TestUsageCommandReadsATeamPlanSeat(t *testing.T) {
+	reset := func(millis int64) string { return time.UnixMilli(millis).UTC().Format(time.RFC3339Nano) }
+	for _, tc := range []struct {
+		name, customer, project, args string
+		env, want                     []string
+		calls                         int32
+	}{
+		{name: "one seat JSON", customer: teamCustomerFixture("proj_fixture-seat-1"), project: "proj_fixture-seat-1", args: "--json", calls: 3, want: []string{
+			`"plan":"team-coding-plan"`, `"level":"pro"`,
+			`"kind":"five_hour","usedPercent":0.9,"resetsAt":"` + reset(1796937737930) + `"`,
+			`"kind":"weekly","usedPercent":0.2,"resetsAt":"` + reset(1796943772984) + `"`,
+		}},
+		{name: "one seat human", customer: teamCustomerFixture("proj_fixture-seat-1"), project: "proj_fixture-seat-1", calls: 3, want: []string{"z-ai team plan · weekly 0.2% used"}},
+		{name: "several seats", customer: teamCustomerFixture("proj_fixture-seat-1", "proj_fixture-seat-2"), args: "--json", calls: 2, want: []string{
+			`"plan":"coding-plan"`, `"error":"several Z.ai team seats; set CODEAF_ZAI_ORGANIZATION and CODEAF_ZAI_PROJECT"`,
+		}},
+		{name: "environment picks a seat", customer: teamCustomerFixture("proj_fixture-seat-1", "proj_fixture-seat-2"), project: "proj_fixture-seat-2", args: "--json", calls: 2,
+			env: []string{"CODEAF_ZAI_ORGANIZATION=org-fixture-team", "CODEAF_ZAI_PROJECT=proj_fixture-seat-2"}, want: []string{`"plan":"team-coding-plan"`, `"usedPercent":0.2`}},
+		{name: "no team seat", customer: teamCustomerFixture(), args: "--json", calls: 2, want: []string{
+			`"error":"provider rejected the quota request (500: no coding plan for this user)"`,
+		}},
+		{name: "account lookup fails", customer: `{"code":401,"success":false}`, args: "--json", calls: 2, want: []string{
+			`"error":"provider rejected the quota request (500: no coding plan for this user)"`,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.Header.Get("Authorization") != fakeQuotaKey || r.UserAgent() != provider.DirectUserAgent || r.Method != http.MethodGet {
+					t.Error("wrong credentials, user agent or method")
+				}
+				organization, project := r.Header.Get("bigmodel-organization"), r.Header.Get("bigmodel-project")
+				switch {
+				case r.URL.Path == "/api/monitor/usage/quota/limit" && r.URL.RawQuery == "":
+					if organization != "" || project != "" {
+						t.Error("the personal request named a seat")
+					}
+					io.WriteString(w, `{"code":500,"msg":"no coding plan for this user","success":false}`)
+				case r.URL.Path == "/api/biz/customer/getCustomerInfo":
+					io.WriteString(w, tc.customer)
+				case r.URL.Path == "/api/monitor/usage/quota/limit" && r.URL.RawQuery == "type=2":
+					if organization != "org-fixture-team" || project != tc.project {
+						t.Errorf("team request named %q/%q", organization, project)
+					}
+					io.WriteString(w, teamQuotaFixture)
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			dir := t.TempDir()
+			saved := fmt.Appendf(nil, `{"model_sources":[{"id":"z-ai","written":"z-ai-direct","region":"intl","door":"coding-plan","key":%q}]}`, fakeQuotaKey)
+			if err := os.WriteFile(config.BudgetConfigPath(dir), saved, 0600); err != nil {
+				t.Fatal(err)
+			}
+			args := append([]string{"-test.run=^TestRunUsageSubprocess$", "--"}, strings.Fields(tc.args)...)
+			cmd := exec.CommandContext(t.Context(), os.Args[0], args...)
+			cmd.Env = append([]string{"HOME=" + dir, "CODEAF_HOME=" + dir, "CODEAF_TEST_QUOTA_PROFILE=" + dir, "CODEAF_TEST_QUOTA_SERVER=" + server.URL}, tc.env...)
+			output, err := cmd.CombinedOutput()
+			for _, secret := range []string{fakeQuotaKey, "org-fixture", "proj_fixture"} {
+				if bytes.Contains(output, []byte(secret)) {
+					t.Fatalf("the command disclosed %s: %s", secret, output)
+				}
+			}
+			if err != nil {
+				t.Fatalf("usage output = %s, error = %v", output, err)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(string(output), want) {
+					t.Fatalf("usage output = %s, want %s", output, want)
+				}
+			}
+			if calls.Load() != tc.calls {
+				t.Fatalf("requests = %d, want %d", calls.Load(), tc.calls)
+			}
+		})
+	}
+}
+
+func TestZAIQuotaPrefersExactCounts(t *testing.T) {
+	_, windows, err := parseZAIQuota(http.StatusOK, strings.NewReader(teamQuotaFixture), fakeQuotaKey)
+	if err != nil || len(windows) != 2 || windows[0].UsedPercent != 0.9 || windows[1].UsedPercent != 0.2 {
+		t.Fatalf("windows = %+v, %v", windows, err)
+	}
+	_, windows, err = parseZAIQuota(http.StatusOK, strings.NewReader(`{"data":{"limits":[{"type":"TIME_LIMIT","usage":0,"currentValue":5,"percentage":7}]}}`), fakeQuotaKey)
+	if err != nil || len(windows) != 1 || windows[0].UsedPercent != 7 {
+		t.Fatalf("zero total should keep percentage: %+v, %v", windows, err)
 	}
 }
