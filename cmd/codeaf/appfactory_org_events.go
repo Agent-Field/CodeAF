@@ -20,6 +20,15 @@ package main
 // is reopened with Last-Event-ID, so the server replays what was missed; when
 // it cannot (the id has left its window) it says "changed *", which is relayed
 // as each kind with an empty id: read the whole list again.
+//
+// ONLY THAT GAP IS A RESYNC. The same stream carries the job floor's ticks as
+// "changed <job>", and "changed *" whenever more than one job file moved in one
+// debounce window (serve/watch.go changedData), which on a busy factory is
+// nearly every window. Those say nothing about teams, workstreams or canvases.
+// Relayed as resyncs, every open organization window re-read all its lists up
+// to ten times a second while jobs ran. The server writes the gap right after
+// the replay of a reopened stream, before any tick or keepalive, so only the
+// first "changed" of a reopened stream can be one.
 
 import (
 	"bufio"
@@ -170,11 +179,15 @@ func (h *appFactoryHub) orgStream(ctx context.Context, origin, id string, f *app
 	}
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 0, 4096), appOrgLineMost)
+	// gap is whether the next "changed" can still be the server saying it could
+	// not replay from last; see the note at the top of this file.
+	gap := last != ""
 	var eventID, kind, data string
 	for sc.Scan() {
 		line := strings.TrimRight(sc.Text(), "\r")
 		if line != "" {
 			if strings.HasPrefix(line, ":") {
+				gap = false
 				continue
 			}
 			field, value, _ := strings.Cut(line, ":")
@@ -191,6 +204,12 @@ func (h *appFactoryHub) orgStream(ctx context.Context, origin, id string, f *app
 		}
 		if eventID != "" {
 			next = eventID
+		}
+		if kind == "changed" {
+			if !gap {
+				kind = "" // a job tick: nothing an organization's lists hold
+			}
+			gap = false
 		}
 		if !h.relayOrg(id, f, kind, data) {
 			return true, true, next
