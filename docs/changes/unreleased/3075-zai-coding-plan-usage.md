@@ -1,7 +1,7 @@
 ---
 kind: added
 title: Show Z.ai plan quota with codeaf usage and default the Coding Plan to GLM-5.4
-pr: 0
+pr: 3075
 surface: [chat, engine]
 invalidates:
   - "New Z.ai Coding Plan connections started on GLM-5.3 and listed four model IDs. The plan now starts on GLM-5.4 and lists GLM-5.4, GLM-5.3-Flash, and GLM-5.3."
