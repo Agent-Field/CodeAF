@@ -1,4 +1,10 @@
 bin/
+# Local environment files hold keys. The example beside them is the only
+# `.env` this repository tracks; a filled-in `.env` never rides a commit.
+/.env
+.env.local
+.env.*.local
+!.env.example
 # The furrow the build fetches, and the copy it stages for go:embed. Both are
 # six megabytes of somebody else's release; internal/furrowbin/pin.json is the
 # committed, auditable half and these are rebuilt from it by `make furrow`.

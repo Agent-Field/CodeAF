@@ -103,6 +103,15 @@ type Model struct {
 	// separately: see [readsText] and [seesImages].
 	Input []string `json:"input_modalities,omitempty"`
 
+	// Endpoints is the service list the provider published for this row
+	// ("chat", "images", "audio_transcription", …), carried from the catalog
+	// so the chat law can read the provider's own classification before it
+	// falls back to modality inference. Empty is "nobody said" — an
+	// OpenRouter row, a cache written before this field existed — and the
+	// law then asks the modality rungs exactly as it always did. See
+	// [chatModel].
+	Endpoints []string `json:"endpoints,omitempty"`
+
 	// Group is the connected service heading this row sits under. It is empty
 	// on the single-service path, which keeps that picker's output unchanged.
 	Group       string `json:"-"`
@@ -479,7 +488,31 @@ func ChatModels(models []Model) []Model { return chatModels(models) }
 // the older half ([answersText]); the input side ([readsText]) is what keeps a
 // transcription model out — whisper answers in text alone and would sail
 // through a rule that only looked at what comes back.
-func chatModel(model Model) bool { return answersText(model) && readsText(model) }
+//
+// A PUBLISHED ENDPOINT LIST IS READ FIRST. A flat listing (Kenari-shaped)
+// publishes `endpoints` — the provider's own service classification — and
+// that answer outranks modality inference in both directions: a row whose
+// endpoints name `chat` IS a chat model even when its modality lists are
+// absent or coarse, and a row whose endpoints name only `images`/`videos` is
+// not one however its modalities read. A row that published NO endpoints
+// falls through to the modality rungs below, unchanged — an OpenRouter row
+// and a pre-field cache line are judged exactly as they were. Naming the
+// media words explicitly rather than testing "chat is absent" keeps a future
+// endpoint vocabulary from silently reclassifying a row nobody has met.
+func chatModel(model Model) bool {
+	if len(model.Endpoints) > 0 {
+		if hasModality(model.Endpoints, "chat") {
+			return true
+		}
+		if hasModality(model.Endpoints, "images") || hasModality(model.Endpoints, "videos") ||
+			hasModality(model.Endpoints, "audio_speech") || hasModality(model.Endpoints, "audio_transcription") ||
+			hasModality(model.Endpoints, "music") || hasModality(model.Endpoints, "embeddings") ||
+			hasModality(model.Endpoints, "rerank") || hasModality(model.Endpoints, "speech") {
+			return false
+		}
+	}
+	return answersText(model) && readsText(model)
+}
 
 // seesImages is HALF the vision slot's question ([inspectsImages] is the whole
 // of it): can this model look at a picture.

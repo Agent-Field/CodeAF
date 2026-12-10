@@ -30,6 +30,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/delegate/builtin"
+	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/plan"
 	"github.com/Agent-Field/codeaf/internal/plandb"
@@ -53,6 +54,16 @@ func main() {
 			return
 		}
 	}
+	// A PROJECT'S `.env` AND THE PROFILE'S `.env` FILL WHAT THE SHELL LEFT
+	// UNSET, BEFORE ANYTHING READS AN ENVIRONMENT VARIABLE. This is the one
+	// place a `.env` file enters the process: provider configuration
+	// (KENARI_API_KEY, CODEAF_BASE_URL, OPENROUTER_API_KEY and friends) is
+	// read through internal/env's doors from then on, so a key kept in a
+	// project `.env` reaches provider configuration, model discovery and
+	// inference alike without a second configuration system. A name the
+	// operating system already provided is never overwritten — see
+	// [env.LoadDotEnv] for the rule and what a malformed file costs.
+	loadStartupDotEnv()
 	// THE APP'S --HOME IS READ BEFORE ANYTHING READS THE STATE ROOT, which
 	// the adoption, the witness and the telemetry consent below all do.
 	useAppHomeEarly(os.Args[1:])
@@ -72,6 +83,34 @@ func main() {
 	teams.Close()
 	stopDiagnostics()
 	os.Exit(code)
+}
+
+// loadStartupDotEnv reads the current directory's `.env` and then the
+// profile's `.env`, in that order, before any configuration is resolved.
+//
+// The current directory goes first because it is the closer, more specific
+// file — the one a project keeps beside its code — and the profile's goes
+// second, filling what the project left unset: a machine-wide key lives in
+// the profile, a project-specific override lives beside the project, and
+// the shell outranks both. Nothing is overwritten at any step (see
+// [env.LoadDotEnv]); the order only decides which unset name a file gets to
+// answer first.
+//
+// A file that cannot be read is named, never its contents: the sentence a
+// person sees says WHICH file did not answer so they can fix the path or
+// the permissions, and says nothing about any line in it. A file that sets
+// nothing new is silent — an absent `.env` is the ordinary case on most
+// machines and must not become launch noise.
+func loadStartupDotEnv() {
+	cwd, err := os.Getwd()
+	if err == nil && cwd != "" {
+		if _, skipped := env.LoadDotEnv(filepath.Join(cwd, ".env")); skipped != "" {
+			log.Printf("codeaf: %s could not be read; its variables were not loaded", skipped)
+		}
+	}
+	if _, skipped := env.LoadDotEnv(filepath.Join(home.Dir(), ".env")); skipped != "" {
+		log.Printf("codeaf: %s could not be read; its variables were not loaded", skipped)
+	}
 }
 
 // registerRunningCLI tells the worker harness which binary a worker's `codeaf`
@@ -743,6 +782,11 @@ A variable that pins a ` + "`/settings`" + ` row wins over that row.
 
 ` + legacyEnvironmentHelp + `
 
+  .env files        A .env file in the directory codeaf was started from,
+                       then one in the profile (~/.codeaf/.env), fills
+                       variables nobody has set. A variable your shell
+                       already provides is never overwritten, and edits
+                       take effect on the next launch. See .env.example.
   OPENROUTER_API_KEY   first choice; then the key kept in your profile; then
                        OPENAI_API_KEY only with an OpenRouter-shaped key.
                        Other OpenAI keys are ignored on OpenRouter.
@@ -750,6 +794,11 @@ A variable that pins a ` + "`/settings`" + ` row wins over that row.
                        OPENAI_API_KEY (any shape), then your profile key.
                        A connected machine needs no variable at all;
                        ` + "`codeaf doctor`" + ` names the one that answered.
+  KENARI_API_KEY       read first when CODEAF_BASE_URL names kenari.id —
+                       before the OpenRouter and OpenAI rungs above, whose
+                       keys belong to other services — and ignored on every
+                       other endpoint. Model discovery needs no key; this
+                       key is spent only on inference calls.
   CODEAF_CODEX_ISSUER  ` + codexauth.DefaultIssuer + ` by default; the sign-in issuer
                        used by ` + "`codeaf connect codex`" + `.
   CODEAF_CODEX_BACKEND the backend used to list models and run codex turns.

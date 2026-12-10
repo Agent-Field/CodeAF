@@ -6,11 +6,18 @@
 // codeaf name or a provider/system name, so foreign names pass through exactly
 // as os records them. Both doors give a CODEAF_ name the one-release fallback
 // to its AFORGE_ spelling when the new spelling is unset or empty. // legacy-name
+//
+// [LoadDotEnv] is the `.env` door: it reads a project's or profile's `.env`
+// file into the process environment at startup, under the one rule that a
+// variable the operating system already provided is never overwritten. It
+// changes nothing else: every read below still goes through the doors above.
 package env
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 )
 
 const (
@@ -34,6 +41,147 @@ func ConsumeExact(name string) string {
 func Get(name string) string {
 	value, _ := Lookup(name)
 	return value
+}
+
+// LoadDotEnv reads one `.env` file into the process environment, once per file
+// per process, and reports the names it set — never their values.
+//
+// THE OPERATING SYSTEM WINS. A name already present in the environment — set
+// by the shell, the harness, or, on a second call, by an earlier file — is
+// left exactly as it stands; the file only fills names nobody has answered
+// for. That is the whole of the contract in one rule: a person who exports
+// KENARI_API_KEY in their shell and keeps a different one in a project
+// `.env` gets the exported one, because the shell is the closer, more
+// deliberate act. `os.Setenv` is never called for a name that is already
+// present, present-and-empty included: an empty export is still an answer
+// ("this variable is deliberately unset"), and overwriting it would turn a
+// decision into an accident.
+//
+// THE FILE IS DATA, READ ONCE, NEVER RE-READ. [main] calls this at startup
+// for the current directory's `.env` and the profile's `.env`; a running
+// engine does not watch either file, so editing one mid-session takes effect
+// on the next launch — the same rule every other variable here already
+// lives by ("variables are read when a process starts").
+//
+// WHAT A MALFORMED FILE COSTS. A file that cannot be read — missing, a
+// directory, unreadable — sets nothing and reports its path in the returned
+// skipped list, so the caller can say why the file did not answer. A single
+// malformed LINE costs that line only: [parseDotEnvLine] answers "" for it
+// and the rest of the file still loads. No value, and no other part of any
+// line, is ever returned, logged, or included in an error: a secret in a
+// malformed line must not become more visible for being malformed.
+var dotEnvLoaded sync.Map // path -> struct{}{}
+
+func LoadDotEnv(path string) (set []string, skipped string) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return nil, path
+	}
+	absolute, err := filepath.Abs(path)
+	if err == nil {
+		path = absolute
+	}
+	if _, done := dotEnvLoaded.LoadOrStore(path, struct{}{}); done {
+		return nil, ""
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, path
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		name, value, ok := parseDotEnvLine(line)
+		if !ok || name == "" {
+			continue
+		}
+		if _, present := os.LookupEnv(name); present {
+			continue
+		}
+		if err := os.Setenv(name, value); err != nil {
+			continue
+		}
+		set = append(set, name)
+	}
+	return set, ""
+}
+
+// parseDotEnvLine reads one `NAME=value` line: an optional `export ` prefix,
+// a name of letters, digits and underscores (a leading digit is allowed —
+// some tools write one, and refusing it would cost the line for a spelling
+// nobody needs), `=` with optional surrounding space, and a value that may
+// be bare, single-quoted (verbatim) or double-quoted (with the escapes \n,
+// \r, \t, \" and \\ read). A `#` comment after a bare value ends it; inside
+// quotes it is literal. Anything else — no `=`, a name with other characters,
+// an unterminated quote — answers ok=false and the line is skipped whole.
+// The value is never returned anywhere but to the caller that set it.
+func parseDotEnvLine(line string) (name, value string, ok bool) {
+	text := strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+	if text == "" || strings.HasPrefix(text, "#") {
+		return "", "", false
+	}
+	text = strings.TrimPrefix(text, "export ")
+	text = strings.TrimSpace(text)
+	equals := strings.IndexByte(text, '=')
+	if equals < 0 {
+		return "", "", false
+	}
+	name = strings.TrimSpace(text[:equals])
+	if name == "" {
+		return "", "", false
+	}
+	for _, r := range name {
+		if r == '_' || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			continue
+		}
+		return "", "", false
+	}
+	rest := strings.TrimSpace(text[equals+1:])
+	if rest == "" {
+		return name, "", true
+	}
+	switch rest[0] {
+	case '\'':
+		end := strings.IndexByte(rest[1:], '\'')
+		if end < 0 {
+			return "", "", false
+		}
+		return name, rest[1 : 1+end], true
+	case '"':
+		varbuilder := strings.Builder{}
+		for i := 1; i < len(rest); i++ {
+			switch rest[i] {
+			case '\\':
+				if i+1 >= len(rest) {
+					return "", "", false
+				}
+				i++
+				switch rest[i] {
+				case 'n':
+					varbuilder.WriteByte('\n')
+				case 'r':
+					varbuilder.WriteByte('\r')
+				case 't':
+					varbuilder.WriteByte('\t')
+				case '"':
+					varbuilder.WriteByte('"')
+				case '\\':
+					varbuilder.WriteByte('\\')
+				default:
+					varbuilder.WriteByte('\\')
+					varbuilder.WriteByte(rest[i])
+				}
+			case '"':
+				return name, varbuilder.String(), true
+			default:
+				varbuilder.WriteByte(rest[i])
+			}
+		}
+		return "", "", false
+	default:
+		if at := strings.IndexByte(rest, '#'); at >= 0 {
+			rest = strings.TrimSpace(rest[:at])
+		}
+		return name, rest, true
+	}
 }
 
 // Lookup is Get with the presence bit of the spelling that supplied the value.
