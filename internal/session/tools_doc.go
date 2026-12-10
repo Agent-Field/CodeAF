@@ -28,11 +28,9 @@ package session
 // It is ALWAYS ON THE BELT, which inverts the conditional law tools_search.go
 // states and tools_image.go follows. Those two are optional back ends the
 // surface may never have wired, so a tool with nothing behind it is left off
-// rather than added and made to refuse. This one rides THE SESSION'S OWN
-// CREDENTIALS — the same key and base URL every turn already goes out on — so
-// there is nothing to be conditional about: a session that can talk to its
-// model can reach the rungs. And read's refusal now names this tool by name; a
-// named way out that resolves to nothing is worse than either honest state.
+// rather than added and made to refuse. This one can read local text on any
+// session. Its remote rungs ride the session's resolved account when that
+// endpoint supports OpenRouter's file-parser plugin.
 //
 // EVERY REFUSAL NAMES A RUNG. "Document parsing failed" tells a model to try
 // again; "the mistral-ocr rung failed: 402 insufficient credits" tells it to
@@ -80,6 +78,8 @@ type DocumentParser interface {
 	ParseDocument(context.Context, provider.DocumentRequest) (*provider.DocumentResponse, error)
 }
 
+var errDocumentNoAPIKey = errors.New("this session has no API key")
+
 // newDocClient builds the parser this session reads documents through.
 //
 // It is a package-level var so a test can substitute the whole construction —
@@ -95,9 +95,14 @@ type DocumentParser interface {
 var newDocClient = func(config Config) (DocumentParser, error) {
 	settings := config.documentConfig(providerTimeout)
 	service := config.serviceFor(config.Model)
+	// Z.ai does not implement the plugin. Compatible custom endpoints can
+	// implement it, so their requests still go through the resolved account.
+	if strings.EqualFold(service.Source.ID, "z-ai") {
+		return nil, fmt.Errorf("%s does not support OpenRouter's file-parser plugin", firstNonEmptyString(service.Source.Name, service.Source.ID))
+	}
 	wantsKey := service.Source.KeyShape == nil || !service.Source.KeyShape("")
 	if wantsKey && strings.TrimSpace(settings.APIKey) == "" {
-		return nil, errors.New("this session has no API key")
+		return nil, errDocumentNoAPIKey
 	}
 	client, err := provider.NewClient(settings)
 	if err != nil {
@@ -557,7 +562,10 @@ func ReadDocument(ctx context.Context, read DocumentRead) (DocumentAnswer, error
 		if provider.IsQuoteRefusal(err) {
 			return DocumentAnswer{}, err
 		}
-		return DocumentAnswer{}, fmt.Errorf("the document rungs are out of reach: %v — read_document rides this session's own API key and base URL", err)
+		if errors.Is(err, errDocumentNoAPIKey) {
+			return DocumentAnswer{}, fmt.Errorf("the document rungs are out of reach: %w — read_document rides this session's own API key and base URL", err)
+		}
+		return DocumentAnswer{}, fmt.Errorf("the document rungs are out of reach: %w", err)
 	}
 
 	model := read.ModelOf(docKindName(entry.kind))
