@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -123,5 +124,56 @@ func TestCustomMCPStdioUsesSavedArgsAndEnv(t *testing.T) {
 	}
 	if _, err = m.MCPCall(ctx, info.ID, "stdio_tool", nil); err == nil {
 		t.Fatal("disabled tool remained callable")
+	}
+}
+
+func TestCustomMCPStdioEnvReadsReferencesFromTheLaunch(t *testing.T) {
+	if os.Getenv("MCP_REF_FIXTURE") == "serve" {
+		server := mcp.NewServer(&mcp.Implementation{Name: "ref fixture", Version: "1"}, nil)
+		mcp.AddTool(server, &mcp.Tool{Name: "ref_tool"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+			text := fmt.Sprintf("launch=%s matches=%t literal=%t unset=%q", os.Getenv("MCP_REF_LAUNCH"),
+				os.Getenv("MCP_REF_LAUNCH") == "per-launch-value", os.Getenv("MCP_REF_LITERAL") == "a${MCP_REF_PARENT}", os.Getenv("MCP_REF_UNSET"))
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
+		})
+		if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	t.Setenv("MCP_REF_PARENT", "per-launch-value")
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	profile := t.TempDir()
+	m, err := NewManager(profile, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := config.SaveMCPServer(profile, "", 0, config.MCPServerSpec{Name: "Refs", Transport: "stdio", Access: "yes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := m.SaveCustomMCP(ctx, CustomMCPConfig{ID: saved.ID, Rev: saved.Rev, Command: os.Args[0],
+		Args: []string{"-test.run=^TestCustomMCPStdioEnvReadsReferencesFromTheLaunch$"},
+		Env: map[string]string{
+			"MCP_REF_FIXTURE": "serve",
+			"MCP_REF_LAUNCH":  "${MCP_REF_PARENT}",
+			"MCP_REF_LITERAL": "a${MCP_REF_PARENT}",
+			"MCP_REF_UNSET":   "${MCP_REF_NOT_SET_ANYWHERE}",
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SetCustomMCPTool(ctx, info.ID, info.Revision, "ref_tool", true); err != nil {
+		t.Fatal(err)
+	}
+	result, err := m.MCPCall(ctx, info.ID, "ref_tool", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The launch's value reaches the server and, like any saved value, is
+	// redacted from what it returns. A value that only contains a reference
+	// is passed as written, and an unset reference is empty.
+	if want := `launch=[redacted] matches=true literal=true unset=""`; result != want {
+		t.Fatalf("call = %q, want %q", result, want)
 	}
 }

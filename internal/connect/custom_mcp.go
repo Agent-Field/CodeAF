@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/net/http/httpguts"
@@ -264,7 +265,7 @@ func (r *customMCPRecord) open(ctx context.Context) (*mcp.ClientSession, error) 
 		if _, ok := p.Env["PATH"]; !ok {
 			cmd.Env = append(cmd.Env, "PATH="+os.Getenv("PATH"))
 		}
-		for k, v := range p.Env {
+		for k, v := range stdioMCPEnv(p.Env) {
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}
 		transport = &mcp.CommandTransport{Command: cmd}
@@ -341,9 +342,26 @@ func (m *Manager) callCustomMCP(ctx context.Context, id, tool string, args []byt
 	return bound(squeeze(record.secretReplacer().Replace(spoken(reply)))), nil
 }
 
+// stdioMCPEnv is the environment a stdio server is started with. A value
+// that is exactly ${NAME} is NAME from the environment codeaf itself started
+// in, or empty when that is unset, so a server can be handed one launch's own
+// setting without saving its value. Every other value is used as saved.
+func stdioMCPEnv(saved map[string]string) map[string]string {
+	out := make(map[string]string, len(saved))
+	for name, value := range saved {
+		if ref, ok := strings.CutPrefix(value, "${"); ok {
+			if ref, ok = strings.CutSuffix(ref, "}"); ok && ValidKeyEnv(ref) {
+				value = env.Value(ref)
+			}
+		}
+		out[name] = value
+	}
+	return out
+}
+
 func (r *customMCPRecord) secretReplacer() *strings.Replacer {
 	var values []string
-	for _, secrets := range []map[string]string{r.Config.Env, r.Config.Headers} {
+	for _, secrets := range []map[string]string{stdioMCPEnv(r.Config.Env), r.Config.Headers} {
 		for name, secret := range secrets {
 			if secret == "" {
 				continue
