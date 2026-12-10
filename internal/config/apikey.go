@@ -24,6 +24,15 @@ const KeyAPIKey = "api_key"
 // sentence at the door, the settings row's pin, and the first-run page.
 const APIKeyEnv = "OPENROUTER_API_KEY"
 
+// KenariAPIKeyEnv is the environment variable a person keeps a Kenari key in
+// when Kenari is their default service (planted via CODEAF_BASE_URL).
+// Spelled once here, beside APIKeyEnv, because the discovery and inference
+// rungs below name it to a person the same way the OpenRouter variable is
+// named. It is a plain environment read: the variable may arrive from the
+// shell or from a `.env` file filled at startup ([env.LoadDotEnv]), and the
+// ladder below cannot tell — and does not need to — which door brought it.
+const KenariAPIKeyEnv = "KENARI_API_KEY"
+
 // PersistedAPIKey reads the api_key stored in the profile config file. It is
 // the durable rung of Load's key resolution: a key pasted into the first-run
 // setup is kept there, where a process that never saw the shell environment
@@ -62,6 +71,7 @@ const (
 	APIKeySourceOpenRouter = "the shell's OPENROUTER_API_KEY"
 	APIKeySourceOpenAI     = "the shell's OPENAI_API_KEY"
 	APIKeySourceProfile    = "the key saved in your profile"
+	APIKeySourceKenari     = "the shell's KENARI_API_KEY"
 )
 
 // usableOpenAIKey keeps an unrelated OpenAI credential off OpenRouter. A custom
@@ -100,6 +110,13 @@ func defaultKeyEndpoint(base string) bool {
 // Keeping the source beside the value prevents an auth message from naming a
 // different rung than the client actually used. On OpenRouter a connected key
 // outranks the compatibility variable; custom endpoints retain their old order.
+//
+// A KENARI KEY IS READ ONLY ON A KENARI-DERIVED ENDPOINT. When the default
+// base names kenari.id, KENARI_API_KEY is the first rung — ahead of the
+// OpenRouter and OpenAI compatibility variables, whose keys belong to other
+// services and must not be spent there. On every other endpoint the variable
+// is ignored entirely, so a Kenari key kept in the environment for a custom
+// connection cannot leak onto OpenRouter by accident of a shared shell.
 func apiKeyResolution(values map[string]json.RawMessage) (string, string) {
 	if key, ok := appKey(modelsource.DefaultID); ok {
 		return key, "the app's key"
@@ -112,6 +129,16 @@ func apiKeyResolution(values map[string]json.RawMessage) (string, string) {
 		{fallback, APIKeySourceOpenAI},
 	}
 	if !defaultKeyEndpoint(base) {
+		// A Kenari-derived endpoint takes its own variable FIRST: the
+		// OpenRouter/OpenAI rungs below are other services' keys, and
+		// spending one there is a 401 with somebody else's credential in
+		// the Authorization header. The shipped custom order (this,
+		// OPENAI_API_KEY, profile) is otherwise preserved.
+		if kenariEndpoint(base) {
+			if key := strings.TrimSpace(os.Getenv(KenariAPIKeyEnv)); key != "" {
+				return key, APIKeySourceKenari
+			}
+		}
 		candidates[1], candidates[2] = candidates[2], candidates[1]
 	}
 	for _, candidate := range candidates {
@@ -120,6 +147,26 @@ func apiKeyResolution(values map[string]json.RawMessage) (string, string) {
 		}
 	}
 	return "", ""
+}
+
+// kenariEndpoint reports whether an address names kenari.id — the host
+// comparison [defaultKeyEndpoint] already makes for OpenRouter, spelled for
+// the one custom service whose models this build's catalog must parse.
+func kenariEndpoint(base string) bool {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return false
+	}
+	if !strings.Contains(base, "://") {
+		base = "https://" + strings.TrimPrefix(base, "//")
+	}
+	address, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(address.Hostname()), ".")
+	host = strings.TrimPrefix(host, "www.")
+	return strings.EqualFold(host, "kenari.id")
 }
 
 // APIKeyAt is the key a session opened on this profile would talk with, in

@@ -2743,6 +2743,12 @@ func v3Models(models v3Catalog) []tui3.Model {
 			// on half the facts and would look, from the picker, exactly like a
 			// row that had been checked.
 			Input: row.InputModalities,
+			// The service list a flat listing published rides beside the
+			// modalities for the same reason Input does: the chat law reads
+			// the provider's own `chat` classification before it infers
+			// anything from modalities, and a row that arrived without it
+			// would be judged on inference alone.
+			Endpoints: row.Endpoints,
 			// The published answer to "may this call carry a reasoning knob",
 			// and the only thing that lets the picker offer ctrl+t on a row.
 			// Either spelling counts: a model that takes `reasoning` can be
@@ -2759,7 +2765,10 @@ func v3Models(models v3Catalog) []tui3.Model {
 		// they charge whatever the model they pick charges, and nobody yet knows
 		// what that is. Passing the parsed numbers through anyway would tell the
 		// surface a router's prompt token is free and let it report a saving that
-		// is not a fact (catalog.Model.PriceUnknown).
+		// is not a fact (catalog.Model.PriceUnknown). A foreign-currency block
+		// (a Kenari-shaped micro-IDR tariff) lands here too: its numbers are
+		// real prices in the wrong currency at the wrong scale, so the row
+		// shows no USD figure rather than a wrong one.
 		if !row.PriceUnknown {
 			model.PromptPrice = row.PromptPrice
 			model.CompletionPrice = row.CompletionPrice

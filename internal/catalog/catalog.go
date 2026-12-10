@@ -142,7 +142,30 @@ type Model struct {
 	// `hugging_face_id`, kept as the one-word answer to whether the weights are
 	// public. A row cached before this field existed reads false, which every
 	// reader must take as unknown rather than closed.
-	OpenWeights      bool     `json:"open_weights,omitempty"`
+	OpenWeights bool `json:"open_weights,omitempty"`
+	// ToolCall is the provider's published yes/no on function calling, kept
+	// beside [Model.Parameters] because the two spellings answer the question
+	// on different services and neither invents the other.
+	//
+	// OpenRouter publishes no such field: its answer is `supported_parameters`
+	// carrying "tools", which [Model.accepts] already reads. A Kenari-shaped
+	// listing publishes `tool_call` instead, and on 2026-12-10 its 78 chat
+	// models all carried it. Both readers fold the two answers through
+	// [Model.TakesTools] rather than each surface learning a second spelling.
+	//
+	// Three states, not two, because "the provider said no" and "the provider
+	// said nothing" send a caller opposite ways: [crewTakesTools] refuses an
+	// agent loop on silence, and a row cached before this field existed is
+	// silent. The pointer is the distinction — nil is silence, a false behind
+	// it is a published no.
+	ToolCall *bool `json:"tool_call,omitempty"`
+	// Endpoints is the provider's published service list for the row —
+	// Kenari-shaped listings carry `endpoints` ("chat", "images", …), and an
+	// empty list means nobody published one. It is kept verbatim beside the
+	// modality lists for one reason: it is the only published answer to "what
+	// is this model FOR" on a service whose modalities are absent or coarse,
+	// and the chat law reads it before it reads anything else.
+	Endpoints        []string `json:"endpoints,omitempty"`
 	InputModalities  []string `json:"input_modalities,omitempty"`
 	OutputModalities []string `json:"output_modalities,omitempty"`
 	// Parameters is which request fields the provider says this model accepts —
@@ -1131,6 +1154,44 @@ func (c *Catalog) ReasoningProfile(modelID string) (ReasoningProfile, bool) {
 	return model.Reasoning, true
 }
 
+// TakesTools answers whether the provider published that this model takes tool
+// calls, in either spelling: `supported_parameters` carrying "tools" (the
+// OpenRouter answer), or a published `tool_call` yes (the Kenari-shaped
+// answer). It is deliberately NOT an inference: a row that published neither
+// answers false, and a caller that needs to tell "said no" from "said nothing"
+// asks [Model.ToolCalling] instead. This is the one fold both the picker and
+// the crew read, so a provider swap cannot teach one surface a capability the
+// other surface denies.
+func (m Model) TakesTools() bool {
+	if m.accepts("tools") {
+		return true
+	}
+	return m.ToolCall != nil && *m.ToolCall
+}
+
+// ToolCalling says what the provider published about tool calls, and whether
+// it published anything — a published no is a fact, and silence is not one.
+// A row whose parameters were kept answers from them either way (a kept list
+// without "tools" is a published no); a row with neither leaves the question
+// open. It never waits, exactly as [Catalog.SupportsParameter] never does.
+func (c *Catalog) ToolCalling(modelID string) (bool, bool) {
+	resolved := c.rowsNow()
+	if resolved == nil {
+		return false, false
+	}
+	model, ok := resolved.byID[normalizeID(modelID)]
+	if !ok {
+		return false, false
+	}
+	if len(model.Parameters) > 0 {
+		return model.accepts("tools"), true
+	}
+	if model.ToolCall != nil {
+		return *model.ToolCall, true
+	}
+	return false, false
+}
+
 // reasoningProfile reads the published block into the row. Known is set by
 // the block's presence, not by any field inside it: a provider that published
 // {mandatory:false, efforts:[]} has still said something.
@@ -1214,7 +1275,7 @@ func (c *Catalog) NearestModels(modelID string, limit int) []string {
 
 	candidates := make([]Model, 0, len(resolved.models))
 	for _, row := range resolved.models {
-		if normalizeID(row.ID) == normalizeID(model.ID) || !row.accepts("tools") {
+		if normalizeID(row.ID) == normalizeID(model.ID) || !row.TakesTools() {
 			continue
 		}
 		if !answersTextOnly(row.OutputModalities) || row.ContextLength < floor {
@@ -1348,6 +1409,21 @@ func fetch(ctx context.Context, options Options) ([]Model, error) {
 	// day this was written — fails the entire Decode, and the catalog degrades
 	// from four hundred models to the five hardcoded fallbacks. A row that
 	// cannot be read is skipped, and every row that can be read still arrives.
+	//
+	// PER-ROW TOLERANCE IS NOT ENOUGH ON ITS OWN. A row whose FIELD drifted in
+	// type still survives this loop — `json.Unmarshal` into a struct reports
+	// the type error and fills what it can, but the error sends the row to
+	// `continue` all the same, so one drifted field cost the whole row. The
+	// Kenari listing of 2026-12-10 is the standing example: every chat model
+	// carried `reasoning: true` where this struct expected OpenRouter's
+	// reasoning OBJECT, so 78 of 102 rows were skipped and the picker showed
+	// the 24 media rows that happened to carry no reasoning field at all —
+	// including exactly one Qwen chat model, the only survivor of its family.
+	// The wire types below therefore tolerate both published spellings field
+	// by field ([flexReasoning], [priceWire], [modelWire.modalitiesFlat])
+	// rather than letting a drifted field take its row with it. A row is only
+	// skipped now when it cannot be read AT ALL; a field this build does not
+	// understand costs that field, never the model.
 	var payload struct {
 		Data []json.RawMessage `json:"data"`
 	}
@@ -1361,13 +1437,39 @@ func fetch(ctx context.Context, options Options) ([]Model, error) {
 		if json.Unmarshal(raw, &item) != nil {
 			continue
 		}
-		prompt, promptOK := parsePrice(item.Pricing.Prompt)
-		completion, completionOK := parsePrice(item.Pricing.Completion)
-		request, _ := parsePrice(item.Pricing.Request)
-		cacheRead, _ := parsePrice(item.Pricing.InputCacheRead)
+		prompt, promptOK := parsePriceWire(item.Pricing.Prompt)
+		completion, completionOK := parsePriceWire(item.Pricing.Completion)
+		request, _ := parsePriceWire(item.Pricing.Request)
+		cacheRead, _ := parsePriceWire(item.Pricing.InputCacheRead)
 		var imagePrices []MediaPrice
-		if rate, ok := parsePrice(item.Pricing.ImageOutput); ok && finitePrice(rate) {
+		if rate, ok := parsePriceWire(item.Pricing.ImageOutput); ok && finitePrice(rate) {
 			imagePrices = append(imagePrices, MediaPrice{Billable: "image_output", Unit: "token", USD: rate})
+		}
+		// The modality lists answer in two published shapes: OpenRouter nests
+		// them under `architecture`, a Kenari-shaped listing carries a flat
+		// `modalities: {input, output}`. The nested spelling wins when both
+		// are present — it is the richer one on the service that publishes
+		// it — and a row that published neither keeps its silence, which
+		// every modality reader already treats as "nobody said".
+		inputs, outputs := item.Architecture.Input, item.Architecture.Output
+		if len(inputs) == 0 && len(outputs) == 0 {
+			inputs, outputs = item.Modalities.Input, item.Modalities.Output
+		}
+		// PriceUnknown is PUBLISHED ABSENCE, and the Kenari-shaped rows earn
+		// it honestly in both directions: their `pricing` block is a
+		// micro-IDR tariff (currency IDR, unit micro_idr_per_1m_tokens) with
+		// null token prices and a `free` flag, never the per-token USD
+		// strings this catalog prices in. Reading them as USD would print a
+		// price in the wrong currency at a millionth of its size, so a row
+		// whose listing named a currency at all is unknown here — while a
+		// row that published real USD-shaped numbers (a Kenari-style block
+		// with numbers and no currency word) still prices. The `free` flag
+		// is NOT converted: it says the service is free, not that a USD
+		// figure is zero, and inventing one is the fabrication PriceUnknown
+		// exists to prevent.
+		priceUnknown := !promptOK || !completionOK || item.Pricing.ForeignCurrency()
+		if priceUnknown {
+			prompt, completion = 0, 0
 		}
 		models = append(models, Model{
 			ID: strings.TrimSpace(item.ID), CanonicalSlug: strings.TrimSpace(item.CanonicalSlug),
@@ -1379,17 +1481,19 @@ func fetch(ctx context.Context, options Options) ([]Model, error) {
 			RequestPrice:      request,
 			MediaPrices:       imagePrices,
 			CacheReadPrice:    cacheRead,
-			PriceUnknown:      !promptOK || !completionOK,
+			PriceUnknown:      priceUnknown,
 			ArenaElo:          arenaElo(item.Benchmarks),
 			Created:           int64(item.Created),
 			IntelligenceIndex: analysisScore(item.Benchmarks, "intelligence_index"),
 			CodingIndex:       analysisScore(item.Benchmarks, "coding_index"),
 			AgenticIndex:      analysisScore(item.Benchmarks, "agentic_index"),
 			OpenWeights:       item.HuggingFaceID != "",
-			InputModalities:   cleanLowerList(item.Architecture.Input),
-			OutputModalities:  cleanLowerList(item.Architecture.Output),
+			ToolCall:          item.ToolCall,
+			Endpoints:         cleanLowerList(item.Endpoints),
+			InputModalities:   cleanLowerList(inputs),
+			OutputModalities:  cleanLowerList(outputs),
 			Parameters:        cleanLowerList(item.SupportedParameters),
-			Reasoning:         reasoningProfile(item.Reasoning),
+			Reasoning:         item.Reasoning.profile(),
 		})
 	}
 	// The one cleaning pass for the fetched path; what is cached and what is
@@ -1401,16 +1505,23 @@ func fetch(ctx context.Context, options Options) ([]Model, error) {
 	return models, nil
 }
 
-// modelWire is one row of OpenRouter's /models listing, in the shape this
-// package reads it. Everything absent from it — description,
-// per_request_limits, top_provider, links — is either prose nobody renders or
-// provider bookkeeping, and a field added here is a field something on screen
-// has to be able to explain.
+// modelWire is one row of a /models listing, in the shape this package reads
+// it. Two published spellings share the struct, because the same fetch serves
+// OpenRouter and every OpenAI-compatible custom service: OpenRouter's
+// (`architecture` modalities, string USD prices, a reasoning OBJECT,
+// `supported_parameters`) and the Kenari-shaped flat spelling (`modalities`
+// lists, a boolean `reasoning`, numeric micro-IDR pricing with a `free` flag,
+// a `tool_call` answer and an `endpoints` service list). Everything absent
+// from it — description, per_request_limits, top_provider, links — is either
+// prose nobody renders or provider bookkeeping, and a field added here is a
+// field something on screen has to be able to explain.
 //
 // supported_parameters was in that list until MiniMax M2.7 failed every
 // planning call on it. It is not bookkeeping: it is the provider's own answer
 // to which knobs a model accepts, the picker explains it in one word, and the
-// adapter needs it to decide whether a reasoning knob may travel at all.
+// adapter needs it to decide whether a reasoning knob may travel at all. The
+// flat `tool_call` answer is its sibling on services that publish no
+// parameter list, and [Model.TakesTools] folds the two into one question.
 type modelWire struct {
 	ID            string `json:"id"`
 	CanonicalSlug string `json:"canonical_slug"`
@@ -1420,7 +1531,19 @@ type modelWire struct {
 	Name          string `json:"name"`
 	ContextLength int    `json:"context_length"`
 	// Created is when the row was listed, in Unix seconds.
-	Created      float64 `json:"created"`
+	Created float64 `json:"created"`
+	// Endpoints is the service list a flat listing publishes (`chat`,
+	// `images`, `audio_transcription`, …). OpenRouter publishes none, so the
+	// field is empty there. Kept verbatim on the row: it is the only
+	// published answer to what the model is FOR when a listing says nothing
+	// about modalities, and the chat law reads it first.
+	Endpoints []string `json:"endpoints"`
+	// ToolCall is the flat listing's published answer to function calling,
+	// present on 79 of Kenari's 102 rows (a kept `false` on image models is
+	// a published no, and the pointer is what lets a reader tell it from
+	// silence). Absent on OpenRouter rows, where `supported_parameters`
+	// answers instead.
+	ToolCall     *bool `json:"tool_call"`
 	Architecture struct {
 		// Modality is the coarse "text->text" string. It is read for nothing:
 		// input_modalities and output_modalities say the same thing as lists,
@@ -1428,26 +1551,21 @@ type modelWire struct {
 		Input  []string `json:"input_modalities"`
 		Output []string `json:"output_modalities"`
 	} `json:"architecture"`
-	Pricing struct {
-		Prompt      string `json:"prompt"`
-		Completion  string `json:"completion"`
-		Request     string `json:"request"`
-		ImageOutput string `json:"image_output"`
-		// InputCacheRead is the warm-prefix read price. The write prices
-		// (input_cache_write, input_cache_write_1h) are published beside it and
-		// deliberately not kept: nothing on screen explains them, and a session
-		// pays a write once for a prefix it then reads on every step.
-		InputCacheRead string `json:"input_cache_read"`
-	} `json:"pricing"`
+	// Modalities is the flat spelling's modality lists. Read only when the
+	// nested architecture lists are empty, so a service that publishes both
+	// keeps the richer nested answer.
+	Modalities struct {
+		Input  []string `json:"input"`
+		Output []string `json:"output"`
+	} `json:"modalities"`
+	Pricing             pricingWire
 	SupportedParameters []string `json:"supported_parameters"`
-	// Reasoning is a pointer so that a row without the block reads as "the
+	// Reasoning tolerates both published spellings — OpenRouter's object
+	// {mandatory, default_enabled, supported_efforts, default_effort} and the
+	// flat boolean — because a type mismatch here used to cost the whole row
+	// (see fetch). A pointer so that a row without the block reads as "the
 	// provider said nothing" rather than as a model that can be switched off.
-	Reasoning *struct {
-		Mandatory        bool     `json:"mandatory"`
-		DefaultEnabled   bool     `json:"default_enabled"`
-		SupportedEfforts []string `json:"supported_efforts"`
-		DefaultEffort    string   `json:"default_effort"`
-	} `json:"reasoning"`
+	Reasoning flexReasoning `json:"reasoning"`
 	// HuggingFaceID is the row's `hugging_face_id`, read for the one fact it
 	// carries — the weights behind the row are published — and not kept on the
 	// Model beside that fact.
@@ -1457,6 +1575,150 @@ type modelWire struct {
 	// to `artificial_analysis: {…}`), which is exactly the kind of thing that
 	// becomes an object next quarter.
 	Benchmarks json.RawMessage `json:"benchmarks"`
+}
+
+// pricingWire is one listing's pricing block. OpenRouter spells it as USD
+// strings ("0.000001"); a Kenari-shaped block carries numbers, a currency word
+// and a unit, with null token prices beside a `free` flag. Each field is a
+// [priceWire] so either spelling decodes, and [pricingWire.ForeignCurrency]
+// says whether the block named a currency at all — the fact that decides
+// whether its numbers may be read as USD.
+type pricingWire struct {
+	Prompt          priceWire `json:"prompt"`
+	Completion      priceWire `json:"completion"`
+	Request         priceWire `json:"request"`
+	ImageOutput     priceWire `json:"image_output"`
+	InputCacheRead  priceWire `json:"input_cache_read"`
+	InputCacheWrite priceWire `json:"input_cache_write"`
+	Currency        string    `json:"currency"`
+	Unit            string    `json:"unit"`
+	Free            *bool     `json:"free"`
+}
+
+// ForeignCurrency reports whether this block named a currency other than the
+// USD this catalog prices in. A block that names none (OpenRouter's) is read
+// as USD exactly as before; a block that names IDR is not a USD figure at
+// any scale, so its row is price-unknown rather than mispriced.
+func (p pricingWire) ForeignCurrency() bool {
+	if strings.TrimSpace(p.Currency) != "" {
+		return !strings.EqualFold(strings.TrimSpace(p.Currency), "USD")
+	}
+	unit := strings.ToLower(strings.TrimSpace(p.Unit))
+	return strings.Contains(unit, "idr") || strings.Contains(unit, "rupiah")
+}
+
+// priceWire is one published price in either spelling: a USD string, a bare
+// JSON number, or an explicit null (Kenari's "we did not price this token").
+// All three decode; the caller decides what each means.
+type priceWire struct {
+	text  string
+	value float64
+	ok    bool
+}
+
+func (p *priceWire) UnmarshalJSON(raw []byte) error {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "\"") {
+		var text string
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return nil
+		}
+		p.text = strings.TrimSpace(text)
+		if p.text == "" {
+			return nil
+		}
+		price, err := strconv.ParseFloat(p.text, 64)
+		if err != nil || price < 0 {
+			return nil
+		}
+		p.value, p.ok = price, true
+		return nil
+	}
+	var number float64
+	if err := json.Unmarshal(raw, &number); err != nil {
+		return nil
+	}
+	if number < 0 || math.IsNaN(number) || math.IsInf(number, 0) {
+		return nil
+	}
+	p.value, p.ok = number, true
+	return nil
+}
+
+// parsePriceWire is [parsePrice] for a decoded [priceWire]: the same ladder
+// (blank, unparseable and negative all read "nobody said"), plus the number
+// spelling.
+func parsePriceWire(p priceWire) (float64, bool) {
+	if p.ok {
+		return p.value, true
+	}
+	return parsePrice(p.text)
+}
+
+// flexReasoning is a reasoning block in either published spelling: an object
+// (OpenRouter) or a bare boolean (a flat listing's yes/no). It decodes either
+// and never errors, so a spelling this build has not met costs the field and
+// not the row it sits on.
+type flexReasoning struct {
+	present bool
+	boolean bool
+	block   *struct {
+		Mandatory        bool     `json:"mandatory"`
+		DefaultEnabled   bool     `json:"default_enabled"`
+		SupportedEfforts []string `json:"supported_efforts"`
+		DefaultEffort    string   `json:"default_effort"`
+	}
+}
+
+func (f *flexReasoning) UnmarshalJSON(raw []byte) error {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	f.present = true
+	if trimmed == "true" || trimmed == "false" {
+		f.boolean = trimmed == "true"
+		return nil
+	}
+	var block struct {
+		Mandatory        bool     `json:"mandatory"`
+		DefaultEnabled   bool     `json:"default_enabled"`
+		SupportedEfforts []string `json:"supported_efforts"`
+		DefaultEffort    string   `json:"default_effort"`
+	}
+	if err := json.Unmarshal(raw, &block); err != nil {
+		// A spelling nobody has met yet reads as "said something we cannot
+		// read" rather than failing the row: presence is known, the knobs
+		// are not, and [ReasoningProfile.Known] says exactly that much.
+		return nil
+	}
+	f.block = &block
+	return nil
+}
+
+// profile folds either spelling into the row's [ReasoningProfile]. The object
+// spelling is read exactly as [reasoningProfile] always read it. The boolean
+// spelling publishes one bit — the model reasons, or it does not — and
+// nothing about effort levels or whether the pass can be dialled, so it
+// names that bit and no more: it publishes NO effort ladder, and a reader
+// must not offer ctrl+t levels the provider never listed.
+func (f flexReasoning) profile() ReasoningProfile {
+	if !f.present {
+		return ReasoningProfile{}
+	}
+	if f.block != nil {
+		return reasoningProfile(f.block)
+	}
+	if !f.boolean {
+		// A published "does not reason" is a fact worth keeping: Known with
+		// no efforts is how a row says the provider answered and the answer
+		// was no, distinct from a row nobody asked.
+		return ReasoningProfile{Known: true}
+	}
+	return ReasoningProfile{Known: true, Mandatory: false}
 }
 
 // analysisScore digs one published Artificial Analysis score out of a raw
@@ -1578,7 +1840,19 @@ func cleanLowerList(values []string) []string {
 	return cleaned
 }
 
+// cloneBool copies a published yes/no so a cloned row never aliases the
+// catalog's own. Nil stays nil: silence must survive the clone.
+func cloneBool(value *bool) *bool {
+	if value == nil {
+		return nil
+	}
+	copied := *value
+	return &copied
+}
+
 func cloneModel(model Model) Model {
+	model.ToolCall = cloneBool(model.ToolCall)
+	model.Endpoints = append([]string(nil), model.Endpoints...)
 	model.InputModalities = append([]string(nil), model.InputModalities...)
 	model.OutputModalities = append([]string(nil), model.OutputModalities...)
 	model.Parameters = append([]string(nil), model.Parameters...)

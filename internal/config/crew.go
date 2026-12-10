@@ -632,18 +632,41 @@ func crewIndexesFrom(m, other crewroute.Model) crewroute.Model {
 
 // crewTakesTools is whether a catalog row says the model takes tool calls.
 //
-// A ROW THAT LISTS NO PARAMETERS HAS SAID NOTHING, and a crew seat is an agent
-// loop: a model whose tool support is unknown is not sent to find out in the
-// middle of somebody's task.
+// A ROW THAT LISTS NO PARAMETERS HAS SAID NOTHING in the OpenRouter spelling,
+// and a crew seat is an agent loop: a model whose tool support is unknown is
+// not sent to find out in the middle of somebody's task. A flat listing
+// answers the same question with a published `tool_call` yes instead
+// ([catalog.Model.TakesTools] folds both spellings), and that answer counts
+// the same way: silence is still silence, a published no is still a no.
 func crewTakesTools(row catalog.Model) bool {
-	return len(row.Parameters) > 0 && listHolds(row.Parameters, "tools")
+	if len(row.Parameters) > 0 {
+		return listHolds(row.Parameters, "tools")
+	}
+	return row.ToolCall != nil && *row.ToolCall
 }
 
 // crewSpeaksText is whether a catalog row reads text and writes text. A crew
 // seat is a conversation of text and tool calls: a speech, transcription or
 // image model that lists tool parameters is still no seat. A row that lists
 // no modalities has said nothing either way and is judged on its tools alone.
+//
+// A PUBLISHED ENDPOINT LIST ANSWERS FIRST, in both directions, exactly as
+// the picker's chat law reads it: `chat` in the list is a seat's vocabulary
+// even when the modality lists are absent, and a list naming only media
+// services is not a seat however its modalities read. A row that published
+// no endpoints falls through to the modality rungs unchanged.
 func crewSpeaksText(row catalog.Model) bool {
+	if len(row.Endpoints) > 0 {
+		if listHolds(row.Endpoints, "chat") {
+			return true
+		}
+		if listHolds(row.Endpoints, "images") || listHolds(row.Endpoints, "videos") ||
+			listHolds(row.Endpoints, "audio_speech") || listHolds(row.Endpoints, "audio_transcription") ||
+			listHolds(row.Endpoints, "music") || listHolds(row.Endpoints, "embeddings") ||
+			listHolds(row.Endpoints, "rerank") || listHolds(row.Endpoints, "speech") {
+			return false
+		}
+	}
 	if len(row.InputModalities) > 0 && !listHolds(row.InputModalities, "text") {
 		return false
 	}
@@ -1099,6 +1122,17 @@ func crewCandidatesWith(rule crewroute.Allowed, providers []CrewProvider, facts 
 // would win every seat at $0. ONLY A FREE POOL (`…:free`) PRICED AT AN
 // EXPLICIT ZERO IS FREE. A pin still names such a model by its id; the router
 // never picks one on its own.
+//
+// A FOREIGN-CURRENCY ROW IS THE ONE EXCEPTION THAT IS NOT AN EXCEPTION. Its
+// published tariff is real (a Kenari-shaped block carries micro-IDR figures
+// and a `free` flag) but it is not a USD figure at any scale, so the row is
+// price-unknown in USD terms — and price-unknown is exactly what this gate
+// refuses to weigh. The row still names a pin ([crewCatalogModel] accepts
+// it), which is how a person puts such a model on a seat themselves; the
+// router simply never chooses it blind at an invented $0. That is the
+// refusal the 2026-12-10 Kenari incident needs: the chat rows arrive with
+// truthful capabilities and no USD price, and the crew must not quietly
+// treat them as free.
 func crewUnpriced(row catalog.Model) bool {
 	if row.PriceUnknown {
 		return true
