@@ -217,6 +217,16 @@ jobs:
           echo "${refusal}"
           case "${refusal}" in *CODEAF_SESSIONHOST_SECRET*) ;; *) echo "codeaf sessionhost did not ask for its secret" >&2; exit 1 ;; esac
 
+      # The node images run their coding harness from an environment setting; it must name a binary the image has.
+      - name: The node image's harness binary is in the image
+        if: matrix.image == 'codeaf-org-pr-af' || matrix.image == 'codeaf-org-swe-af'
+        env:
+          HARNESS_VAR: ${{ matrix.image == 'codeaf-org-pr-af' && 'PR_AF_HARNESS_BIN' || 'CODEAF_BIN' }}
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint sh -e HARNESS_VAR "${LOCAL_IMAGE}" -c \
+            'eval "bin=\${$HARNESS_VAR:-}"; test -n "$bin" || { echo "$HARNESS_VAR is not set" >&2; exit 1; }; test -x "$bin" || { echo "$HARNESS_VAR=$bin is not an executable in the image" >&2; exit 1; }; "$bin" version'
+
       # THE LEAK GATE. A finding fails the job here, before any login. What it checks is written at the top of
       # deploy/org/gate/image-gate.py and in deploy/org/README.md "Published images".
       - name: Leak gate

@@ -174,14 +174,25 @@ def control():
         check(f'{node} is registered on AgentField', node in ids, ids if node not in ids else '')
     diff = ('diff --git a/hello.py b/hello.py\n--- a/hello.py\n+++ b/hello.py\n@@ -1,2 +1,3 @@\n'
             ' def hello():\n-    return "hi"\n+    name = input()\n+    return "hi " + name\n')
-    code, body = af('POST', '/api/v1/execute/pr-af.review', {'input': {'diff_text': diff, 'depth': 'quick'}}, timeout=90)
-    # What is proved is that the control plane reached PR-AF and PR-AF's own code answered. With the keyless
-    # stub the review itself cannot finish ("no review dimensions ran"), and that answer is PR-AF's, not a
-    # transport failure. A real model key gets a real review here.
-    text = short(body, 400).lower()
+    # Asynchronous: a real review with a real model takes minutes, past a synchronous call's limit. What is proved
+    # is that the control plane reached PR-AF and PR-AF's own code took the review up (running, or finished either
+    # way), not a transport failure. The review keeps running after this check; it is a quick one on a tiny diff.
+    code, body = af('POST', '/api/v1/execute/async/pr-af.review', {'input': {'diff_text': diff, 'depth': 'quick'}}, timeout=30)
+    execution = body.get('execution_id') if isinstance(body, dict) else None
+    state = {}
+
+    def taken_up():
+        _, info = af('GET', '/api/v1/executions/' + execution)
+        state.update(info if isinstance(info, dict) else {})
+        return state.get('status') not in (None, '', 'pending', 'queued')
+
+    if execution:
+        wait_until(taken_up, 120)
+    text = (short(body, 400) + ' ' + str(state.get('error') or '')).lower()
     transport = any(word in text for word in ('connection refused', 'no such host', 'unreachable', 'dial tcp', 'node not found', 'not registered', 'timed out'))
-    answered = isinstance(body, dict) and bool(body.get('execution_id')) and not transport
-    check('PR-AF is callable through AgentField (PR-AF itself answers a review request)', answered, f'{code} {short(body, 120)}')
+    answered = bool(execution) and state.get('status') not in (None, '', 'pending', 'queued') and not transport
+    check('PR-AF is callable through AgentField (PR-AF itself takes up a review request)', answered,
+          f'{code} {state.get("status") or short(body, 120)}')
 
 
 # ---------------------------------------------------------------------------------------------
