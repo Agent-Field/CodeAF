@@ -9,14 +9,20 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/cellstore"
+	"github.com/Agent-Field/codeaf/internal/clusterctl"
 	"github.com/Agent-Field/codeaf/internal/directory"
+	"github.com/Agent-Field/codeaf/internal/rafttransport"
 	"github.com/Agent-Field/codeaf/internal/relayserve"
+	"github.com/Agent-Field/codeaf/internal/reqsign"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/syncsetup"
 	"github.com/Agent-Field/codeaf/internal/tui3"
@@ -39,27 +45,62 @@ func r10TerminalSequence(t *testing.T, rounds int, loseReply bool) {
 	t.Setenv("CODEAF_IDLE_HANDOFF", "on")
 	var clockOffset atomic.Int64
 	now := func() time.Time { return time.Now().Add(time.Duration(clockOffset.Load())) }
-	store := t.TempDir()
-	var service atomic.Pointer[relayserve.Service]
-	service.Store(relayserve.New(relayserve.Config{Store: store, Now: now}))
+	cfg := relayserve.Config{Store: t.TempDir(), Now: now}
+	service := relayserve.New(cfg)
+	peers, stopPeers := context.WithCancel(t.Context())
+	var requests sync.RWMutex
+	closeRelay := func(restart bool) error {
+		// End long-lived sockets before joining handlers. A request still
+		// using the old service could otherwise reopen its directory files
+		// after Close and race the replacement for the same store.
+		service.Drain()
+		stopPeers()
+		requests.Lock()
+		defer requests.Unlock()
+		err := service.Close()
+		if restart {
+			service = relayserve.New(cfg)
+			peers, stopPeers = context.WithCancel(t.Context())
+		}
+		return err
+	}
 	t.Cleanup(func() {
-		if s := service.Swap(nil); s != nil {
-			_ = s.Close()
+		if err := closeRelay(false); err != nil {
+			t.Error(err)
 		}
 	})
 	var slow atomic.Int32
+	var releaseEvents sync.Map
+	releaseEvent := func(id string) chan struct{} {
+		ch, _ := releaseEvents.LoadOrStore(id, make(chan struct{}, 1))
+		return ch.(chan struct{})
+	}
+	writeReply := func(w http.ResponseWriter, reply *httptest.ResponseRecorder) {
+		for k, values := range reply.Header() {
+			w.Header()[k] = values
+		}
+		w.WriteHeader(reply.Code)
+		_, _ = io.Copy(w, reply.Body)
+	}
 	h := newHostedMoveRig(t, func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			s := service.Load()
-			if s == nil {
-				http.Error(w, "restarting", http.StatusServiceUnavailable)
-				return
+			requests.RLock()
+			defer requests.RUnlock()
+			switch r.URL.Path {
+			case rafttransport.SocketPath, clusterctl.ForwardPath:
+				// These peer sockets outlive requests to the directory and
+				// need their own cancellation when this service is replaced.
+				ctx, cancel := context.WithCancel(r.Context())
+				defer cancel()
+				stop := context.AfterFunc(peers, cancel)
+				defer stop()
+				r = r.WithContext(ctx)
 			}
 			if strings.HasSuffix(r.URL.Path, "/acquire") {
 				mode := slow.Swap(0)
 				if mode != 0 {
 					reply := httptest.NewRecorder()
-					s.Handler.ServeHTTP(reply, r.WithContext(context.WithoutCancel(r.Context())))
+					service.Handler.ServeHTTP(reply, r.WithContext(context.WithoutCancel(r.Context())))
 					if mode == 2 && reply.Code == http.StatusOK {
 						conn, _, err := w.(http.Hijacker).Hijack()
 						if err == nil {
@@ -72,15 +113,24 @@ func r10TerminalSequence(t *testing.T, rounds int, loseReply bool) {
 					case <-r.Context().Done():
 						return
 					}
-					for k, values := range reply.Header() {
-						w.Header()[k] = values
-					}
-					w.WriteHeader(reply.Code)
-					_, _ = io.Copy(w, reply.Body)
+					writeReply(w, reply)
 					return
 				}
 			}
-			s.Handler.ServeHTTP(w, r)
+			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/release") {
+				reply := httptest.NewRecorder()
+				service.Handler.ServeHTTP(reply, r)
+				writeReply(w, reply)
+				if reply.Code == http.StatusNoContent {
+					id := path.Base(strings.TrimSuffix(r.URL.Path, "/release"))
+					select {
+					case releaseEvent(id) <- struct{}{}:
+					default:
+					}
+				}
+				return
+			}
+			service.Handler.ServeHTTP(w, r)
 		})
 	})
 	t.Setenv("CODEAF_NO_UPDATE_CHECK", "1")
@@ -88,8 +138,14 @@ func r10TerminalSequence(t *testing.T, rounds int, loseReply bool) {
 	t.Setenv("CODEAF_PROFILE_DIR", h.a.Home)
 	t.Setenv("OPENROUTER_API_KEY", "stub")
 	t.Setenv(syncsetup.IntervalVar, "5000")
-	if err := h.b.Rename(t.Context(), "other computer"); err != nil {
-		t.Fatal(err)
+	// Register the peer before opening the terminal. The first request also
+	// provisions the relay's disk store, so setup has its own deadline.
+	peerDir := directory.NewHTTP(h.b.Relay, reqsign.SignFor(appSyncSigner{h.b}, time.Now), http.DefaultClient)
+	setup, cancelSetup := context.WithTimeout(t.Context(), 2*cellstore.SealWithin)
+	err := syncsetup.PutOwnDevice(setup, peerDir, h.b.Identity, h.b.Device, "other computer")
+	cancelSetup()
+	if err != nil {
+		t.Fatalf("register other computer: %v", err)
 	}
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/models") {
@@ -200,6 +256,13 @@ func r10TerminalSequence(t *testing.T, rounds int, loseReply bool) {
 				// Only the relay fixture clock advances. The real 90-second
 				// lease must lapse before this window can acquire another fence.
 				clockOffset.Add(int64(directory.LeaseTTL + time.Millisecond))
+				if loseReply {
+					id := filepath.Base(session.DirOf(conv.SessionFile))
+					view, err := h.a.Dir.Cell(t.Context(), id)
+					if err != nil || view.Cell.Lease.Expires == 0 || view.Cell.Lease.Expires > view.Now {
+						t.Fatalf("relay did not confirm a lapsed hold: lease=%+v now=%d error=%v", view.Cell.Lease, view.Now, err)
+					}
+				}
 				// Renderer output is incremental, so its appended bytes are not
 				// a complete screen. Enter without retyping must send exactly
 				// the retained draft, checked against the real journal above.
@@ -213,26 +276,35 @@ func r10TerminalSequence(t *testing.T, rounds int, loseReply bool) {
 	released := func(after uint64) directory.CellView {
 		t.Helper()
 		id := filepath.Base(session.DirOf(current.Load().SessionFile))
-		deadline := time.Now().Add(30 * time.Second)
-		for time.Now().Before(deadline) {
-			view, err := h.a.Dir.Cell(t.Context(), id)
-			if err == nil && view.Cell.Lease.Fence > after && view.Cell.Lease.Expires == 0 && view.Cell.Head != "" {
-				return view
+		// A journaled reply can precede its final capture. Allow time for
+		// that capture as well as for the release to reach the relay.
+		ctx, cancel := context.WithTimeout(t.Context(), cellstore.SealWithin+30*time.Second)
+		defer cancel()
+		event := releaseEvent(id)
+		for {
+			// Observe the committed HTTP response before reading the lease.
+			// Frequent reads would compete with the release for consensus.
+			select {
+			case <-event:
+				view, err := h.b.Dir.Cell(ctx, id)
+				if err != nil {
+					t.Fatalf("read released chat %s: %v", id, err)
+				}
+				if view.Cell.Lease.Fence > after && view.Cell.Lease.Expires == 0 && view.Cell.Head != "" {
+					return view
+				}
+			case <-ctx.Done():
+				t.Fatalf("terminal did not release chat %s after fence %d: %s", id, after, screen.String())
 			}
-			time.Sleep(40 * time.Millisecond)
 		}
-		t.Fatalf("terminal did not release: %s", screen.String())
-		return directory.CellView{}
 	}
 	if rounds < 1 || rounds > 10 {
 		t.Fatal("R10 terminal rounds must be between 1 and 10")
 	}
 	for round := range rounds {
-		old := service.Swap(nil)
-		if err := old.Close(); err != nil {
+		if err := closeRelay(true); err != nil {
 			t.Fatal(err)
 		}
-		service.Store(relayserve.New(relayserve.Config{Store: store, Now: now}))
 		if _, err := io.WriteString(typed, "/new\r"); err != nil {
 			t.Fatal(err)
 		}
