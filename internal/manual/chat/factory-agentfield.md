@@ -847,13 +847,18 @@ The local factory shares its runner's in-memory sessions through a private
 control socket. Set `CODEAF_FACTORY_RUNTIME_DIR` to an absolute runtime base
 to isolate it, for example to the same value as your launch's `TMPDIR`.
 Every process sharing that factory profile must use the same override.
-The socket lives in an owner-only `codeaf-runners-<user id>` directory with
-mode 0700; the socket itself is 0600. Its name is a hash of the state root,
-so different profiles have different sockets.
+The socket name is a hash of the state root, so different profiles have
+different sockets. On Linux and macOS, the `codeaf-runners-<user id>` directory
+has mode 0700 and the socket has mode 0600.
 
-With no override, the stable base remains `/tmp`, including on macOS and
-when `TMPDIR` changes, so a new process can still share an already running
-older runner. An override that makes the socket path 100 bytes or longer
-falls back to that base and says that the Unix socket path limit was exceeded.
+On Linux and macOS, the stable default base remains `/tmp` when `TMPDIR`
+changes, so a new process can still share an already running older runner.
+An override that makes the socket path 100 bytes or longer falls back to
+that base and says that the Unix socket path limit was exceeded.
 Choose a shorter override to keep the socket inside your isolated directory.
 A symlink in place of the private user directory is refused.
+
+On Windows the default base is `%LOCALAPPDATA%`. The socket directory grants
+access to the current user. The runner uses a shorter name when needed to fit
+the Windows Unix socket limit, then tries the default base if the override
+still exceeds the limit. Choose a short, private override if neither fits.

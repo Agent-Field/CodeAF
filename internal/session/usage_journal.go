@@ -123,12 +123,7 @@ func (p *usagePending) retryRecovery(path string) {
 }
 
 func syncUsageDir(path string) error {
-	f, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
+	return fsreplace.SyncDir(filepath.Dir(path))
 }
 
 // withUsageLedgerLock validates the ledger generation before touching its sidecar.

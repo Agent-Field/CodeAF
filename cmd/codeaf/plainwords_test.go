@@ -1,9 +1,41 @@
 package main
 
 import (
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestWhyRendersMissingReceiptsWithRemedy(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CODEAF_HOME", dir)
+	path := filepath.Join(dir, "missing receipts.db")
+	defer telemetryArgs("why", "self", "--db", path)()
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	defer write.Close()
+	previous := os.Stderr
+	defer func() { os.Stderr = previous }()
+	os.Stderr = write
+	code := execute()
+	if err := write.Close(); err != nil {
+		t.Fatal(err)
+	}
+	printed, err := io.ReadAll(read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "error: there is nothing at " + path + ".\n" +
+		"check the path, and make the folder above it first if it is meant to be new.\n"
+	if code != 1 || string(printed) != want {
+		t.Fatalf("exit=%d, stderr=%q, want exit 1 and %q", code, printed, want)
+	}
+}
 
 // NO GO ERROR CHAIN REACHES A PERSON.
 //

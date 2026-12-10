@@ -1,7 +1,6 @@
 package home
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,7 +53,7 @@ func TestARootTheTestChoseIsTheRootItGets(t *testing.T) {
 	// CODEAF_HOME on purpose, so that its own tests keep their separate roots.
 	t.Setenv(EnvVar, "")
 	login := t.TempDir()
-	t.Setenv("HOME", login)
+	setTestLogin(t, login)
 	if got, want := Dir(), DefaultUnder(login); got != want {
 		t.Errorf("a login the test moved gave %q, want %q", got, want)
 	}
@@ -104,7 +103,7 @@ func TestOutsideATestBinaryNothingChanges(t *testing.T) {
 	underTest = false
 
 	login := t.TempDir()
-	t.Setenv("HOME", login)
+	setTestLogin(t, login)
 	t.Setenv(EnvVar, "")
 	inherited = DefaultUnder(login)
 	if got, want := Dir(), DefaultUnder(login); got != want {
@@ -115,20 +114,8 @@ func TestOutsideATestBinaryNothingChanges(t *testing.T) {
 	}
 	// And a process with no home at all still degrades to a relative directory
 	// rather than to an error path no caller was written to handle.
-	t.Setenv("HOME", "")
-	if runtimeHasNoHome(t) {
-		if got, want := Dir(), ".codeaf"; got != want {
-			t.Errorf("a process with no home resolved to %q, want %q", got, want)
-		}
+	setTestLogin(t, "")
+	if got, want := Dir(), ".codeaf"; got != want {
+		t.Errorf("a process with no home resolved to %q, want %q", got, want)
 	}
-}
-
-// runtimeHasNoHome reports whether clearing HOME actually leaves this platform
-// without a home directory. It does on Unix; Windows answers from USERPROFILE,
-// and a test that asserted otherwise would be asserting about the operating
-// system rather than about this package.
-func runtimeHasNoHome(t *testing.T) bool {
-	t.Helper()
-	base, err := os.UserHomeDir()
-	return err != nil || strings.TrimSpace(base) == ""
 }

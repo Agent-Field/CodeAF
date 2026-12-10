@@ -88,6 +88,10 @@ func (e Engine) SavedState(ctx context.Context, c cell.Cell, extra ...string) (*
 		if !filepath.IsAbs(physical) {
 			physical = filepath.Join(tree, physical)
 		}
+		physical, root, err := savedStateCandidate(tree, state, physical)
+		if err != nil {
+			return nil, err
+		}
 		for {
 			// The first fingerprint wins; shared ancestors need no more work.
 			if _, seen := s.files[physical]; seen {
@@ -96,14 +100,10 @@ func (e Engine) SavedState(ctx context.Context, c cell.Cell, extra ...string) (*
 			if err := s.remember(ctx, physical); err != nil {
 				return nil, err
 			}
-			if physical == tree || physical == state {
+			if physical == root {
 				break
 			}
-			next := filepath.Dir(physical)
-			if next == physical {
-				return nil, fmt.Errorf("save check: candidate is outside the saved tree")
-			}
-			physical = next
+			physical = filepath.Dir(physical)
 		}
 	}
 	for _, physical := range extra {
@@ -142,6 +142,19 @@ func (e Engine) SavedState(ctx context.Context, c cell.Cell, extra ...string) (*
 	return s, nil
 }
 
+func savedStateCandidate(tree, state, physical string) (string, string, error) {
+	// The native planner can return Windows extended paths. Anchor each
+	// candidate to the same root spelling used for its ancestor fingerprints.
+	for _, root := range []string{state, tree} {
+		root = filepath.Clean(root)
+		rel, err := planRelative(root, physical)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return filepath.Join(root, rel), root, nil
+		}
+	}
+	return "", "", fmt.Errorf("save check: candidate is outside the saved tree")
+}
+
 func releaseBookkeeping(name string) bool {
 	return name == cell.StateDir || name == TurnsPath || name == publishedPath || name == adoptedPath || name == cell.CopyOfferedPath || name == cell.CopyReadyPath || name == ReceiptsDir || strings.HasPrefix(name, ReceiptsDir+"/")
 }
@@ -166,7 +179,7 @@ func (e Engine) savedChatChanges(ctx context.Context, c cell.Cell, head string, 
 	}
 	paths := map[string]bool{}
 	for _, physical := range candidates {
-		rel, err := filepath.Rel(stateDir(c), physical)
+		rel, err := planRelative(stateDir(c), physical)
 		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			paths[filepath.ToSlash(rel)] = true
 		}

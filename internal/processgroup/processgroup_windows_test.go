@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 const helperEnv = "CODEAF_PROCESSGROUP_HELPER"
@@ -36,6 +38,8 @@ func TestMain(m *testing.M) {
 
 func processHelper(mode string) error {
 	switch mode {
+	case "exit-259":
+		os.Exit(259)
 	case "listen":
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -152,6 +156,27 @@ func assertListenerGone(t *testing.T, receipt helperReceipt) {
 			t.Fatalf("stopped process still holds its port: %v", err)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestWindowsProcessExit259IsNotAlive(t *testing.T) {
+	cmd, _ := helperCommand(t, "exit-259")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	// Windows retains a PID while any handle still refers to its process.
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	waitErr := cmd.Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(handle)
+	if waitErr == nil || cmd.ProcessState.ExitCode() != 259 {
+		t.Fatalf("helper exit = %v, want exit status 259", waitErr)
+	}
+	if ProcessAlive(pid) {
+		t.Fatalf("process %d exited with status 259 and is still reported alive", pid)
 	}
 }
 

@@ -166,10 +166,12 @@ func TestReadOpensAFileURITheWayThisProgramPrintsOne(t *testing.T) {
 	dir := t.TempDir()
 	mustWriteFile(t, dir, "7.jsonl", "the story\n")
 	tools := Tools(dir)
-	for _, spelling := range []string{
-		"file://" + dir + "/7.jsonl",
-		"file://localhost" + dir + "/7.jsonl",
-	} {
+	path := filepath.Join(dir, "7.jsonl")
+	slashPath := filepath.ToSlash(path)
+	if !strings.HasPrefix(slashPath, "/") {
+		slashPath = "/" + slashPath
+	}
+	for _, spelling := range []string{"file://" + path, "file://" + slashPath, "file://localhost" + slashPath} {
 		text, isErr := runTool(t, tools[0], map[string]any{"path": spelling})
 		if isErr {
 			t.Fatalf("%s: unexpected error: %s", spelling, text)

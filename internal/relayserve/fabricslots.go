@@ -91,11 +91,7 @@ func (c fabricCall) save(s clientState) error {
 	if err := fsreplace.Rename(file.Name(), path); err != nil {
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	return errors.Join(dir.Sync(), dir.Close())
+	return fsreplace.SyncDir(filepath.Dir(path))
 }
 
 func (c fabricCall) target(client bool) error {

@@ -108,7 +108,7 @@ func TestWorkspaceCarrierCapturesAllSiblingRoots(t *testing.T) {
 			t.Fatal("deleted file restored")
 		}
 		info, err := os.Stat(filepath.Join(tree, "new.txt"))
-		if err != nil || info.Mode().Perm() != 0750 {
+		if err != nil || !workspaceModeMatches(info.Mode(), 0750) {
 			t.Fatalf("mode: %v %v", info, err)
 		}
 	}
@@ -199,7 +199,7 @@ func TestWorkspaceCarrierPreservesDirectoriesAndTheirAbsence(t *testing.T) {
 	for _, binding := range bindings {
 		for path, want := range map[string]os.FileMode{"user-dir": 0750, "user-dir/empty": 0700, "user-dir/private.txt": 0640} {
 			info, err := os.Stat(filepath.Join(binding.Path, path))
-			if err != nil || info.Mode().Perm() != want {
+			if err != nil || !workspaceModeMatches(info.Mode(), want) {
 				t.Fatalf("%s mode/presence: got %v, %v want %o", path, info, err, want)
 			}
 		}
