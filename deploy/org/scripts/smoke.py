@@ -176,7 +176,8 @@ def control():
             ' def hello():\n-    return "hi"\n+    name = input()\n+    return "hi " + name\n')
     # Asynchronous: a real review with a real model takes minutes, past a synchronous call's limit. What is proved
     # is that the control plane reached PR-AF and PR-AF's own code took the review up (running, or finished either
-    # way), not a transport failure. The review keeps running after this check; it is a quick one on a tiny diff.
+    # way), not a transport failure. The review keeps running after this check (a quick one on a tiny diff, a few
+    # model calls), so a later restart check may see it in flight.
     code, body = af('POST', '/api/v1/execute/async/pr-af.review', {'input': {'diff_text': diff, 'depth': 'quick'}}, timeout=30)
     execution = body.get('execution_id') if isinstance(body, dict) else None
     state = {}
@@ -186,10 +187,15 @@ def control():
         state.update(info if isinstance(info, dict) else {})
         return state.get('status') not in (None, '', 'pending', 'queued')
 
-    if execution:
-        wait_until(taken_up, 120)
+    if execution and wait_until(taken_up, 120):
+        # AgentField marks an execution running before it dispatches to the node, so look again once a dispatch
+        # to a dead node has had time to fail: still running, or ended in PR-AF's own words, is an answer.
+        time.sleep(10)
+        taken_up()
     text = (short(body, 400) + ' ' + str(state.get('error') or '')).lower()
-    transport = any(word in text for word in ('connection refused', 'no such host', 'unreachable', 'dial tcp', 'node not found', 'not registered', 'timed out'))
+    transport = any(word in text for word in (
+        'connection refused', 'connection reset', 'no such host', 'no route to host', 'unreachable', 'dial tcp',
+        'i/o timeout', 'eof', 'context deadline exceeded', 'node not found', 'not registered', 'timed out'))
     answered = bool(execution) and state.get('status') not in (None, '', 'pending', 'queued') and not transport
     check('PR-AF is callable through AgentField (PR-AF itself takes up a review request)', answered,
           f'{code} {state.get("status") or short(body, 120)}')
