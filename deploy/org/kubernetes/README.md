@@ -51,7 +51,7 @@ refused, and for now so is a project inside a folder. Run every command from the
 4. **Give the two addresses names.**
    - Add an A record for each hostname at your DNS provider, pointing at its `ingress_ips` address. On
      Cloudflare, use "DNS only" (grey cloud); a proxied record stops Google issuing the certificate.
-   - No access to DNS yet? `workaf.34-8-72-141.sslip.io` resolves to `34.8.72.141` with no setup (put
+   - No access to DNS yet? `org.203-0-113-10.sslip.io` resolves to `203.0.113.10` with no setup (put
      your own address, dashes for dots). Moving to your own domain later means everyone reconnects once.
 
 5. **Install the organization.**
