@@ -9,12 +9,14 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
@@ -23,6 +25,13 @@ const (
 	planUsageSynopsis = "codeaf usage [--json]"
 	planUsageHelp     = "usage: " + planUsageSynopsis
 	zaiQuotaPath      = "/api/monitor/usage/quota/limit"
+	zaiCustomerPath   = "/api/biz/customer/getCustomerInfo"
+	zaiTeamPlan       = "team-coding-plan"
+	zaiTeamPlanName   = "team plan"
+	zaiOrgEnv         = "CODEAF_ZAI_ORGANIZATION"
+	zaiProjectEnv     = "CODEAF_ZAI_PROJECT"
+	maxCustomerBytes  = 256 << 10
+	maxSeatScan       = 64
 	quotaTimeout      = 10 * time.Second
 	maxQuotaBytes     = 1 << 20
 
@@ -48,7 +57,15 @@ type quotaWindow struct {
 	ResetsAt    *time.Time `json:"resetsAt"`
 }
 
-type quotaReader func(context.Context, *http.Client, modelsource.Connected) (*string, []quotaWindow, error)
+// quotaReading is one provider's answer. An empty plan keeps the
+// connection's own plan name.
+type quotaReading struct {
+	plan, planName string
+	level          *string
+	windows        []quotaWindow
+}
+
+type quotaReader func(context.Context, *http.Client, modelsource.Connected) (quotaReading, error)
 
 type quotaConnection struct{ provider, door string }
 
@@ -88,10 +105,13 @@ func planUsageMain(args []string, out, stderr io.Writer) int {
 			continue
 		}
 		seen[source.ID] = true
-		level, windows, err := read(context.Background(), client, service)
+		reading, err := read(context.Background(), client, service)
 		result := planQuota{
 			Provider: source.ID, Name: source.Name, Plan: door.ID, planName: door.Name,
-			Level: level, Windows: windows, AsOf: time.Now().UTC().Truncate(time.Second),
+			Level: reading.level, Windows: reading.windows, AsOf: time.Now().UTC().Truncate(time.Second),
+		}
+		if reading.plan != "" {
+			result.Plan, result.planName = reading.plan, reading.planName
 		}
 		if err != nil {
 			message := quotaRedact(err.Error(), service.Key)
@@ -175,32 +195,162 @@ func quotaResetText(left time.Duration) string {
 	}
 }
 
-func readZAIQuota(ctx context.Context, client *http.Client, service modelsource.Connected) (*string, []quotaWindow, error) {
+func readZAIQuota(ctx context.Context, client *http.Client, service modelsource.Connected) (quotaReading, error) {
 	base, err := url.Parse(service.Address)
 	if err != nil || base.Host == "" || (base.Scheme != "https" && base.Scheme != "http") {
-		return nil, nil, errors.New("invalid quota endpoint")
+		return quotaReading{}, errors.New("invalid quota endpoint")
 	}
-	endpoint := url.URL{Scheme: base.Scheme, Host: base.Host, Path: zaiQuotaPath}
+	quota := url.URL{Scheme: base.Scheme, Host: base.Host, Path: zaiQuotaPath}
+	level, windows, err := getZAIQuota(ctx, client, quota, service.Key, nil)
+	var refused *quotaRefusal
+	if err == nil || !errors.As(err, &refused) {
+		return quotaReading{level: level, windows: windows}, err
+	}
+	// A Team Plan seat has no personal plan. Its quota is read per
+	// organization and project, which the account lists.
+	customer := url.URL{Scheme: base.Scheme, Host: base.Host, Path: zaiCustomerPath}
+	seat, err2 := zaiTeamSeat(ctx, client, customer, service.Key)
+	if err2 != nil {
+		return quotaReading{}, err2
+	}
+	if seat == nil {
+		return quotaReading{}, err
+	}
+	quota.RawQuery = "type=2"
+	level, windows, err = getZAIQuota(ctx, client, quota, service.Key, seat)
+	if err != nil {
+		return quotaReading{}, errors.New(seat.redact(err.Error()))
+	}
+	if level != nil {
+		value := seat.redact(*level)
+		level = &value
+	}
+	for i := range windows {
+		windows[i].Kind = seat.redact(windows[i].Kind)
+	}
+	return quotaReading{plan: zaiTeamPlan, planName: zaiTeamPlanName, level: level, windows: windows}, nil
+}
+
+func getZAIQuota(ctx context.Context, client *http.Client, endpoint url.URL, key string, seat *zaiSeat) (*string, []quotaWindow, error) {
+	response, err := zaiGet(ctx, client, endpoint, key, seat)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer response.Body.Close()
+	return parseZAIQuota(response.StatusCode, response.Body, key)
+}
+
+func zaiGet(ctx context.Context, client *http.Client, endpoint url.URL, key string, seat *zaiSeat) (*http.Response, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
-		return nil, nil, errors.New("invalid quota endpoint")
+		return nil, errors.New("invalid quota endpoint")
 	}
-	request.Header.Set("Authorization", service.Key)
+	request.Header.Set("Authorization", key)
 	request.Header.Set("User-Agent", provider.DirectUserAgent)
 	request.Header.Set("Accept", "application/json")
+	if seat != nil {
+		request.Header.Set("bigmodel-organization", seat.organization)
+		request.Header.Set("bigmodel-project", seat.project)
+	}
 	response, err := client.Do(request)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, nil, errors.New("quota request timed out")
+			return nil, errors.New("quota request timed out")
 		}
-		return nil, nil, errors.New("quota request failed")
+		return nil, errors.New("quota request failed")
+	}
+	return response, nil
+}
+
+// zaiSeat names one Team Plan seat. Its IDs never appear in output.
+type zaiSeat struct{ organization, project string }
+
+func (s *zaiSeat) redact(value string) string {
+	value = strings.ReplaceAll(value, s.organization, "[organization]")
+	return strings.ReplaceAll(value, s.project, "[project]")
+}
+
+// zaiTeamSeat finds the key's one active Team Plan seat. The environment
+// chooses when the account has several. A failed lookup is no seat, so the
+// caller keeps the personal plan's own answer.
+func zaiTeamSeat(ctx context.Context, client *http.Client, endpoint url.URL, key string) (*zaiSeat, error) {
+	organization, project := strings.TrimSpace(env.Get(zaiOrgEnv)), strings.TrimSpace(env.Get(zaiProjectEnv))
+	if organization != "" && project != "" {
+		if !zaiSeatID(organization) || !zaiSeatID(project) {
+			return nil, errors.New("invalid " + zaiOrgEnv + " or " + zaiProjectEnv)
+		}
+		return &zaiSeat{organization, project}, nil
+	}
+	response, err := zaiGet(ctx, client, endpoint, key, nil)
+	if err != nil {
+		return nil, nil
 	}
 	defer response.Body.Close()
-	return parseZAIQuota(response.StatusCode, response.Body, service.Key)
+	if response.StatusCode != http.StatusOK {
+		return nil, nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxCustomerBytes+1))
+	if err != nil || len(raw) > maxCustomerBytes {
+		return nil, nil
+	}
+	var info struct {
+		Data *struct {
+			Organizations []struct {
+				OrganizationID json.RawMessage `json:"organizationId"`
+				Projects       []struct {
+					ProjectID      json.RawMessage `json:"projectId"`
+					OrganizationID json.RawMessage `json:"organizationId"`
+					ProjectType    json.RawMessage `json:"projectType"`
+					Status         json.RawMessage `json:"status"`
+				} `json:"projects"`
+			} `json:"organizations"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &info) != nil || info.Data == nil {
+		return nil, nil
+	}
+	var seats []zaiSeat
+	organizations := info.Data.Organizations
+	for _, org := range organizations[:min(len(organizations), maxSeatScan)] {
+		for _, p := range org.Projects[:min(len(org.Projects), maxSeatScan)] {
+			status := quotaField(p.Status)
+			if quotaField(p.ProjectType) != "2" || (status != "" && !strings.EqualFold(status, "active")) {
+				continue
+			}
+			seat := zaiSeat{organization: quotaField(p.OrganizationID), project: quotaField(p.ProjectID)}
+			if seat.organization == "" {
+				seat.organization = quotaField(org.OrganizationID)
+			}
+			if zaiSeatID(seat.organization) && zaiSeatID(seat.project) && !slices.Contains(seats, seat) {
+				seats = append(seats, seat)
+			}
+		}
+	}
+	switch len(seats) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &seats[0], nil
+	}
+	return nil, errors.New("several Z.ai team seats; set " + zaiOrgEnv + " and " + zaiProjectEnv)
+}
+
+func zaiSeatID(id string) bool {
+	if id == "" || len(id) > 256 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if id[i] <= ' ' || id[i] > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 type zaiLimit struct {
 	Type          json.RawMessage
+	Usage         json.RawMessage
+	CurrentValue  json.RawMessage
 	Unit          json.RawMessage
 	Number        json.RawMessage
 	Percentage    json.RawMessage
@@ -208,6 +358,12 @@ type zaiLimit struct {
 }
 
 var errQuotaResponse = errors.New("invalid quota response")
+
+// quotaRefusal is the provider answering with a business failure, as
+// opposed to a transport or HTTP failure.
+type quotaRefusal struct{ message string }
+
+func (r *quotaRefusal) Error() string { return r.message }
 
 func parseZAIQuota(status int, body io.Reader, key string) (*string, []quotaWindow, error) {
 	if status != http.StatusOK {
@@ -234,7 +390,7 @@ func parseZAIQuota(status int, body io.Reader, key string) (*string, []quotaWind
 	if (envelope.Success != nil && !*envelope.Success) ||
 		(len(envelope.Error) != 0 && string(envelope.Error) != "null") ||
 		(code != "" && code != "200" && code != "0") {
-		return nil, nil, errors.New(quotaRejection(code, quotaField(envelope.Msg), key))
+		return nil, nil, &quotaRefusal{quotaRejection(code, quotaField(envelope.Msg), key)}
 	}
 	if envelope.Data == nil || envelope.Data.Limits == nil {
 		return nil, nil, errQuotaResponse
@@ -250,6 +406,9 @@ func parseZAIQuota(status int, body io.Reader, key string) (*string, []quotaWind
 	windows := make([]quotaWindow, 0, len(limits))
 	for _, limit := range limits {
 		percent, err := strconv.ParseFloat(quotaField(limit.Percentage), 64)
+		if exact, ok := zaiExactPercent(limit); ok {
+			percent, err = exact, nil
+		}
 		if err != nil || math.IsNaN(percent) || math.IsInf(percent, 0) {
 			return nil, nil, errQuotaResponse
 		}
@@ -269,6 +428,20 @@ func parseZAIQuota(status int, body io.Reader, key string) (*string, []quotaWind
 		level = &value
 	}
 	return level, windows, nil
+}
+
+// zaiExactPercent reads the share from the window's own counts. Team
+// seats round percentage to a whole number: 136 of 15000 reads as 1.
+func zaiExactPercent(limit zaiLimit) (float64, bool) {
+	total, err := strconv.ParseFloat(quotaField(limit.Usage), 64)
+	if err != nil || !(total > 0) || math.IsInf(total, 0) {
+		return 0, false
+	}
+	used, err := strconv.ParseFloat(quotaField(limit.CurrentValue), 64)
+	if err != nil || math.IsNaN(used) || math.IsInf(used, 0) {
+		return 0, false
+	}
+	return math.Round(used/total*1000) / 10, true
 }
 
 func zaiWindowKind(limit zaiLimit, tokenWindows int) string {
