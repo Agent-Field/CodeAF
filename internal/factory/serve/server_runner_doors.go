@@ -263,8 +263,13 @@ func (h *Handler) proxyJobAPI(rec http.ResponseWriter, r *http.Request, rest, ke
 		},
 		ModifyResponse: func(res *http.Response) error {
 			// A redirect would leave the door; the job asks again where it
-			// points, through the door.
+			// points, through the door. The one exception is an Actions job's
+			// log, which GitHub only serves from signed storage: the door
+			// fetches it itself, without the starter's access.
 			if res.StatusCode >= 300 && res.StatusCode < 400 && res.StatusCode != http.StatusNotModified {
+				if r.Method == http.MethodGet && jobAPILogPath.MatchString(rest) {
+					return h.followJobLog(res)
+				}
 				return errors.New("upstream redirected")
 			}
 			res.Header.Del("Set-Cookie")
@@ -274,6 +279,16 @@ func (h *Handler) proxyJobAPI(rec http.ResponseWriter, r *http.Request, rest, ke
 }
 
 var (
+	// jobAPILogPath is the read GitHub answers with a redirect to signed
+	// storage: one Actions job's log.
+	jobAPILogPath = regexp.MustCompile(`^repos/[^/]+/[^/]+/actions/jobs/[0-9]+/logs$`)
+	// jobAPILogHosts are where GitHub keeps Actions logs; a log redirect to
+	// anywhere else is refused. jobAPILogHostsHook replaces them in tests.
+	jobAPILogHosts     = []string{".actions.githubusercontent.com", ".blob.core.windows.net"}
+	jobAPILogHostsHook []string
+	// jobAPILogCap is how much of a log the door hands back: its end, where a
+	// failure is.
+	jobAPILogCap = 8 << 20
 	// jobAPIReads are the parts of its repository a job may read; "" is the
 	// repository itself.
 	jobAPIReads = map[string]bool{"": true, "pulls": true, "issues": true, "commits": true, "actions": true, "check-suites": true,
@@ -333,4 +348,80 @@ func parseJobAPIRequest(r *http.Request, rest string) (repo, class string, ok bo
 		class = "repo"
 	}
 	return parts[1] + "/" + parts[2], class, true
+}
+
+// followJobLog answers res, GitHub's redirect for an Actions job's log, with
+// the log itself: fetched from GitHub's log storage over HTTPS, sending no
+// credential (the address is already signed) and following nothing further,
+// and cut to its last jobAPILogCap bytes.
+func (h *Handler) followJobLog(res *http.Response) error {
+	where, err := res.Location()
+	if err != nil || !jobLogHostAllowed(where) {
+		return errors.New("upstream redirected outside GitHub's log storage")
+	}
+	req, err := http.NewRequestWithContext(res.Request.Context(), http.MethodGet, where.String(), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "codeaf-factory")
+	got, err := h.runnerGitTransport().RoundTrip(req)
+	if err != nil {
+		return err
+	}
+	defer got.Body.Close()
+	if got.StatusCode != http.StatusOK {
+		return errors.New("GitHub's log storage did not answer with the log")
+	}
+	tail, err := readTail(got.Body, jobAPILogCap)
+	if err != nil {
+		return err
+	}
+	_ = res.Body.Close()
+	res.StatusCode, res.Status = http.StatusOK, "200 OK"
+	res.Header = http.Header{"Content-Type": {"text/plain; charset=utf-8"}}
+	res.Header.Set("Content-Length", strconv.Itoa(len(tail)))
+	res.ContentLength = int64(len(tail))
+	res.Body = io.NopCloser(strings.NewReader(string(tail)))
+	return nil
+}
+
+// jobLogHostAllowed says whether u is GitHub's Actions log storage, over HTTPS.
+func jobLogHostAllowed(u *url.URL) bool {
+	hosts, scheme, host := jobAPILogHosts, "https", strings.ToLower(u.Hostname())
+	if jobAPILogHostsHook != nil {
+		// Tests' storage is a local server: its address, port included.
+		hosts, scheme, host = jobAPILogHostsHook, u.Scheme, u.Host
+	}
+	if u.Scheme != scheme || u.User != nil || u.Hostname() == "" {
+		return false
+	}
+	for _, allowed := range hosts {
+		if strings.HasPrefix(allowed, ".") && strings.HasSuffix(host, allowed) || host == allowed {
+			return true
+		}
+	}
+	return false
+}
+
+// readTail reads r to its end and answers its last most bytes.
+func readTail(r io.Reader, most int) ([]byte, error) {
+	buf := make([]byte, 0, 64<<10)
+	chunk := make([]byte, 64<<10)
+	for {
+		n, err := r.Read(chunk)
+		buf = append(buf, chunk[:n]...)
+		if len(buf) > 2*most {
+			buf = append(buf[:0], buf[len(buf)-most:]...)
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(buf) > most {
+		buf = buf[len(buf)-most:]
+	}
+	return buf, nil
 }
