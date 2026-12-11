@@ -135,8 +135,9 @@ func TestAPatientCallGivesUpOnceItsPatienceIsSpent(t *testing.T) {
 	mu.Unlock()
 	// AND IT IS THE DEADLINE THAT ENDS IT, not `patientAttempts`. Sixty attempts
 	// against a per-wait cap was an hour of pacing on paper and an arithmetic
-	// backstop in practice; a task node's give-up is four and a half minutes and
-	// it is a number a person could be told.
+	// backstop in practice; a task node's give-up is four and a half minutes, ten
+	// when the call has nowhere else to go as this one has, and either is a number
+	// a person could be told.
 	if attempts < 2 {
 		t.Fatalf("a patient call made %d attempts; a 429 is answered by moving first", attempts)
 	}

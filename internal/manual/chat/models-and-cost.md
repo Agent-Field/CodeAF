@@ -2139,6 +2139,11 @@ faster; a different model is not on that allowance at all. On your screen it rea
 `we are being asked to slow down`. *The providers behind a model* in the providers page is the
 longer account of both roads.
 
+**A subscription with one provider has no other machine and no other model to move to**,
+so a task's call that meets a `429` there waits instead of ending: it backs off up to a
+minute between tries and keeps trying for **ten minutes** from its first `429`, then fails
+with the provider's own words. A turn you are watching still gives up at 90 seconds.
+
 **And a machine that goes on answering after you have stepped around it ends the walk.**
 When the next request says "not that one" and that one serves it anyway, routing cannot
 help this request, so codeaf stops asking and hands the refusal up rather than buying the

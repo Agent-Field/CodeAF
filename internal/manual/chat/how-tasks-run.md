@@ -2708,18 +2708,27 @@ asked for it. If the provider sent its own comeback time, that time is used inst
 it is longer, still under the one-minute ceiling. A task whose call is waiting shows
 `waiting · rate limited` on its row for as long as it is held.
 
-**How long patience lasts.** Two clocks, and whichever runs out first ends the call:
+**How long patience lasts.** One clock, time and not a count of attempts:
 
-| Whose call | Attempts | Time spent waiting |
-| --- | --- | --- |
-| your conversation's turn | 6 | 2 minutes |
-| a task's own calls | 60 | 10 minutes |
+| Whose call | Time spent waiting |
+| --- | --- |
+| your conversation's turn | 90 seconds |
+| a task's own calls | four and a half minutes |
+| a task's call with nowhere else to go | ten minutes |
 
 A turn you are watching gives up sooner on purpose: an error you can act on beats a cursor
 that never comes back. A task waits far longer because nobody is sitting in front of it and
-a working copy of real work is behind it — but it does give up in the end. Ten unbroken
-minutes of pacing is not a burst; it is an account that cannot serve the work right now,
-and a task that says so is more use than one that sits. When patience runs out the call
+a working copy of real work is behind it — but it does give up in the end.
+
+A task's call has **nowhere else to go** when its connection is a single provider with no
+pool of machines behind it (a subscription such as Z.ai, not a router), the request names no
+machine, and no other model is set to fall back to. Waiting is then the only thing left to
+do, and the provider's request-rate limit counts every run on the account, so it clears when
+the other runs ease off — which can take longer than four and a half minutes. Such a call
+keeps backing off, up to a minute between tries, for **ten minutes** from its first
+rate-limited answer. Ten unbroken minutes of pacing is not a burst; it is an account that
+cannot serve the work right now, and a task that says so is more use than one that sits.
+The run's own time limit and a stop still end the wait at once. When patience runs out the call
 fails with the provider's own words, the turn is retried three more times as any provider
 failure is, and then it surfaces as a failure like any other. A request that was **cut**
 rather than refused — a model that went quiet, a reply that came apart — has a budget of

@@ -3,6 +3,9 @@ package provider
 import (
 	"context"
 	"net/http"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/lane/control"
 )
 
 // Patience is how ONE OUTBOUND CALL answers a provider that is pacing it, and
@@ -46,6 +49,38 @@ import (
 // Neither seam weakens the context: every wait is [Client.wait] against the
 // caller's own ctx, so an interrupt, a stop, or a deadline cuts through a
 // parked call at the next select and not one moment later.
+
+// soleRoadPacingPatience is how long, counted from its first rate-limited
+// answer, a patient call waits out plain pacing when nothing else can serve it:
+// no other machine to walk to, no other model to hop to.
+//
+// The ordinary deadline is the role's give-up, four and a half minutes for a task
+// node, and it is the right bound while there is somewhere else to go. A single
+// subscription provider has nowhere: its request-rate limit counts every run on
+// the account, so it clears when the other runs ease off, which can take longer
+// than that. On 2026-12-10 several concurrent runs on one Z.ai connection drew
+// 2,042 such 429s in a day, and every call that outlasted the four and a half
+// minutes ended its run on "Rate limit reached for requests" while the weekly
+// quota was nine tenths unspent. Ten minutes is the point past which a limit
+// that has not cleared is more likely an account that cannot serve the work than
+// a burst, so the call still ends, with the provider's own words.
+//
+// It only lengthens the plan's deadline. It adds no count, and every wait inside
+// it is still the dispatcher's own backoff, capped at [maxProviderWait] and cut by
+// the caller's context.
+const soleRoadPacingPatience = 10 * time.Minute
+
+// nowhereElseToGo says a paced call has no other machine and no other model to be
+// sent to, which is the only case [soleRoadPacingPatience] applies to.
+//
+// Each of the three halves is a place a 429 is answered by moving instead of
+// waiting, and any one of them being open keeps the shorter deadline: a base that
+// serves a pool of machines walks to the next machine, a plan that names a
+// machine is walked by [control.Next], and a model chain hands the refusal to the
+// session's model hop, which beats any window.
+func (c *Client) nowhereElseToGo(model string, plan control.Plan) bool {
+	return !c.baseServesLanes() && len(plan.Serving()) == 0 && len(c.FallbackModels(model)) == 0
+}
 
 type patienceKey struct{}
 
