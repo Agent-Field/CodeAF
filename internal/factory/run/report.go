@@ -1272,16 +1272,8 @@ func explained(it *factory.Item, now time.Time) bool {
 		return false
 	}
 	last := it.Stream.Log[len(it.Stream.Log)-1]
-	text := strings.TrimSpace(last.Text)
-	if text == "" {
+	if strings.TrimSpace(last.Text) == "" {
 		return false
 	}
-	if last.At.Equal(now) || last.Tone == "fail" && strings.HasPrefix(text, factory.RefusedLine) {
-		return true
-	}
-	if it.Failure == nil {
-		return false
-	}
-	detail := strings.TrimSpace(it.Failure.Detail)
-	return detail != "" && (strings.Contains(text, loopFirstLine(detail)) || strings.Contains(detail, text))
+	return last.At.Equal(now) || factory.LineExplainsReturn(*it, last)
 }

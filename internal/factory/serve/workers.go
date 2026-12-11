@@ -1089,6 +1089,15 @@ func (h *Handler) doneWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	h.applyWorker(w, r, true, false, func(it *factory.Item) error {
 		now := h.workers.now()
+		if state == factory.StateNew && strings.TrimSpace(body.Reason) != "" {
+			words := oneLine(body.Reason)
+			if it.Stream == nil {
+				it.Stream = &factory.Stream{}
+			}
+			if n := len(it.Stream.Log); n == 0 || it.Stream.Log[n-1].Text != words {
+				it.Stream.Log = append(it.Stream.Log, factory.LogLine{At: now, Tone: "fail", Text: words})
+			}
+		}
 		if state != factory.StateShipped {
 			if it.PublishStatus != nil && it.PublishStatus.State == "failed" {
 				it.State = factory.StateLanded

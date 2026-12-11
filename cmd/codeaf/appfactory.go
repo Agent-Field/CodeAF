@@ -778,6 +778,14 @@ func (h *appFactoryHub) readWithCredential(ctx context.Context, row appFactoryRo
 	if json.Unmarshal(r.body, out) != nil {
 		return appwire.Errorf(appwire.CodeEngine, "the factory sent an answer this app cannot read")
 	}
+	switch got := out.(type) {
+	case *api.Job:
+		presentJobControl(row, got)
+	case *api.Queue:
+		for i := range got.Jobs {
+			presentJobControl(row, &got.Jobs[i])
+		}
+	}
 	h.touch(id)
 	return nil
 }
@@ -1850,4 +1858,18 @@ func (a appUserAgent) CloseIdleConnections() {
 	if c, ok := a.next.(interface{ CloseIdleConnections() }); ok {
 		c.CloseIdleConnections()
 	}
+}
+
+// presentJobControl says Take over is refused for good on a factory whose
+// chats this machine never serves: every row but this machine's own factory
+// (FactoryJobControl refuses it there, [appBackend.localHostOf]). On the own
+// factory it says nothing, and the app's own rule decides, as it did before:
+// a reading taken while that factory resumes must not hide the button.
+func presentJobControl(row appFactoryRow, job *api.Job) {
+	if row.Local {
+		job.Can.TakeOver = nil
+		return
+	}
+	refused := false
+	job.Can.TakeOver = &refused
 }

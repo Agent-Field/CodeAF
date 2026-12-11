@@ -87,6 +87,9 @@ func PresentJob(j *Job) {
 		p.Kind, p.Title, p.Detail = "waiting_for_runner", "Starting now", "Starting now, above Jobs at once this one time."
 	case j.State == StateQueued || (j.NeedsYou != nil && j.NeedsYou.Kind == factory.NeedsRunnerOffline):
 		p.Kind, p.Title = "waiting_for_runner", "Waiting to start"
+		if j.State == StateNeedsYou && j.Wait != nil && j.Wait.Who == factory.WaitYou {
+			p.Kind, p.Title, p.Detail = StateNeedsYou, "Needs you", j.Wait.Words
+		}
 		if j.State == StateQueued {
 			p.Detail = "Queued. Waiting for an available runner. " + ConcurrencySettingsHint
 			// Presence decorates only this read, never the saved job or its version.
@@ -110,6 +113,9 @@ func PresentJob(j *Job) {
 		p.Title, p.Detail = "Needs you", j.NeedsYou.Step+" is next · waiting for you to go on"
 	case j.State == StateNeedsYou:
 		p.Title, p.Detail = "Needs you", j.Reason
+		if j.Wait != nil && j.Wait.Who == factory.WaitYou && j.Wait.Words != "" {
+			p.Detail = j.Wait.Words
+		}
 	case j.State == StateDone && j.DoneHow == "answered" && nothingChanged(j):
 		// A RUN THAT CHANGED NOTHING SHIPPED NOTHING, and its read says so in
 		// plain words where a person looks first: done, with no pull request,

@@ -28,8 +28,8 @@ package main
 //     the run's own words when it failed, and the person's Stop cancels the
 //     whole tree.
 //
-// A control plane that does not answer is waited out, never a failure: the
-// node keeps every line until one does.
+// A temporary control plane outage is retried. A missing execution, a
+// replaced node or bounded silence ends a lost build as a failed step.
 
 import (
 	"bytes"
@@ -708,6 +708,13 @@ func (r *afRemote) dispatch(ctx context.Context, client afClient, node, target s
 		n, _, _ := strings.Cut(fresh.Target, ".")
 		fresh.Host = nodes.NodeHost(ctx, n)
 	}
+	if nodes, ok := client.(interface {
+		NodeInstance(context.Context, string) string
+	}); ok {
+		n, _, _ := strings.Cut(fresh.Target, ".")
+		fresh.NodeInstance = nodes.NodeInstance(ctx, n)
+	}
+	fresh.ProgressAt = r.clock()
 	return fresh, nil
 }
 
@@ -718,11 +725,33 @@ func (r *afRemote) dispatch(ctx context.Context, client afClient, node, target s
 func (r *afRemote) follow(ctx context.Context, client afClient, job int, runID string, place afPlace) error {
 	tick := time.NewTicker(afRemoteEvery)
 	defer tick.Stop()
+	var checked time.Time
 	for {
 		tree, _, err := client.Tree(ctx, runID)
+		lost := false
+		if checked.IsZero() || r.clock().Sub(checked) >= afApprovalEvery {
+			checked = r.clock()
+			// Pull the newest relay before checking the inactivity clock.
+			if err == nil && !afEnded(tree.Status) {
+				_, _ = r.syncTo(ctx, client, r.items, job, tree, place)
+			}
+			// A person's Stop is the Stop path's to end, never a loss.
+			if it, readErr := r.items.Get(job); readErr == nil && !factory.StoppedByPerson(it) {
+				if run := place.recorded(it); run != nil {
+					if words := r.lostRun(ctx, client, *run, tree, err); words != "" {
+						tree = afLostTree(*run, tree, words)
+						err, lost = nil, true
+					}
+				}
+			}
+		}
 		if err == nil {
 			ended, failure := r.syncTo(ctx, client, r.items, job, tree, place)
 			if ended {
+				if lost {
+					r.cancelLostTree(ctx, client, runID)
+					return failure
+				}
 				// A RUN THAT ENDED IS STILL READ TO ITS LAST LINE: a node
 				// relays a step's record beside the step, so its last lines
 				// (and its "ended") can reach the control plane after the run
@@ -819,6 +848,7 @@ func (r *afRemote) syncTo(ctx context.Context, client afClient, jobs *store.Stor
 	}
 	now := r.clock()
 	ended := afEnded(root.Status)
+	key := r.progressKey(root)
 	_ = jobs.Update(job, func(it *factory.Item) (err error) {
 		// A READING THAT CHANGES NOTHING WRITES NOTHING. A run waiting on a
 		// person is read every afRemoteEvery for as long as it waits, and a
@@ -836,6 +866,12 @@ func (r *afRemote) syncTo(ctx context.Context, client afClient, jobs *store.Stor
 		}()
 		run := place.runOf(it)
 		run.Status = root.Status
+		if run.ProgressKey != key {
+			if run.ProgressKey != "" || run.ProgressAt.IsZero() {
+				run.ProgressAt = now
+			}
+			run.ProgressKey = key
+		}
 		stages := make([]factory.Stage, 0, len(steps))
 		phases := make([]factory.Phase, 0, len(steps))
 		cur := -1
@@ -934,6 +970,9 @@ func (e afRunEnded) Error() string {
 // step is the ended run as its step's failure, in the step's words and the
 // control plane's reason in plain ones.
 func (e afRunEnded) step(st factory.Stage) string {
+	if strings.HasPrefix(e.reason, "The SWE-AF build ") || strings.HasPrefix(e.reason, "The AgentField run ") {
+		return e.reason
+	}
 	verb := e.status
 	switch e.status {
 	case "cancelled", "canceled":
@@ -1551,7 +1590,7 @@ func afPhaseState(status string) factory.PhaseState {
 		return factory.PhaseRunning
 	case "succeeded", "completed", "success", "done":
 		return factory.PhaseDone
-	case "failed", "timeout", "error":
+	case "failed", "timeout", "timed_out", "error", "unknown", "not_found":
 		return factory.PhaseFailed
 	case "cancelled", "canceled":
 		return factory.PhaseSkipped

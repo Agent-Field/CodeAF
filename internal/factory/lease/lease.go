@@ -735,6 +735,10 @@ func owesFollow(it factory.Item) bool {
 	switch it.State {
 	case factory.StateRunning, factory.StateQueued:
 		return true
+	case factory.StateNew:
+		// A legacy completion may have left the recorded execution running
+		// in Backlog. It still needs a follower to reconcile its end.
+		return factory.AgentFieldRunOwed(it, currentStepName(it))
 	case factory.StateNeedsYou:
 		return it.QKind == factory.QKindAgentField
 	}
@@ -800,6 +804,10 @@ func (d *Desk) queueJob(id int, lost time.Time, machine string) error {
 		}
 		if lost.IsZero() {
 			it.State = factory.StateQueued
+			if it.Stream == nil {
+				it.Stream = &factory.Stream{}
+			}
+			it.Stream.Log = append(it.Stream.Log, factory.LogLine{At: d.now(), Tone: "said", Text: "The runner handed this job back. Waiting for a runner."})
 		} else if !it.Publishing && factory.AgentFieldRunOwed(*it, currentStepName(*it)) {
 			// RE-ATTACHING TO A LIVE REMOTE RUN IS NOT A RETRY. A step whose
 			// AgentField run goes on at the control plane never ran here, so a
@@ -814,6 +822,10 @@ func (d *Desk) queueJob(id int, lost time.Time, machine string) error {
 			// reads that end as the step's (factory.AgentFieldRunOwed). It was
 			// never "offline mid-step".
 			it.State = factory.StateQueued
+			if it.Stream == nil {
+				it.Stream = &factory.Stream{}
+			}
+			it.Stream.Log = append(it.Stream.Log, factory.LogLine{At: lost, Tone: "said", Text: "The runner went offline. Waiting for a runner to follow the same build."})
 		} else {
 			failed = markRunnerLost(it, lost, machine)
 		}
@@ -854,6 +866,11 @@ func markRunnerLost(it *factory.Item, now time.Time, machine string) factory.Fai
 	it.State, it.QKind, it.Question = factory.StateNeedsYou, factory.NeedsRunnerOffline, reason
 	failed := factory.NewFailure(step, factory.CodeMachineLost, reason, machine, factory.FailureStopped, attempts, now)
 	factory.StampFailure(it, failed)
+	// A lease may expire before the first report. Its question and failure
+	// explain the loss without inventing a run that never began.
+	if it.Stream != nil {
+		it.Stream.Log = append(it.Stream.Log, factory.LogLine{At: now, Tone: "fail", Text: reason + ". Waiting for its computer."})
+	}
 	if it.FollowUp != nil {
 		cp := *it.FollowUp
 		cp.State, cp.Reason = "needs_you", failed.Detail

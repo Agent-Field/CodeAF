@@ -676,6 +676,7 @@ func (st *Store) update(id int, mode writeMode, expect *int, change func(*factor
 			factory.TouchIssue(&it)
 		}
 		factory.RecordIssueTouch(before, &it)
+		noteBacklogReturn(before, &it, now)
 		factory.NoteChanges(before, &it, now)
 		factory.NoteWait(before, &it, now)
 		factory.SettleWaitAsking(before, &it, now, st.mainAgentAsked())

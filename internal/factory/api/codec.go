@@ -23,6 +23,7 @@ func FromSnapshot(s factory.Snapshot, me string, clocks ...time.Time) Queue {
 	}
 	people := map[string]factory.PersonSummary{}
 	jobs := make([]Job, len(s.Items))
+	queued := 0
 	book := estimate.Open(s.Items)
 	// Only two running jobs can overlap ([factory.Overlaps]), so each running
 	// job is compared with the running ones alone. Comparing every job with
@@ -41,6 +42,9 @@ func FromSnapshot(s factory.Snapshot, me string, clocks ...time.Time) Queue {
 			}
 		}
 		jobs[i] = FromItem(it)
+		if jobs[i].State == StateQueued {
+			queued++
+		}
 		AreaIn(&jobs[i], s.Repos)
 		jobs[i].Display = DisplayFor(jobs[i], now)
 		jobs[i].Can = CanFor(it, me, now)
@@ -60,7 +64,7 @@ func FromSnapshot(s factory.Snapshot, me string, clocks ...time.Time) Queue {
 		Jobs:     jobs,
 		Repos:    fromRepos(s.Repos, s.Checkouts),
 		Strip:    strip(jobs),
-		Capacity: Capacity{Benches: s.Benches, Daily: s.Daily, Rail: s.Rail, Queued: s.Count(factory.StateQueued)},
+		Capacity: Capacity{Benches: s.Benches, Daily: s.Daily, Rail: s.Rail, Queued: queued},
 		Me:       me,
 		NeedsYou: groupNeedsYou(jobs),
 		Forecast: forecastOf(s.Items, book, now),
@@ -398,6 +402,9 @@ func needsQuestion(it factory.Item) *NeedsQuestion {
 	}
 	if it.Question == "" && it.Asking != nil {
 		q.Text = it.Asking.Question
+	}
+	if it.Stall != nil && it.Stall.GaveUp {
+		q.Text = it.Stall.Words
 	}
 	if it.Asking != nil && it.Asking.Stage != "" {
 		q.FromStep = it.Asking.Stage

@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -36,5 +37,24 @@ func TestAnswerAskFirstStartsOnlyWithYes(t *testing.T) {
 				t.Fatalf("no launched a run: %+v", it)
 			}
 		})
+	}
+}
+
+// A job that ran before keeps the reason for a declined start in its own log.
+func TestDeclineAskFirstSaysWhyOnlyWhereALogExists(t *testing.T) {
+	now := time.Now()
+	fresh := factory.Item{State: factory.StateNeedsYou, QKind: factory.QKindAskFirst}
+	if err := declineAskFirst(&fresh, "", now); err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Stream != nil {
+		t.Fatal("a job that never started gained a stream")
+	}
+	ran := factory.Item{State: factory.StateNeedsYou, QKind: factory.QKindAskFirst, Stream: &factory.Stream{Started: now}}
+	if err := declineAskFirst(&ran, "", now); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(ran.Stream.Log); n != 1 || ran.Stream.Log[0].Text != "You chose not to start this job." {
+		t.Fatalf("log lines: %d", n)
 	}
 }

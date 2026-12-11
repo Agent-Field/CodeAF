@@ -725,3 +725,13 @@ func (c *Client) ExecutionInput(ctx context.Context, execution string) (json.Raw
 	err := c.do(ctx, "read the call's input", http.MethodGet, "/api/ui/v1/executions/"+url.PathEscape(execution)+"/details", nil, nil, &out)
 	return out.Input, err
 }
+
+// ExecutionStatus reads the root execution independently of the workflow DAG.
+// A DAG may remain running after the execution was reaped on a node restart.
+func (c *Client) ExecutionStatus(ctx context.Context, execution string) (string, error) {
+	var out struct {
+		Status string `json:"status"`
+	}
+	err := c.do(ctx, "read the execution", http.MethodGet, "/api/v1/executions/"+url.PathEscape(execution), nil, nil, &out)
+	return out.Status, err
+}

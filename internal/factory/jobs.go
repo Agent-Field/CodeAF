@@ -222,6 +222,10 @@ func JobState(it Item) string {
 	if StoppedByPerson(it) {
 		return "backlog"
 	}
+	// A stall handed to the person belongs in Needs you until its cause clears.
+	if it.Stall != nil && it.Stall.GaveUp && (it.State != StateShipped || it.PullRequest != nil) {
+		return "needs_you"
+	}
 	if it.FollowUp != nil && it.FollowUp.State == "needs_you" && it.PullRequest != nil && it.PullRequest.State == PROpen {
 		return "needs_you"
 	}
