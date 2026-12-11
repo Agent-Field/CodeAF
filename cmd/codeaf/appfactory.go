@@ -152,8 +152,8 @@ type appFactoryHub struct {
 	// access_check_post. It holds no secret, expires with a flow's life and is
 	// bounded by appwire.MaxFactoryFlows.
 	checkCaps map[string]appFactoryCheckCap
-	// signInCaps remembers, per origin, how its /v1/about said a person signs
-	// in ("password", "github"), for one flow life; no secret, bounded like
+	// signInCaps remembers, per origin, sign-in methods and claim status from
+	// /v1/about for one flow life; no secret, bounded like
 	// checkCaps (appfactory_password.go).
 	signInCaps map[string]appFactorySignInCap
 	// devices holds, per connection, the organization's trusted-device token
@@ -813,7 +813,8 @@ func (h *appFactoryHub) view(ctx context.Context, row appFactoryRow) (out appwir
 	ctx, cancel := context.WithTimeout(ctx, appFactoryProbe)
 	defer cancel()
 	if !(row.Local || row.ID == appLocalID) {
-		out.SignIn = h.signInFor(ctx, row.URL)
+		caps := h.signInFor(ctx, row.URL)
+		out.SignIn, out.Unclaimed = caps.methods, caps.unclaimed
 	}
 	token := h.tokenFor(row.ID)
 	if token == "" {
@@ -1566,7 +1567,7 @@ func (h *appFactoryHub) accessWith(ctx context.Context, caller, link string, ask
 	if out.Factory.Repos == nil {
 		out.Factory.Repos = []string{}
 	}
-	if out.Factory.SignIn != nil {
+	if !joined && out.Factory.SignIn != nil {
 		h.rememberSignInLocked(origin, out.Factory.SignIn)
 	}
 	return appwire.FactoryAccess{State: out.State, Factory: out.Factory, Detail: out.Detail, Message: out.Message,
@@ -1612,6 +1613,8 @@ func (h *appFactoryHub) admitAccess(origin, key, verb string) (id string, cookie
 
 // attachLocked saves a connection if it is not saved already.
 func (h *appFactoryHub) attachLocked(id, origin, name string) error {
+	// Joining may have claimed the organization, so refresh its public status.
+	delete(h.signInCaps, origin)
 	for _, row := range h.rows {
 		if row.ID == id {
 			return nil

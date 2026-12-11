@@ -68,13 +68,39 @@ After that the organization has its own window: switch to it with the switcher, 
 
 In **Work › Teams**, the organization's operator can open a team and use **Add members** or the **Remove** action on a member's row. Removing a teammate ends the access they had through that team. They can still sign in to the organization and use anything shared with them separately.
 
-When the operator adds you, **Afi › For you › Following** shows **Added to** and the team's name. Use **Open the team** to see its members and work. Each new membership sends one notice, including when the operator adds you back after a removal.
+When the operator adds you, open **Home › For you** and select **Updates**. The notice says **Added to** and the team's name. Open it to see the team's members and work. Each new membership sends one notice, including when the operator adds you back after a removal.
 
-## host an organization for my team — Docker Compose, Railway, and where the operator's guide is
+## host an organization for my team — Docker Compose, Railway, Kubernetes, GKE and Terraform
 
-An organization is a server someone runs, and the public repository has everything to run one yourself. `deploy/org/` holds one Docker Compose file that starts the organization server, the AgentField control plane and the two agents that build an issue into a pull request and review one, plus an optional machine for hosted chats. `docs/organizations.md` says what an organization is, what runs where and who can see what, with a ten-minute path from nothing to a first hosted chat, and `deploy/org/README.md` is the operator's walkthrough: HTTPS, backups, upgrades, the published images and Railway.
+An organization is a server someone runs. `docs/organizations.md` says what runs where
+and who can see what, with a ten-minute path to a first hosted chat; `deploy/org/README.md`
+is the operator's guide to the published images, HTTPS, backups and upgrades. `deploy/org/compose.yaml`
+starts the organization server, the AgentField control plane, the two agents that build
+an issue into a pull request and review one, and the factory's runners, with an
+optional machine for hosted chats. Clone the repository, go to `deploy/org`, run
+`./setup.sh` to generate secrets, then `docker compose up -d --build`.
+`./operator-link.sh` prints a secret link: it works once, lasts 24 hours, and whoever
+opens it first becomes the operator. That person invites people from People.
 
-In short: clone the repository and go to `deploy/org`; `./setup.sh` writes `.env` with fresh secrets, `docker compose up -d --build` starts everything, and `./operator-link.sh` prints the operator link. That link is a secret, works once and lasts 24 hours; whoever opens it first becomes the operator, who then invites people from People. Everyone needs HTTPS in front of the server, the person on the same machine included: the server takes a password only over HTTPS, and a request through Docker's published port does not count as coming from the server's own machine. Set `CODEAF_PUBLIC_DOMAIN` to the HTTPS name before asking for the link, or the link names an address that does not connect. With no desktop app, joining and sharing are requests to the server: see *join or sign in to an organization from a terminal*. The same Dockerfiles run on Railway as separate services in one project, hosted chats' machine included, when set up by hand; on Railway the operator link is read from the `codeaf` service's log, and `deploy/org/railway/operator-link.sh` prints it. A draft Railway template can be made from the published images, which are not published yet.
+Public password sign-in requires HTTPS. Set `CODEAF_PUBLIC_DOMAIN` to the HTTPS
+name before reading the link; a request through Docker's published port is not
+loopback. With no desktop app, joining and sharing are requests to the server: see
+*join or sign in to an organization from a terminal*. The Railway recipe runs separate services from the published images;
+`deploy/org/railway/operator-link.sh` reads the operator link there.
+
+For Kubernetes, use `deploy/org/kubernetes/README.md`: one Helm chart installs the
+published images through Terraform. Start with its local k3d scripted-model trial,
+which needs no provider key and spends nothing on model calls. Separate GKE
+cluster/app applies require an organization-owned project and refuse personal
+projects. The existing-cluster root supports other providers. Nodes, disks,
+ingress, egress and optional Cloud NAT cost money; budget alerts do not cap spending.
+Before destroying GKE, set `deletion_protection = false` and apply.
+
+Every service but the runners runs as one copy. Runners have separate homes and
+pod-derived identities. More than one copy of the build agent requires explicit opt-in
+and AgentField node-instance support. Hosted chats
+default off and require UID switching and fencing; leave them off when the cluster
+cannot provide both. Keys belong in the existing Kubernetes Secret, never Helm values.
 
 ## change my screen name or badge colour in an organization — your profile, and `that screen name is already in use`
 

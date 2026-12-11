@@ -1,0 +1,17 @@
+# Replace both DNS names and point them at the respective Ingress IPs.
+# The chart creates a Google ManagedCertificate per Ingress from its hostname.
+storageClass: standard-rwo
+codeaf:
+  publicUrl: https://org.example.com
+  relayUrl: https://relay.example.com
+  trustedProxies: 35.191.0.0/16,130.211.0.0/22
+relay:
+  env: {CODEAF_RELAY_TRUST_PROXY: 'on'}
+expose:
+  type: ingress
+  codeaf:
+    annotations: {networking.gke.io/managed-certificates: codeaf-org}
+  relay:
+    annotations: {networking.gke.io/managed-certificates: relay-org}
+  ingress:
+    annotations: {kubernetes.io/ingress.class: gce}

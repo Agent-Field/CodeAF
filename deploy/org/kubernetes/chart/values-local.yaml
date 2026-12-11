@@ -1,0 +1,14 @@
+# k3d's explicitly mapped ports; these do not use this Mac's 8787/8788/8080.
+stub:
+  enabled: true
+storageClass: local-path
+persistence: {size: 1Gi}
+resources:
+  requests: {cpu: 25m, memory: 64Mi}
+  limits: {cpu: '2', memory: 768Mi}
+expose:
+  type: nodePort
+  agentfield: {enabled: true}
+# The smoke clients run inside codeaf and reach the relay by its service name.
+codeaf:
+  relayUrl: http://relay:8788

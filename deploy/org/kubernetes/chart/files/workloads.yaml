@@ -1,0 +1,158 @@
+# Deployment contract copied from compose; tests check every environment key.
+agentfield:
+  valueKey: agentfield
+  image: agentfield
+  env:
+    AGENTFIELD_HOME: /data
+    AGENTFIELD_CONFIG_FILE: /etc/agentfield/agentfield.yaml
+    AGENTFIELD_PORT: '8080'
+    AGENTFIELD_STORAGE_MODE: local
+    AGENTFIELD_STORAGE_LOCAL_DATABASE_PATH: /data/agentfield.db
+    AGENTFIELD_STORAGE_LOCAL_KV_STORE_PATH: /data/agentfield.bolt
+    AGENTFIELD_RUN_OWNER_REQUIRE_PROOF: 'true'
+    AGENTFIELD_TELEMETRY_ENABLED: 'false'
+  secrets:
+    AGENTFIELD_API_KEY: AGENTFIELD_API_KEY
+  port: 8080
+  args:
+  - server
+  - --open=false
+  mount: /data
+  probe: /usr/local/bin/busybox wget -q -O /dev/null http://127.0.0.1:8080/api/v1/health
+codeaf:
+  valueKey: codeaf
+  image: codeaf
+  env:
+    CODEAF_ORG_NAME: codeaf organization
+    CODEAF_PUBLIC_DOMAIN: ''
+    CODEAF_GITHUB_CLIENT_ID: ''
+    CODEAF_TRUSTED_PROXIES: ''
+    CODEAF_SMTP_FROM: ''
+    CODEAF_BASE_URL: ''
+    CODEAF_FACTORY_MODEL_UPSTREAM: ''
+    CODEAF_HOSTED_URL: ''
+    CODEAF_HOSTED_MODEL_URL: http://codeaf:8787/v1/model
+    CODEAF_HOSTED_MODEL_UPSTREAM: ''
+    CODEAF_HOSTED_SESSION_CAP_USD: ''
+    CODEAF_HOSTED_HEARTBEAT: ''
+    CODEAF_HOSTED_GIT_HOSTS: ''
+    CODEAF_ORG_RELAY_URL: ''
+  secrets:
+    CODEAF_FACTORY_TOKEN: CODEAF_FACTORY_TOKEN
+    CODEAF_SMTP_URL: CODEAF_SMTP_URL
+    OPENROUTER_API_KEY: OPENROUTER_API_KEY
+    CODEAF_FACTORY_RUNNER_MODEL_TOKEN: CODEAF_FACTORY_RUNNER_MODEL_TOKEN
+    CODEAF_FACTORY_SWEAF_MODEL_TOKEN: CODEAF_FACTORY_SWEAF_MODEL_TOKEN
+    CODEAF_FACTORY_PRAF_MODEL_TOKEN: CODEAF_FACTORY_PRAF_MODEL_TOKEN
+    CODEAF_FACTORY_MODEL_KEY: CODEAF_FACTORY_MODEL_KEY
+    CODEAF_HOSTED_SECRET: CODEAF_HOSTED_SECRET
+    CODEAF_HOSTED_MODEL_KEY: CODEAF_HOSTED_MODEL_KEY
+    CODEAF_SERVER_KEY: CODEAF_SERVER_KEY
+  port: 8787
+  args:
+  - server
+  mount: /data
+  probe: curl -s -o /dev/null http://127.0.0.1:8787/
+runner:
+  valueKey: runner
+  image: codeaf
+  env:
+    AGENTFIELD_URL: http://agentfield:8080
+    CODEAF_BASE_URL: http://codeaf:8787/v1/factory/model
+    CODEAF_FACTORY_METER_URL: http://codeaf:8787
+    CODEAF_ORG_RUNNER_URL: http://codeaf:8787
+    ORG_MODEL: deepseek/deepseek-v4-flash-0731
+    CODEAF_FACTORY_NODE_ID: codeaf-factory
+  secrets:
+    AGENTFIELD_API_KEY: AGENTFIELD_API_KEY
+    OPENROUTER_API_KEY: CODEAF_FACTORY_RUNNER_MODEL_TOKEN
+    CODEAF_FACTORY_RUNNER_MODEL_TOKEN: CODEAF_FACTORY_RUNNER_MODEL_TOKEN
+  args:
+  - runner
+  mount: /data
+  probe: test -s /data/ready.json
+relay:
+  valueKey: relay
+  image: codeaf
+  env:
+    CODEAF_RELAY_STORAGE: 'off'
+    CODEAF_RELAY_STATUS: 'off'
+    CODEAF_RELAY_TRUST_PROXY: 'off'
+  secrets: {}
+  port: 8788
+  args:
+  - relay
+  mount: /data
+  probe: curl -fsS -o /dev/null http://127.0.0.1:8788/p/health
+swe-af:
+  valueKey: sweAf
+  image: swe-af
+  env:
+    NODE_ID: swe-planner
+    AGENTFIELD_SERVER: http://agentfield:8080
+    CODEAF_BASE_URL: http://codeaf:8787/v1/factory/model
+    SWE_DEFAULT_MODEL: openrouter/deepseek/deepseek-v4-flash-0731
+    SWE_HITL_NATIVE: '1'
+    SWE_FENCE: 'off'
+    SWE_PRO_ENGINE: '0'
+    SMOKE_FIXTURE_REPO: ''
+    AGENTFIELD_NODE_HOST: swe-af
+  secrets:
+    AGENTFIELD_API_KEY: AGENTFIELD_API_KEY
+    OPENROUTER_API_KEY: CODEAF_FACTORY_SWEAF_MODEL_TOKEN
+    GH_TOKEN: GH_TOKEN
+  port: 8005
+  mount: /workspaces
+  probe: grep -qx swe-planner /proc/[0-9]*/comm 2>/dev/null
+pr-af:
+  valueKey: prAf
+  image: pr-af
+  env:
+    NODE_ID: pr-af
+    PORT: '8007'
+    AGENTFIELD_SERVER: http://agentfield:8080
+    AGENT_CALLBACK_URL: http://pr-af:8007
+    CODEAF_BASE_URL: http://codeaf:8787/v1/factory/model
+    PR_AF_MODEL: deepseek/deepseek-v4-flash-0731
+  secrets:
+    AGENTFIELD_API_KEY: AGENTFIELD_API_KEY
+    OPENROUTER_API_KEY: CODEAF_FACTORY_PRAF_MODEL_TOKEN
+    GH_TOKEN: GH_TOKEN
+  port: 8007
+  mount: /workspaces
+  probe: curl -fsS http://127.0.0.1:8007/health >/dev/null
+sessionhost:
+  valueKey: sessionhost
+  image: codeaf
+  env:
+    CODEAF_SESSIONHOST_DATA: /chats
+    CODEAF_SESSIONHOST_LISTEN: 0.0.0.0:8790
+    CODEAF_SESSIONHOST_MAX_RUNNING: '20'
+    CODEAF_SESSIONHOST_MAX_PER_PERSON: '3'
+    CODEAF_SESSIONHOST_IDLE: 30m
+    CODEAF_SESSIONHOST_REQUIRE: uid+fence
+    CODEAF_SESSIONHOST_MODEL: ''
+    CODEAF_SESSIONHOST_MODELS: ''
+    CODEAF_SESSIONHOST_CONNECT_PORTS: ''
+  secrets:
+    CODEAF_SESSIONHOST_SECRET: CODEAF_HOSTED_SECRET
+  port: 8790
+  args:
+  - sessionhost
+  mount: /chats
+  probe: codeaf sessionhost health
+modelstub:
+  valueKey: stub
+  image: modelstub
+  env:
+    STUB_DELAY: 2s
+    STUB_COST_USD: ''
+  secrets: {}
+  port: 8890
+gitstub:
+  valueKey: stub
+  image: gitstub
+  env: {}
+  secrets:
+    GITSTUB_TOKEN: GITSTUB_TOKEN
+  port: 8891

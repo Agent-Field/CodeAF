@@ -225,3 +225,14 @@ func TestWedgedDaemonIsUnavailableWithinTheHealthBound(t *testing.T) {
 		t.Fatal("a daemon that never answers the health check held the verb for 5 s")
 	}
 }
+
+// The engine daemon outlives the run that started it, so it must not hold that
+// run's folder as its working folder (Windows refuses to delete a folder a live
+// process works in).
+func TestDaemonWorksFromItsSocketFolder(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "v3", "e.sock")
+	cmd := daemonCommand("engine", Daemon{Socket: socket})
+	if cmd.Dir != filepath.Dir(socket) {
+		t.Fatalf("daemon working folder = %q, want the socket's folder %q", cmd.Dir, filepath.Dir(socket))
+	}
+}

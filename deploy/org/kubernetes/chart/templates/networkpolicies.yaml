@@ -1,0 +1,64 @@
+{{- if .Values.networkPolicy.enabled -}}
+{{- $root := . -}}
+{{/* Directed edges from the service inventory; replies are allowed by connection tracking. */}}
+{{- $edges := dict "agentfield" (dict "pr-af" 8007 "swe-af" 8005) "codeaf" (dict "sessionhost" 8790 "relay" 8788 "modelstub" 8890 "gitstub" 8891) "runner" (dict "agentfield" 8080 "codeaf" 8787) "swe-af" (dict "agentfield" 8080 "codeaf" 8787) "pr-af" (dict "agentfield" 8080 "codeaf" 8787) "sessionhost" (dict "codeaf" 8787) "relay" dict "modelstub" dict "gitstub" dict -}}
+{{- range $name, $targets := $edges }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "org.labels" $root | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $root.Release.Name }}
+      app.kubernetes.io/component: {{ $name }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- range $source, $out := $edges }}
+    {{- if hasKey $out $name }}
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ $root.Release.Name }}
+              app.kubernetes.io/component: {{ $source }}
+      ports: [{protocol: TCP, port: {{ index $out $name }}}]
+    {{- end }}
+    {{- end }}
+    {{- $public := index $root.Values.expose $name | default dict }}
+    {{- if and $public.enabled (ne (default $root.Values.expose.type $public.type) "none") }}
+    # Public edge; Service/Ingress configuration decides how it is exposed.
+    - ports: [{protocol: TCP, port: {{ index (dict "codeaf" 8787 "relay" 8788 "agentfield" 8080) $name }}}]
+    {{- end }}
+  egress:
+    # DNS to whichever resolver the cluster runs: kube-dns/CoreDNS pods, a node-local cache (GKE turns NodeLocal
+    # DNSCache on by default; it answers on the node, not from a kube-dns pod) or a link-local cloud resolver.
+    # Pinning the kube-dns pods silently drops every name lookup on those clusters.
+    - ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    {{- range $target, $port := $targets }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ $root.Release.Name }}
+              app.kubernetes.io/component: {{ $target }}
+      ports: [{protocol: TCP, port: {{ $port }}}]
+    {{- end }}
+    {{- if has $name (list "codeaf" "swe-af" "pr-af" "sessionhost") }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+              {{- with $root.Values.networkPolicy.extraPrivateCidrs }}
+              {{- toYaml . | nindent 14 }}
+              {{- end }}
+      ports: [{protocol: TCP, port: 443}, {protocol: TCP, port: 80}, {protocol: TCP, port: 22}, {protocol: TCP, port: 9418}]
+    {{- end }}
+{{- end }}
+{{- end }}

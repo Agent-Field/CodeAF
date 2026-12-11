@@ -54,6 +54,8 @@ COPY scripts/node-entrypoint.sh scripts/drop-root.sh /opt/org/
 RUN chmod 0755 /opt/org/node-entrypoint.sh
 # legacy-name: AgentField's SDKs still call the codeaf coding harness "aforge" (the provider
 # and its command variable), and CODEAF_BIN below says which binary it runs. Both spellings are theirs.
+# PR_AF_HARNESS_BIN: the pinned PR-AF's SDK predates CODEAF_BIN and otherwise looks for an `aforge`
+# binary this image does not have; every review step then failed at once ("no review dimensions ran").
 # ORG_*: who the entrypoint hands the platform volume to, and runs the node as (scripts/drop-root.sh).
 ENV ORG_UID=10003 ORG_HOME=/home/praf ORG_DIRS=/workspaces \
     HOME=/home/praf \
@@ -63,6 +65,7 @@ ENV ORG_UID=10003 ORG_HOME=/home/praf ORG_DIRS=/workspaces \
     PR_AF_PROVIDER=aforge \
     AGENTFIELD_AFORGE_COMMAND=exec \
     CODEAF_BIN=/usr/local/bin/codeaf \
+    PR_AF_HARNESS_BIN=/usr/local/bin/codeaf \
     CODEAF_TELEMETRY=off DO_NOT_TRACK=1 CODEAF_NO_UPDATE_CHECK=1
 WORKDIR /workspaces
 EXPOSE 8007

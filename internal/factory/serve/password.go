@@ -402,7 +402,7 @@ func (h *Handler) passwordRepos(out *api.FactoryAccess) {
 func (h *Handler) resetAccess(w http.ResponseWriter, r *http.Request, body api.FactoryAccessRequest, reset tokens.Reset, out api.FactoryAccess) {
 	now := h.now()
 	out.Kind = "reset"
-	out.Detail = "Choose a new password for @" + reset.Handle + " · expires " + reset.Expires.Local().Format("15:04")
+	out.Detail = "Choose a new password for @" + reset.Handle + " (the link expires at " + reset.Expires.Local().Format("15:04") + ")"
 	expires := reset.Expires
 	out.ExpiresAt = &expires
 	out.MaxUses, out.Used, out.Remaining = 1, 0, 1

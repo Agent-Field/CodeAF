@@ -555,6 +555,8 @@ func (t *Toolbox) offered() []string {
 	var families []string
 	if t.media != nil && t.media.Provider != nil && !t.isArmed("generate_image") {
 		families = append(families, FamilyMedia)
+	} else if t.media != nil && t.media.Provider == nil && t.canLook() && !t.isArmed("view_image") {
+		families = append(families, FamilyMedia)
 	}
 	if t.media != nil && t.media.DocumentClient != nil && !t.isArmed("read_document") {
 		families = append(families, FamilyDocument)
@@ -567,7 +569,23 @@ func (t *Toolbox) offered() []string {
 // it constant for the whole life of a leaf — and identical across every leaf of
 // a run, since they all share one brain.
 func (t *Toolbox) configuredFamilies() bool {
-	return t.media != nil && (t.media.Provider != nil || t.media.DocumentClient != nil)
+	return t.media != nil && (t.media.Provider != nil || t.media.DocumentClient != nil || t.canLook())
+}
+
+// canLook says whether a leaf could look at an image on this machine: the
+// working model reads images itself, or a vision model and its client are
+// wired. It is separate from media GENERATION on purpose. A machine whose only
+// provider serves a model that sees, and nothing that paints, has eyes and no
+// brushes, and a worker that just took a screenshot must still be able to
+// check it.
+func (t *Toolbox) canLook() bool {
+	if t.media == nil || t.media.Catalog == nil {
+		return false
+	}
+	if t.media.Catalog.Supports(strings.TrimSpace(t.media.WorkingModel), "input", "image") {
+		return true
+	}
+	return strings.TrimSpace(t.media.VisionModel) != "" && t.media.VisionClient != nil
 }
 
 // capabilitiesDefinition is the whole discovery surface: one tool, one
@@ -625,7 +643,14 @@ func (t *Toolbox) capabilities(args map[string]any) Result {
 	switch need {
 	case FamilyMedia:
 		if t.media == nil || t.media.Provider == nil {
-			return errorf("media generation is not configured on this machine — do what the assignment needs without it and say plainly in your answer that it could not be done")
+			if !t.canLook() {
+				return errorf("media generation is not configured on this machine — do what the assignment needs without it and say plainly in your answer that it could not be done")
+			}
+			if t.isArmed("view_image") {
+				return Result{Content: "Already loaded — view_image is in your tool list now. Making images, music, video and speech is not configured on this machine. Use view_image; do not ask again."}
+			}
+			t.Arm("view_image")
+			return Result{Content: "Loaded for your next turn and every turn after: view_image. Making images, music, video and speech is not configured on this machine; looking at images is."}
 		}
 	case FamilyDocument:
 		if t.media == nil || t.media.DocumentClient == nil {
@@ -907,13 +932,18 @@ func (t *Toolbox) optionalDefinitions() map[string]ai.ToolDefinition {
 				"voice": prop("string", "optional voice, default alloy"),
 				"model": prop("string", mediaModelArgDescription),
 			}, "text"),
-			define("view_image", "Look at a workspace image. If the current model cannot see, a vision model looks and reports back — pass question for a targeted check.", map[string]any{
-				"path":     prop("string", "workspace-relative image path"),
-				"question": prop("string", "optional targeted question about the image"),
-			}, "path"),
 		} {
 			catalog[definition.Function.Name] = definition
 		}
+	}
+	// Looking needs eyes, not a generator: a machine with a model that sees and
+	// nothing that paints still offers it. A machine with a generator keeps
+	// offering it as before; view_image answers in prose when nothing can see.
+	if t.media.Provider != nil || t.canLook() {
+		catalog["view_image"] = define("view_image", "Look at a workspace image. If the current model cannot see, a vision model looks and reports back — pass question for a targeted check.", map[string]any{
+			"path":     prop("string", "workspace-relative image path"),
+			"question": prop("string", "optional targeted question about the image"),
+		}, "path")
 	}
 	if t.media.DocumentClient != nil {
 		catalog["read_document"] = define("read_document", "Read a PDF into text. Free and local when possible; scanned documents escalate to OCR through the rail. Repeat reads are cached.", map[string]any{

@@ -175,8 +175,10 @@ registers with its own Factory service access, so it has a service identity of i
   jobs' for that member.
 - **SWE-AF and PR-AF nodes.** A node whose reasoner declares a `git_access` input field is handed the job's doors and
   a job git access (`cfg_...`, minted with the step's model grant and opening no model call) with each step, so its git and GitHub calls go as the member too
-  ([the contract](design/factory-git-access-contract.md)). The pinned SWE-AF and PR-AF do not declare it yet, so they
-  still clone and push with the stack's `GH_TOKEN`.
+  ([the contract](design/factory-git-access-contract.md)). The pinned SWE-AF declares it: its clone, push, pull
+  request, checks and review-thread calls go through the job's doors, and its processes start without the stack's
+  `GH_TOKEN`. Its CI fixer reads a failed Actions job's log through the door as well. The pinned PR-AF does not
+  declare it yet, so it still clones with the stack's `GH_TOKEN`.
 - **No GitHub access.** The job is not failed. It waits in Needs you and asks the member who started it. They answer
   yes once they have added their GitHub access, and the job goes back to the queue, or no to stop it.
 - **Who sees it.** The organization's job page shows these jobs with their live state and Needs you asks, spending caps
@@ -250,6 +252,10 @@ request from the machine's own address ("Trying it on one machine" in the operat
 **On Railway instead of Docker?** Skip to "Railway" in the [operator README](../deploy/org/README.md#railway): it has the services
 and variables to set, how to get the source onto Railway, the operator link and the checks. Railway serves the HTTPS name, so
 steps 1 to 3 below are replaced by that section, and steps 4 and 5 are the same.
+
+**On Kubernetes or a cloud (GKE, EKS, AKS)?** Use the [Kubernetes guide](../deploy/org/kubernetes/README.md): "Your own
+organization on GKE, step by step" goes from an empty Google Cloud project to the owner link with Terraform, and the same chart
+installs on a cluster you already run on another cloud. It replaces steps 1 to 3 below.
 
 **1. Get the files and set it up.** The files are this repository, and the images are built from your checkout.
 
@@ -338,6 +344,8 @@ authority ("Trying it on one machine" in the operator README):
 ```sh
 ORG=https://codeaf.example.com
 ```
+
+In `GET /v1/about`, `"claimed": false` means nobody has used the operator link yet.
 
 **Claim it, as the operator**, with the link `./operator-link.sh` printed:
 

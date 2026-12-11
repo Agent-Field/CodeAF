@@ -1367,6 +1367,14 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 // token, and it names no job or repository.
 func (h *Handler) about(w http.ResponseWriter, r *http.Request) {
 	limited, resumes := h.githubLimited()
+	var claimed *bool
+	if h.mode() == api.FactoryTeam {
+		claim, err := tokens.LoadOperator(h.config.TokensPath)
+		if err == nil {
+			hasOperator := claim.Login != ""
+			claimed = &hasOperator
+		}
+	}
 	h.write(w, http.StatusOK, struct {
 		Factory       api.Factory `json:"factory"`
 		Scheme        string      `json:"scheme"`
@@ -1388,9 +1396,10 @@ func (h *Handler) about(w http.ResponseWriter, r *http.Request) {
 		GitHubResumesAt *time.Time `json:"github_resumes_at,omitempty"`
 		// SignIn is how a person may sign in, preferred first: "password",
 		// "github". Absent from an older server, which means GitHub only.
-		SignIn []string `json:"sign_in"`
+		SignIn  []string `json:"sign_in"`
+		Claimed *bool    `json:"claimed,omitempty"`
 	}{h.factoryNow(), scheme(r), h.aboutName(), h.factoryNow().Version, api.Contract, h.needsWord(),
-		h.accessMode(), h.pollingEvery(), h.servedBy(), true, true, limited, resumes, h.signInMethods()})
+		h.accessMode(), h.pollingEvery(), h.servedBy(), true, true, limited, resumes, h.signInMethods(), claimed})
 }
 
 // githubLimited is the reason and reset time about carries while GitHub's

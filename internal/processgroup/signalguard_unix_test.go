@@ -128,7 +128,7 @@ func TestSignalGuardRecognizesEarlierBackgroundJob(t *testing.T) {
 			if err != nil || pid <= 1 {
 				t.Fatalf("launcher returned invalid child PID %q", output.String())
 			}
-			waitForSleep(t, pid)
+			what := waitForSleep(t, pid, "300")
 			table := readProcessTable()
 			if syscall.Kill(pgid, 0) != syscall.ESRCH || table.group[pid] != pgid || table.parent[pid] == pgid || processHasMarker(pid, own) {
 				t.Fatalf("expected an unmarked child %d in group %d after its leader exited", pid, pgid)
@@ -137,25 +137,27 @@ func TestSignalGuardRecognizesEarlierBackgroundJob(t *testing.T) {
 				t.Fatalf("refused to signal the agent's earlier background job: %s", why)
 			}
 			t.Run("different agent", func(t *testing.T) {
-				assertSignalGuardRefusesPID(t, pid, []string{AgentRunEnv + "=" + NewMarker()})
+				assertSignalGuardRefusesPID(t, pid, what, []string{AgentRunEnv + "=" + NewMarker()})
 			})
 			t.Run("foreign process", func(t *testing.T) {
-				foreign := exec.Command("/bin/sleep", "304.25")
+				const seconds = "304.25"
+				foreign := exec.Command("/bin/sleep", seconds)
 				foreign.Env = []string{"PATH=/usr/bin:/bin"}
 				Configure(foreign)
 				if err := foreign.Start(); err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = foreign.Process.Kill(); _ = foreign.Wait() })
-				waitForSleep(t, foreign.Process.Pid)
-				assertSignalGuardRefusesPID(t, foreign.Process.Pid, []string{own})
+				pid := foreign.Process.Pid
+				assertSignalGuardRefusesPID(t, pid, waitForSleep(t, pid, seconds), []string{own})
 			})
 		})
 	}
 }
 
 func TestSignalGuardRefusesReusedProcessGroup(t *testing.T) {
-	cmd := exec.Command("/bin/sleep", "305.25")
+	const seconds = "305.25"
+	cmd := exec.Command("/bin/sleep", seconds)
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	Configure(cmd)
 	if err := cmd.Start(); err != nil {
@@ -163,7 +165,7 @@ func TestSignalGuardRefusesReusedProcessGroup(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	pid := cmd.Process.Pid
-	waitForSleep(t, pid)
+	what := waitForSleep(t, pid, seconds)
 	start, ok := readProcessStart(pid)
 	if !ok {
 		t.Fatalf("cannot read start time of group leader %d", pid)
@@ -181,7 +183,7 @@ func TestSignalGuardRefusesReusedProcessGroup(t *testing.T) {
 	signalGroups.Lock()
 	signalGroups.byID[pid] = signalGroup{start: start + 1, markers: owned}
 	signalGroups.Unlock()
-	assertSignalGuardRefusesPID(t, pid, owned)
+	assertSignalGuardRefusesPID(t, pid, what, owned)
 }
 
 func TestSignalGuardAllowsSameCommandKill(t *testing.T) {
@@ -204,26 +206,23 @@ func TestSignalGuardAllowsSameCommandKill(t *testing.T) {
 	}
 }
 
-// waitForSleep waits until pid has exec'd sleep, so the command line the guard
-// names in a refusal is the one the assertion expects, not the forked parent's.
-func waitForSleep(t *testing.T, pid int) {
+// Linux can report the new process name before its command line is readable.
+// Wait for both so the refusal assertion has a stable process description.
+func waitForSleep(t *testing.T, pid int, seconds string) string {
 	t.Helper()
+	want := "/bin/sleep " + seconds
 	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if name, _ := processCommand(pid); name == "sleep" {
-			return
+		if name, line := processCommand(pid); name == "sleep" && line == want {
+			return line
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("process %d did not exec sleep", pid)
+			t.Fatalf("process %d did not expose command line %q", pid, want)
 		}
 	}
 }
 
-func assertSignalGuardRefusesPID(t *testing.T, pid int, owned []string) {
+func assertSignalGuardRefusesPID(t *testing.T, pid int, what string, owned []string) {
 	t.Helper()
-	_, what := processCommand(pid)
-	if what == "" {
-		what = "a process"
-	}
 	command := "kill " + strconv.Itoa(pid)
 	want := fmt.Sprintf("Refused: `%s` would signal pid %d (%s), which this agent did not start. An agent may stop only processes it started; if this one must stop, tell the person what it is and let them stop it.", command, pid, what)
 	if got := SignalRefusal(command, owned); got != want {

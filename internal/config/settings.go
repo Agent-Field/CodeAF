@@ -1036,6 +1036,10 @@ var ModelPoolChoices = []string{"on", "read", "off"}
 // planner internals. They are listed read-only in the sheet's environment
 // footer and never become editable rows.
 var OperatorEnvPins = []string{
+	// The Z.ai Team Plan seat codeaf usage reads when an account holds several
+	// (cmd/codeaf plan_usage.go). Account plumbing named once, not a preference.
+	"CODEAF_ZAI_ORGANIZATION",
+	"CODEAF_ZAI_PROJECT",
 	// The hosted-chat service an organization runs (internal/sessionhost) is
 	// configured by its operator at launch: where its chats keep their state,
 	// the uid range each chat is given, the shared secret the org server signs

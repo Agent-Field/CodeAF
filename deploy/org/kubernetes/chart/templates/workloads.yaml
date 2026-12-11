@@ -1,0 +1,188 @@
+{{- $root := . -}}
+{{- $defs := .Files.Get "files/workloads.yaml" | fromYaml -}}
+{{- range $name, $def := $defs -}}
+{{- $v := index $root.Values $def.valueKey -}}
+{{- $enabled := true -}}
+{{- if eq $name "sessionhost" }}{{ $enabled = $v.enabled }}{{ end -}}
+{{- if eq $name "modelstub" }}{{ $enabled = $v.enabled }}{{ end -}}
+{{- if eq $name "gitstub" }}{{ $enabled = and $v.enabled $v.git.enabled }}{{ end -}}
+{{- $replicas := int (default 1 $v.replicas) -}}
+{{- if and (has $name (list "codeaf" "agentfield" "relay" "sessionhost" "pr-af")) (gt $replicas 1) -}}
+{{- fail (printf "%s is a singleton: local disk state and process-local ownership/admission require one replica; shared disks do not provide HA" $name) -}}
+{{- end -}}
+{{- if and (eq $name "swe-af") (gt $replicas 1) (not $v.multiInstance) -}}
+{{- fail "sweAf.multiInstance must be true for multiple replicas: AgentField must support node instances or a second swe-planner replaces the first link" -}}
+{{- end -}}
+{{- if $enabled }}
+{{- $env := deepCopy $def.env -}}
+{{- if $v.env -}}
+{{- range $key, $value := $v.env -}}
+{{- if or (hasKey $def.secrets $key) (regexMatch "(?i)(^|_)(KEY|TOKEN|SECRET|PASSWORD)($|_)" $key) -}}
+{{- fail (printf "%s.env.%s is secret configuration; put it in existingSecret instead of chart values" $def.valueKey $key) -}}
+{{- end -}}
+{{- end -}}
+{{- $env = mergeOverwrite $env $v.env -}}
+{{- end -}}
+{{- if eq $name "codeaf" -}}
+{{- $_ := set $env "CODEAF_PUBLIC_DOMAIN" (trimSuffix "/" (trimPrefix "https://" (trimPrefix "http://" $root.Values.codeaf.publicUrl))) -}}
+{{- $_ := set $env "CODEAF_ORG_NAME" $v.orgName -}}
+{{- $_ := set $env "CODEAF_ORG_RELAY_URL" $v.relayUrl -}}
+{{- $_ := set $env "CODEAF_TRUSTED_PROXIES" $v.trustedProxies -}}
+{{- $_ := set $env "CODEAF_HOSTED_URL" (ternary "http://sessionhost:8790" "" $root.Values.sessionhost.enabled) -}}
+{{- end -}}
+{{- if eq $name "swe-af" -}}
+{{- $_ := set $env "GOMAXPROCS" $v.gomaxprocs -}}
+{{- $_ := set $env "AFORGE_MAX_CONCURRENT" $v.maxConcurrent -}} {{/* legacy-name: upstream runtime identifier. */}}
+{{- end -}}
+{{- if $root.Values.stub.enabled -}}
+{{- if eq $name "codeaf" -}}
+{{- $_ := set $env "CODEAF_BASE_URL" "http://modelstub:8890/api/v1" -}}
+{{- $_ := set $env "CODEAF_FACTORY_MODEL_UPSTREAM" "http://modelstub:8890/api/v1" -}}
+{{- $_ := set $env "CODEAF_HOSTED_MODEL_UPSTREAM" "http://modelstub:8890/api/v1" -}}
+{{- end -}}
+{{- if eq $name "runner" }}{{ $_ := set $env "ORG_MODEL" "stub/scripted" }}{{ end -}}
+{{- if eq $name "swe-af" -}}
+{{- $_ := set $env "SWE_DEFAULT_MODEL" "openrouter/stub/scripted" -}}
+{{- $_ := set $env "SMOKE_FIXTURE_REPO" "/workspaces/smoke-fixture" -}}
+{{- end -}}
+{{- if eq $name "pr-af" }}{{ $_ := set $env "PR_AF_MODEL" "stub/scripted" }}{{ end -}}
+{{- if eq $name "sessionhost" }}{{ $_ := set $env "CODEAF_SESSIONHOST_MODEL" "stub/scripted" }}{{ end -}}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: {{ if $def.mount }}StatefulSet{{ else }}Deployment{{ end }}
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "org.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $name }}
+spec:
+  replicas: {{ $replicas }}
+  {{- if $def.mount }}
+  serviceName: {{ $name }}
+  {{- end }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $root.Release.Name }}
+      app.kubernetes.io/component: {{ $name }}
+  template:
+    metadata:
+      labels:
+        {{- include "org.labels" $root | nindent 8 }}
+        app.kubernetes.io/component: {{ $name }}
+      annotations:
+        checksum/agentfield-config: {{ toYaml $root.Values.agentfield.config | sha256sum | quote }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: {{ $name }}
+          image: {{ include "org.image" (dict "root" $root "name" $def.image) | quote }}
+          imagePullPolicy: {{ $root.Values.pullPolicy }}
+          {{- with $def.args }}
+          args: {{ toJson . }}
+          {{- end }}
+          securityContext:
+            {{- if eq $name "sessionhost" }}
+            runAsUser: 0
+            runAsGroup: 0
+            capabilities:
+              drop: [ALL]
+              add: [SETUID, SETGID, CHOWN, KILL, SETPCAP]
+            {{- else if ne $name "modelstub" }}
+            # Published entrypoints own the fresh PVC, then drop to the image's UID.
+            runAsUser: 0
+            runAsGroup: 0
+            {{- end }}
+            allowPrivilegeEscalation: false
+            seccompProfile: {type: RuntimeDefault}
+          resources:
+            {{- toYaml (default $root.Values.resources $v.resources) | nindent 12 }}
+          env:
+            {{- range $key, $value := $env }}
+            - name: {{ $key }}
+              {{- if and (eq $name "runner") (eq $key "CODEAF_FACTORY_NODE_ID") }}
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
+              {{- else }}
+              value: {{ $value | toString | quote }}
+              {{- end }}
+            {{- end }}
+            {{- range $key, $source := $def.secrets }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $root.Values.existingSecret }}
+                  {{- if and $root.Values.stub.enabled (eq $name "codeaf") (has $key (list "OPENROUTER_API_KEY" "CODEAF_FACTORY_MODEL_KEY" "CODEAF_HOSTED_MODEL_KEY")) }}
+                  key: CODEAF_FACTORY_RUNNER_MODEL_TOKEN
+                  {{- else }}
+                  key: {{ $source }}
+                  {{- end }}
+                  optional: {{ not (has $source (list "AGENTFIELD_API_KEY" "CODEAF_SERVER_KEY" "CODEAF_FACTORY_RUNNER_MODEL_TOKEN" "CODEAF_FACTORY_SWEAF_MODEL_TOKEN" "CODEAF_FACTORY_PRAF_MODEL_TOKEN" "CODEAF_HOSTED_SECRET" "GITSTUB_TOKEN")) }}
+            {{- end }}
+          {{- if $def.port }}
+          ports:
+            - {name: http, containerPort: {{ $def.port }}}
+          {{- end }}
+          {{- if $def.probe }}
+          startupProbe:
+            exec:
+              command: {{ if eq $name "agentfield" }}["/usr/local/bin/busybox", "sh", "-c", {{ $def.probe | quote }}]{{ else }}["sh", "-c", {{ $def.probe | quote }}]{{ end }}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            exec:
+              command: {{ if eq $name "agentfield" }}["/usr/local/bin/busybox", "sh", "-c", {{ $def.probe | quote }}]{{ else }}["sh", "-c", {{ $def.probe | quote }}]{{ end }}
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 5
+          livenessProbe:
+            exec:
+              command: {{ if eq $name "agentfield" }}["/usr/local/bin/busybox", "sh", "-c", {{ $def.probe | quote }}]{{ else }}["sh", "-c", {{ $def.probe | quote }}]{{ end }}
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 10
+          {{- else }}
+          readinessProbe:
+            tcpSocket: {port: http}
+          {{- end }}
+          {{- if or $def.mount (eq $name "agentfield") }}
+          volumeMounts:
+            {{- if $def.mount }}
+            - {name: data, mountPath: {{ $def.mount }}}
+            {{- end }}
+            {{- if eq $name "agentfield" }}
+            - {name: config, mountPath: /etc/agentfield, readOnly: true}
+            {{- end }}
+          {{- end }}
+      {{- if eq $name "agentfield" }}
+      volumes:
+        - name: config
+          configMap: {name: agentfield-config}
+      {{- end }}
+  {{- if $def.mount }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- if $root.Values.storageClass }}
+        storageClassName: {{ $root.Values.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ default $root.Values.persistence.size $v.storageSize }}
+  {{- end }}
+{{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agentfield-config
+  labels:
+    {{- include "org.labels" . | nindent 4 }}
+data:
+  agentfield.yaml: |
+    {{- toYaml .Values.agentfield.config | nindent 4 }}

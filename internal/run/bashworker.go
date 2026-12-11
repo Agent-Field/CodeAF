@@ -23,6 +23,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/agentdid"
 	"github.com/Agent-Field/codeaf/internal/effort"
 	procexec "github.com/Agent-Field/codeaf/internal/executor"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/plandb"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/search"
@@ -77,7 +78,10 @@ type BashWorker struct {
 	completer session.Completer
 	// The door explains a refused account without changing the request road
 	// already owned by the injected completer.
-	authKeySource func(model string) string
+	authKeySource  func(model string) string
+	sources        modelsource.Set
+	supportsImages func(model string) bool
+	mediaModel     func(modality string) string
 	// The web pair uses the run profile and resolves its settings per operation.
 	searchProvider search.Provider
 	searchFetcher  search.Fetcher
@@ -115,6 +119,15 @@ func WithConversation(id string) WorkerOption {
 // changing this computer's saved defaults or spending permission.
 func WithTaskControls(rung effort.Rung, noProgress int) WorkerOption {
 	return func(w *BashWorker) { w.taskEffort = rung; w.noProgress = noProgress }
+}
+
+// WithToolModels supplies the account and vision resolution for a standalone worker's tools.
+func WithToolModels(sources modelsource.Set, supportsImages func(string) bool, mediaModel func(string) string) WorkerOption {
+	return func(w *BashWorker) {
+		w.sources = sources
+		w.supportsImages = supportsImages
+		w.mediaModel = mediaModel
+	}
 }
 
 // WithWorkspaceURI carries the admitted identity without deriving it from a path.
@@ -196,6 +209,9 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 		WorkspaceURI:     w.workspaceURI,
 		WorkspaceSet:     w.workspaceSet.Clone(),
 		Model:            w.model,
+		Sources:          w.sources,
+		SupportsImages:   w.supportsImages,
+		MediaModel:       w.mediaModel,
 		Seat:             w.seat,
 		WaitForBeltSteps: true,
 		AuthKeySource:    w.authKeySource,

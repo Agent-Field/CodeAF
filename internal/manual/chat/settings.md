@@ -283,8 +283,10 @@ does not contact the server or start its tools.
 
 Save a server with an HTTP endpoint or choose stdio for a local command. The
 connection takes headers for HTTP or a command, arguments and environment
-variables for stdio. The desktop keeps the connection values in the profile's
-private credential store. Open the server to fetch its current tool list, then
+variables for stdio. An environment value written exactly as `${NAME}` takes
+`NAME` from the environment codeaf was started in, so each launch can hand the
+server its own setting. The desktop keeps the connection values in the
+profile's private credential store. Open the server to fetch its current tool list, then
 enable the individual tools you want to use. The server's access setting governs
 those tools. Off prevents tool discovery and use. Removing the server also
 clears its stored connection.

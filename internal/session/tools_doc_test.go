@@ -15,11 +15,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
@@ -424,7 +427,9 @@ func TestARungThatReturnsNothingFallsThroughAndIsNamed(t *testing.T) {
 // A client that could not be built is a sentence about THIS SESSION's
 // credentials, because that is the thing that is actually wrong.
 func TestAnUnbuildableClientIsAResultAboutTheSessionsKey(t *testing.T) {
-	agent, workspace := newDocumentAgent(t, nil, errors.New("this session has no API key"), nil)
+	agent, workspace := newTestAgent(t, &scriptedCompleter{}, func(config *Config) {
+		config.APIKey = ""
+	})
 	name := dropFile(t, workspace, "scan.pdf", scannedPDF())
 
 	text, isError := documentTool(t, agent, map[string]any{"path": name})
@@ -433,6 +438,31 @@ func TestAnUnbuildableClientIsAResultAboutTheSessionsKey(t *testing.T) {
 	}
 	if !strings.Contains(text, "no API key") || !strings.Contains(text, "API key and base URL") {
 		t.Fatalf("the refusal should point at the session's own credentials: %q", text)
+	}
+}
+
+func TestReadDocumentNamesTheMissingPluginOnAConnectedService(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("read_document sent a remote parser request to the connected service")
+		http.Error(w, `{"error":{"message":"unsupported plugin"}}`, http.StatusBadRequest)
+	}))
+	t.Cleanup(server.Close)
+	agent, workspace := newTestAgent(t, &scriptedCompleter{}, func(config *Config) {
+		config.Model = "z-ai/glm-5.4"
+		config.APIKey = ""
+		config.Sources = modelsource.NewSet(
+			modelsource.Connected{Source: modelsource.DefaultSource("https://openrouter.ai/api/v1")},
+			modelsource.Connected{
+				Source:  modelsource.Source{ID: "z-ai", Written: "z-ai", Name: "Z.ai"},
+				Address: server.URL,
+				Key:     "fixture-key",
+			},
+		)
+	})
+	name := dropFile(t, workspace, "scan.pdf", scannedPDF())
+	text, isError := documentTool(t, agent, map[string]any{"path": name})
+	if !isError || !strings.Contains(text, "Z.ai does not support OpenRouter's file-parser plugin") || strings.Contains(text, "API key") {
+		t.Fatalf("read_document = %q (error %v), want the connected service's plugin refusal", text, isError)
 	}
 }
 
