@@ -224,6 +224,8 @@ type FactoryConnection struct {
 	// ("password", "github"), as its /v1/about says. Absent when it has not
 	// said, which a client reads as GitHub only.
 	SignIn []string `json:"sign_in,omitempty"`
+	// Unclaimed means the server said nobody has claimed its operator link.
+	Unclaimed bool `json:"unclaimed,omitempty"`
 	// Trouble is this engine's own record of a factory that does not answer
 	// ([FeatureFactoryConnectionTrouble]); absent once it answers.
 	Trouble *FactoryConnectionTrouble `json:"trouble,omitempty"`

@@ -33,8 +33,9 @@ var _ appwire.FactoryPassword = (*appBackend)(nil)
 const appSignInMiss = 30 * time.Second
 
 type appFactorySignInCap struct {
-	methods []string
-	expires time.Time
+	methods   []string
+	unclaimed bool
+	expires   time.Time
 }
 
 // coverSecret takes a password out of everything this process writes while
@@ -49,45 +50,48 @@ func coverSecret(values ...string) {
 }
 
 // signInFor is how a person signs in to origin, from a cached /v1/about.
-// nil means the factory has not said, which reads as GitHub only.
-func (h *appFactoryHub) signInFor(ctx context.Context, origin string) []string {
-	if methods, ok := h.cachedSignIn(origin); ok {
-		return methods
+// nil methods mean the factory has not said, which reads as GitHub only.
+func (h *appFactoryHub) signInFor(ctx context.Context, origin string) appFactorySignInCap {
+	if caps, ok := h.cachedSignIn(origin); ok {
+		return caps
 	}
-	methods, read := h.readSignIn(ctx, origin)
+	caps, read := h.readSignIn(ctx, origin)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	life := appFactoryFlowLife
-	if !read {
+	if !read || caps.unclaimed {
+		// An unclaimed organization can be claimed from anywhere at any
+		// moment; ask again soon rather than keep offering a claim.
 		life = appSignInMiss
 	}
-	h.rememberSignInForLocked(origin, methods, life)
-	return methods
+	h.rememberSignInForLocked(origin, caps, life)
+	return caps
 }
 
 // cachedSignIn is what origin last said about sign-in, while it is fresh.
-func (h *appFactoryHub) cachedSignIn(origin string) ([]string, bool) {
+func (h *appFactoryHub) cachedSignIn(origin string) (appFactorySignInCap, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c, ok := h.signInCaps[origin]
 	if !ok || !h.now().Before(c.expires) {
-		return nil, false
+		return appFactorySignInCap{}, false
 	}
-	return c.methods, true
+	return c, true
 }
 
-func (h *appFactoryHub) readSignIn(ctx context.Context, origin string) ([]string, bool) {
+func (h *appFactoryHub) readSignIn(ctx context.Context, origin string) (appFactorySignInCap, bool) {
 	r, err := h.send(ctx, origin, "", http.MethodGet, "/v1/about", nil, appFactorySmall, nil)
 	if err != nil || r.status != http.StatusOK {
-		return nil, false
+		return appFactorySignInCap{}, false
 	}
 	var about struct {
-		SignIn []string `json:"sign_in"`
+		SignIn  []string `json:"sign_in"`
+		Claimed *bool    `json:"claimed"`
 	}
 	if json.Unmarshal(r.body, &about) != nil {
-		return nil, false
+		return appFactorySignInCap{}, false
 	}
-	return cleanSignIn(about.SignIn), true
+	return appFactorySignInCap{methods: cleanSignIn(about.SignIn), unclaimed: about.Claimed != nil && !*about.Claimed}, true
 }
 
 // cleanSignIn keeps only the three words a client acts on, once each, in order.
@@ -113,12 +117,18 @@ func containsString(list []string, s string) bool {
 	return false
 }
 
-// rememberSignInLocked keeps what an access answer said. Callers hold h.mu.
+// rememberSignInLocked updates an about entry with an access answer's methods.
+// Access answers have no claim status, so they cannot seed the cache. Callers hold h.mu.
 func (h *appFactoryHub) rememberSignInLocked(origin string, methods []string) {
-	h.rememberSignInForLocked(origin, cleanSignIn(methods), appFactoryFlowLife)
+	caps, ok := h.signInCaps[origin]
+	if !ok || !h.now().Before(caps.expires) {
+		return
+	}
+	caps.methods = cleanSignIn(methods)
+	h.rememberSignInForLocked(origin, caps, appFactoryFlowLife)
 }
 
-func (h *appFactoryHub) rememberSignInForLocked(origin string, methods []string, life time.Duration) {
+func (h *appFactoryHub) rememberSignInForLocked(origin string, caps appFactorySignInCap, life time.Duration) {
 	if h.signInCaps == nil {
 		h.signInCaps = map[string]appFactorySignInCap{}
 	}
@@ -133,7 +143,8 @@ func (h *appFactoryHub) rememberSignInForLocked(origin string, methods []string,
 			return
 		}
 	}
-	h.signInCaps[origin] = appFactorySignInCap{methods: methods, expires: h.now().Add(life)}
+	caps.expires = h.now().Add(life)
+	h.signInCaps[origin] = caps
 }
 
 func (b *appBackend) FactoryAccessSignUp(ctx context.Context, p appwire.FactoryAccessSignUpParams) (appwire.FactoryAccess, error) {

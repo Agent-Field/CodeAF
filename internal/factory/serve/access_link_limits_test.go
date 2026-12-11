@@ -216,7 +216,7 @@ func TestLinkCardPrecedenceAndAlreadyIn(t *testing.T) {
 	}
 	// An open up-to link says how many places are left.
 	open, gate := f.makeLink(t, api.CreateAccessLink{MaxUses: 4})
-	if got := f.access(t, open.URL, ""); got.State != "ready" || got.Remaining != 4 || got.ExpiresAt == nil || !strings.Contains(got.Detail, "up to 4 people · 4 left") {
+	if got := f.access(t, open.URL, ""); got.State != "ready" || got.Remaining != 4 || got.ExpiresAt == nil || !strings.Contains(got.Detail, "up to 4 people, 4 left") || strings.Contains(got.Detail, "·") {
 		t.Fatalf("open = %+v", got)
 	}
 	// Somebody already in is told so, and the link stays unused.
