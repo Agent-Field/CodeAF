@@ -1099,6 +1099,28 @@ A check on a file only that task's check names
 (its own output), or on a package such as `go test ./internal/rank`, still gets
 its `fix:` task.
 
+## A check that did not finish — why a check stopped without an answer, why a run ran to its timeout after the work was done
+
+A check has a budget, and nothing sets it: it follows the job. A check gets a
+dozen commands, one more for each command the checked task declared, and never
+more than forty. It also gets half the time the checked work took, never under
+three minutes or over ten, and it ends 30 seconds before the run's own timeout
+when that comes sooner. At three quarters of either bound the run tells the
+check once to answer now, with the evidence it has.
+
+When the whole budget is gone, the check ends **unfinished**. It counts as
+landed, not failed: its result reads `check: the check did not finish: …`, the
+checked task keeps its own result and gets that sentence as a note, and no
+`fix:` task starts, because the check found nothing. The run then settles on
+the worker's result. An unfinished check proves nothing either way, so the work
+is as unproven as it would be with no check; run the task's own commands
+yourself when the work matters.
+
+A check that answers in time is not touched. Before this limit, a
+check that kept finding one more thing to verify ran until the run's
+`--timeout`, and a `codeaf do` run whose work had succeeded ended as `deadline`
+and not settled.
+
 ## How to turn it off
 
 **This page describes the shipped default.** The harness is what a `/task` and a
