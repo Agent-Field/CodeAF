@@ -92,3 +92,40 @@ func TestPublishCheckOutageAllowsStopWhilePublishing(t *testing.T) {
 		t.Fatalf("held publication escaped Stop: item=%+v writes=%d", it, len(g.src.got))
 	}
 }
+
+// THE HOLD HAS AN END. A factory that keeps the lease alive but never answers
+// the Stop check would hold the work for good; after publishHoldLimit the
+// round gives up and asks for Approve again, as it did before it waited.
+func TestPublishCheckOutageHoldEndsAfterItsLimit(t *testing.T) {
+	was := publishHoldLimit
+	publishHoldLimit = 300 * time.Millisecond
+	t.Cleanup(func() { publishHoldLimit = was })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "authority unavailable", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	g := newPublishRig(t, factory.Item{Num: 13, Kind: factory.KindIssue, Repo: "acme/api", Title: "Hold publication, then give up"})
+	w := client.Open(server.URL, "").Worker("credential")
+	g.r.SetPublishCheck(g.id, func(ctx context.Context) error { return w.CheckPublish(ctx, "valid-lease") })
+	t.Cleanup(func() { _ = g.r.Stop(g.id) })
+	if err := g.r.Publish(g.id, testTrailer); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		it, err := g.st.Get(g.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(it.PublishError, "press Approve again") {
+			if len(g.src.got) != 0 {
+				t.Fatalf("a write went out without a Stop check: %d", len(g.src.got))
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the hold never ended: publish error %q", it.PublishError)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

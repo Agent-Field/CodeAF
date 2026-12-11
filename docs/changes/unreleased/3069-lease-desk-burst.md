@@ -13,9 +13,11 @@ reads the shared timeout once per expiry sweep, and leaves an authorized job row
 unchanged after a publish check. The lease document and its ownership, Stop,
 withdrawal and publication receipt rules are unchanged.
 
-Publish-check timeouts and server failures hold the current boundary with backoff
-while heartbeats renew the lease. Stop and lease loss end the wait; explicit
-refusals still return immediately. A persistent outage is explained in the job
+Publish-check timeouts, server failures, 408s and 429s hold the current boundary
+with backoff while heartbeats renew the lease. Stop and lease loss end the wait,
+and so do ten minutes without an answer, after which the round asks for Approve
+again; explicit refusals still return immediately. A return to Backlog whose log
+already ends on the worker's reason adds no second, generic explanation. A persistent outage is explained in the job
 log, and an unavailable check never enters the failed-round recovery path.
 
 The burst benchmark seeds 150 live leases and mixes publish checks, renewals,

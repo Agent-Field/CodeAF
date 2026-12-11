@@ -14,7 +14,7 @@ import (
 )
 
 func TestPublishCheckBoundedFailure(t *testing.T) {
-	for _, status := range []int{http.StatusServiceUnavailable, http.StatusConflict, http.StatusForbidden} {
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusConflict, http.StatusForbidden} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); http.Error(w, "refused", status) }))
@@ -23,7 +23,8 @@ func TestPublishCheckBoundedFailure(t *testing.T) {
 			if err == nil {
 				t.Fatal("unconfirmed publication authorized")
 			}
-			if status == http.StatusServiceUnavailable {
+			// A 408 or a 429 is the factory busy, as a 5xx is: held and asked again, never a refusal.
+			if status == http.StatusServiceUnavailable || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests {
 				if calls.Load() != 3 || !errors.Is(err, client.ErrPublishCheckUnavailable) || !strings.Contains(err.Error(), "work held, retrying") {
 					t.Fatalf("calls=%d error=%v; want three attempts and a retryable boundary error", calls.Load(), err)
 				}

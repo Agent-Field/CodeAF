@@ -456,7 +456,9 @@ func (w *WorkerClient) CheckPublish(ctx context.Context, lease string) error {
 		if err == nil {
 			return nil
 		}
-		if status >= 400 && status < 500 {
+		// A 408 or a 429 is the factory busy, not a refusal: asked again it may
+		// answer, so it holds the work like a 5xx.
+		if status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests {
 			return err
 		}
 		if attempt < 2 {

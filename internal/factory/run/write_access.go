@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -39,11 +40,19 @@ func (r *Runner) allowWrite(ctx context.Context, it factory.Item, st factory.Sta
 	return nil
 }
 
+// publishHoldLimit is how long a write waits for a Stop check the factory
+// cannot answer before it gives the round up, as it did before it waited.
+var publishHoldLimit = 10 * time.Minute
+
 // waitPublishCheck holds the boundary, not a paid round. The worker keeps
 // renewing independently and cancels this context when the lease is lost.
+// A factory that renews the lease but never answers the check would hold the
+// work for good, so the wait ends after publishHoldLimit and the round asks
+// for Approve again.
 func (r *Runner) waitPublishCheck(ctx context.Context, id int, check func(context.Context) error) error {
 	delay := 100 * time.Millisecond
 	noted := false
+	started := time.Now()
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -72,6 +81,9 @@ func (r *Runner) waitPublishCheck(ctx context.Context, id int, check func(contex
 				return err
 			}
 			noted = true
+		}
+		if time.Since(started) >= publishHoldLimit {
+			return fmt.Errorf("could not confirm Stop before publishing for %s; press Approve again: %w", publishHoldLimit, err)
 		}
 		timer := time.NewTimer(delay)
 		select {

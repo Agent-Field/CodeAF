@@ -999,7 +999,7 @@ func FinishReport(it *factory.Item, state factory.State, now time.Time) error {
 		it.State = state
 		it.Stream.Ended = now
 	case factory.StateNew, factory.StateDismissed:
-		if state == factory.StateNew && !factory.StoppedByPerson(*it) {
+		if state == factory.StateNew && !factory.StoppedByPerson(*it) && !explained(it, now) {
 			// The worker's separate refusal report may never have arrived.
 			// Keep an explanation with the completion that returns it to Backlog.
 			words := "Runner returned this job to Backlog without completing it. Start it to try again."
@@ -1258,4 +1258,16 @@ func cloneTests(t *factory.TestCounts) *factory.TestCounts {
 	}
 	c := *t
 	return &c
+}
+
+// explained reports whether the log already ends on this return's reason: a
+// failure line (the worker's refusal, reported on its own before this
+// completion) or a line this completion wrote just before. A Backlog return
+// then carries that one explanation, not it and a generic one.
+func explained(it *factory.Item, now time.Time) bool {
+	if it.Stream == nil || len(it.Stream.Log) == 0 {
+		return false
+	}
+	last := it.Stream.Log[len(it.Stream.Log)-1]
+	return strings.TrimSpace(last.Text) != "" && (last.Tone == "fail" || last.At.Equal(now))
 }

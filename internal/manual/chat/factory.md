@@ -1290,10 +1290,12 @@ publication uses its earlier behavior, without a fresh server check at these
 boundaries. Upgrade the factory to gain that check.
 
 When a leased worker's publication check times out or the factory answers with a
-server error, the boundary waits and retries automatically with backoff. It says
+server error, a 408 or a 429, the boundary waits and retries automatically with backoff. It says
 `could not confirm Stop before publishing; work held, retrying` with the read
 error. No write is attempted until confirmation succeeds. This wait does not
-fail a step, consume another round, or require another **Approve**.
+fail a step, consume another round, or require another **Approve**, unless it
+lasts ten minutes: then the round gives up with `could not confirm Stop before
+publishing for 10m0s; press Approve again`.
 
 Each request has up to five seconds within the caller's deadline. The worker
 keeps renewing its lease during the wait; Stop or loss of the lease ends that
