@@ -16,6 +16,11 @@ func (h *Handler) grantGitHub(w http.ResponseWriter, r *http.Request) {
 	if !h.requireOperator(w, r) || !h.requireVerb(w, h.config.TokensPath != "") {
 		return
 	}
+	// A grant would never be read while the organization has a GitHub App.
+	if factorygithub.ServerApp() != nil {
+		h.fail(w, http.StatusConflict, "this organization reads GitHub through its GitHub App; choose its repositories on GitHub")
+		return
+	}
 	operator := h.signedInOperator(r)
 	if operator == "" {
 		h.fail(w, http.StatusForbidden, "claim the factory operator link first")

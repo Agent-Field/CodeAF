@@ -21,9 +21,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -644,11 +646,44 @@ func (c *client) Checks(ctx context.Context, owner, repo, sha string) (CheckStat
 	return state, err
 }
 
-// installationTokenPrefix starts every GitHub App installation access token.
-const installationTokenPrefix = "ghs_"
+// installationTokens are the GitHub App installation tokens this process
+// minted itself ([MarkInstallationToken]): the current one and a few before
+// it, so a read that started just before a rotation is still known. A token
+// that merely looks like one (a ghs_ token in GH_TOKEN) is never treated as
+// this process's installation.
+var installationTokens struct {
+	sync.Mutex
+	recent []string
+}
 
-// installation is whether this client holds a GitHub App installation token.
-func (c *client) installation() bool { return strings.HasPrefix(c.token, installationTokenPrefix) }
+// MarkInstallationToken records a GitHub App installation token this process
+// minted, so clients holding it list the installation's repositories and do
+// not ask GitHub for a login it does not have.
+func MarkInstallationToken(token string) {
+	if token == "" {
+		return
+	}
+	installationTokens.Lock()
+	defer installationTokens.Unlock()
+	if slices.Contains(installationTokens.recent, token) {
+		return
+	}
+	installationTokens.recent = append(installationTokens.recent, token)
+	if len(installationTokens.recent) > 4 {
+		installationTokens.recent = installationTokens.recent[len(installationTokens.recent)-4:]
+	}
+}
+
+// installation is whether this client holds an installation token this
+// process minted.
+func (c *client) installation() bool {
+	if c.token == "" {
+		return false
+	}
+	installationTokens.Lock()
+	defer installationTokens.Unlock()
+	return slices.Contains(installationTokens.recent, c.token)
+}
 
 // Repos is every repository the token can see as an owner, a collaborator or
 // an organisation member, most recently pushed first. For a GitHub App

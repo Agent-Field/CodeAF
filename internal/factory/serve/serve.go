@@ -1284,17 +1284,20 @@ func (h *Handler) github(w http.ResponseWriter, r *http.Request) {
 	link, err := h.link(r)
 	// A CONFIGURED GITHUB APP IS ANSWERED EVEN WHILE GITHUB REFUSES IT: what is
 	// wrong (not installed yet, a wrong key) is the answer's app.problem, so the
-	// owner reads it instead of a failed page.
+	// owner reads it instead of a failed page. With an App the link is the App's
+	// own read ([factoryServerSeam]), so its error is the App's too; the
+	// connection is the App's account, never a grant the server no longer uses.
 	var app *githubAppView
 	if a := factorygithub.ServerApp(); a != nil {
 		info, appErr := a.Installation(r.Context())
+		if appErr == nil {
+			appErr = err
+		}
 		app = &githubAppView{AppInstallation: info}
 		if appErr != nil {
 			app.Problem = redact.Secrets(appErr.Error())
-		} else if err != nil {
-			app.Problem = redact.Secrets(err.Error())
 		}
-		err = nil
+		link, err = factory.GitHubLink{Login: info.Account, Via: factorygithub.ViaApp}, nil
 	}
 	if h.failed(w, err) {
 		return
@@ -1307,7 +1310,7 @@ func (h *Handler) github(w http.ResponseWriter, r *http.Request) {
 	if !grant.GrantedAt.IsZero() {
 		grantedAt = &grant.GrantedAt
 	}
-	if link.Login == "" && grant.Login != "" {
+	if app == nil && link.Login == "" && grant.Login != "" {
 		link.Login, link.Via = grant.Login, "grant"
 	}
 	var every string

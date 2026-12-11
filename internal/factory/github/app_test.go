@@ -30,11 +30,23 @@ type appStandIn struct {
 	installations string
 	mu            sync.Mutex
 	mints         int
+	reads         int
+	down          bool
 	now           func() time.Time
 }
 
 func (s *appStandIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.verify(r)
+	s.mu.Lock()
+	down := s.down
+	if r.Method == http.MethodGet {
+		s.reads++
+	}
+	s.mu.Unlock()
+	if down {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/app":
 		fmt.Fprint(w, `{"name":"Agent-Field WorkAF","slug":"agent-field-workaf"}`)
@@ -237,5 +249,72 @@ func TestAConfiguredAppIsTheServersGitHubBeforeAnyShellTokenOrGrant(t *testing.T
 	token, via, err = ReadTokenAt(context.Background(), profile, path)
 	if err == nil || token != "" || via != ViaApp {
 		t.Fatalf("a refused App fell back: %q, %q, %v", token, via, err)
+	}
+}
+
+func TestABurstOfReadsAfterATokenEndsMintsOneToken(t *testing.T) {
+	app, stand, _ := newStandInApp(t, oneInstallation, "")
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := app.Token(context.Background()); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if stand.mints != 1 {
+		t.Fatalf("20 reads at once minted %d tokens", stand.mints)
+	}
+}
+
+func TestAnOutageKeepsWhatTheAppKnewAndARefusalIsHeldBriefly(t *testing.T) {
+	app, stand, clock := newStandInApp(t, oneInstallation, "")
+	ctx := context.Background()
+	if _, err := app.Token(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stand.mu.Lock()
+	stand.down = true
+	stand.mu.Unlock()
+	*clock = clock.Add(6 * time.Minute)
+	if info, err := app.Installation(ctx); err != nil || info.Account != "Agent-Field" {
+		t.Fatalf("GitHub not answering ended what the App knew: %+v, %v", info, err)
+	}
+	if token, err := app.Token(ctx); err != nil || token != "ghs_installation1" {
+		t.Fatalf("GitHub not answering ended a live token: %q, %v", token, err)
+	}
+	// Uninstalled on GitHub: noticed within minutes, and asked about at most
+	// twice every half minute while it stays so.
+	stand.mu.Lock()
+	stand.down, stand.installations = false, `[]`
+	stand.mu.Unlock()
+	*clock = clock.Add(6 * time.Minute)
+	if _, err := app.Token(ctx); err == nil || !AppRefused(err) {
+		t.Fatalf("an uninstalled App kept reading: %v", err)
+	}
+	stand.mu.Lock()
+	before := stand.reads
+	stand.mu.Unlock()
+	for range 10 {
+		_, _ = app.Token(ctx)
+	}
+	if stand.reads != before {
+		t.Fatalf("a refusal was asked again %d times inside half a minute", stand.reads-before)
+	}
+	*clock = clock.Add(31 * time.Second)
+	_, _ = app.Token(ctx)
+	if stand.reads == before {
+		t.Fatal("a refusal was never asked about again")
+	}
+}
+
+func TestASuspendedInstallationIsRefusedInWords(t *testing.T) {
+	app, stand, _ := newStandInApp(t, `[{"id":7,"account":{"login":"Agent-Field"},"repository_selection":"all","suspended_at":"2026-12-01T00:00:00Z"}]`, "")
+	_, err := app.Token(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "suspended") || !AppRefused(err) || stand.mints != 0 {
+		t.Fatalf("suspended installation: %v after %d mints", err, stand.mints)
 	}
 }

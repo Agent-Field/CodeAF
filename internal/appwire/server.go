@@ -413,6 +413,7 @@ func withEngineFeatures(hello Hello, engine Engine) Hello {
 	hello = withFactoryRunnerOrgFeature(hello, engine)
 	hello = withFactoryRunHistoryFeature(hello, engine)
 	hello = withFactoryRulesFeature(hello, engine)
+	hello = withFactoryGitHubStatusFeature(hello, engine)
 	hello = withFactoryRoutesFeature(hello, engine)
 	hello = withFactoryAISearchFeature(hello, engine)
 	hello = withFactoryLibraryFeature(hello, engine)

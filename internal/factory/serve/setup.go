@@ -96,6 +96,13 @@ func (h *Handler) saveSetup(out setupState) error {
 	}
 	return os.Rename(f.Name(), h.setupPath())
 }
+
+// setupReadsApp is whether setupToken answers with the organization's GitHub
+// App installation token rather than a person's or a grant's.
+func (h *Handler) setupReadsApp() bool {
+	return h.mode() == api.FactoryTeam && factorygithub.ServerApp() != nil
+}
+
 func (h *Handler) setupToken(ctx context.Context) (string, error) {
 	if h.mode() == api.FactoryTeam {
 		// The organization's GitHub App, when one is configured, before any grant.
@@ -204,6 +211,11 @@ func clearSetupConnection(out *setupState) {
 // when one is refused.
 func (h *Handler) reconnectSetupIfNeeded(ctx context.Context, out *setupState) {
 	token, err := h.setupToken(ctx)
+	// An App GitHub did not answer is not an App GitHub refused: setup keeps
+	// its place, and only a refusal (a wrong key, an uninstalled App) reopens it.
+	if err != nil && h.setupReadsApp() && !factorygithub.AppRefused(err) {
+		return
+	}
 	if err == nil && token != "" && (out.View.State != "done" || !h.setupTokenRefused(ctx, token)) {
 		return
 	}
@@ -236,7 +248,7 @@ func (h *Handler) discoverSetup(ctx context.Context, out *setupState) error {
 	}
 	// An App installation has no person behind it: it is said as the account it
 	// is installed on, and it lists the repositories that installation was given.
-	installation := strings.HasPrefix(token, factorygithub.AppTokenPrefix)
+	installation := h.setupReadsApp()
 	if app := factorygithub.ServerApp(); installation && app != nil {
 		info, err := app.Installation(ctx)
 		if err != nil {

@@ -92,4 +92,17 @@ func TestGitHubStatusSaysTheOrganizationsAppAndWhatIsWrongWithIt(t *testing.T) {
 	if strings.Contains(raw, "ghs_") {
 		t.Fatal("the GitHub status exposed the installation token")
 	}
+	var link struct {
+		Login string `json:"login"`
+		Via   string `json:"via"`
+	}
+	f.request(t, "GET", "/v1/github", owner, nil, 200, &link)
+	if link.Login != "Agent-Field" || link.Via != "app" {
+		t.Fatalf("the connection with an App is %+v", link)
+	}
+	// A grant would never be read while there is an App: it is refused in words.
+	refused := f.request(t, "PUT", "/v1/github/grant", owner, map[string]string{"token": "github-access-secret"}, 409, nil)
+	if !strings.Contains(refused, "GitHub App") {
+		t.Fatalf("grant with an App: %s", refused)
+	}
 }
