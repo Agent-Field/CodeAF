@@ -20,6 +20,12 @@ func noteBacklogReturn(before factory.Item, after *factory.Item, now time.Time) 
 	if before.State != factory.StateRunning && before.State != factory.StateQueued && !factory.EverRan(before) {
 		return
 	}
+	// A reason the worker or the loop already logged as the last word stands.
+	if after.Stream != nil {
+		if n := len(after.Stream.Log); n > 0 && after.Stream.Log[n-1].Tone == "fail" && strings.TrimSpace(after.Stream.Log[n-1].Text) != "" {
+			return
+		}
+	}
 	prior := 0
 	if before.Stream != nil {
 		prior = len(before.Stream.Log)
