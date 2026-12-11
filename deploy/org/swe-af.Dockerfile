@@ -8,7 +8,7 @@
 # Build context is this folder:   docker build -f swe-af.Dockerfile -t swe-af-org .
 # To move to another SWE-AF commit change SWEAF_REF (a full 40-character sha).
 
-ARG SWEAF_REF=0de536488f279c982fc03f5f5660011a7501e0cb
+ARG SWEAF_REF=140459d0d59db4f35d51cc4988576ceb38df0683
 ARG CODEAF_RELEASE=dev-20261209-315528777496
 ARG CODEAF_SHA256_AMD64=54bca20293ecd33f87902ca05ea161ceedcf6f4734163541c352b875fc3b4d5a
 ARG CODEAF_SHA256_ARM64=96811bc4c47fa4db4fcb0db354f8c56e2a1a558458545a4e6f87bc4ab250cb06

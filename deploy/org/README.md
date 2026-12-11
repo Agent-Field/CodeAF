@@ -66,8 +66,9 @@ but the `sessionhost` is on, and `hosted`, which only `codeaf` and the `sessionh
 - For anyone to sign in with a password, **you on the machine running Compose included**: **HTTPS**. An organization server
   takes a password only over HTTPS or from its own machine, and a request through Docker's published port does not count as
   its own machine, so put a proxy that serves HTTPS in front of port 8787 (see "Other people", and "Trying it on one machine").
-- For real work: an OpenRouter key (`OPENROUTER_API_KEY`) and, to let the nodes clone private repositories and
-  open pull requests, a GitHub token (`GH_TOKEN`). The smoke test needs neither.
+- For real work: an OpenRouter key (`OPENROUTER_API_KEY`) and, for PR-AF to clone private repositories, a GitHub token
+  (`GH_TOKEN`). Factory jobs' SWE-AF steps use the member's own GitHub access through the job's doors instead. The smoke
+  test needs neither.
 
 ## Start it
 
@@ -228,8 +229,9 @@ has to pair it. When it registers it also starts its AgentField node.
 - **Each job runs as the member who started it.** Its model calls go through the Factory model door with the job's own
   access (below). Its git and GitHub calls go through the job's git door and GitHub API door on the server, with that
   member's own GitHub access, for the job's own repository only, and each call is recorded for admins and that member.
-  The runner holds no GitHub token. The pinned SWE-AF and PR-AF nodes still use the stack's `GH_TOKEN` until they accept
-  the job's doors. [docs/organizations.md](../../docs/organizations.md#where-factory-jobs-run) has the details.
+  The runner holds no GitHub token, and neither does the pinned SWE-AF in a job: it takes the job's doors. The pinned
+  PR-AF still uses the stack's `GH_TOKEN` until it accepts them.
+  [docs/organizations.md](../../docs/organizations.md#where-factory-jobs-run) has the details.
 - **A member with no GitHub access is asked, not failed.** Their job waits in Needs you with "This job runs as you on the
   organization's server, and you have no GitHub access there yet." Only they can answer. A yes once they have signed in
   with GitHub or added their access sends the job back to the queue; a no stops it.
@@ -921,8 +923,9 @@ Pick one; the table's Root Directory and Dockerfile Path are the same for all th
 | `pr-af` | `/deploy/org` | `pr-af.Dockerfile` | `/workspaces` | `NODE_ID=pr-af`, `PORT=8007`, `AGENTFIELD_SERVER=http://${{agentfield.RAILWAY_PRIVATE_DOMAIN}}:8080`, `AGENTFIELD_API_KEY=${{agentfield.AGENTFIELD_API_KEY}}`, `AGENT_CALLBACK_URL=http://${{RAILWAY_PRIVATE_DOMAIN}}:8007`, `PR_AF_MODEL=...`, `OPENROUTER_API_KEY=${{codeaf.CODEAF_FACTORY_PRAF_MODEL_TOKEN}}`, `CODEAF_BASE_URL=http://${{codeaf.RAILWAY_PRIVATE_DOMAIN}}:8787/v1/factory/model`. |
 | `modelstub` (keyless only) | `/deploy/org` | `modelstub.Dockerfile` | none | `STUB_DELAY=2s`; then on `runner`, `swe-af`, `pr-af` and `codeaf` set `CODEAF_BASE_URL=http://${{modelstub.RAILWAY_PRIVATE_DOMAIN}}:8890/api/v1` and `OPENROUTER_API_KEY=stub-key`, on `runner`, `pr-af` and `sessionhost` the model variables to `stub/scripted` (`ORG_MODEL`, `PR_AF_MODEL`, `CODEAF_SESSIONHOST_MODEL`; SWE-AF: `SWE_DEFAULT_MODEL=openrouter/stub/scripted`), on `codeaf` also `CODEAF_HOSTED_MODEL_UPSTREAM=http://${{modelstub.RAILWAY_PRIVATE_DOMAIN}}:8890/api/v1` and `CODEAF_HOSTED_MODEL_KEY=stub-key`. For the self-test below, `swe-af` also takes `SMOKE_FIXTURE_REPO=/workspaces/smoke-fixture`. |
 
-For real work, also set `GH_TOKEN=...` on `swe-af` and `pr-af` (it lets the nodes clone private repositories and open pull
-requests, as in "What you need"; the keyless test needs none). The `runner` takes no GitHub token: a member's job reaches
+For real work, also set `GH_TOKEN=...` on `pr-af` (it lets PR-AF clone private repositories, as in "What you need"; the
+keyless test needs none). `swe-af` needs none for factory jobs: their SWE-AF steps go through the job's doors.
+The `runner` takes no GitHub token: a member's job reaches
 GitHub through the server with that member's own access ("Where jobs run"). People's own GitHub access for hosted chats is not a variable: each
 person stores theirs on the server (see "Keys, spend and git").
 
