@@ -331,6 +331,10 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 	// and nothing else: the budget it used to be measured against is gone, and
 	// the deadline it is measured against now belongs to the plan.
 	var pacedSince time.Time
+	// soleRoadUntil is when a patient call that has nowhere else to go stops
+	// waiting out plain pacing, and zero until its first rate-limited answer
+	// ([soleRoadPacingPatience]).
+	var soleRoadUntil time.Time
 	attempts := 0
 	var recoveryCtx context.Context
 	reconnected := false
@@ -911,6 +915,19 @@ func (c *Client) send(ctx context.Context, request *ai.Request, knobs callKnobs,
 			// here would leave the call-watch seam believing this call never
 			// waited (#868).
 			park(true)
+			// A task's call with nowhere else to go has only the wait to offer, so
+			// its deadline is lengthened to [soleRoadPacingPatience] from this
+			// first refusal. The plan is this send's own copy and the deadline is
+			// only ever moved later, so a race's shared plan and every call that
+			// can move elsewhere keep the role's give-up.
+			if patient && c.nowhereElseToGo(c.modelFor(request), plan) {
+				if soleRoadUntil.IsZero() {
+					soleRoadUntil = spentAt().Add(soleRoadPacingPatience)
+				}
+				if !plan.Deadline.IsZero() && plan.Deadline.Before(soleRoadUntil) {
+					plan.Deadline = soleRoadUntil
+				}
+			}
 		}
 		// AND THE MACHINE THAT REFUSED IS OFF THE NEXT BODY. This is the whole of
 		// "never repeat" (see THE BODY IS WRITTEN PER ATTEMPT above): the door

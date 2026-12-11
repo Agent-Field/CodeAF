@@ -4418,7 +4418,8 @@ row reads `waiting · rate limited` until the calls get through — or until the
 patience runs out. With hosted defaults, that is **four and a half minutes** of trying,
 machine after machine, and your own turn gives up sooner, at **90 seconds**. A local
 endpoint gets ten times the hosted figure by default. Neither is a number of attempts: it is
-how long, and nothing counts tries. See how-tasks-run.
+how long, and nothing counts tries. A call with nowhere else to send it waits ten minutes.
+See how-tasks-run.
 
 The frontier used to hold two tasks at once. Two was a guess standing in for a resource
 nobody had measured: idle on a sixteen-core box, one too many on a laptop already compiling.
