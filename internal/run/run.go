@@ -69,6 +69,9 @@ type workerReturn struct {
 	task   plandb.Task
 	report Report
 	err    error
+	// took is how long the worker ran, read in its own goroutine the moment Run
+	// came home so a return the loop absorbs late is not counted for the wait.
+	took time.Duration
 }
 
 // AdmissionGate is the machine's answer at each worker start and the shared
@@ -218,6 +221,12 @@ type Supervisor struct {
 	// when the check's own ending lands, both on the loop goroutine, so it
 	// belongs to the loop's memory like the counters beside it.
 	checkOf map[string]string
+	// began is when Run started, which with Limits.Elapsed is the run's own wall
+	// for a run whose caller set none on its context. worked is how long each
+	// task's worker ran, by store id: a check's budget is a share of the time the
+	// work it reads took ([budgetFor]). Both belong to the loop goroutine.
+	began  time.Time
+	worked map[string]time.Duration
 }
 
 // NewSupervisor builds a run over store. The workspace is the run's own
@@ -250,6 +259,7 @@ func NewSupervisor(store *plandb.Store, workspace string, slots int, limits Limi
 		cancels:   make(map[string]context.CancelFunc),
 		cut:       make(map[string]bool),
 		checkOf:   make(map[string]string),
+		worked:    make(map[string]time.Duration),
 		// Run makes these afresh for each run. They are made here too so that a
 		// launch is safe on a supervisor no Run has started, which is how a test
 		// of one road drives it.
@@ -304,6 +314,8 @@ func (s *Supervisor) Run(ctx context.Context) Outcome {
 	s.inFlight = 0
 	s.cancels = make(map[string]context.CancelFunc)
 	s.checkOf = make(map[string]string)
+	s.worked = make(map[string]time.Duration)
+	s.began = time.Now()
 	s.wakes = make(map[string]int)
 	s.reported = make(map[string]map[string]bool)
 	s.lastReport = make(map[string]string)
@@ -558,25 +570,49 @@ func (s *Supervisor) launch(ctx context.Context, task plandb.Task, wake string) 
 	}
 	s.inFlight++
 	s.nodes++
+	// A REVIEW CHECK RUNS UNDER A BUDGET, worked out here where the loop knows
+	// what the checked work cost and how much of the wall is left ([budgetFor]).
+	workerCtx := WithStepsPerTask(taskCtx, s.limits.StepsPerTask)
+	if reviewCheck(task) {
+		workerCtx = WithCheckBudget(workerCtx, s.checkBudget(ctx, task))
+	}
 	// THE GOROUTINE IS COUNTED BEFORE IT STARTS, so a drain that begins the
 	// moment after this launch cannot miss it and answer before it ends.
 	s.workers.Add(1)
 	go func() {
 		defer s.workers.Done()
 		report, err := Report{}, error(nil)
+		began := time.Now()
 		defer func() {
 			if r := recover(); r != nil {
 				err = fmt.Errorf("worker panic on task %s: %v", task.ID, r)
-				s.finished <- workerReturn{task: task, report: report, err: err}
+				s.finished <- workerReturn{task: task, report: report, err: err, took: time.Since(began)}
 			}
 		}()
 		if worker == nil {
 			err = errors.New("no worker for task " + task.ID)
 		} else {
-			report, err = worker.Run(WithStepsPerTask(taskCtx, s.limits.StepsPerTask), task)
+			report, err = worker.Run(workerCtx, task)
 		}
-		s.finished <- workerReturn{task: task, report: report, err: err}
+		s.finished <- workerReturn{task: task, report: report, err: err, took: time.Since(began)}
 	}()
+}
+
+// checkBudget is the budget one review check is launched with: its declared
+// commands, the time the leaf it reads took (unknown reads as the floor, which
+// is what a check resumed by another process gets) and the run's wall.
+func (s *Supervisor) checkBudget(ctx context.Context, check plandb.Task) CheckBudget {
+	now := time.Now()
+	var wall time.Time
+	if deadline, ok := ctx.Deadline(); ok {
+		wall = deadline
+	}
+	if s.limits.Elapsed > 0 && !s.began.IsZero() {
+		if end := s.began.Add(s.limits.Elapsed); wall.IsZero() || end.Before(wall) {
+			wall = end
+		}
+	}
+	return budgetFor(len(check.Checks), s.worked[s.checkOf[check.ID]], now, wall)
 }
 
 // drain ends every worker still in flight and waits for each of them to
@@ -840,6 +876,7 @@ func (s *Supervisor) absorbQueued() {
 // that stays open would stall the whole run: nothing else can make it
 // terminal, and the run would wait on it forever.
 func (s *Supervisor) absorb(ret workerReturn) {
+	s.worked[ret.task.ID] += ret.took
 	var stopped session.ErrSpendStopped
 	if errors.As(ret.err, &stopped) && stopped.TaskLimit {
 		s.taskSpendStopped = true

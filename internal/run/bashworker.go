@@ -243,6 +243,21 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 	}()
 	runCtx, stop := context.WithCancel(provider.WithReceiptPending(ctx, receipts.owe))
 	defer stop()
+	// A REVIEW CHECK'S BUDGET IS READ OFF THE CONTEXT, like the step cap, and the
+	// time half has a clock of its own: a check stuck inside one long command or
+	// one model call reaches no step boundary to be told at, so the clock ends
+	// its turn the way the step cap does. Any other worker carries
+	// no budget and none of this runs.
+	budget := CheckBudgetOf(ctx)
+	began := time.Now()
+	var checkClockRang atomic.Bool
+	if budget.Time > 0 {
+		clock := time.AfterFunc(budget.Time, func() {
+			checkClockRang.Store(true)
+			stop()
+		})
+		defer clock.Stop()
+	}
 	rec := stepRecorder{store: w.store, storeDir: storeDir, taskID: task.ID, children: childrenOf(w.store, task.ID)}
 	var (
 		steps      int
@@ -294,6 +309,23 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 	// the store and still unread until a turn takes them, so a refused splice
 	// leaves it to the next boundary rather than to this carry.
 	var owed []string
+	// checkWrapped is whether the check has been told its budget is nearly spent.
+	// checkEnd is the ending of a check that spent the whole of it with no
+	// verdict, shared by the two places a loop can find that out.
+	checkWrapped := false
+	checkEnd := func() (Report, error) {
+		// THE CHECK ENDS UNFINISHED AND THE RUN GOES ON WITHOUT IT. This is a
+		// finished task and not a failed one: a failed check would fail the root
+		// over work nothing refuted, and a check left running would hold the run
+		// to its wall. The result is a "check:" answer the supervisor writes like
+		// any other, which leaves a note on the checked leaf and starts no fix
+		// ([checkUnfinished]).
+		result := checkUnfinished(steps, time.Since(began))
+		if err := appendTrajectory(storeDir, task.ID, Step{Kind: trajectoryEndKind, ExitsRecorded: true, Steps: steps, Result: result, Reason: "stopped at the check's budget with no answer"}); err != nil {
+			return Report{Steps: steps}, err
+		}
+		return Report{Result: result, Steps: steps}, nil
+	}
 	stalledAfter := sameStepNote + sameStepEnd
 	if w.noProgress > 0 {
 		stalledAfter = w.noProgress
@@ -321,6 +353,11 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 			// A TURN THAT NEVER STARTED RUNS NO COMMAND, so it clears any live step
 			// a predecessor left behind on this task rather than claiming a present.
 			w.clearLiveStep(task.ID)
+			// A CHECK'S CLOCK THAT RANG BETWEEN TWO ROUNDS ended the next one
+			// before it began, which is the budget's ending and not a failure.
+			if checkClockRang.Load() && ctx.Err() == nil {
+				return checkEnd()
+			}
 			_ = appendTrajectory(storeDir, task.ID, Step{Kind: trajectoryEndKind, ExitsRecorded: true, Reason: "the turn never started: " + err.Error()})
 			return Report{Steps: steps}, err
 		}
@@ -330,6 +367,9 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 			capped     bool
 			stalled    bool
 			ending     storeEnding
+			// checkBudgetOut is a review check that spent its whole budget with
+			// no verdict: its steps are used up or its clock rang.
+			checkBudgetOut bool
 		)
 		// The worker owns the step boundary: record the result, enforce its
 		// limits and deliver notes before the belt asks for another action.
@@ -376,7 +416,7 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 				// drained without extending the record past its bound.
 				// THE SAME-ACTION LAW ENDS THE RECORD WHERE IT FELL, before the
 				// acknowledgement permits another action.
-				if capped || stalled {
+				if capped || stalled || checkBudgetOut {
 					rec.drop(event.CallID)
 					continue
 				}
@@ -550,6 +590,21 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 				if end, ok := w.storeEnding(task.ID); ok {
 					ending = end
 					stop()
+				} else if !stalled && budget.spent(steps, time.Since(began)) {
+					// A CHECK THAT HAS NOT CONCLUDED BY ITS BUDGET IS ENDED, not
+					// judged: the store's own ending above outranks it, so a check
+					// whose last allowed step was its verdict keeps the verdict.
+					checkBudgetOut = true
+					stop()
+				} else if !stalled && !checkWrapped && budget.wrapUp(steps, time.Since(began)) {
+					// THE BELT SAYS ONCE, IN ITS OWN VOICE, THAT THE BUDGET IS
+					// NEARLY SPENT and what to do about it, the way it says the
+					// same-action note: steered into the running turn, owed to the
+					// next round's opening when the turn ended in the gap.
+					checkWrapped = true
+					if _, steerErr := agent.Steer(checkWrapUpSpoken); steerErr != nil {
+						owed = append(owed, checkWrapUpSpoken)
+					}
 				}
 			case session.EventError:
 				if turnErr == nil {
@@ -564,9 +619,11 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 		// go round again on the harness's note, is not running a command, and
 		// every one of those endings leaves the same emptiness behind.
 		w.clearLiveStep(task.ID)
-		if capped && ending.kind == endingNone {
+		checkBudgetOut = checkBudgetOut || checkClockRang.Load()
+		if (capped || checkBudgetOut) && ending.kind == endingNone {
 			// A command's store write can land after its end event. Read once
-			// more after the turn drains before naming the cap as the ending.
+			// more after the turn drains before naming the cap, or a spent
+			// check budget, as the ending.
 			if end, ok := w.storeEnding(task.ID); ok {
 				ending = end
 			}
@@ -618,6 +675,8 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 				return Report{Steps: steps}, err
 			}
 			return Report{Steps: steps}, fmt.Errorf("the run's wall stopped the worker: %w", ctx.Err())
+		case checkBudgetOut:
+			return checkEnd()
 		case turnErr != nil:
 			if err := appendTrajectory(storeDir, task.ID, Step{Kind: trajectoryEndKind, ExitsRecorded: true, Steps: steps, Reason: "the turn errored: " + turnErr.Error()}); err != nil {
 				return Report{Steps: steps}, err
