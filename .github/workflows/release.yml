@@ -190,7 +190,9 @@ jobs:
           test_args=()
           [ -z "$skip" ] || test_args=(-skip "^(${skip})$")
           # Bash 3.2 treats an empty array as unbound under nounset, so expand it conditionally.
-          go test ${test_args[@]+"${test_args[@]}"} \
+          # cmd/codeaf alone runs close to go test's default ten minutes on a hosted runner, so the step names its own
+          # limit instead of failing a staging, rc or stable build on the clock.
+          go test -timeout 30m ${test_args[@]+"${test_args[@]}"} \
             ./cmd/codeaf \
             ./internal/config \
             ./internal/exec/... \
