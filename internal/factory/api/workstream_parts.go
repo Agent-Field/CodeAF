@@ -52,18 +52,31 @@ const (
 // PageNew is a page to add. Index is its place among all the pages, the end
 // when left out.
 type PageNew struct {
-	Title  string `json:"title"`
-	Kind   string `json:"kind,omitempty"`
-	Parent string `json:"parent,omitempty"`
-	Index  *int   `json:"index,omitempty"`
+	Title      string `json:"title"`
+	Kind       string `json:"kind,omitempty"`
+	Parent     string `json:"parent,omitempty"`
+	Index      *int   `json:"index,omitempty"`
+	ReadByJobs *bool  `json:"read_by_jobs,omitempty"`
 }
 
-// PagePatch is any subset of a page's place and name. Parent "" is the top.
+// PagePatch is any subset of a page's place, name and task read setting. Parent "" is the top.
 type PagePatch struct {
-	Title  *string `json:"title,omitempty"`
-	Kind   *string `json:"kind,omitempty"`
-	Parent *string `json:"parent,omitempty"`
-	Index  *int    `json:"index,omitempty"`
+	Title      *string `json:"title,omitempty"`
+	Kind       *string `json:"kind,omitempty"`
+	Parent     *string `json:"parent,omitempty"`
+	Index      *int    `json:"index,omitempty"`
+	ReadByJobs *bool   `json:"read_by_jobs,omitempty"`
+}
+
+// ProjectTaskContext is the project documentation shared with tasks.
+type ProjectTaskContext struct {
+	Pages []TaskContextPage `json:"pages"`
+}
+
+type TaskContextPage struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Markdown string `json:"markdown"`
 }
 
 // PageVersion is one saved version of a page. BodyMD and State come only with

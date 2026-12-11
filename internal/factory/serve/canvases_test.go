@@ -70,6 +70,78 @@ func ops(list ...string) api.CanvasOpsPost {
 	return out
 }
 
+func TestCheckedCanvasOpsRequiresCurrentSeqAndEditAccess(t *testing.T) {
+	o := canvasOrg(t)
+	var cv map[string]any
+	o.do(t, "santosh", "POST", "/v1/canvases", -1, api.CanvasNew{
+		Title: "Invitation",
+		Shares: []factory.Share{
+			{Kind: "person", ID: "abir", Role: "edit"},
+			{Kind: "person", ID: "mia", Role: "view"},
+		},
+	}, 201, &cv)
+	path := "/v1/canvases/" + cv["id"].(string) + "/ops"
+	for _, base := range []string{"", `"base_seq":null,`, `"base_seq":-1,`} {
+		body := json.RawMessage(`{` + base + `"ops":[{"t":"meta","key":"title","value":"Preview required"}]}`)
+		o.do(t, "abir", "POST", path+"/checked", -1, body, 400, nil)
+	}
+	var first, kept, log canvasOps
+	o.do(t, "santosh", "POST", path, -1, ops(
+		`{"t":"put","id":"f_invite000000","type":"frame","props":{"kind":"slide","name":"Invitation"}}`,
+		`{"t":"put","id":"n_invite000000","parent":"f_invite000000","type":"text","props":{"text":"Start time: 2 pm"}}`,
+	), 200, &first)
+
+	edit := ops(`{"t":"patch","id":"n_invite000000","props":{"text":"Start time: 3 pm"}}`)
+	edit.BaseSeq = first.Seq
+	o.do(t, "mia", "POST", path+"/checked", -1, edit, 403, nil)
+	o.do(t, "abir", "POST", path+"/checked", -1, edit, 200, &kept)
+	if kept.Seq <= first.Seq || len(kept.Ops) != 1 || kept.Ops[0].Actor != "person:abir" {
+		t.Fatalf("checked write was not stored as its signed-in author: %+v", kept)
+	}
+
+	older := ops(`{"t":"patch","id":"n_invite000000","props":{"text":"Start time: 4 pm"}}`)
+	older.BaseSeq = first.Seq
+	var refused struct{ Reason string }
+	o.do(t, "santosh", "POST", path+"/checked", -1, older, 409, &refused)
+	if refused.Reason != "stale" {
+		t.Fatalf("stale checked write should say to review it again, got %q", refused.Reason)
+	}
+	o.do(t, "mia", "GET", path+"?since="+strconv.FormatInt(first.Seq, 10), -1, nil, 200, &log)
+	if log.Seq != kept.Seq || len(log.Ops) != 1 || !strings.Contains(string(log.Ops[0].Op), "Start time: 3 pm") {
+		t.Fatalf("stale checked write changed the shared canvas: %+v", log)
+	}
+}
+
+func TestCheckedCanvasWriteRefusesChangedSignerAndNamesOlderSidecar(t *testing.T) {
+	o := newWSOrg(t)
+	side := newScriptedCanvas(t, o.st.CanvasRoot(), map[string]string{
+		"viewer_apply_checked": `{"error":{"code":"usage","message":"rpc has no cmd \"viewer_apply_checked\""}}`,
+	})
+	o.h.config.Canvas = side.side
+	o.h.canvasRoutes()
+	const id = "cv_abcdefghijkl"
+	if _, err := o.st.EditCanvases(func(all factory.OrgCanvases) (bool, error) {
+		all[id] = factory.OrgCanvas{ID: id, Owner: factory.WorkstreamOwner{Kind: "person", ID: "santosh"}, CreatedBy: "santosh", CreatedAt: o.h.clock()}
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	path := "/v1/canvases/" + id + "/ops/checked"
+	change := ops(`{"t":"meta","key":"title","value":"Reviewed title"}`)
+	change.ExpectedSigner = "abir"
+	var refused struct{ Reason string }
+	o.do(t, "santosh", "POST", path, -1, change, 409, &refused)
+	if refused.Reason != "caller_changed" || len(side.asked("")) != 0 {
+		t.Fatalf("changed signer reached the Canvas service: %+v", refused)
+	}
+	change.ExpectedSigner = "santosh"
+	o.do(t, "santosh", "POST", path, -1, change, 409, &refused)
+	if refused.Reason != api.CanvasCheckedUnsupported || len(side.asked("viewer_apply_checked")) != 1 || len(side.asked("viewer_apply")) != 0 {
+		t.Fatalf("incompatible Canvas service was not handled without fallback: %+v", refused)
+	}
+}
+
 // TWO PEOPLE, ONE CANVAS, DIFFERENT FRAMES: santosh and abir each hold a hand
 // on their own frame and both write at once; each sees the other's ops; a
 // write into the frame the other's hand is on is refused with 409, naming

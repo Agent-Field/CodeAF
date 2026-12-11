@@ -16,6 +16,36 @@ A task has a title, a few lines saying what is wanted (the request), a brief whe
 
 The list's sections are always in this order: Waiting on you, Waiting on others, Running, Up next, Done. Empty sections are absent. Under the Open chip, Up next and Done are folded rows at the foot with their counts ("› Up next 18", "› Done 221"); press one to open it. The first section the list draws is never folded: when every task is Up next, Up next starts open, and only the sections after it fold. Waiting on you shows three tasks, then "3 more". The first group in the list starts open and every later group starts folded, until you open it. Everyone shows all the work; Mine shows what you own, do, or need to answer. Work that ended without finishing sits in the appropriate waiting section, in the app's words: Failed (with its reason), Interrupted, Stopped by you (to whoever pressed Stop; everyone else reads "Stopped by Marco"), Didn't report back. A heading such as "Release 2.4" or "Factory" sits in the most urgent section any of its other tasks is in, with them under it. A task waiting on you is the exception: it is drawn under Waiting on you, with its heading's name in the Group column, and not again under its heading, whose "0 of 7 done" still counts it. So Waiting on you always holds the rows it counts.
 
+## work with an agent on a task assigned to you
+
+On a ready task assigned to you in a project, choose **Work with an agent**.
+This action requires an app and organization server that support task chats.
+WorkAF opens the task's private coding chat on your connected computer. Review
+the opening message, which includes the saved task brief and linked repositories,
+then send it through the chat's usual estimate and approval. On the same
+computer, the task button reopens that chat. On a different connected computer,
+it opens a separate chat and keeps the earlier conversation on its original
+computer. If an older organization server returns a chat for another computer,
+open it there or update the server and try again. The chat checks who owns the
+task and whether it is ready before estimating or sending a message. If the
+task has a new assignee or an unfinished prerequisite, you can still read
+your chat history.
+
+The task stays assigned to you. When the work is ready, choose **Open task** in
+the chat, then post a comment with the result and attach any file your teammates
+need to review. **Mark done** records that you finished the work. The chat's
+conversation stays private unless you choose to share it.
+
+This uses your computer's tools. An Xcode task needs a Mac with Xcode installed.
+Connect this computer under the organization's **Runners** settings if it
+isn't listed. A project that restricts what its agents can read requires
+server-run agents and cannot open a chat on your computer.
+
+**Ask Afi** on an organization task opens a separate private conversation for
+questions about that project. You answer Afi’s questions in that chat. Use the
+task and project controls for changes, or **Work with an agent** to start
+coding work from a ready task.
+
 ## a task's brief — goal, deliverable, acceptance, inputs and constraints, so another agent can do it cold
 
 When an agent makes a task for an agent to do, it writes a brief that an agent who never saw your conversation can work from:
@@ -111,7 +141,7 @@ When Afi makes a task it names who does it: Afi, a person in the workstream by n
 ## tick a person task, change the owner, move it to another workstream
 
 - Tick: a person's task is ticked by its owner or by the person doing it ("only the task's owner or the person doing it ticks it" otherwise). A task made for Marco, by you or by Add on Afi's cards, stays yours to answer for, and Marco ticks its checklist and marks it done, with no hand-over first. Ticking it unblocks the tasks that were waiting only on it: a person's task loses its "waiting on", and an Afi or chat task starts by itself (see *a workstream task starts automatically*) or, where it waits for a person's Start, stays in Up next with the line "Ready to start: <the ticked task> is done".
-- Change the owner: the **Owner** control under the title, or More › **Hand to someone**, which lists the workstream's other people. The current owner or an organization operator with edit and governance access can transfer ownership to a workstream member who can edit. The task keeps its current owner until the transfer succeeds. Refresh the task if its revision changed. A task always has one owner, so Add task and the Owner control never offer Everyone (a task made with owner Everyone before keeps it until handed on). The thread says "Handed to Marco", and Marco's Inbox row says "handed to you by Priya". Taking a task yourself is not a hand-over and says nothing. Who does the work is a separate choice; see *change who does a task*.
+- Change the owner: the **Owner** control under the title, or More › **Hand to someone**, which lists the workstream's other people. The current owner or an organization operator with edit and governance access can transfer ownership to a workstream member who can edit. The task keeps its current owner until the transfer succeeds. Refresh the task if its revision changed. A task always has one owner, so Add task and the Owner control never offer Everyone (a task made with owner Everyone before keeps it until handed on). The thread says "Handed to Marco", and Marco's Inbox row says "handed to you by Priya". Taking a task yourself is not a hand-over and says nothing. **Hand to someone** also updates **Done by** when the current owner is doing their own **Up next** task. On an older server, the new owner or steward can update **Done by** separately after the transfer.
 - Move: More › **Move to another workstream** moves a task, with its whole conversation, to another workstream you can edit. Tasks that waited on it here stop waiting. Only the task's owner or whoever looks after the workstream moves it.
 - Send back: see *send a done task back* below.
 
@@ -141,7 +171,7 @@ A task can wait on other tasks of the same workstream. That is the only ordering
 
 ## a plan — five or more tasks from one request wait for Start (Start all) and Change the plan
 
-When one request makes five or more tasks, they arrive as a plan: one heading in Up next with two buttons under it, **Start** and **Change the plan**. Nothing starts until someone presses Start (it was called Start all before). Start wakes the doer of every task of that heading an agent does (Afi, a named agent or crew, or a chat's agent) that waits on nothing unfinished, then shows those tasks Running. Pressing Start is consent for the whole plan: each of the rest starts by itself once what it waits on is done, with no other click, unless its own view says "Waits for you to start". Person tasks are not started (the person does them) and Factory tasks start at the Factory. Change the plan opens Afi's pane with "Change the plan for <name> in <project>: " typed, to say what should be different. On a Personal workstream Afi then reshapes it as you: it renames tasks, changes what each waits on, moves a task within the heading, and changes who does a task that has not started (you, Afi, a crew in the project, or one of your chats there). Nothing starts until you press Start, and a task for the Factory becomes a Factory job only through its own card. On an organization's workstream the plan's Start starts every one of those tasks on the organization's server, each in a run of its own that begins from the task's request, never from a private chat. There are no chats on an organization's server, so when you ask Afi there for big work it makes the plan itself, every task done by Afi unless a person is to do it, and waits for Start; asked to coordinate, it reports how the plan is going in its pane.
+When one request makes five or more tasks, they arrive as a plan: one heading in Up next with two buttons under it, **Start** and **Change the plan**. Nothing starts until someone presses Start (it was called Start all before). Start wakes the doer of every task of that heading an agent does (Afi, a named agent or crew, or a chat's agent) that waits on nothing unfinished, then shows those tasks Running. Pressing Start is consent for the whole plan: each of the rest starts by itself once what it waits on is done, with no other click, unless its own view says "Waits for you to start". The plan does not start a person’s task. The assignee can use **Work with an agent** on that task. Factory tasks start at the Factory. Change the plan opens Afi's pane with "Change the plan for <name> in <project>: " typed, to say what should be different. On a Personal workstream Afi then reshapes it as you: it renames tasks, changes what each waits on, moves a task within the heading, and changes who does a task that has not started (you, Afi, a crew in the project, or one of your chats there). Nothing starts until you press Start, and a task for the Factory becomes a Factory job only through its own card. On an organization's workstream the plan's Start starts every one of those tasks on the organization's server, each in a run of its own that begins from the task's request, never from a private chat. There are no chats on an organization's server, so when you ask Afi there for big work it makes the plan itself, every task done by Afi unless a person is to do it, and waits for Start; asked to coordinate, it reports how the plan is going in its pane.
 
 ## a Factory job is a task — its state, its question, never copied
 

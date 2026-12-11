@@ -10,6 +10,33 @@ import (
 
 const FeatureProjectAgentReadScope = "project_agent_read_scope"
 
+// ProjectTaskContextRef names a project, using the engine's existing
+// organization sign-in. It contains no page text or credentials.
+type ProjectTaskContextRef struct {
+	Connection     string `json:"connection"`
+	WorkstreamID   string `json:"workstream_id"`
+	ExpectedSigner string `json:"expected_signer,omitempty"`
+}
+
+func (p ProjectTaskContextRef) Request() (string, OrgRequest, error) {
+	connection, err := orgSegment("connection", p.Connection)
+	if err != nil {
+		return "", OrgRequest{}, err
+	}
+	if p.ExpectedSigner != "" {
+		if _, err := orgSegment("expected signer", p.ExpectedSigner); err != nil {
+			return "", OrgRequest{}, err
+		}
+	}
+	req, err := projectTaskContextRequest(p.WorkstreamID)
+	return connection, req, err
+}
+
+func projectTaskContextRequest(id string) (OrgRequest, error) {
+	path, err := orgWorkstreamPath(id)
+	return OrgRequest{Method: http.MethodGet, Path: path + "/task-context"}, err
+}
+
 type projectAgentScopeParams struct {
 	OrgWorkstreamParams
 	Rev   *int            `json:"rev"`
@@ -17,6 +44,10 @@ type projectAgentScopeParams struct {
 }
 
 func init() {
+	const taskContext = "project.task_context"
+	methods[taskContext] = orgMethod[OrgWorkstreamParams, api.ProjectTaskContext](taskContext, func(p OrgWorkstreamParams) (OrgRequest, error) {
+		return projectTaskContextRequest(p.ID)
+	})
 	const name = "project.agent_read_scope"
 	methods[name] = orgMethod[projectAgentScopeParams, api.ProjectAgentReadScope](name, func(p projectAgentScopeParams) (OrgRequest, error) {
 		path, err := orgWorkstreamPath(p.ID)

@@ -8,7 +8,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
-// FeatureOrgTeamTeammates advertises directory suggestions for an empty team.
+// FeatureOrgTeamTeammates advertises directory suggestions for a team.
 const FeatureOrgTeamTeammates = "org.teams.teammates"
 
 func init() {
@@ -40,10 +40,8 @@ func init() {
 			if row.ID != team {
 				continue
 			}
-			if len(row.Members) != 0 {
-				return &directoryCandidates{People: []directoryCandidate{}}, nil
-			}
-			found, err := readDirectoryCandidates(ctx, o, conn, "", "")
+			// Older servers ignore exclude_team; keep filtering their rows locally as well.
+			found, err := readDirectoryCandidates(ctx, o, conn, "", "", team, row.Members)
 			if err == nil {
 				withCallerEvidence(ctx, o, conn, found.People)
 			}

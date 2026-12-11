@@ -45,12 +45,12 @@ type OrgPersonRoleParams struct {
 	Role   string `json:"role"`
 }
 
-// OrgInviteNewParams is Invite someone: an email or at least a name, a team
-// id and workstream ids, all optional but the first.
+// OrgInviteNewParams makes a named or generic invitation, with optional access.
 type OrgInviteNewParams struct {
 	OrgConn
 	Email       string   `json:"email,omitempty"`
 	Name        string   `json:"name,omitempty"`
+	Generic     bool     `json:"generic,omitempty"`
 	Team        string   `json:"team,omitempty"`
 	Workstreams []string `json:"workstreams,omitempty"`
 	// Guest admits the person to Workstreams only, never to the organization.
@@ -139,6 +139,9 @@ func init() {
 			return OrgRequest{}, Errorf(CodeBadParams, "a guest is invited to at least one project and to no team")
 		}
 		body := map[string]any{"email": p.Email, "name": p.Name, "team": p.Team, "workstreams": nonNil(p.Workstreams)}
+		if p.Generic {
+			body["generic"] = true
+		}
 		if p.Guest {
 			body["guest"] = true
 		}

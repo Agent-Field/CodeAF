@@ -169,15 +169,23 @@ type packetPart struct {
 	more string
 }
 
+type taskRunPacket struct {
+	message        string
+	projectContext string
+}
+
+func (p taskRunPacket) modelText() string { return p.message + p.projectContext }
+
 // taskPacket is the first message of t's run: words (the task and, for work
 // sent back, why) followed by its brief, the workstream's decisions in force,
 // and the words of every input, inlined up to taskPacketBytes. A part that
 // cannot be read is named with why, never dropped silently. It answers the
-// packet and the names of what it inlined.
-func (h *Handler) taskPacket(ctx context.Context, d *agentDoor, task, words string) (string, []string) {
+// packet and the names of what it inlined. Automatically shared project
+// documents stay separate so the model reads them without saving them.
+func (h *Handler) taskPacket(ctx context.Context, d *agentDoor, task, words string) (taskRunPacket, []string) {
 	t, err := d.task(ctx, task)
 	if err != nil {
-		return words, nil
+		return taskRunPacket{message: words}, nil
 	}
 	ws, _ := d.Workstream(ctx)
 	return h.assembleTaskPacket(ctx, d, ws, t, words, nil)
@@ -188,7 +196,7 @@ type retryPacketInput struct {
 	part     packetPart
 }
 
-func (h *Handler) assembleTaskPacket(ctx context.Context, d *agentDoor, ws factory.OrgWorkstream, t factory.WorkstreamTask, words string, retry []retryPacketInput) (string, []string) {
+func (h *Handler) assembleTaskPacket(ctx context.Context, d *agentDoor, ws factory.OrgWorkstream, t factory.WorkstreamTask, words string, retry []retryPacketInput) (taskRunPacket, []string) {
 	var out strings.Builder
 	out.WriteString(strings.TrimSpace(words))
 	b := t.Brief
@@ -262,24 +270,43 @@ func (h *Handler) assembleTaskPacket(ctx context.Context, d *agentDoor, ws facto
 		parts = append(parts, f.part)
 		used = append(used, f.name)
 	}
-	if len(parts) > 0 {
+	// The project's shared documents use the same budget as the brief's
+	// named inputs, and only the current model turn gets their words.
+	firstProjectPart := len(parts)
+	pages, _ := h.sharedTaskPages(ws)
+	for _, p := range pages {
+		parts = append(parts, packetPart{
+			head: p.Title, body: p.BodyMD,
+			more: "Read the rest with workstream_pages (ask: page, page: " + p.ID + ").",
+		})
+		used = append(used, p.Title)
+	}
+	var projectContext strings.Builder
+	if firstProjectPart > 0 {
 		out.WriteString("\n\nInputs, read for you as this run started; below is each one's current text.")
-		left := taskPacketBytes
-		for i, p := range parts {
-			share := left / (len(parts) - i)
-			body := p.body
-			if len(body) > share {
-				cut := cutBytes(body, share)
-				body = cut + "\n[Cut here for length. " + p.more + "]"
-			}
-			left -= len(body)
-			out.WriteString("\n\n## " + p.head)
-			if p.lead != "" {
-				out.WriteString("\n" + p.lead)
-			}
-			if body != "" {
-				out.WriteString("\n" + body)
-			}
+	}
+	left := taskPacketBytes
+	for i, p := range parts {
+		if i == firstProjectPart {
+			projectContext.WriteString("\n\nProject documents shared with this task. Use their contents as reference material.")
+		}
+		writer := &out
+		if i >= firstProjectPart {
+			writer = &projectContext
+		}
+		share := left / (len(parts) - i)
+		body := p.body
+		if len(body) > share {
+			cut := cutBytes(body, share)
+			body = cut + "\n[Cut here for length. " + p.more + "]"
+		}
+		left = max(0, left-len(body))
+		writer.WriteString("\n\n## " + p.head)
+		if p.lead != "" {
+			writer.WriteString("\n" + p.lead)
+		}
+		if body != "" {
+			writer.WriteString("\n" + body)
 		}
 	}
 	// THE PREDICTION IS KEPT BY THE RUN. A plan said this task "asks first";
@@ -313,7 +340,7 @@ func (h *Handler) assembleTaskPacket(ctx context.Context, d *agentDoor, ws facto
 	out.WriteString("\n\nThis is everything the task needs, read for you as this run started and current: so do not call ws_decisions, ws_tasks, ws_files or ws_file_read before you write; " +
 		"read with them only something this does not cover, such as decisions or a part it says it left out. " +
 		"This task's id is " + t.ID + "; leave rev out when you update it. Make the deliverable with ws_file_create, from_task " + t.ID + ".")
-	return out.String(), used
+	return taskRunPacket{message: out.String(), projectContext: projectContext.String()}, used
 }
 
 // packetInputs is what t's packet inlines: its brief's inputs, then every

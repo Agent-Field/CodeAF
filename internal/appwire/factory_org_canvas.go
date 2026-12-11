@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -147,9 +148,10 @@ type OrgCanvasOpsParams struct {
 // lease op {t:"lease", frame, actor:"", until:"hand"} (until "" lets go).
 type OrgCanvasApplyParams struct {
 	OrgConn
-	ID      string            `json:"id"`
-	BaseSeq int64             `json:"base_seq"`
-	Ops     []json.RawMessage `json:"ops"`
+	ID             string            `json:"id"`
+	BaseSeq        *int64            `json:"base_seq"`
+	Ops            []json.RawMessage `json:"ops"`
+	ExpectedSigner string            `json:"expected_signer,omitempty"`
 }
 
 // OrgCanvasVersionParams saves a version.
@@ -268,6 +270,8 @@ func withFactoryOrgCanvasFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgWorkstreamCanvases)
 		hello = withFeature(hello, FeatureOrgCanvasCommand)
 		hello = withFeature(hello, FeatureOrgCanvasReply)
+		hello = withFeature(hello, api.FeatureOrgCanvasApplyChecked)
+		hello = withFeature(hello, api.FeatureOrgCanvasApplyCheckedSigned)
 	}
 	return hello
 }
@@ -348,7 +352,7 @@ func init() {
 		}
 		return OrgRequest{Method: http.MethodGet, Path: path + "/ops?since=" + strconv.FormatInt(p.Since, 10), MaxAnswer: orgCanvasAnswerMost}, nil
 	}), ops)
-	methods["factory.org_canvas_apply"] = filled(orgMethod[OrgCanvasApplyParams, OrgCanvasOps]("factory.org_canvas_apply", func(p OrgCanvasApplyParams) (OrgRequest, error) {
+	canvasApply := func(p OrgCanvasApplyParams, checked bool) (OrgRequest, error) {
 		path, err := orgCanvasPath(p.ID)
 		if err != nil {
 			return OrgRequest{}, err
@@ -356,11 +360,57 @@ func init() {
 		if len(p.Ops) == 0 {
 			return OrgRequest{}, Errorf(CodeBadParams, "ops is required: at least one canvas op")
 		}
-		body := struct {
-			BaseSeq int64             `json:"base_seq"`
-			Ops     []json.RawMessage `json:"ops"`
-		}{p.BaseSeq, p.Ops}
-		return OrgRequest{Method: http.MethodPost, Path: path + "/ops", Body: body, MaxAnswer: orgCanvasAnswerMost}, nil
+		if p.BaseSeq != nil && *p.BaseSeq < 0 {
+			return OrgRequest{}, Errorf(CodeBadParams, "base_seq must be zero or more")
+		}
+		if checked && p.BaseSeq == nil {
+			return OrgRequest{}, Errorf(CodeBadParams, "send the reviewed base_seq, zero or more")
+		}
+		route := "/ops"
+		if checked {
+			route += "/checked"
+		}
+		body := api.CanvasOpsPost{Ops: p.Ops}
+		if checked {
+			body.ExpectedSigner = p.ExpectedSigner
+		}
+		if p.BaseSeq != nil {
+			body.BaseSeq = *p.BaseSeq
+		}
+		return OrgRequest{Method: http.MethodPost, Path: path + route, Body: body, MaxAnswer: orgCanvasAnswerMost}, nil
+	}
+	methods["factory.org_canvas_apply"] = filled(orgMethod[OrgCanvasApplyParams, OrgCanvasOps]("factory.org_canvas_apply", func(p OrgCanvasApplyParams) (OrgRequest, error) {
+		return canvasApply(p, false)
+	}), ops)
+	methods["factory.org_canvas_apply_checked"] = filled(typed(func(e Engine, p OrgCanvasApplyParams) (*OrgCanvasOps, error) {
+		o, err := factoryOrgOf(e, "factory.org_canvas_apply_checked")
+		if err != nil {
+			return nil, err
+		}
+		connection, err := p.id()
+		if err != nil {
+			return nil, err
+		}
+		req, err := canvasApply(p, true)
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := factoryCall()
+		defer cancel()
+		if p.ExpectedSigner != "" {
+			var features api.Features
+			if err := o.FactoryOrgCall(ctx, connection, OrgRequest{Method: http.MethodGet, Path: "/v1/features"}, &features); err != nil {
+				return nil, err
+			}
+			if !slices.Contains(features.Features, api.FeatureOrgCanvasApplyCheckedSigned) {
+				return nil, Errorf(CodeFactoryNotServing, "Update the organization server to apply reviewed Canvas edits as your signed-in account.")
+			}
+		}
+		var out OrgCanvasOps
+		if err := o.FactoryOrgCall(ctx, connection, req, &out); err != nil {
+			return nil, err
+		}
+		return &out, nil
 	}), ops)
 	methods["factory.org_canvas_versions"] = filled(orgMethod[OrgCanvasParams, OrgCanvasVersions]("factory.org_canvas_versions", func(p OrgCanvasParams) (OrgRequest, error) {
 		path, err := orgCanvasPath(p.ID)

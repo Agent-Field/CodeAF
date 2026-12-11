@@ -221,7 +221,7 @@ history when the originating conversation is archived. The write
 | `agents.rewind.points` | `in.IDParams` | `ConversationPoints` |
 | `agents.rewind.undo` | `{id, token}` | `Empty` |
 | `agents.run_harness` | `in.RunHarnessParams` | `TurnResult` |
-| `agents.send` | `{attachments, client_id, from, id, reads, said, submission, text}` | `TurnResult` |
+| `agents.send` | `{attachments, client_id, from, id, project_task_context?, reads, said, submission, text}` | `TurnResult` |
 | `agents.set_approval_posture` | `{id, posture}` | `agentResult` |
 | `agents.set_effort` | `{effort, id}` | `agentResult` |
 | `agents.set_model` | `{automatic, id, model}` | `agentResult` |
@@ -850,6 +850,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `project.templates.apply` | `in.projectTemplateApplyParams` | `api.ProjectTemplateResult` |
 | `project.settings_get` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `project.agent_read_scope` | `in.projectAgentScopeParams` | `ProjectAgentReadScope` |
+| `project.task_context` | `in.OrgWorkstreamParams` | `api.ProjectTaskContext` |
 | `project.factory_policy` | `in.projectFactoryPolicyParams` | `ProjectFactoryPolicy` |
 | `project.factory_proofs` | `in.OrgWorkstreamParams` | `ProjectFactoryProofs` |
 | `limits.scope_get` | `in.scopeLimitParams` | `ScopeLimit` |
@@ -1080,6 +1081,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_canvas_snapshot` | `in.OrgCanvasParams` | `json.RawMessage` |
 | `factory.org_canvas_ops` | `in.OrgCanvasOpsParams` | `OrgCanvasOps` |
 | `factory.org_canvas_apply` | `in.OrgCanvasApplyParams` | `OrgCanvasOps` |
+| `factory.org_canvas_apply_checked` | `in.OrgCanvasApplyParams` | `OrgCanvasOps` |
 | `factory.org_canvas_versions` | `in.OrgCanvasParams` | `OrgCanvasVersions` |
 | `factory.org_canvas_version_create` | `in.OrgCanvasVersionParams` | `json.RawMessage` |
 | `factory.org_canvas_restore` | `in.OrgCanvasRestoreParams` | `OrgCanvasOps` |
@@ -3048,6 +3050,38 @@ project's agent read scope narrows files, repositories and collections to the
 chosen ones. A project-bound dock uses this conversation; the words are fixed
 and a screen phrases them.
 
+With `org_page_task_read` in hello and the organization's features, a
+project page carries optional `read_by_jobs`. Project creation may set it
+on an initial page. A project editor can change it with
+`factory.org_workstream_page_update` at the page's revision. Older whole-project
+writes preserve a page's setting. A missing value keeps legacy direct file
+access and omits the page from shared task context. An explicit false also
+blocks direct document reads from a task run.
+
+`project.task_context {id}` reads `GET /v1/workstreams/{id}/task-context` as a
+person with project view. It returns `{pages: [{id, title, markdown}]}` with
+only explicitly shared, live pages allowed by the project's inherited agent
+read scope. The Markdown has a shared byte budget. Task packets use the same
+eligibility check. A task-linked runner chat binds its quote to the signed-in
+caller and the shared pages. It rechecks that evidence when sending and before
+model dispatch. It drops withdrawn or edited pages during a turn. Newly shared
+or edited pages require another quote. A repeated approval for an already
+accepted message returns the original agent to the same caller.
+Automatically shared project pages travel in the current model request and
+are omitted from the recorded input. Task history is scoped to current page
+restrictions alongside the inherited source allowlists.
+
+With hello `agents_send_project_task_context`, a private task-origin Afi send
+may include `project_task_context: {connection, workstream_id}` on
+`agents.send`. The engine uses its existing signed-in account to read the
+same scoped endpoint before each primary model request of that turn.
+With `agents_send_signed_project_task_context`, a client can add
+`expected_signer` to the reference. The engine refuses the send if it
+cannot verify this handle against the active organization credential.
+Reading project documents remains optional. The evidence and model
+continuation remain in memory for the authorized turn. The reference
+and evidence are excluded from the engine journal and hosted transport.
+
 THE DECISION CHECK runs in the engine's session, around `ws_task_create` and around
 `ws_task_update` with `state` `done`, whichever door answers them. It calls the door's
 `ws_decisions` (`{decisions: [{id, text, by, by_name}]}`, a tool the model also holds)
@@ -3112,6 +3146,10 @@ on the workstream, and `owner`/`shares`/`private` beside it are refused),
 `""` takes it out; full on the canvas), `factory.org_canvas_delete`, `factory.org_canvas_snapshot`,
 `factory.org_canvas_ops {since}` → `{seq, ops}`, `factory.org_canvas_apply {base_seq, ops}`
 → `{seq, ops}` (the records written, each stamped `person:<handle>` by the server),
+`factory.org_canvas_apply_checked {base_seq, ops}` → `{seq, ops}` (available with
+`org_canvas_apply_checked` in hello and the organization's features, requires
+edit access and an explicit nonnegative reviewed sequence, returns a conflict
+with reason `stale` if the sequence changed),
 `factory.org_canvas_versions`, `factory.org_canvas_version_create {label?}`,
 `factory.org_canvas_restore {version}` → `{seq, ops}`, `factory.org_canvas_marks` (each
 mark with `by`), `factory.org_canvas_mark_create {mark}`, `factory.org_canvas_shares
@@ -3273,7 +3311,8 @@ page backward, send the last notification’s millisecond timestamp and ID toget
 while preserving its history. `notices` records newly observed, accessible sources
 for the same profile; a notice dated more than a day ahead of the server's clock is
 refused with the rest of its batch, because it would never age out. Notification IDs make
-retries idempotent. The server keeps a
+retries idempotent. Each new team membership writes one notice for the person added,
+with a `team` target. The server keeps a
 notice for 90 days: a first-page read forgets older ones for everyone, read or not,
 then looks through the reader's tasks for news no write recorded (a Factory job's task)
 and writes only what the history does not hold yet. Its cost follows the number of

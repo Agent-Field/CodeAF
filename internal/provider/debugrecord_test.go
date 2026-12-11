@@ -3,11 +3,13 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/Agent-Field/codeaf/internal/calllog"
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/trace"
 )
@@ -64,6 +66,46 @@ func TestACompletedCallWritesItsBodiesIntoTheDebugRecord(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "ok") {
 		t.Errorf("the response body did not keep what came back:\n%s", raw)
+	}
+}
+
+func TestTransientMessagesStayOutOfProviderRecordsAndMemo(t *testing.T) {
+	const evidence = "Private project evidence."
+	ctx := recordingRun(t)
+	t.Setenv(calllog.BodiesEnvVar, "1")
+	read := loggingTo(t)
+	client, _ := newTestClient(t, Config{})
+	ctx = WithTransientMessages(WithCacheKey(ctx, "ordinary-cache-key"))
+	if _, err := client.CompleteWithMessages(ctx, userMessages(evidence)); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, row := range read() {
+		if row.RequestBody != "" || row.ResponseBody != "" {
+			t.Fatal("a temporary prompt was recorded with bodies enabled")
+		}
+	}
+	folder := filepath.Join(trace.Dir(trace.RunFrom(ctx)), trace.CallsDirName)
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("the debug recorder kept a temporary request: %v", err)
+	}
+	if len(client.encodes.entries) != 0 {
+		t.Fatal("the encoder memo retained a temporary message")
+	}
+
+	original := &RefusalError{Refusal: &APIError{Status: 413, Overflow: true, Message: evidence, Raw: evidence}}
+	err := SafeModelError(ctx, original)
+	var refused *APIError
+	if !errors.As(err, &refused) || !refused.Overflow || refused.Raw != "" || strings.Contains(err.Error(), evidence) {
+		t.Fatal("provider error sanitization lost the typed refusal or retained the evidence")
+	}
+	payment := &APIError{Status: 429, Provider: evidence, Body: `{"code":"1113","message":"` + evidence + `"}`}
+	expired := &APIError{Status: 401, Message: "expired " + evidence}
+	if redacted, ok := RefusalFrom(SafeModelError(ctx, payment)); !ok || !redacted.AccountCannotPay() || !redacted.FromUpstream() || redacted.Body != "" {
+		t.Fatal("redaction lost the payment or upstream classification")
+	}
+	if redacted, ok := RefusalFrom(SafeModelError(ctx, expired)); !ok || !redacted.KeyExpired() || strings.Contains(redacted.Message, evidence) {
+		t.Fatal("redaction lost the expired-key classification")
 	}
 }
 

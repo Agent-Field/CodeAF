@@ -68,7 +68,7 @@ func (h *Handler) afiAskThread(w http.ResponseWriter, r *http.Request) {
 	row, err := h.keepChat(v, ws, v.Handle, chatTitleFrom(input.Question), "", "", "", nil, nil, []api.AgentEntry{
 		{Kind: api.AgentEntryPerson, By: v.Handle, Text: input.Question},
 		{Kind: api.AgentEntryAgent, Text: afiAskSeedPrefix + string(seed)},
-	})
+	}, "")
 	if !h.failed(w, err) {
 		h.write(w, http.StatusCreated, factory.AfiAskThread{ThreadID: row.ID})
 	}

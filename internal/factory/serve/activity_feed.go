@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
@@ -131,6 +132,8 @@ func (h *Handler) updateActivity(w http.ResponseWriter, r *http.Request) {
 // about.
 func (h *Handler) activityVisible(r *http.Request, v Viewer, all factory.OrgWorkstreams, sources *hostedCanvasSources, target factory.ActivityTarget) bool {
 	switch target.Kind {
+	case "team":
+		return v.Member && v.Teams[target.Object]
 	case "task", "file", "workstream":
 		ws, ok := all[target.WS]
 		if !ok || !v.canSee(ws) {
@@ -355,6 +358,25 @@ func activityText(s string, limit int) string {
 		s = s[:len(s)-size]
 	}
 	return s
+}
+
+// Only a new membership tells its recipient. Re-adding after a removal is a new event.
+func (h *Handler) keepTeamJoinActivity(r *http.Request, team store.Team, member string) {
+	who := h.orgActor(r)
+	if member == who {
+		return
+	}
+	now := h.clock().UTC()
+	id, err := cell.NewID(now)
+	if err == nil {
+		err = h.config.Store.KeepActivityFor([]string{member}, factory.ActivityNotice{
+			ID: "team/" + team.ID + "/" + id, At: now.UnixMilli(), Title: "Added to " + team.Name,
+			Source: h.personNames()(who), Target: factory.ActivityTarget{Kind: "team", Object: team.ID},
+		})
+	}
+	if err != nil {
+		slog.Warn("could not record team membership activity", "team", team.ID, "error", err)
+	}
 }
 
 // A grant is a notification for its recipient even if none of their devices are open.

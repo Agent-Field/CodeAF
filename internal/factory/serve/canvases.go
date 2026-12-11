@@ -84,6 +84,7 @@ func (h *Handler) canvasRoutes() {
 	h.canvasWriterRoutes()
 	h.route("/v1/canvases/{id}/snapshot", map[string]http.HandlerFunc{http.MethodGet: h.canvasSnapshot})
 	h.route("/v1/canvases/{id}/ops", map[string]http.HandlerFunc{http.MethodGet: h.canvasOps, http.MethodPost: h.applyCanvasOps})
+	h.route("/v1/canvases/{id}/ops/checked", map[string]http.HandlerFunc{http.MethodPost: h.applyCheckedCanvasOps})
 	h.route("/v1/canvases/{id}/versions", map[string]http.HandlerFunc{http.MethodGet: h.canvasVersions, http.MethodPost: h.createCanvasVersion})
 	h.route("/v1/canvases/{id}/versions/{vid}/restore", map[string]http.HandlerFunc{http.MethodPost: h.restoreCanvas})
 	h.route("/v1/canvases/{id}/marks", map[string]http.HandlerFunc{http.MethodGet: h.canvasMarks, http.MethodPost: h.createCanvasMark})
@@ -923,7 +924,19 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 }
 
 func (h *Handler) applyCanvasOps(w http.ResponseWriter, r *http.Request) {
-	var body api.CanvasOpsPost
+	h.writeCanvasOps(w, r, false)
+}
+
+func (h *Handler) applyCheckedCanvasOps(w http.ResponseWriter, r *http.Request) {
+	h.writeCanvasOps(w, r, true)
+}
+
+func (h *Handler) writeCanvasOps(w http.ResponseWriter, r *http.Request, checked bool) {
+	var body struct {
+		BaseSeq        *int64            `json:"base_seq"`
+		Ops            []json.RawMessage `json:"ops"`
+		ExpectedSigner string            `json:"expected_signer"`
+	}
 	if !h.readCanvasBody(w, r, canvasOpsMost, &body) {
 		return
 	}
@@ -940,7 +953,7 @@ func (h *Handler) applyCanvasOps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	verb := factory.RoleEdit
-	if handsOnly {
+	if handsOnly && !checked {
 		verb = factory.RoleComment
 	}
 	item := h.canvasItem(c)
@@ -957,6 +970,18 @@ func (h *Handler) applyCanvasOps(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, "sign in to change a canvas")
 		return
 	}
+	if checked && body.ExpectedSigner != "" && body.ExpectedSigner != v.Handle {
+		h.refuse(w, http.StatusConflict, "The signed-in account changed. Draft the edit again.", "caller_changed", "", nil, "")
+		return
+	}
+	if checked && (body.BaseSeq == nil || *body.BaseSeq < 0) {
+		h.fail(w, http.StatusBadRequest, "send the reviewed base_seq, zero or more")
+		return
+	}
+	var baseSeq int64
+	if body.BaseSeq != nil {
+		baseSeq = *body.BaseSeq
+	}
 	var out struct {
 		api.CanvasOps
 		Conflict *struct {
@@ -971,12 +996,21 @@ func (h *Handler) applyCanvasOps(w http.ResponseWriter, r *http.Request) {
 	if deletesNodes(ops) {
 		before = h.nodesBeforeRemoval(r.Context(), c.ID)
 	}
-	apply := map[string]any{"cmd": "viewer_apply", "viewer": canvasActor(v), "actor": canvasActor(v), "base_seq": body.BaseSeq, "ops": ops}
+	apply := map[string]any{"cmd": "viewer_apply", "viewer": canvasActor(v), "actor": canvasActor(v), "base_seq": baseSeq, "ops": ops}
+	if checked {
+		apply["cmd"] = "viewer_apply_checked"
+	}
 	if hasComments {
 		// Who wrote the batch's marks, said by the server (ownCanvasMarkAuthor).
 		apply["author"] = canvasActor(v)
 	}
-	if h.canvasFailed(w, h.rpc(r.Context(), c.ID, apply, &out)) {
+	err = h.rpc(r.Context(), c.ID, apply, &out)
+	var rpcError *canvasrpc.Error
+	if checked && errors.As(err, &rpcError) && rpcError.Code == "usage" && strings.HasPrefix(rpcError.Message, "rpc has no cmd ") {
+		h.refuse(w, http.StatusConflict, "Update the organization’s Canvas service to apply reviewed edits.", api.CanvasCheckedUnsupported, "", nil, "")
+		return
+	}
+	if h.canvasFailed(w, err) {
 		return
 	}
 	if k := out.Conflict; k != nil {

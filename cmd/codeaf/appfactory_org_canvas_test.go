@@ -54,6 +54,8 @@ func (o *canvasOrgServer) serve(w http.ResponseWriter, r *http.Request) {
 		orgJSON(w, 200, map[string]any{"canvases": []any{map[string]any{"id": testCanvas, "title": "Board", "my_role": "edit", "outline": []any{}}}})
 	case "GET " + base + "/snapshot":
 		orgJSON(w, 200, map[string]any{"id": testCanvas, "seq": 4, "nodes": []any{}, "meta": map[string]string{"title": "Board"}})
+	case "POST " + base + "/ops/checked":
+		orgJSON(w, 409, map[string]any{"error": "the canvas changed since you reviewed it", "reason": "stale"})
 	case "POST " + base + "/ops":
 		var in struct {
 			BaseSeq int64             `json:"base_seq"`
@@ -77,6 +79,26 @@ func (o *canvasOrgServer) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 	default:
 		http.NotFound(w, r)
+	}
+}
+
+func TestOrgCheckedCanvasWriteKeepsTheStaleRefusal(t *testing.T) {
+	o, wire, id := attachCanvasOrg(t)
+	if !strings.Contains(wire.hello, `"`+api.FeatureOrgCanvasApplyChecked+`"`) {
+		t.Fatal("hello does not announce the checked canvas write")
+	}
+	got := wire.failWith("factory.org_canvas_apply_checked", map[string]any{
+		"connection": id, "id": testCanvas, "base_seq": 4,
+		"ops": []any{map[string]any{"t": "patch", "id": "n_aaaaaaaaaaaa", "props": map[string]any{"text": "Edited"}}},
+	})
+	detail, _ := json.Marshal(got.Detail)
+	if got.Code != appwire.CodeConflict || string(detail) != `{"reason":"stale"}` {
+		t.Fatalf("the checked edit lost its stale refusal: %+v detail %s", got, detail)
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.asks) != 1 || o.asks[0] != "POST /v1/canvases/"+testCanvas+"/ops/checked" {
+		t.Fatalf("a checked edit must stay on its own route: %v", o.asks)
 	}
 }
 

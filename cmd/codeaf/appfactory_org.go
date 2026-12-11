@@ -252,7 +252,7 @@ func orgFailure(r appFactoryReply, write bool) error {
 		// and the ops the writer has not seen; they ride in detail so the desk
 		// catches up without another read.
 		var hand appwire.OrgCanvasConflict
-		if reason := orgDocReason(r); reason != "" {
+		if reason := orgContentConflictReason(r); reason != "" {
 			e.Detail = &appwire.FactoryRefusal{Reason: reason}
 		} else if json.Unmarshal(bytes.TrimSpace(r.body), &hand) == nil && hand.Frame != "" && hand.Holder != "" {
 			hand.Reason = "conflict"
@@ -295,10 +295,11 @@ func orgFailure(r appFactoryReply, write bool) error {
 	return appFactoryFailure(r)
 }
 
-// orgDocReason is a live document's refusal reason, "" for any other.
-func orgDocReason(r appFactoryReply) string {
+// orgContentConflictReason keeps a live document or checked canvas refusal
+// that tells the desk how to recover. Other conflicts have their own detail.
+func orgContentConflictReason(r appFactoryReply) string {
 	switch reason := orgReason(r); reason {
-	case api.DocReasonSeeded, api.DocReasonReset, api.DocReasonSnapshotNeeded:
+	case api.DocReasonSeeded, api.DocReasonReset, api.DocReasonSnapshotNeeded, api.CanvasCheckedUnsupported, "caller_changed", "stale":
 		return reason
 	}
 	return ""

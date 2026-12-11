@@ -364,7 +364,8 @@ type wireRequest struct {
 	// the unified object reads instead ([reasoningEffortFor]). AT MOST ONE OF
 	// THE TWO IS EVER SET: the client's declared dialect picks which, and an
 	// empty string is omitted, so a router-bound body carries no trace of it.
-	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	ReasoningEffort string        `json:"reasoning_effort,omitempty"`
+	Thinking        *thinkingMode `json:"thinking,omitempty"`
 
 	// Provider is the routing preference object: how to choose among the
 	// endpoints serving this model, and which of them this process has already
@@ -375,6 +376,24 @@ type wireRequest struct {
 	// Seed is the sampling seed the caller asked for ([WithSeed]), omitted
 	// when it asked for none.
 	Seed *int64 `json:"seed,omitempty"`
+}
+
+type thinkingMode struct {
+	Type string `json:"type"`
+}
+
+// The direct DeepSeek API requires every assistant continuation when tools
+// are used in thinking mode. A transient or restored transcript can have
+// assistant steps whose reasoning was intentionally never stored.
+func deepSeekThinkingUnavailable(messages []ai.Message, reasoning []MessageReasoning, model string) bool {
+	for index, message := range messages {
+		if message.Role == "assistant" && (index >= len(reasoning) ||
+			reasoning[index].Field != "reasoning_content" || reasoning[index].Text == "" ||
+			reasoning[index].producedElsewhere(model)) {
+			return true
+		}
+	}
+	return false
 }
 
 type streamOptions struct {
@@ -443,14 +462,22 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 	// because the model can be pinned per request by the router and the learned
 	// refusal below can change the answer mid-run.
 	dialect := c.dialectFor(model)
-	// Through the memo rather than straight at the encoders: the answer is the
-	// same bytes either way, and the unchanged prefix of a transcript this
-	// client has already sent is not re-derived to produce them (memo.go).
-	messages, err := c.encodes.encodeMessages(scrubbed.Messages, dialect)
+	encode := c.encodes.encodeMessages
+	if knobs.transient {
+		// Only recorded messages belong in the memo. Do not ask the
+		// endpoint to cache this temporary version of the transcript.
+		encode = encodeMessages
+		dialect = cacheDialectAutomatic
+		knobs.cacheKey = ""
+	}
+	messages, err := encode(scrubbed.Messages, dialect)
 	if err != nil {
 		return nil, err
 	}
-	if !reasoningReplayRefused(model) {
+	withoutThinking := c.config.ReasoningDialect == modelsource.ReasoningEffortLowHighMax &&
+		(knobs.transient || len(scrubbed.Tools) > 0 && (reasoningReplayRefused(model) ||
+			deepSeekThinkingUnavailable(scrubbed.Messages, knobs.reasoning, model)))
+	if !withoutThinking && !reasoningReplayRefused(model) {
 		messages, err = attachMessageReasoning(messages, knobs.reasoning, model)
 		if err != nil {
 			return nil, err
@@ -474,7 +501,7 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 	// The knob is decided here and written after the context budget below,
 	// which may shrink the thinking budget to what the window leaves.
 	sentEffort, thinking := EffortNone, 0
-	if !knobs.relaxed.has(relaxReasoning) {
+	if !withoutThinking && !knobs.relaxed.has(relaxReasoning) {
 		sentEffort = c.resolveEffort(model, knobs.effort)
 		thinking = c.resolveReasoningBudget(model, knobs.effort)
 	}
@@ -522,7 +549,9 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 	if c.config.deniesDataCollection(c.config.BaseURL) {
 		wire.Provider = withDeniedDataCollection(wire.Provider)
 	}
-	if !knobs.relaxed.has(relaxReasoning) {
+	if withoutThinking {
+		wire.Thinking = &thinkingMode{Type: "disabled"}
+	} else if !knobs.relaxed.has(relaxReasoning) {
 		if c.config.ReasoningDialect == modelsource.ReasoningEffortLowHighMax {
 			// The endpoint reads its own word and drops the object unread, so
 			// the object is not sent beside it: a field the endpoint ignores is

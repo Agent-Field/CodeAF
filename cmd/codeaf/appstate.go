@@ -73,6 +73,8 @@ type appStateFile struct {
 	// OrgLocalChats is the agent here each organization runner chat runs
 	// in, by connection, workstream and chat (app_org_chat_local.go).
 	OrgLocalChats map[string]string `json:"org_local_chats,omitempty"`
+	// PrivateTaskChats keeps task Afi questions out of the shared Inbox after a restart or rename.
+	PrivateTaskChats map[string]bool `json:"private_task_chats,omitempty"`
 	// DayCapUSD is LEGACY and read-only: the daily limit is the profile's
 	// (appdaylimit.go), and this is read once, to hand it over.
 	DayCapUSD          *float64           `json:"day_cap_usd,omitempty"`
@@ -257,6 +259,7 @@ func (f appStateFile) clone() appStateFile {
 		out.CreatedBy[k] = v
 	}
 	out.OrgLocalChats = maps.Clone(f.OrgLocalChats)
+	out.PrivateTaskChats = maps.Clone(f.PrivateTaskChats)
 	out.Raises = make(map[string]appRaise, len(f.Raises))
 	for k, v := range f.Raises {
 		out.Raises[k] = v

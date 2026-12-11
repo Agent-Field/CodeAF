@@ -64,6 +64,12 @@ You join an organization with the invite link its operator sent you; there is no
 
 After that the organization has its own window: switch to it with the switcher, where **Personal** stays your own computer's account. Everything you make in the organization belongs to the organization, its chats run on its server, and a chat is private to you until you share it. The invite link works once, for one person, and an expired or used one says so in a sentence: ask the operator for a new one. See [Chats that run on the organization's server](organization-hosted-sessions.md) for what runs where and who can see it.
 
+## Add or remove a member of an organization team
+
+In **Work › Teams**, the organization's operator can open a team and use **Add members** or the **Remove** action on a member's row. Removing a teammate ends the access they had through that team. They can still sign in to the organization and use anything shared with them separately.
+
+When the operator adds you, open **Home › For you** and select **Updates**. The notice says **Added to** and the team's name. Open it to see the team's members and work. Each new membership sends one notice, including when the operator adds you back after a removal.
+
 ## host an organization for my team — Docker Compose, Railway, Kubernetes, GKE and Terraform
 
 An organization is a server someone runs. `docs/organizations.md` says what runs where

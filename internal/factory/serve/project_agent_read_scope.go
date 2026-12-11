@@ -97,6 +97,10 @@ func validProjectSourceIDs(ids []string) bool {
 type projectReadScopes []*factory.AgentReadScope
 
 func (h *Handler) projectReadScopes(id string) (projectReadScopes, error) {
+	return h.visitProjectReadScopes(id, nil)
+}
+
+func (h *Handler) visitProjectReadScopes(id string, visit func(factory.OrgWorkstream)) (projectReadScopes, error) {
 	var scopes projectReadScopes
 	seen := map[string]bool{}
 	for id != "" {
@@ -110,6 +114,9 @@ func (h *Handler) projectReadScopes(id string) (projectReadScopes, error) {
 		}
 		if !found {
 			return nil, errWorkstreamGone
+		}
+		if visit != nil {
+			visit(ws)
 		}
 		if ws.AgentReadScope != nil {
 			scopes = append(scopes, ws.AgentReadScope)
@@ -147,37 +154,71 @@ func (scopes projectReadScopes) allowsFile(file factory.WorkstreamFile) bool {
 
 // CanReadProjectSource checks the current project and ancestor source policy.
 func (d *agentDoor) CanReadProjectSource(_ context.Context, kind, id string) bool {
-	scopes, err := d.readableProjectScopes()
+	scopes, err := d.readableProjectScopes(nil)
 	return err == nil && scopes.allows(kind, id)
 }
 
-// ProjectSourceSessionKey separates saved context when an allowlist changes.
+// ProjectSourceSessionKey separates saved context when its source permissions change.
 func (d *agentDoor) ProjectSourceSessionKey(context.Context) (string, error) {
-	scopes, err := d.readableProjectScopes()
-	if err != nil || len(scopes) == 0 {
-		return "", err
+	key, _, err := d.projectSourcePolicy()
+	return key, err
+}
+
+func (d *agentDoor) projectSourcePolicy() (string, bool, error) {
+	var restricted []string
+	type generation struct {
+		Project string `json:"project"`
+		Number  uint64 `json:"generation"`
 	}
-	raw, err := json.Marshal(scopes)
+	var generations []generation
+	var visit func(factory.OrgWorkstream)
+	if d.readsForTask() {
+		visit = func(ws factory.OrgWorkstream) {
+			if ws.TaskPageReadGeneration != 0 {
+				generations = append(generations, generation{ws.ID, ws.TaskPageReadGeneration})
+			}
+			for _, page := range ws.Pages {
+				if taskPageRestricted(page) {
+					restricted = append(restricted, ws.ID+":"+page.ID)
+				}
+			}
+		}
+	}
+	scopes, err := d.readableProjectScopes(visit)
+	allowlisted := len(scopes) > 0
+	if err != nil || !allowlisted && len(restricted) == 0 && len(generations) == 0 {
+		return "", false, err
+	}
+	var policy any = scopes
+	if len(restricted) != 0 || len(generations) != 0 {
+		slices.Sort(restricted)
+		policy = struct {
+			Scopes      projectReadScopes `json:"allowlists"`
+			Restricted  []string          `json:"restricted_task_pages"`
+			Generations []generation      `json:"task_page_read_generations,omitempty"`
+		}{scopes, restricted, generations}
+	}
+	raw, err := json.Marshal(policy)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+	return fmt.Sprintf("%x", sha256.Sum256(raw)), allowlisted, nil
 }
 
 func (d *agentDoor) restrictProjectRead(ws *factory.OrgWorkstream) error {
 	scopes, err := d.h.projectReadScopes(d.id)
-	if err != nil || len(scopes) == 0 {
-		return err
-	}
-	files, err := d.h.foldFiles(*ws)
 	if err != nil {
 		return err
 	}
-	pages := map[string]bool{}
-	for _, file := range files {
-		if file.PageID != "" && file.DeletedAt == nil && scopes.allowsFile(file) {
-			pages[file.PageID] = true
-		}
+	if d.readsForTask() {
+		ws.Pages = slices.DeleteFunc(slices.Clone(ws.Pages), taskPageRestricted)
+	}
+	if len(scopes) == 0 {
+		return nil
+	}
+	pages, err := d.h.liveProjectPages(*ws, scopes)
+	if err != nil {
+		return err
 	}
 	ws.Pages = slices.DeleteFunc(slices.Clone(ws.Pages), func(p factory.WorkstreamPage) bool { return !pages[p.ID] })
 	ws.Sources = slices.DeleteFunc(slices.Clone(ws.Sources), func(s factory.WorkstreamSource) bool {
@@ -185,6 +226,20 @@ func (d *agentDoor) restrictProjectRead(ws *factory.OrgWorkstream) error {
 	})
 	ws.Links = nil
 	return nil
+}
+
+func (h *Handler) liveProjectPages(ws factory.OrgWorkstream, scopes projectReadScopes) (map[string]bool, error) {
+	files, err := h.foldFiles(ws)
+	if err != nil {
+		return nil, err
+	}
+	pages := map[string]bool{}
+	for _, file := range files {
+		if file.PageID != "" && file.DeletedAt == nil && scopes.allowsFile(file) {
+			pages[file.PageID] = true
+		}
+	}
+	return pages, nil
 }
 
 func (d *agentDoor) canReadCanvas(ws factory.OrgWorkstream, id string) bool {
@@ -207,7 +262,7 @@ func (d *agentDoor) scopeAllowsTask(scopes projectReadScopes, task factory.Works
 	return err == nil && scopes.allows("repo", itemRepo(job))
 }
 
-func (d *agentDoor) readableProjectScopes() (projectReadScopes, error) {
+func (d *agentDoor) readableProjectScopes(visit func(factory.OrgWorkstream)) (projectReadScopes, error) {
 	ws, found, err := d.h.config.Store.Workstream(d.id)
 	if err != nil {
 		return nil, err
@@ -215,24 +270,25 @@ func (d *agentDoor) readableProjectScopes() (projectReadScopes, error) {
 	if !found || !d.viewer().canSee(ws) {
 		return nil, errWorkstreamGone
 	}
-	return d.h.projectReadScopes(d.id)
+	return d.h.visitProjectReadScopes(d.id, visit)
 }
 
-// stampChatSourceScope binds the chat's prelude to the current source policy.
-func stampChatSourceScope(ctx context.Context, run *AgentTurn) error {
+// stampAgentSourceScope pins the policy for the packet and separately records whether it limits external sources.
+func stampAgentSourceScope(run *AgentTurn) (string, error) {
 	door, ok := run.Door.(interface {
-		ProjectSourceSessionKey(context.Context) (string, error)
+		projectSourcePolicy() (string, bool, error)
 	})
 	if !ok {
-		return nil
+		return "", nil
 	}
-	key, err := door.ProjectSourceSessionKey(ctx)
+	key, allowlisted, err := door.projectSourcePolicy()
 	if err != nil {
-		return err
+		return "", err
 	}
 	run.SourceScopeKey = &key
-	if key != "" {
+	run.SourceAllowlisted = allowlisted
+	if allowlisted {
 		run.Skills = nil
 	}
-	return nil
+	return key, nil
 }

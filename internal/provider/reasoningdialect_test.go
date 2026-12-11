@@ -5,9 +5,31 @@ import (
 	"context"
 	"testing"
 
+	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/effort"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 )
+
+func TestDeepSeekUsesToolCallsWithoutPersistedThinking(t *testing.T) {
+	client, recorded := newTestClient(t, Config{Direct: true, ReasoningDialect: modelsource.ReasoningEffortLowHighMax})
+	ctx := WithConfiguredEffortRung(t.Context(), effort.Max)
+	tools := ai.WithTools([]ai.ToolDefinition{{Type: "function", Function: ai.ToolFunction{Name: "read"}}})
+	if _, err := client.CompleteWithMessages(WithTransientMessages(ctx), userMessages("Review the checklist"), tools); err != nil {
+		t.Fatal(err)
+	}
+	resumed := append(userMessages("Review the checklist"), ai.Message{Role: "assistant", Content: userMessages("Reviewed.")[0].Content}, userMessages("What is next?")[0])
+	if _, err := client.CompleteWithMessages(ctx, resumed, tools); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range recorded.raw {
+		if !bytes.Contains(body, []byte(`"thinking":{"type":"disabled"}`)) || bytes.Contains(body, []byte(`"reasoning_effort":`)) {
+			t.Fatal("DeepSeek would require reasoning that is unavailable or cannot be retained")
+		}
+		if !bytes.Contains(body, []byte(`"tools":[`)) {
+			t.Fatal("the non-thinking request lost its tools")
+		}
+	}
+}
 
 // ── the endpoint that reads its own word ────────────────────────────────────
 //

@@ -54,6 +54,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/automation"
 	"github.com/Agent-Field/codeaf/internal/catalog"
+	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/cellstore"
 	"github.com/Agent-Field/codeaf/internal/clientrun"
 	"github.com/Agent-Field/codeaf/internal/clipboard"
@@ -392,14 +393,15 @@ type appConsentBatchResolver interface {
 }
 
 type appConn struct {
-	firstQuote        *provider.QuoteBudget
-	consentBatch      appConsentBatchResolver
-	modelAvailability appModelAvailabilityReader
-	chatPictures      appChatPictureRenderer
-	mediaTasks        liveTaskMediaReader
-	hosted            *appHostedLink
-	Note              string
-	Interrupted       []string
+	firstQuote         *provider.QuoteBudget
+	projectTaskSubmits *appProjectTaskSubmits
+	consentBatch       appConsentBatchResolver
+	modelAvailability  appModelAvailabilityReader
+	chatPictures       appChatPictureRenderer
+	mediaTasks         liveTaskMediaReader
+	hosted             *appHostedLink
+	Note               string
+	Interrupted        []string
 	// UserMessages comes from the opener's replay, including compacted history.
 	UserMessages int
 
@@ -487,6 +489,7 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 		// carry on by itself (appinterrupted.go).
 		HoldInterruptedWork: ask.HoldInterruptedWork,
 	}
+	projectTaskSubmits := &appProjectTaskSubmits{}
 	conn, err := appOpenAssembled(hello, func(h remote.Hello) (*remote.Engine, error) {
 		// THE APP'S OWN OPENER FIRST, so a process half that failed for the
 		// want of a key before the window handed one over is opened again
@@ -497,7 +500,7 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 		}
 		eng, err := assembleEngine(h, workspace, transcript, workspace, ask.IntentSiblingNames)
 		if err == nil {
-			eng.LocalSubmitContext = appTurnQuoteContext(chatStartSubmitContext(ask.firstQuote))
+			eng.LocalSubmitContext = projectTaskSubmits.context(appTurnQuoteContext(chatStartSubmitContext(ask.firstQuote)))
 			// In-process chats are the desktop's hot path. Remote surfaces keep
 			// one frame per event until someone measures them.
 			eng.DeltaWindow = remote.DefaultDeltaWindow
@@ -514,6 +517,7 @@ func appOpenInProcess(ask appOpenAsk) (*appConn, error) {
 	})
 	if err == nil {
 		conn.firstQuote = ask.firstQuote
+		conn.projectTaskSubmits = projectTaskSubmits
 	}
 	return conn, err
 }
@@ -2958,12 +2962,15 @@ func (b *appBackend) sendLocked(a *appAgent, text, clientID string, shown *appSe
 	if opened {
 		b.emit.Emit(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
 	}
-	if turn, handled, err := b.tryFactoryStatus(a, text, clientID, shown); handled {
-		return turn, err
-	}
-	if shown != nil && shown.creation != nil && shown.creation.Team == "" && !shown.queued && shown.from == "" {
-		if turn, handled, err := b.tryFactoryRecovery(a, text, clientID, shown); handled {
+	// A signed task turn must pass the local submit guard before any path can answer it.
+	if shown == nil || shown.projectTaskContext == nil || shown.projectTaskContext.signed == nil {
+		if turn, handled, err := b.tryFactoryStatus(a, text, clientID, shown); handled {
 			return turn, err
+		}
+		if shown != nil && shown.creation != nil && shown.creation.Team == "" && !shown.queued && shown.from == "" {
+			if turn, handled, err := b.tryFactoryRecovery(a, text, clientID, shown); handled {
+				return turn, err
+			}
 		}
 	}
 	return b.startLocked(a, text, clientID, shown)
@@ -3038,6 +3045,15 @@ func (b *appBackend) startLocked(a *appAgent, text, clientID string, shown *appS
 type appTurnStarter func(*appLive, string) (<-chan session.Event, error)
 
 func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *appSending, start appTurnStarter) (uint64, error) {
+	var projectTaskContext *appProjectTaskReader
+	if shown != nil && shown.projectTaskContext != nil {
+		projectTaskContext = shown.projectTaskContext
+		// The presentation can be saved for retry. Retain only the regular
+		// message there, even if the turn fails before or during submission.
+		plain := *shown
+		plain.projectTaskContext = nil
+		shown = &plain
+	}
 	if a.hosted == nil {
 		if err := b.workAllowed(a); err != nil {
 			return 0, err
@@ -3059,6 +3075,19 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 	})
 	if refused != nil {
 		return 0, refused
+	}
+	if projectTaskContext != nil && projectTaskContext.signed != nil {
+		if start != nil || a.hosted != nil || !live.conn.acceptsPrivateProjectContext() {
+			return 0, taskChatSignerChanged()
+		}
+		// A signer change during preflight refuses the send before it reaches the journal.
+		// Each model dispatch independently reads the organization's current project access.
+		if _, err := projectTaskContext.signed(context.Background()); err != nil {
+			return 0, err
+		}
+		if err := b.keepPrivateTaskChat(id); err != nil {
+			return 0, err
+		}
 	}
 	var firstQuote *provider.QuoteBudget
 	if shown != nil {
@@ -3173,6 +3202,13 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 			return 0, appEngineError(err)
 		}
 	}
+	if projectTaskContext != nil && projectTaskContext.signed != nil && keptID == "" {
+		fresh, err := cell.NewID(b.now())
+		if err != nil {
+			return 0, appEngineError(err)
+		}
+		keptID = "ptc_" + fresh
+	}
 	var turn uint64
 	var n int
 	entryText, attachments, reads := text, []appwire.Attachment(nil), []appwire.MessageRead(nil)
@@ -3208,6 +3244,13 @@ func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *
 	var events <-chan session.Event
 	var err error
 	var composedMark *session.ComposedMark
+	if start == nil && a.hosted == nil {
+		var release func()
+		keptID, release = b.holdPrivateProjectContext(live.conn, keptID, projectTaskContext)
+		if release != nil {
+			defer release()
+		}
+	}
 	if start != nil {
 		events, err = start(live, keptID)
 	} else if composer != nil {

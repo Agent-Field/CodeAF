@@ -581,7 +581,12 @@ func (h *Handler) decodeTaskPatch(w http.ResponseWriter, r *http.Request) (facto
 		h.fail(w, http.StatusUnprocessableEntity, "this task change cannot be read: "+err.Error())
 		return p, false
 	}
-	if p.Owner != nil && len(raw) != 1 {
+	// Assign may move a person's unstarted work along with ownership. The
+	// old task is checked with the revision and permissions below.
+	assigning := p.Owner != nil && p.DoneBy != nil && len(raw) == 2 &&
+		p.Owner.Kind == factory.TaskOwnerPerson && p.DoneBy.Kind == factory.TaskByPerson &&
+		factory.NormalizeHandle(p.Owner.ID) == factory.NormalizeHandle(p.DoneBy.ID)
+	if p.Owner != nil && len(raw) != 1 && !assigning {
 		h.taskRefused(w, factory.TaskInvalid("transfer ownership in a separate task change"))
 		return p, false
 	}
@@ -725,6 +730,10 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 			}
 			if err := h.checkTaskTransfer(r, fresh, v, t, p.Owner); err != nil {
 				return err
+			}
+			if p.DoneBy != nil && (t.State != factory.TaskUpNext || t.Owner.Kind != factory.TaskOwnerPerson ||
+				t.DoneBy.Kind != factory.TaskByPerson || factory.NormalizeHandle(t.DoneBy.ID) != factory.NormalizeHandle(t.Owner.ID)) {
+				return factory.TaskRefused("only an assignee's unstarted work can move with ownership")
 			}
 		}
 

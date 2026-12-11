@@ -2,6 +2,7 @@ package serve
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -142,4 +143,40 @@ func TestSearchReferenceKeepsAll33EligibleAsksOnOneTask(t *testing.T) {
 	if len(work.Tasks) != 1 || len(work.Tasks[0].Asks) != 33 || work.Truncated {
 		t.Fatalf("eligible Asks were clipped: %+v", work)
 	}
+}
+
+func TestSearchReferenceDirectoryExcludesTeammatesBeforeTheWindow(t *testing.T) {
+	o := newWSOrg(t)
+	const team = "tm_large"
+	members := make([]string, 0, 110)
+	for i := range 110 {
+		handle := fmt.Sprintf("a%03d", i)
+		members = append(members, handle)
+		o.h.viewer.see(api.Profile{Handle: handle, Name: handle}, o.now, o.now, "")
+	}
+	if err := o.st.ChangeTeams(func(teams *[]store.Team) error {
+		*teams = append(*teams, store.Team{ID: team, Name: "Large team", Members: members})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	hasMia := func(rows []api.Person) bool {
+		return slices.ContainsFunc(rows, func(p api.Person) bool { return p.Handle == "mia" })
+	}
+	var before, after api.People
+	o.do(t, "santosh", "GET", "/v1/searchref/people", -1, nil, 200, &before)
+	if !before.Truncated || hasMia(before.People) {
+		t.Fatal("the ordinary directory did not demonstrate a crowded first page")
+	}
+	o.do(t, "santosh", "GET", "/v1/searchref/people?exclude_team="+team, -1, nil, 200, &after)
+	if after.Truncated || !hasMia(after.People) {
+		t.Fatalf("team members filled the filtered directory window: got %d people, truncated %v", len(after.People), after.Truncated)
+	}
+	for _, person := range after.People {
+		if slices.Contains(members, person.Handle) || person.You || person.Role != roleMember {
+			t.Fatalf("ineligible teammate %+v", person)
+		}
+	}
+	o.do(t, "santosh", "GET", "/v1/searchref/people?exclude_team=tm_missing", -1, nil, 404, nil)
 }

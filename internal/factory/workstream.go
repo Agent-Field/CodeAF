@@ -24,6 +24,9 @@ import (
 type OrgWorkstream struct {
 	FactoryProofRecipients []string        `json:"factory_proof_recipients,omitempty"`
 	AgentReadScope         *AgentReadScope `json:"agent_read_scope,omitempty"`
+	// TaskPageReadGeneration keeps task history separate after task page permissions change,
+	// including when all restricted pages have been removed.
+	TaskPageReadGeneration uint64 `json:"task_page_read_generation,omitempty"`
 	// AgentPause, when set, holds the project agent's future work: no task
 	// run, agent turn or order run starts until it is resumed. Work already
 	// running goes on (Stop ends it).
@@ -151,6 +154,9 @@ type WorkstreamPage struct {
 	Kind      string `json:"kind" jsonschema:"enum=overview,enum=page,enum=decisions,enum=spec,enum=runbook,enum=research"`
 	UpdatedAt string `json:"updated_at"`
 	UpdatedBy string `json:"updated_by"`
+	// ReadByJobs controls sharing this page with project tasks. An absent
+	// setting keeps legacy file access and omits the page from shared context.
+	ReadByJobs *bool `json:"read_by_jobs,omitempty"`
 	// Rev counts every change to this one page, so two people changing two
 	// different pages never refuse each other; a page's place in the list is
 	// its order.
@@ -162,6 +168,11 @@ type WorkstreamPage struct {
 	// and marks it does not know and send that deletion to everyone, so the
 	// server refuses its writes to the page (api.FeatureOrgPageFormat).
 	Format int `json:"format,omitempty"`
+}
+
+// TaskReadRestricted is an explicit denial. An unset page keeps legacy file access.
+func (p WorkstreamPage) TaskReadRestricted() bool {
+	return p.ReadByJobs != nil && !*p.ReadByJobs
 }
 
 // The page formats this server knows. PageFormatFirst is every page's until

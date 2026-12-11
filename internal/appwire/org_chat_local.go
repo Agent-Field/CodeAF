@@ -1,8 +1,10 @@
 package appwire
 
 import (
+	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -48,12 +50,19 @@ type OrgChatLocalSendParams struct {
 // OrgChatLocalTurn is the turn the engine is asked to quote or run, after
 // the fence held: Model is the chat's own ("" for this computer's default).
 type OrgChatLocalTurn struct {
-	Connection string
-	ID         string
-	Chat       string
-	Model      string
-	Text       string
-	Approval   string
+	Connection  string
+	ID          string
+	Chat        string
+	Model       string
+	Text        string
+	Approval    string
+	Signer      string
+	CheckSigner func() error
+	// TaskPages is the currently shared project context for a chat linked
+	// to a task. It comes from the server and is separate from what was typed.
+	TaskPages []api.TaskContextPage
+	// ReadTaskPages uses the same signed organization session for later model calls.
+	ReadTaskPages func(context.Context) ([]api.TaskContextPage, error)
 }
 
 // OrgChatLocalResult is the estimate, or the local agent the turn runs in.
@@ -74,6 +83,7 @@ type orgChatLocalRow struct {
 	ID    string `json:"id"`
 	RunOn string `json:"run_on"`
 	Model string `json:"model"`
+	Task  string `json:"task"`
 }
 
 // orgChatLocalFence is nil when this computer may run chat's turn now, else
@@ -131,12 +141,46 @@ func init() {
 			return nil, Errorf(CodeBadParams, "approval is the one an estimate gave")
 		}
 
+		scope, check, err := orgSearchScope(context.Background(), o, conn)
+		if err != nil {
+			return nil, err
+		}
 		ctx, cancel := factoryCall()
 		defer cancel()
+		read := func(turn context.Context, request OrgRequest, response any) error {
+			scoped, stop := context.WithTimeout(scope, factoryCallBudget)
+			defer stop()
+			untilTurnEnds := context.AfterFunc(turn, stop)
+			defer untilTurnEnds()
+			if err := turn.Err(); err != nil {
+				return err
+			}
+			if err := o.FactoryOrgCall(scoped, conn, request, response); err != nil {
+				return err
+			}
+			if err := check(); err != nil {
+				return err
+			}
+			return turn.Err()
+		}
+		readSigner := func(ctx context.Context) (string, error) {
+			var me struct {
+				Handle string `json:"handle"`
+			}
+			err := read(ctx, OrgRequest{Method: http.MethodGet, Path: "/v1/me"}, &me)
+			return me.Handle, err
+		}
+		signer, err := readSigner(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if signer == "" {
+			return nil, Errorf(CodeSignedOut, "sign in to this organization to run the chat")
+		}
 		var list struct {
 			Chats []orgChatLocalRow `json:"chats"`
 		}
-		if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: path + "/chats"}, &list); err != nil {
+		if err := read(ctx, OrgRequest{Method: http.MethodGet, Path: path + "/chats"}, &list); err != nil {
 			return nil, err
 		}
 		var row *orgChatLocalRow
@@ -147,15 +191,44 @@ func init() {
 		}
 		var agent OrgWorkstreamAgent
 		q := url.Values{"chat": {chat}}
-		if err := o.FactoryOrgCall(ctx, conn, OrgRequest{Method: http.MethodGet, Path: path + "/agent?" + q.Encode()}, &agent); err != nil {
+		if err := read(ctx, OrgRequest{Method: http.MethodGet, Path: path + "/agent?" + q.Encode()}, &agent); err != nil {
 			return nil, err
 		}
 		if err := orgChatLocalFence(strings.TrimSpace(runner.OrgRunnerID()), row, agent); err != nil {
 			return nil, err
 		}
+		var pages []api.TaskContextPage
+		var readPages func(context.Context) ([]api.TaskContextPage, error)
+		if row.Task != "" {
+			var features api.Features
+			if err := read(ctx, OrgRequest{Method: http.MethodGet, Path: "/v1/features"}, &features); err != nil {
+				return nil, err
+			}
+			if slices.Contains(features.Features, api.FeatureOrgPageTaskRead) {
+				readPages = func(turn context.Context) ([]api.TaskContextPage, error) {
+					var taskContext api.ProjectTaskContext
+					if err := read(turn, OrgRequest{Method: http.MethodGet, Path: path + "/task-context", MaxAnswer: 2 << 20}, &taskContext); err != nil {
+						return nil, err
+					}
+					current, err := readSigner(turn)
+					if err != nil {
+						return nil, err
+					}
+					if current != signer {
+						return nil, Errorf(CodeConflict, "the sign-in changed while the shared task documents were loading")
+					}
+					return taskContext.Pages, nil
+				}
+				pages, err = readPages(ctx)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
 		got, err := runner.RunOrgChatLocal(OrgChatLocalTurn{
 			Connection: conn, ID: strings.TrimSpace(p.ID), Chat: chat,
-			Model: strings.TrimSpace(row.Model), Text: text, Approval: approval,
+			Model: strings.TrimSpace(row.Model), Text: text, Approval: approval, Signer: signer, CheckSigner: check,
+			TaskPages: pages, ReadTaskPages: readPages,
 		})
 		return &got, err
 	})

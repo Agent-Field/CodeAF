@@ -294,6 +294,7 @@ type Handler struct {
 	agentDesk agentDesk
 	// runOnStates is what runner chats' computers last said (chat_run_on_state.go).
 	runOnStates             runOnStates
+	taskChatStarts          sync.Mutex
 	commentQuotes           commentQuotes
 	taskRetryQuotes         taskRetryQuotes
 	afiMu                   sync.Mutex

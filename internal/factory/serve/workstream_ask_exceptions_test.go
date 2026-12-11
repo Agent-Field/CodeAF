@@ -102,8 +102,8 @@ func TestTooManyAsksSuggestAnExceptionAndYesDecidesThatKind(t *testing.T) {
 		t.Fatalf("a save that did not mention exceptions wiped them: %+v", cur.Rules)
 	}
 	packet, _ := o.h.taskPacket(ctx, d, list.Tasks[0].ID, "Go")
-	if !strings.Contains(packet, "Decided without asking here: docs wording.") || !strings.Contains(packet, "names its kind") {
-		t.Errorf("the run is not told the exceptions:\n%s", packet)
+	if !strings.Contains(packet.modelText(), "Decided without asking here: docs wording.") || !strings.Contains(packet.modelText(), "names its kind") {
+		t.Errorf("the run is not told the exceptions:\n%s", packet.modelText())
 	}
 }
 

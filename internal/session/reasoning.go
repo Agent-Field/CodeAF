@@ -54,7 +54,7 @@ func (b *reasoningBuffer) writeAt(event provider.StreamEvent, at time.Time) {
 	}
 	// THE THINKING IS TIMED WHATEVER CHANNEL IT CAME ON: working fenced in the
 	// answer is not replayed, but the person watched it all the same.
-	if event.Delta != "" || len(event.ReasoningDetails) > 0 {
+	if event.ReasoningRedacted || event.Delta != "" || len(event.ReasoningDetails) > 0 {
 		if b.first.IsZero() {
 			b.first = at
 		}
@@ -65,7 +65,7 @@ func (b *reasoningBuffer) writeAt(event provider.StreamEvent, at time.Time) {
 	// (internal/provider's answer.go), so there is nothing to replay it under —
 	// and the encoder refuses an unnamed field outright rather than guess
 	// ([provider.MessageReasoning]). It is shown and never sent back.
-	if event.FromAnswer {
+	if event.FromAnswer || event.ReasoningRedacted {
 		return
 	}
 	if b.reasoning.Field == "" && event.ReasoningField != "" {

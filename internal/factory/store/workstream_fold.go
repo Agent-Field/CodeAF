@@ -200,7 +200,9 @@ func (st *Store) FoldWorkstream(from, to string, undo bool, now time.Time, guard
 			for _, id := range []string{from, to} {
 				cur := restoredRows[id]
 				cur.Rev = max(cur.Rev, all[to].Rev) + 1
-				if err = putWorkstream(tx, cur); err != nil {
+				// A restored page list must not roll back the task history generation.
+				stampTaskPageReadGeneration(all[id], &cur)
+				if err = writeWorkstream(tx, cur); err != nil {
 					return err
 				}
 			}

@@ -62,6 +62,9 @@ func TestTeamSuggestionsAndTeammatesCarryCollaborationEvidence(t *testing.T) {
 	if string(got) != want {
 		t.Fatalf("teammates = %s, want %s", got, want)
 	}
+	if !slices.Contains(e.routes, "GET /v1/searchref/people?exclude_team=tm_new") {
+		t.Fatalf("the signed directory read did not request server-side membership exclusion: %v", e.routes)
+	}
 	if last := e.routes[len(e.routes)-1]; last != "GET /v1/searchref/collaboration?people=abir&people=zoe&with_me=1" {
 		t.Fatalf("routes = %v", e.routes)
 	}

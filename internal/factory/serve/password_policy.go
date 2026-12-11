@@ -248,7 +248,9 @@ func dropFormat(r rune) rune {
 // containsUsername is whether the password holds the username, compared
 // squashed (so "S.a.n.t.o.s.h" holds santosh). A username of one or two
 // letters and digits is left out: nearly every password holds two letters.
+const passwordUsernameMin = 3
+
 func containsUsername(normal, username string) bool {
 	name := squash(username)
-	return len(name) >= 3 && strings.Contains(squash(normal), name)
+	return len(name) >= passwordUsernameMin && strings.Contains(squash(normal), name)
 }

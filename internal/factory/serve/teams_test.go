@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/live"
+	"github.com/Agent-Field/codeaf/internal/factory/record"
 )
 
 // teamsFixture is a team organization whose operator holds operator-secret,
@@ -93,6 +95,68 @@ func TestOnlyTheOperatorShapesTeamsAndEveryMemberReadsThem(t *testing.T) {
 	}
 	if members := f.h.Membership().Members(platform.ID); strings.Join(members, ",") != "priya" {
 		t.Fatalf("Members: %v", members)
+	}
+}
+
+func TestConcurrentTeamAddsRecordOneMembershipChange(t *testing.T) {
+	f, member, other := teamsFixture(t)
+	const op = "operator-secret"
+	var team api.Team
+	f.request(t, "POST", "/v1/teams", op, api.TeamName{Name: "Engineering"}, 200, &team)
+	path := "/v1/teams/" + team.ID + "/members/priya"
+	var requests sync.WaitGroup
+	for range 5 {
+		requests.Go(func() {
+			w := identityRequest(f.h, "PUT", path, "", op, nil)
+			if w.Code != 200 {
+				t.Errorf("add: %d %s", w.Code, w.Body)
+			}
+		})
+	}
+	requests.Wait()
+	f.request(t, "PUT", path, op, nil, 200, &team)
+	if !slices.Equal(team.Members, []string{"priya"}) {
+		t.Fatalf("team members: %v", team.Members)
+	}
+	var activity struct{ Events []record.Event }
+	f.request(t, "GET", "/v1/activity?on=team:"+team.ID, member, nil, 200, &activity)
+	if got := said(activity.Events); got != "owner created team; owner added to team" {
+		t.Errorf("team activity: %s", got)
+	}
+	events, _, err := live.Read(f.st.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, event := range events {
+		if event.Kind == api.TeamChangedKind {
+			count++
+		}
+	}
+	if count != 2 {
+		t.Errorf("got %d team change events, want one for creation and one for addition", count)
+	}
+	read := func(token string) []factory.ActivityNotice {
+		var feed factory.ActivityFeed
+		f.request(t, "GET", "/v1/profile/activity", token, nil, 200, &feed)
+		return feed.Notices
+	}
+	const title = "Added to Engineering"
+	notices, unread := noticesTitled(read(member), title)
+	if len(notices) != 1 || unread != 1 || notices[0].Target != (factory.ActivityTarget{Kind: "team", Object: team.ID}) {
+		t.Fatalf("want one unread team notice, got %+v", notices)
+	}
+	if notices, _ := noticesTitled(read(other), title); len(notices) > 0 {
+		t.Fatalf("team notice leaked to someone who was not added: %+v", notices)
+	}
+	f.request(t, "DELETE", path, op, nil, 200, nil)
+	if notices, _ := noticesTitled(read(member), title); len(notices) > 0 {
+		t.Fatalf("after removal the team notice must be redacted: %+v", notices)
+	}
+	f.request(t, "PUT", path, op, nil, 200, nil)
+	notices, _ = noticesTitled(read(member), title)
+	if len(notices) != 2 || notices[0].ID == notices[1].ID {
+		t.Fatalf("a later addition has a new notice: %+v", notices)
 	}
 }
 

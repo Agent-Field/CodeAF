@@ -71,11 +71,11 @@ func init() {
 			return nil, err
 		}
 		defer checkOrgSearchReply(&result, &err, check)
-		return readDirectoryCandidates(ctx, o, conn, query, recipient)
+		return readDirectoryCandidates(ctx, o, conn, query, recipient, "", nil)
 	})
 }
 
-func readDirectoryCandidates(ctx context.Context, o FactoryOrg, conn, query, recipient string) (*directoryCandidates, error) {
+func readDirectoryCandidates(ctx context.Context, o FactoryOrg, conn, query, recipient, excludedTeam string, excludedHandles []string) (*directoryCandidates, error) {
 	path := "/v1/people"
 	params := url.Values{}
 	if query != "" {
@@ -84,6 +84,9 @@ func readDirectoryCandidates(ctx context.Context, o FactoryOrg, conn, query, rec
 	if recipient != "" {
 		params.Set("recipient", recipient)
 	}
+	if excludedTeam != "" {
+		params.Set("exclude_team", excludedTeam)
+	}
 	if len(params) != 0 {
 		path += "?" + params.Encode()
 	}
@@ -91,9 +94,13 @@ func readDirectoryCandidates(ctx context.Context, o FactoryOrg, conn, query, rec
 	if err := searchRefRead(ctx, o, conn, path, false, &directory); err != nil {
 		return nil, err
 	}
+	excluded := make(map[string]bool, len(excludedHandles))
+	for _, handle := range excludedHandles {
+		excluded[handle] = true
+	}
 	out := &directoryCandidates{People: []directoryCandidate{}}
 	for _, person := range directory.People {
-		if person.You || person.Role != "member" || person.Handle == "" || recipient != "" && person.Handle != recipient {
+		if person.You || person.Role != "member" || person.Handle == "" || excluded[person.Handle] || recipient != "" && person.Handle != recipient {
 			continue
 		}
 		if query != "" && searchtext.Relevance(person.Handle, query) == 3 && searchtext.Relevance(person.Name, query) == 3 {

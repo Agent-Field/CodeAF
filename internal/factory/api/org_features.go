@@ -33,9 +33,17 @@ const (
 	// server without the word refuses the verb, so a client offers the reply
 	// only when hello and the organization's list both say it.
 	FeatureOrgCanvasReply = "org_canvas_reply"
+	// FeatureOrgCanvasApplyChecked applies edits only at the reviewed canvas
+	// sequence: POST /v1/canvases/{id}/ops/checked (factory.org_canvas_apply_checked).
+	FeatureOrgCanvasApplyChecked = "org_canvas_apply_checked"
+	// FeatureOrgCanvasApplyCheckedSigned also holds a reviewed write to its signed-in author.
+	FeatureOrgCanvasApplyCheckedSigned = "org_canvas_apply_checked_signed"
 	// FeatureOrgChatPayer is who pays for a chat before anyone types: GET
 	// /v1/me/chat-payer (factory.org_chat_payer).
 	FeatureOrgChatPayer = "org_chat_payer"
+	// FeatureOrgTaskChat is task-linked private runner chats on
+	// POST /v1/workstreams/{id}/chats (factory.org_workstream_chat_new).
+	FeatureOrgTaskChat = "org_task_chat"
 	// FeatureOrgCodingChatProject is the project a chat on the organization's
 	// server is filed in: GET and POST /v1/hosted/sessions/{id}/project
 	// (factory.org_hosted_project, factory.org_hosted_file) and the coding
@@ -104,6 +112,9 @@ const (
 	// drops it, so a client sends it only where hello and the organization's
 	// list both say this word.
 	FeatureOrgPageFormat = "org_page_format"
+	// FeatureOrgPageTaskRead is per-page task context sharing and the
+	// project.task_context read. Changes use the page's own revision.
+	FeatureOrgPageTaskRead = "org_page_task_read"
 )
 
 // HostedFirstTurnMoved is the exact sentence a hosted chat's wire refuses a

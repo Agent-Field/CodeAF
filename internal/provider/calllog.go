@@ -451,7 +451,7 @@ func (c *Client) record(facts recordFacts) {
 		EmptyAtCeiling: c.emptyAtCeiling(facts.request, facts.response),
 	}
 	if facts.err != nil {
-		record.Error = calllog.ClipError(string(trace.Scrub([]byte(namedCancel(facts.ctx, facts.err)))))
+		record.Error = calllog.ClipError(string(trace.Scrub([]byte(namedCancel(facts.ctx, SafeModelError(facts.ctx, facts.err))))))
 	}
 	// ── A FAILURE IS PRICED LIKE AN ANSWER, BECAUSE IT WAS BILLED LIKE ONE
 	//
@@ -557,7 +557,7 @@ func (c *Client) record(facts recordFacts) {
 		// about one attempt already said which attempt it was.
 		record.Attempt = facts.knobs.trace.attempts
 	}
-	if calllog.Bodies() && calllog.Path() != "" {
+	if !transientMessages(facts.ctx) && calllog.Bodies() && calllog.Path() != "" {
 		if facts.knobs.trace != nil {
 			record.RequestBody = string(trace.Scrub(facts.knobs.trace.body))
 		}
@@ -595,8 +595,11 @@ func (c *Client) record(facts recordFacts) {
 // before the wire has said anything, and its body file would be overwritten by
 // its own successor a moment later — the same record, paid for twice.
 func (c *Client) recordBodies(facts recordFacts, record calllog.Record, model string) {
+	if transientMessages(facts.ctx) || facts.phase == calllog.PhaseStart {
+		return
+	}
 	recorder := trace.For(facts.ctx)
-	if recorder == nil || facts.phase == calllog.PhaseStart {
+	if recorder == nil {
 		return
 	}
 	body := trace.CallBody{
@@ -829,6 +832,42 @@ func builtString(builder *strings.Builder) string {
 	}
 	return builder.String()
 }
+
+// SafeModelError omits provider-controlled strings when a transient prompt
+// may have been echoed. Keep typed request classifications for recovery.
+func SafeModelError(ctx context.Context, err error) error {
+	if err == nil || !transientMessages(ctx) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if errors.Is(err, ErrRequestEvidenceChanged) {
+		return ErrRequestEvidenceChanged
+	}
+	var refusal *APIError
+	if errors.As(err, &refusal) && refusal != nil {
+		safe := *refusal
+		safe.redactedAccountRefusal = refusal.AccountCannotPay()
+		safe.redactedExpiredKey = refusal.KeyExpired()
+		safe.redactedFromUpstream = refusal.FromUpstream()
+		safe.Message = "the provider rejected the request"
+		safe.Body, safe.Raw, safe.Provider = "", "", ""
+		if safe.Code != "model_not_found" {
+			safe.Code = ""
+		}
+		var chain *RefusalError
+		if errors.As(err, &chain) && chain != nil {
+			safeChain := *chain
+			safeChain.Refusal = &safe
+			return &safeChain
+		}
+		return &safe
+	}
+	return transientModelError{err}
+}
+
+type transientModelError struct{ cause error }
+
+func (e transientModelError) Error() string { return "the model request failed" }
+func (e transientModelError) Unwrap() error { return e.cause }
 
 // namedCancel is the error a row carries, with WHOEVER CANCELLED THE CALL on it.
 //

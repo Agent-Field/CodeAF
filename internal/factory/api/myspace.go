@@ -90,6 +90,8 @@ type AgentChat struct {
 	// of their own computers, absent when it runs on the server. Hello
 	// org_chat_run_on.
 	RunOn string `json:"run_on,omitempty"`
+	// Task links this caller's coding chat to an assigned task in this project.
+	Task string `json:"task,omitempty"`
 	// Parts are the models the chat's parts use, as the server would run
 	// them now: ChatPartAnswer for its turns, ChatPartPlanning for a planning
 	// quote and its turn. A part with no model is left out. Hello
@@ -169,6 +171,8 @@ type OtherChat struct {
 // filled from the chat's first message.
 type AgentChatNew struct {
 	Title string `json:"title,omitempty"`
+	// Task opens or resumes the caller's private runner chat for this task.
+	Task string `json:"task,omitempty"`
 	// Agent is the id of a named agent to talk to instead of Afi: one of the
 	// caller's own in their space, or one the workstream lists.
 	Agent string `json:"agent,omitempty"`

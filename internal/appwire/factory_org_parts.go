@@ -123,24 +123,26 @@ type OrgPageParams struct {
 // the end when left out.
 type OrgPageCreateParams struct {
 	OrgConn
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Kind   string `json:"kind,omitempty"`
-	Parent string `json:"parent,omitempty"`
-	Index  *int   `json:"index,omitempty"`
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Kind       string `json:"kind,omitempty"`
+	Parent     string `json:"parent,omitempty"`
+	Index      *int   `json:"index,omitempty"`
+	ReadByJobs *bool  `json:"read_by_jobs,omitempty"`
 }
 
 // OrgPageUpdateParams renames, re-kinds or moves one page, guarded by the
 // PAGE's rev. Parent "" moves it to the top.
 type OrgPageUpdateParams struct {
 	OrgConn
-	ID     string  `json:"id"`
-	Page   string  `json:"page"`
-	Rev    int     `json:"rev"`
-	Title  *string `json:"title,omitempty"`
-	Kind   *string `json:"kind,omitempty"`
-	Parent *string `json:"parent,omitempty"`
-	Index  *int    `json:"index,omitempty"`
+	ID         string  `json:"id"`
+	Page       string  `json:"page"`
+	Rev        int     `json:"rev"`
+	Title      *string `json:"title,omitempty"`
+	Kind       *string `json:"kind,omitempty"`
+	Parent     *string `json:"parent,omitempty"`
+	Index      *int    `json:"index,omitempty"`
+	ReadByJobs *bool   `json:"read_by_jobs,omitempty"`
 }
 
 // OrgPageVersionParams names one version of one page.
@@ -297,6 +299,7 @@ func withFactoryOrgPartsFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgWorkstreamParts)
 		hello = withFeature(hello, FeatureOrgPageSuggestComment)
 		hello = withFeature(hello, FeatureOrgPageFormat)
+		hello = withFeature(hello, api.FeatureOrgPageTaskRead)
 	}
 	return hello
 }
@@ -315,12 +318,7 @@ func init() {
 		if !plainText(strings.TrimSpace(p.Title), 300) && strings.TrimSpace(p.Title) != "" {
 			return OrgRequest{}, Errorf(CodeBadParams, "title is one line of at most 300 characters")
 		}
-		body := struct {
-			Title  string `json:"title"`
-			Kind   string `json:"kind,omitempty"`
-			Parent string `json:"parent,omitempty"`
-			Index  *int   `json:"index,omitempty"`
-		}{strings.TrimSpace(p.Title), p.Kind, p.Parent, p.Index}
+		body := api.PageNew{Title: strings.TrimSpace(p.Title), Kind: p.Kind, Parent: p.Parent, Index: p.Index, ReadByJobs: p.ReadByJobs}
 		return OrgRequest{Method: http.MethodPost, Path: path + "/pages", Body: body}, nil
 	}), ws)
 	methods["factory.org_workstream_page_update"] = filled(orgMethod[OrgPageUpdateParams, OrgWorkstream]("factory.org_workstream_page_update", func(p OrgPageUpdateParams) (OrgRequest, error) {
@@ -332,12 +330,7 @@ func init() {
 		if err != nil {
 			return OrgRequest{}, err
 		}
-		body := struct {
-			Title  *string `json:"title,omitempty"`
-			Kind   *string `json:"kind,omitempty"`
-			Parent *string `json:"parent,omitempty"`
-			Index  *int    `json:"index,omitempty"`
-		}{p.Title, p.Kind, p.Parent, p.Index}
+		body := api.PagePatch{Title: p.Title, Kind: p.Kind, Parent: p.Parent, Index: p.Index, ReadByJobs: p.ReadByJobs}
 		return OrgRequest{Method: http.MethodPatch, Path: path, Body: body, IfMatch: rev}, nil
 	}), ws)
 	methods["factory.org_workstream_page_delete"] = filled(orgMethod[OrgPageParams, OrgWorkstream]("factory.org_workstream_page_delete", func(p OrgPageParams) (OrgRequest, error) {

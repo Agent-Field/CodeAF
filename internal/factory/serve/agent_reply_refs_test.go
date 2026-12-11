@@ -14,19 +14,27 @@ func TestAfiReplyReferencesOnlyRowsReadInTheTurn(t *testing.T) {
 	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Roadmap"})
 	path := "/v1/workstreams/" + ws.ID
 	made := o.task(t, "santosh", path, api.TaskCreate{Title: "Release checklist", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh"}})
+	other := o.task(t, "santosh", path, api.TaskCreate{Title: "Other task", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh"}})
+	o.do(t, "santosh", "PATCH", path+"/tasks/"+other.ID, int(other.Rev),
+		api.TaskPatchBody{"owner": factory.TaskOwner{Kind: factory.TaskOwnerEveryone}}, 200, nil)
 	o.serverMode(t, func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error) {
 		if turn.Text == "Read the task" {
 			if _, err := turn.Door.(workDoor).Work(ctx, "ws_tasks", json.RawMessage(`{"task":"`+made.ID+`"}`)); err != nil {
 				return AgentTurnEnd{}, err
 			}
 		}
-		turn.Step(api.AgentEntryAgent, "The Release checklist is ready. Invented task is not.", "", false)
+		if turn.Text == "Read my assignments" {
+			if _, err := turn.Door.(workDoor).Work(ctx, "ws_tasks", json.RawMessage(`{"assigned_to_me":true}`)); err != nil {
+				return AgentTurnEnd{}, err
+			}
+		}
+		turn.Step(api.AgentEntryAgent, "The Release checklist is ready. Other task and Invented task are unrelated.", "", false)
 		return AgentTurnEnd{}, nil
 	})
 	for _, tc := range []struct {
 		text string
 		want bool
-	}{{"Read the task", true}, {"Answer without reading", false}} {
+	}{{"Read the task", true}, {"Read my assignments", true}, {"Answer without reading", false}} {
 		o.do(t, "santosh", "POST", path+"/agent/messages", -1, api.AgentMessageNew{Text: tc.text}, 202, nil)
 		o.settle()
 		var out struct {

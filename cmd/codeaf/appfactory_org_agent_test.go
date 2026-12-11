@@ -131,11 +131,12 @@ func TestOrgWorkstreamAgentEventsAreRelayed(t *testing.T) {
 	var teams appwire.OrgTeams
 	wire.must("factory.teams", map[string]any{"connection": id}, &teams)
 	nextOpening(t, o)
-	o.frames <- "id: 3\nevent: agent.entry\ndata: {\"id\":\"ws_2\",\"entry\":{\"seq\":7,\"at\":\"2026-11-13T00:00:00Z\",\"kind\":\"agent\",\"by\":\"mia\",\"text\":\"Done.\",\"turn\":\"turn_1\"}}\n\n"
+	o.frames <- "id: 3\nevent: agent.entry\ndata: {\"id\":\"ws_2\",\"entry\":{\"seq\":7,\"at\":\"2026-11-13T00:00:00Z\",\"kind\":\"agent\",\"by\":\"mia\",\"text\":\"Done.\",\"turn\":\"turn_1\",\"references\":[{\"kind\":\"task\",\"id\":\"tk_1\",\"title\":\"Checklist\"}],\"read\":[{\"kind\":\"task\",\"id\":\"tk_1\",\"title\":\"Checklist\"}]}}\n\n"
 	o.frames <- "id: 4\nevent: agent.state\ndata: {\"id\":\"ws_2\",\"state\":\"idle\"}\n\n"
 	for i, want := range []func(appwire.FactoryOrgWorkstreamAgent) bool{
 		func(e appwire.FactoryOrgWorkstreamAgent) bool {
-			return e.Entry != nil && e.Entry.Seq == 7 && e.Entry.Text == "Done." && e.Entry.By == "mia" && e.State == nil
+			return e.Entry != nil && e.Entry.Seq == 7 && e.Entry.Text == "Done." && e.Entry.By == "mia" && e.State == nil &&
+				len(e.Entry.References) == 1 && e.Entry.References[0].ID == "tk_1" && len(e.Entry.Read) == 1
 		},
 		func(e appwire.FactoryOrgWorkstreamAgent) bool {
 			return e.State != nil && e.State.State == "idle" && e.Entry == nil

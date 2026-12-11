@@ -104,8 +104,11 @@ func (h *Handler) createInvite(r *http.Request, in api.InviteNew) (api.Invite, s
 		}
 		in.Email = strings.ToLower(in.Email)
 	}
-	if in.Email == "" && in.Name == "" {
-		return api.Invite{}, "", inviteInvalid("an invite needs an email, or at least a name")
+	if in.Generic && (in.Name != "" || in.Email != "") {
+		return api.Invite{}, "", inviteInvalid("a generic invite does not name a recipient")
+	}
+	if !in.Generic && in.Email == "" && in.Name == "" {
+		return api.Invite{}, "", inviteInvalid("an invite needs an email, a name or a generic link")
 	}
 	if len(in.Name) > 120 {
 		return api.Invite{}, "", inviteInvalid("a name is at most 120 characters")
@@ -184,7 +187,7 @@ func sameInvitee(old tokens.Token, in api.InviteNew, now time.Time) bool {
 	if in.Email != "" {
 		return strings.EqualFold(old.Invite.Email, in.Email)
 	}
-	return old.Invite.Email == "" && strings.EqualFold(old.Invite.Name, in.Name)
+	return in.Name != "" && old.Invite.Email == "" && strings.EqualFold(old.Invite.Name, in.Name)
 }
 
 func mergeIDs(a, b []string) []string {
@@ -207,7 +210,10 @@ func inviteeWords(t tokens.Token) string {
 	if t.Invite.Email != "" {
 		return t.Invite.Email
 	}
-	return t.Invite.Name
+	if t.Invite.Name != "" {
+		return t.Invite.Name
+	}
+	return "an unnamed invitee"
 }
 
 // inviteWorkstreams checks each id names a workstream and answers the ones
@@ -322,7 +328,8 @@ func (h *Handler) inviteWire(row tokens.Token, now time.Time) api.Invite {
 	out := api.Invite{ID: row.ID, Ref: tokens.InviteRef(row.ID), Email: inv.Email, Name: inv.Name, Team: inv.Team,
 		Workstreams: slices.Clone(inv.Workstreams), WorkstreamNames: []string{}, InvitedBy: row.InvitedBy, Guest: inv.Guest,
 		CreatedAt: row.Created, ExpiresAt: row.Expires, State: api.InviteInvited, Handle: inv.Handle,
-		Emailed: !inv.Emailed.IsZero() && !inv.Emailed.Before(row.Expires.Add(-tokens.HumanLinkTTL))}
+		Emailed:  !inv.Emailed.IsZero() && !inv.Emailed.Before(row.Expires.Add(-tokens.HumanLinkTTL)),
+		Copyable: canCopyInvite(row, now)}
 	if out.Workstreams == nil {
 		out.Workstreams = []string{}
 	}
@@ -357,7 +364,7 @@ func (h *Handler) listInvites(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.now()
-	out := api.Invites{Invites: []api.Invite{}, Mailer: h.config.SendMail != nil}
+	out := api.Invites{Invites: []api.Invite{}, Mailer: h.config.SendMail != nil, GenericLinks: true}
 	for _, row := range rows {
 		if row.Invite == nil || row.Revoked && row.DeclinedAt.IsZero() {
 			continue
@@ -366,6 +373,11 @@ func (h *Handler) listInvites(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.SliceStable(out.Invites, func(i, j int) bool { return out.Invites[i].CreatedAt.Before(out.Invites[j].CreatedAt) })
 	h.write(w, http.StatusOK, out)
+}
+
+func canCopyInvite(row tokens.Token, now time.Time) bool {
+	return row.Invite != nil && !row.Revoked && row.Token != "" && !row.Expires.IsZero() &&
+		row.Reason(now) == "" && row.Used() == 0 && row.Invite.Settled.IsZero()
 }
 
 // copyInvite reads the existing link without refreshing or mailing it.
@@ -382,7 +394,7 @@ func (h *Handler) copyInvite(w http.ResponseWriter, r *http.Request) {
 		if row.ID != id || row.Invite == nil || row.Revoked {
 			continue
 		}
-		if row.Token == "" || row.Expires.IsZero() || row.Reason(h.now()) != "" || row.Used() > 0 || !row.Invite.Settled.IsZero() {
+		if !canCopyInvite(row, h.now()) {
 			h.fail(w, http.StatusUnprocessableEntity, "only a pending, unexpired invitation can be copied")
 			return
 		}

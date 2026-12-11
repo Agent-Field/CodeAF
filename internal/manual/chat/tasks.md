@@ -2124,7 +2124,7 @@ colour; queued and waiting names are muted, headings are muted with dim counts,
 and the room you are standing in is the one row in the accent. A glance at the column lands
 on what is moving.
 
-## Background jobs on the column — the jobs list on the right, what is running in the background, why a long command shows on the right, the row for a server, build or watch
+## Background jobs on the column — the jobs list on the right, what is running in the background, why a long command shows on the right, the row for a dev server, build or watch
 
 **A background job is not a row among the tasks.** It used to sit in the roster with the
 tasks. It is now a **third section** on the same column, under the tasks and the

@@ -102,6 +102,10 @@ type AccessFactory struct {
 	// "password", "github". A server older than password accounts omits it,
 	// which a client reads as GitHub only.
 	SignIn []string `json:"sign_in,omitempty"`
+	// InvitedName is the display name supplied by the sender of a ready invitation.
+	InvitedName string `json:"invited_name,omitempty"`
+	// PasswordPolicy describes the length and username checks for password sign-up.
+	PasswordPolicy *PasswordPolicy `json:"password_policy,omitempty"`
 	// ModelAccess says whose model access agents in this organization's
 	// projects use: "organization" when its server runs them with the model
 	// keys the operator set there, "member" when each runs on the driving
@@ -113,6 +117,12 @@ type AccessFactory struct {
 	// its projects run on the organization's model access. Only a link that
 	// matched carries it; absent when the organization holds none.
 	ModelProviders []string `json:"model_providers,omitempty"`
+}
+
+type PasswordPolicy struct {
+	MinCharacters              int `json:"min_characters"`
+	MaxBytes                   int `json:"max_bytes"`
+	MinUsernameLettersOrDigits int `json:"min_username_letters_or_digits"`
 }
 
 // The values AccessFactory.ModelAccess may hold.

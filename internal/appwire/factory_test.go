@@ -258,8 +258,11 @@ func TestFactoryResultsHaveNoSecretField(t *testing.T) {
 		for i := 0; i < ty.NumField(); i++ {
 			f := ty.Field(i)
 			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			// The sign-up policy exposes numeric limits. Still walk its fields.
+			policy := ty == reflect.TypeFor[api.AccessFactory]() && name == "password_policy" &&
+				f.Type == reflect.TypeFor[*api.PasswordPolicy]()
 			for _, s := range secret {
-				if strings.Contains(strings.ToLower(name), s) {
+				if strings.Contains(strings.ToLower(name), s) && !policy {
 					t.Errorf("%s: %s.%s (%q) looks like a credential", where, ty.Name(), f.Name, name)
 				}
 			}

@@ -1,11 +1,18 @@
 package appwire
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+)
 
 // FeatureOrgChatRunOn says factory.org_workstream_chat_new takes run_on
 // ("server" or "runner:<id>", one of the caller's own computers) and chat
 // rows carry it.
 const FeatureOrgChatRunOn = "org_chat_run_on"
+
+// FeatureOrgTaskChat links a private runner chat to its owner's assigned task.
+const FeatureOrgTaskChat = api.FeatureOrgTaskChat
 
 // Hello words of big-work3 lane w4. Add a line to the hook below for each
 // new word, keyed on the interface the engine must implement.
@@ -13,6 +20,7 @@ func init() {
 	bigWork3Hooks = append(bigWork3Hooks, func(hello Hello, e Engine) Hello {
 		if _, ok := e.(FactoryOrg); ok {
 			hello = withFeature(hello, FeatureOrgChatRunOn)
+			hello = withFeature(hello, FeatureOrgTaskChat)
 		}
 		return hello
 	})

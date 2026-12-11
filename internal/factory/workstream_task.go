@@ -1529,7 +1529,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		// from whom to whom.
 		d := *p.DoneBy
 		switch {
-		case !MayChangeDoer(t, a):
+		case !MayChangeDoer(before, a):
 			return TaskChange{}, TaskRefused("only the task's owner or whoever looks after the workstream changes who does it")
 		case t.DoneBy.Kind == TaskByFactory:
 			return TaskChange{}, TaskRefused("a Factory task is its job: the Factory does it")
@@ -1549,7 +1549,9 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		case TaskFailed, TaskInterrupted, TaskStopped, TaskNoReport:
 			t.State, t.StateReason, t.StoppedBy, t.SentBack = TaskUpNext, "", nil, nil
 		}
-		event(TaskEventHanded, "from "+from+" to "+DoerWords(d))
+		if p.Owner == nil || t.Owner == before.Owner {
+			event(TaskEventHanded, "from "+from+" to "+DoerWords(d))
+		}
 	}
 	if p.WaitingOn != nil || p.Due != nil || p.Group != nil || p.ClearGroup {
 		if !a.owns(t) {

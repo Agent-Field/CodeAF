@@ -584,6 +584,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) (f
 	// Reasoning is accumulated beside, never inside, the partial answer. A
 	// completed step keeps it for continuation; an interrupted attempt drops it.
 	reasoning := &reasoningBuffer{}
+	ctx = startProjectTaskEvidenceTurn(ctx)
 
 	// warm holds the read-only calls this turn started while their response was
 	// still streaming. It belongs to the turn and is emptied per attempt — see

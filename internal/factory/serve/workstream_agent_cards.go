@@ -284,7 +284,7 @@ func (h *Handler) postAgentCards(w http.ResponseWriter, r *http.Request) {
 		note.Failed = true
 	}
 	h.addAgentEntry(seat, note)
-	h.write(w, http.StatusOK, h.agentWire(ws, v, seat.person, "", 0))
+	h.write(w, http.StatusOK, h.agentWire(r, ws, v, seat.person, "", 0))
 }
 
 // claimCards marks seq of seat's conversation as being added, or says why it

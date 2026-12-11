@@ -476,9 +476,13 @@ func (h *Handler) filesAsRead(ctx context.Context, ws factory.OrgWorkstream, vie
 	var counted bool
 	nameOf := h.personNames()
 	q = strings.ToLower(strings.TrimSpace(q))
+	call, _ := ctx.Value(agentCallKey{}).(agentCall)
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
+		}
+		if call.taskContext && taskPageRestricted(pages[f.PageID]) {
+			continue
 		}
 		// A canvas file follows the canvas's lifetime, keeping its links for Undo.
 		if f.CanvasID != "" {

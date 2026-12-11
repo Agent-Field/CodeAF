@@ -29,8 +29,10 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // Runner chats open a full local agent with its tool schemas, skill catalog
@@ -55,9 +57,49 @@ func orgLocalKey(t appwire.OrgChatLocalTurn) string {
 	return t.Connection + "\x00" + t.ID + "\x00" + t.Chat
 }
 
-// orgLocalDigest names one message to one runner chat on one model.
+// A priced turn may lose documents while it runs. Newly shared or edited
+// documents need another quote, even if the current model has budget left.
+func orgLocalEvidenceReader(t appwire.OrgChatLocalTurn) func(context.Context) string {
+	if t.ReadTaskPages == nil || len(t.TaskPages) == 0 {
+		return nil
+	}
+	fingerprint := func(page api.TaskContextPage) [32]byte {
+		return sha256.Sum256([]byte(page.Title + "\x00" + page.Markdown))
+	}
+	type approvedPage struct {
+		digest   [32]byte
+		approved api.TaskContextPage
+	}
+	currentHashes := make(map[string][32]byte, len(t.TaskPages))
+	for _, page := range t.TaskPages {
+		currentHashes[page.ID] = fingerprint(page)
+	}
+	approved := make(map[string]approvedPage, len(t.TaskPages))
+	for _, page := range boundedProjectEvidence(t.TaskPages) {
+		approved[page.ID] = approvedPage{currentHashes[page.ID], page}
+	}
+	read := t.ReadTaskPages
+	return func(ctx context.Context) string {
+		ctx, cancel := context.WithTimeout(ctx, privateProjectContextWithin)
+		defer cancel()
+		pages, err := read(ctx)
+		if err != nil {
+			return ""
+		}
+		var stillShared []api.TaskContextPage
+		for _, page := range pages {
+			if expected, ok := approved[page.ID]; ok && expected.digest == fingerprint(page) {
+				stillShared = append(stillShared, expected.approved)
+			}
+		}
+		return renderProjectEvidence(stillShared)
+	}
+}
+
+// The durable receipt names the message and signer, independently of the
+// evidence fingerprint that limits its first dispatch.
 func orgLocalDigest(t appwire.OrgChatLocalTurn, model string) [32]byte {
-	return sha256.Sum256([]byte("org-chat-local\x00" + orgLocalKey(t) + "\x00" + model + "\x00" + t.Text))
+	return sha256.Sum256([]byte("org-chat-local\x00" + orgLocalKey(t) + "\x00" + t.Signer + "\x00" + model + "\x00" + t.Text))
 }
 
 // RunOrgChatLocal quotes a runner chat's turn, or runs it on its approval.
@@ -71,18 +113,29 @@ func (b *appBackend) RunOrgChatLocal(t appwire.OrgChatLocalTurn) (appwire.OrgCha
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), appChatStartWithin)
 	defer cancel()
-	priced := appwire.ChatStartParams{Model: model, Text: t.Text}
+	if t.CheckSigner == nil || t.Signer == "" {
+		return appwire.OrgChatLocalResult{}, appwire.Errorf(appwire.CodeConflict, "confirm who is signed in before sending in this chat")
+	}
+	projectContext := privateProjectEvidence(t.TaskPages)
+	priced := appwire.ChatStartParams{Model: model, Text: t.Text + projectContext}
 	digest := orgLocalDigest(t, model)
+	evidence := sha256.Sum256([]byte(projectContext))
+	if err := t.CheckSigner(); err != nil {
+		return appwire.OrgChatLocalResult{}, err
+	}
 	if t.Approval == "" {
 		usd, _, err := b.chatStartPrice(ctx, priced, orgLocalChatContextBytes)
 		if err != nil {
 			return appwire.OrgChatLocalResult{}, err
 		}
-		estimate, err := b.keepChatQuote(digest, usd)
+		if err := t.CheckSigner(); err != nil {
+			return appwire.OrgChatLocalResult{}, err
+		}
+		estimate, err := b.keepChatQuoteWithEvidence(digest, evidence, usd)
 		return appwire.OrgChatLocalResult{Estimate: estimate}, err
 	}
 
-	quote, err := b.takeChatStartQuote(t.Approval, digest)
+	quote, err := b.takeChatQuote(t.Approval, digest, evidence)
 	if err != nil {
 		return appwire.OrgChatLocalResult{}, err
 	}
@@ -100,20 +153,25 @@ func (b *appBackend) RunOrgChatLocal(t appwire.OrgChatLocalTurn) (appwire.OrgCha
 		ID: t.Approval, Model: model, USD: quote.usd,
 		PromptPerMillion: rates.Prompt * 1e6, CompletionPerMillion: rates.Output * 1e6,
 	}
+	if err := t.CheckSigner(); err != nil {
+		return appwire.OrgChatLocalResult{}, err
+	}
+	readProject := orgLocalEvidenceReader(t)
 	// What the turn spends is posted to the workstream as each model call
 	// settles, in the person's name, with the chat's id.
-	budget.SaveSpend = (&orgSpendPoster{key: t.Approval, post: b.postOrgChatSpend(t)}).save
+	budget.SaveSpend = (&orgSpendPoster{key: t.Approval, post: b.postOrgChatSpend(t.Connection, t.ID, t.Chat)}).save
 
 	key := orgLocalKey(t)
 	var agent string
 	_ = b.state.read(func(f *appStateFile) { agent = f.OrgLocalChats[key] })
 	if agent != "" {
-		release := holdTurnQuote(budget)
+		release := holdTurnQuote(budget, readProject, t.CheckSigner)
 		_, err := b.SendWith(agent, t.Text, t.Approval, nil)
 		if err == nil && !turnQuoteUsed(t.Approval) {
 			// The turn started without passing the ceiling (a conversation
 			// not held in this process): it is stopped, never left to spend.
 			_ = b.Stop(agent)
+			release()
 			return appwire.OrgChatLocalResult{}, appwire.Errorf(appwire.CodeConflict, "this chat cannot be held to its estimate here")
 		}
 		if err == nil {
@@ -127,10 +185,18 @@ func (b *appBackend) RunOrgChatLocal(t appwire.OrgChatLocalTurn) (appwire.OrgCha
 		}
 		// The local agent was deleted here: the chat starts a new one.
 	}
+	// The new agent submits its first turn asynchronously. Leave the
+	// context with its one-shot approval until the local submit takes it.
+	release := holdTurnQuote(budget, readProject, t.CheckSigner)
 	made, err := b.createRemoteChat(appwire.CreateAsk{Model: model, Text: t.Text, ClientID: t.Approval}, nil, budget)
 	if err != nil {
+		release()
 		return appwire.OrgChatLocalResult{}, err
 	}
+	// A failed bootstrap may never submit. Expire the held scope and mark
+	// the approval used so a late submit can't run without it.
+	approval := t.Approval
+	time.AfterFunc(appChatQuoteTTL, func() { _, _ = appTurnQuoteTake(approval) })
 	b.finishChatStartQuote(t.Approval, made.ID)
 	_ = b.state.write(func(f *appStateFile) error {
 		if f.OrgLocalChats == nil {
@@ -152,8 +218,10 @@ var appTurnQuotes = struct {
 }{held: map[string]*appTurnQuote{}}
 
 type appTurnQuote struct {
-	q    *provider.QuoteBudget
-	used bool
+	q           *provider.QuoteBudget
+	readProject func(context.Context) string
+	checkSigner func() error
+	used        bool
 }
 
 // appTurnQuotesUsedMost is how many used approvals are remembered.
@@ -161,10 +229,10 @@ const appTurnQuotesUsedMost = 1024
 
 // holdTurnQuote keeps q for the submit with its id; release forgets it if no
 // submit used it.
-func holdTurnQuote(q *provider.QuoteBudget) (release func()) {
+func holdTurnQuote(q *provider.QuoteBudget, readProject func(context.Context) string, checkSigner func() error) (release func()) {
 	appTurnQuotes.Lock()
 	defer appTurnQuotes.Unlock()
-	appTurnQuotes.held[q.ID] = &appTurnQuote{q: q}
+	appTurnQuotes.held[q.ID] = &appTurnQuote{q: q, readProject: readProject, checkSigner: checkSigner}
 	return func() {
 		appTurnQuotes.Lock()
 		defer appTurnQuotes.Unlock()
@@ -188,16 +256,17 @@ func appTurnQuoteTake(clientID string) (*appTurnQuote, bool) {
 	appTurnQuotes.Lock()
 	defer appTurnQuotes.Unlock()
 	got := appTurnQuotes.held[clientID]
-	used := got != nil && got.used
-	if got != nil && !used {
-		got.used = true
-		appTurnQuotes.used = append(appTurnQuotes.used, clientID)
-		if len(appTurnQuotes.used) > appTurnQuotesUsedMost {
-			delete(appTurnQuotes.held, appTurnQuotes.used[0])
-			appTurnQuotes.used = appTurnQuotes.used[1:]
-		}
+	if got == nil || got.used {
+		return nil, got != nil
 	}
-	return got, used
+	taken := *got
+	got.used, got.readProject, got.checkSigner = true, nil, nil
+	appTurnQuotes.used = append(appTurnQuotes.used, clientID)
+	if len(appTurnQuotes.used) > appTurnQuotesUsedMost {
+		delete(appTurnQuotes.held, appTurnQuotes.used[0])
+		appTurnQuotes.used = appTurnQuotes.used[1:]
+	}
+	return &taken, false
 }
 
 // appTurnQuoteContext binds a held turn quote to the submit with its id,
@@ -209,7 +278,15 @@ func appTurnQuoteContext(first func(context.Context, string) (context.Context, e
 		case used:
 			return nil, appwire.Errorf(appwire.CodeConflict, "get a new estimate for this message")
 		case got != nil:
-			return provider.WithQuoteBudget(ctx, got.q), nil
+			if got.checkSigner != nil {
+				if err := got.checkSigner(); err != nil {
+					return nil, err
+				}
+				ctx = provider.WithRequestAttemptCheck(ctx, func(context.Context) error {
+					return got.checkSigner()
+				})
+			}
+			return session.WithPrivateProjectTaskContext(provider.WithQuoteBudget(ctx, got.q), got.readProject), nil
 		case first != nil:
 			return first(ctx, clientID)
 		}
@@ -249,11 +326,11 @@ const orgSpendTries = 5
 
 // postOrgChatSpend sends one runner chat turn's spend to its workstream in
 // the background, again on failure under the same key.
-func (b *appBackend) postOrgChatSpend(t appwire.OrgChatLocalTurn) func(float64, string) {
+func (b *appBackend) postOrgChatSpend(connection, project, chat string) func(float64, string) {
 	return func(usd float64, key string) {
-		req, err := appwire.OrgWorkstreamSpendRequest(appwire.OrgWorkstreamSpendParams{ID: t.ID, USD: usd, Chat: t.Chat, Key: key})
+		req, err := appwire.OrgWorkstreamSpendRequest(appwire.OrgWorkstreamSpendParams{ID: project, USD: usd, Chat: chat, Key: key})
 		if err != nil {
-			slog.Error("runner chat spend not posted", "chat", t.Chat, "usd", usd, "error", err)
+			slog.Error("runner chat spend not posted", "chat", chat, "usd", usd, "error", err)
 			return
 		}
 		guard.Go("runner chat spend", func() {
@@ -261,13 +338,13 @@ func (b *appBackend) postOrgChatSpend(t appwire.OrgChatLocalTurn) func(float64, 
 			for try := 1; ; try++ {
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				var out appwire.OrgWorkstreamSpend
-				err := b.FactoryOrgCall(ctx, t.Connection, req, &out)
+				err := b.FactoryOrgCall(ctx, connection, req, &out)
 				cancel()
 				if err == nil {
 					return
 				}
 				if try == orgSpendTries {
-					slog.Error("runner chat spend not posted", "chat", t.Chat, "usd", usd, "error", err)
+					slog.Error("runner chat spend not posted", "chat", chat, "usd", usd, "error", err)
 					return
 				}
 				time.Sleep(wait)

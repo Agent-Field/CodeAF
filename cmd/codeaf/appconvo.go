@@ -1561,6 +1561,10 @@ func (b *appBackend) sendMessage(agent string, message appwire.AgentMessage) (ui
 // accepting door knows, on the submission it builds. It is never inferred.
 func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, creation *session.CreationContext) (uint64, *appSending, error) {
 	if _, _, hosted := appwire.ParseHostedAgentID(agent); hosted {
+		if message.ProjectTaskContext != nil && message.ProjectTaskContext.ExpectedSigner != "" {
+			return 0, nil, taskChatSignerChanged()
+		}
+		message.ProjectTaskContext = nil
 		turn, err := b.sendHosted(agent, message)
 		return turn, nil, err
 	}
@@ -1574,6 +1578,10 @@ func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, 
 		return 0, nil, err
 	}
 	a, err := b.find(agent)
+	if err != nil {
+		return 0, nil, err
+	}
+	projectContext, err := b.privateProjectContextReader(a, message.ProjectTaskContext)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -1628,6 +1636,12 @@ func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, 
 		}
 		shown.creation = creation
 	}
+	if projectContext != nil {
+		if shown == nil {
+			shown = &appSending{text: said, bare: true}
+		}
+		shown.projectTaskContext = projectContext
+	}
 	attempted := b.referenceAttempt(kept)
 	turn, err := b.sendLocked(a, appAttributed(message.From, appAttachWords(message.Text, kept)), message.ClientID, shown)
 	if err != nil {
@@ -1649,9 +1663,10 @@ func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, 
 // appSending is the words and attachments of a message whose entry shows
 // them instead of the words the engine was given.
 type appSending struct {
-	firstQuote  *provider.QuoteBudget
-	text        string
-	attachments []appwire.Attachment
+	firstQuote         *provider.QuoteBudget
+	projectTaskContext *appProjectTaskReader
+	text               string
+	attachments        []appwire.Attachment
 	// mediaNoted travels with the same accepted message through in-process retries.
 	// Protected by b.mu; a new send has its own shown snapshot.
 	mediaNoted bool

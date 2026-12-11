@@ -165,13 +165,14 @@ type OrgWorkstreamSummary struct {
 
 // OrgPage is one page of a workstream.
 type OrgPage struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Parent    string `json:"parent,omitempty"`
-	BodyMD    string `json:"body_md"`
-	Kind      string `json:"kind"`
-	UpdatedAt string `json:"updated_at,omitempty"`
-	UpdatedBy string `json:"updated_by,omitempty"`
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Parent     string `json:"parent,omitempty"`
+	BodyMD     string `json:"body_md"`
+	Kind       string `json:"kind"`
+	UpdatedAt  string `json:"updated_at,omitempty"`
+	UpdatedBy  string `json:"updated_by,omitempty"`
+	ReadByJobs *bool  `json:"read_by_jobs,omitempty"`
 	// Rev is the page's own rev, which factory.org_workstream_page_update is
 	// guarded by.
 	Rev int `json:"rev,omitempty"`

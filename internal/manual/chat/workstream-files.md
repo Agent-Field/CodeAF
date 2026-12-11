@@ -88,6 +88,15 @@ Afi and chats change a document by suggestion: the old words struck through, the
 
 Select words inside one paragraph, heading or code block of a document and press Comment to start a thread on them; the words are underlined while the thread is open. Anyone who can edit the workstream can comment, reply, Resolve and Reopen; anyone who can see it reads the threads. A reply to a resolved thread opens it again. A comment is said to people: it never changes the document and never makes Afi act. When the document is edited, the thread finds its words again: in the same block, or as the one place on the document that still says them. When the words are gone or now appear more than once, the thread stays in the Comments panel with "The words this was on have changed." and nothing is underlined. A document's facts count its open threads. This works the same in a Personal workstream and in an organization's, where the threads are kept on the organization's server. Limits: a comment is at most 16384 characters, the selected words at most 4000, and a document holds at most 2000 threads. A selection across blocks, or on a live block, cannot be commented.
 
+## edit a shared canvas with Afi — review, Keep and Try again
+
+Open the canvas and ask Afi for the edit. An exact replacement in selected text
+can apply directly. For a suggestion, review the change and choose **Keep**. If
+the canvas changes before Keep, choose **Try again** to review a fresh change.
+Afi edits need support from both the app and the organization's server. You can
+still make your own edits with edit access and ask Afi to summarize the canvas
+when Afi edits are unavailable.
+
 ## comment on an organization canvas — who can reply, who can resolve a comment thread, a resolved thread
 
 On a canvas kept on an organization's server, a comment is pinned to a frame or to something on it, and the replies under it make its thread. Anyone who holds the comment permission on the canvas can pin a comment and reply; anyone who can view the canvas reads the threads. Every comment and reply is signed by the server as the person who sent it. The canvas's other readers are told in their activity, as "New Canvas comment" or "New Canvas reply"; resolving a thread tells nobody.
@@ -111,6 +120,14 @@ Choosing Canvas in the New sheet follows the window you are in. In an organizati
 ## Reading a document — title, Afi, Tasks can read this, actions
 
 A document shows its kind and change facts above its title. The title appears once, at 22 on 28; document text is 14 on 22. Below the title, facts say what Afi may change and whether tasks can read it. **Tasks can read this** changes that permission where you can edit. The document's actions are in the header’s ⋯ menu, and its tab carries the file's name. Comments on passages work as before. Afi's one box sits below the content, never over the last line.
+
+In an organization project, a document shared with tasks can supply context when a task brief is drafted or a task agent starts. Restrict a document to keep its contents out of those reads. The project's agent read settings can limit even a shared document. Older documents with no setting stay out of automatic task context and keep their existing Files access. Project members keep the same permission to open the document themselves. A task-linked chat on your computer adds the currently shared context when you send. The editable message stays in your own words.
+
+When you ask Afi from a task, Afi can use the project documents currently shared with tasks. Afi checks access for each reply. The documents are reference for that reply, and the saved chat keeps your message in your own words.
+
+In an organization, open **Task Afi** from the task to resume the chat for your signed-in account. If you switch accounts, **Task Afi** opens that account’s chat or starts a fresh one. Afi needs to confirm who is signed in before it can continue an organization task chat.
+
+A page restriction starts a new history for later server-run task attempts. Deleting or reallowing a restricted page keeps earlier task histories separate.
 
 ## Files count and Changed by names
 

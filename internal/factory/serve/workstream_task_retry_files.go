@@ -102,7 +102,7 @@ func (h *Handler) retryOnFiles(w http.ResponseWriter, r *http.Request) {
 			if _, err := checkTaskRetry(all, q, actor); err != nil {
 				return err
 			}
-			door := &agentDoor{h: h, id: fresh.ID, asker: q.person}
+			door := &agentDoor{h: h, id: fresh.ID, asker: q.person, taskContext: true}
 			q.sourceScopeKey, err = door.ProjectSourceSessionKey(r.Context())
 			if err != nil {
 				return err
@@ -237,7 +237,7 @@ func (h *Handler) fireRetryOnFiles(ws factory.OrgWorkstream, t factory.Workstrea
 	if err != nil {
 		return
 	}
-	price, err := h.config.TaskCommentEstimate(ctx, h.orgModelKey(), trigger.Model, q.packet)
+	price, err := h.config.TaskCommentEstimate(ctx, h.orgModelKey(), trigger.Model, q.packet.modelText())
 	if err != nil || price < 0 || math.IsNaN(price) || math.IsInf(price, 0) || price > trigger.CapUSD {
 		return
 	}

@@ -72,6 +72,9 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 	// canvas-core beside the store.
 	if h.spacesServed() {
 		out.Features = append(out.Features, api.FeatureOrgActivity, api.FeatureInboxMarks, api.FeatureOrgProfileAppearance, api.FeatureOrgChatPayer)
+		if h.config.WorkstreamAgent != nil {
+			out.Features = append(out.Features, api.FeatureOrgTaskChat)
+		}
 		// What a project's pages let each role do (workstream_page_comments.go).
 		out.Features = append(out.Features, api.FeatureOrgPageCommentVerb)
 		// A new project name takes manage (workstreams.go patchAllowed).
@@ -79,7 +82,7 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 		// A commenter's suggested edit (workstream_page_suggestions.go).
 		out.Features = append(out.Features, api.FeatureOrgPageSuggestComment)
 		// A page's format gate (workstream_page_format.go).
-		out.Features = append(out.Features, api.FeatureOrgPageFormat)
+		out.Features = append(out.Features, api.FeatureOrgPageFormat, api.FeatureOrgPageTaskRead)
 		// A chat is filed in a project only where chats run on this server.
 		if h.config.Hosted != nil && h.config.Hosted.state != nil {
 			// A first message held to its project, and a create safe to send
@@ -88,7 +91,7 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if h.CanvasesServed() {
-		out.Features = append(out.Features, api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply)
+		out.Features = append(out.Features, api.FeatureOrgCanvasCommand, api.FeatureOrgCanvasReply, api.FeatureOrgCanvasApplyChecked, api.FeatureOrgCanvasApplyCheckedSigned)
 	}
 	// The Factory ledger's reads are mounted with the Factory's model door.
 	if fc := h.config.FactoryMeter; fc != nil && fc.state != nil {

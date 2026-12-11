@@ -69,13 +69,17 @@ type AgentRunner func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error)
 type AgentTurn struct {
 	// SourceScopeKey pins the policy that admitted a task packet's inputs.
 	SourceScopeKey *string
-	CrewID         string
+	// SourceAllowlisted limits external sources. Page sharing alone only isolates task history.
+	SourceAllowlisted bool
+	CrewID            string
 	// Workstream is the workstream's id, Name its name when the turn began.
 	Workstream, Name string
 	// Turn names this message; Asker is the handle of who sent it.
 	Turn, Asker string
 	Text        string
-	AskContext  string
+	// ProjectContext is shared for the current model turn only.
+	ProjectContext string
+	AskContext     string
 	// Model overrides the configured model for this turn only.
 	Model       string
 	SpendCapUSD float64
@@ -521,15 +525,28 @@ func (h *Handler) agentCannotOn(ws factory.OrgWorkstream, v wsViewer, chat strin
 }
 
 // localCannot is what stops a turn in a chat run on its person's computer
-// (chat_run_on.go), "" when nothing does: the project's archive and pause and
-// its limits, never the organization's key or runner choice, which that
-// computer does not use. Hello org_chat_run_on_caps.
-func (h *Handler) localCannot(ws factory.OrgWorkstream, person, chat string) string {
+// (chat_run_on.go), "" when nothing does: the project's archive and pause,
+// task eligibility, and spending limits. Hello org_chat_run_on_caps.
+func (h *Handler) localCannot(r *http.Request, ws factory.OrgWorkstream, person, chat string) string {
 	switch {
 	case ws.ArchivedAt != nil:
 		return workstreamArchivedWords
 	case ws.AgentPause != nil:
 		return "This project's agent is paused. Resume it in People and rules to start new work."
+	}
+	const unreadable = "Couldn’t check whether this task chat can start. Try again."
+	meta, ok := readChatMeta(h.chatDir(ws.ID, person, chat))
+	if !ok {
+		return unreadable
+	}
+	if meta.Task != "" {
+		switch err := h.taskChatEligibility(r, ws, person, meta.Task); err {
+		case nil:
+		case errTaskChatMissing, errTaskChatAssignee, errTaskChatBlocked:
+			return err.Error()
+		default:
+			return unreadable
+		}
 	}
 	return h.limitsCannot(ws, person, chat)
 }
@@ -566,7 +583,7 @@ func (h *Handler) limitsCannot(ws factory.OrgWorkstream, person, chat string) st
 }
 
 // agentWire is person's own conversation with ws's agent, as v reads it.
-func (h *Handler) agentWire(ws factory.OrgWorkstream, v wsViewer, person, chat string, since int) api.WorkstreamAgent {
+func (h *Handler) agentWire(r *http.Request, ws factory.OrgWorkstream, v wsViewer, person, chat string, since int) api.WorkstreamAgent {
 	out := api.WorkstreamAgent{ID: ws.ID, Chat: chat, AgentState: api.AgentState{State: api.AgentIdle}, Entries: []api.AgentEntry{}, Private: true, Sees: api.SeesOf(ws)}
 	if person != "" {
 		h.agentDesk.mu.Lock()
@@ -600,7 +617,7 @@ func (h *Handler) agentWire(ws factory.OrgWorkstream, v wsViewer, person, chat s
 	if out.Cannot == chatRunsElsewhereWords {
 		// Only the computer the chat runs on reads this, and only while the
 		// pane says it may run there.
-		local := h.localCannot(ws, person, chat)
+		local := h.localCannot(r, ws, person, chat)
 		out.LocalCannot = &local
 	}
 	return out
@@ -622,7 +639,7 @@ func (h *Handler) getWorkstreamAgent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.write(w, http.StatusOK, h.agentWire(ws, v, h.orgActor(r), chat, since))
+	h.write(w, http.StatusOK, h.agentWire(r, ws, v, h.orgActor(r), chat, since))
 }
 
 // postAgentMessage is POST /v1/workstreams/{id}/agent/messages: one person's
@@ -637,7 +654,7 @@ func (h *Handler) postAgentMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.write(w, http.StatusAccepted, h.agentWire(ws, v, asker, chat, 0))
+	h.write(w, http.StatusAccepted, h.agentWire(r, ws, v, asker, chat, 0))
 }
 
 // sendAgentMessage is one person's message to ws's agent, in Afi's
@@ -979,7 +996,7 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 	}
 	err := h.checkCrewMonthlyCap(run.CrewID, 0)
 	if err == nil {
-		err = stampChatSourceScope(ctx, &run)
+		_, err = stampAgentSourceScope(&run)
 	}
 	var p afiPreferenceState
 	private := run.Agent == nil && run.Org == nil
@@ -1078,7 +1095,7 @@ func (h *Handler) stopWorkstreamAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if who == "" {
-		h.write(w, http.StatusOK, h.agentWire(ws, v, who, chat, 0))
+		h.write(w, http.StatusOK, h.agentWire(r, ws, v, who, chat, 0))
 		return
 	}
 	seat := agentSeat{ws.ID, who, chat}
@@ -1100,7 +1117,7 @@ func (h *Handler) stopWorkstreamAgent(w http.ResponseWriter, r *http.Request) {
 	if state != nil {
 		h.publishAgent(seat, api.AgentEvent{AgentState: state})
 	}
-	h.write(w, http.StatusOK, h.agentWire(ws, v, who, chat, 0))
+	h.write(w, http.StatusOK, h.agentWire(r, ws, v, who, chat, 0))
 }
 
 // closeAgents stops every answer in flight and waits for them; Close calls it.
@@ -1151,6 +1168,9 @@ type agentDoor struct {
 	// the run makes is stamped from it and what it reads is used by it, so the
 	// task page lists both without the agent having to say so.
 	runTask string
+	// taskContext applies the same read restrictions while preparing a retry,
+	// before a task run exists and without recording reads against the task.
+	taskContext bool
 	// goesOn is set for a task's run that carries on an earlier run's work,
 	// after an answer or a restart: what the task already made counts as
 	// written when the run ends (finishTaskRun).

@@ -334,7 +334,7 @@ func TestHostedSourcePolicyRefusesStalePacketsAndLaterDispatch(t *testing.T) {
 }
 
 func TestScopedHostedTurnsDoNotReplayEarlierSourceText(t *testing.T) {
-	var second atomic.Bool
+	var second, allowlisted atomic.Bool
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.NotFound(w, r)
@@ -345,6 +345,15 @@ func TestScopedHostedTurnsDoNotReplayEarlierSourceText(t *testing.T) {
 			second.Store(true)
 			if strings.Contains(string(body), "First scoped prompt") {
 				t.Error("second scoped turn replayed the first turn's text")
+			}
+			if !strings.Contains(string(body), `"name":"web_search"`) || !strings.Contains(string(body), `"name":"web_fetch"`) {
+				t.Error("a page-only history scope removed the web tools")
+			}
+		}
+		if strings.Contains(string(body), "Allowlisted prompt") {
+			allowlisted.Store(true)
+			if strings.Contains(string(body), `"name":"web_search"`) || strings.Contains(string(body), `"name":"web_fetch"`) {
+				t.Error("the source allowlist did not remove the web tools")
 			}
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -357,15 +366,19 @@ func TestScopedHostedTurnsDoNotReplayEarlierSourceText(t *testing.T) {
 		Key: "sk-or-v1-organization", Dir: t.TempDir(),
 		Door: &sourceStampedFactoryDoor{AgentDoor: &agentTestDoor{}, key: "scope"},
 		Step: func(string, string, string, bool) {}}
-	for i, prompt := range []string{"First scoped prompt", "Second scoped prompt"} {
+	for i, prompt := range []string{"First scoped prompt", "Second scoped prompt", "Allowlisted prompt"} {
+		if i == 2 {
+			turn.SourceAllowlisted = true
+			turn.Door.(*sourceStampedFactoryDoor).key = "allowlisted"
+		}
 		turn.Turn = fmt.Sprintf("turn_%d", i)
 		turn.Text = prompt
 		if _, err := run(t.Context(), turn); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !second.Load() {
-		t.Fatal("second turn did not reach the configured test provider")
+	if !second.Load() || !allowlisted.Load() {
+		t.Fatal("the page-scoped and allowlisted turns did not both reach the configured test provider")
 	}
 }
 
