@@ -19,6 +19,13 @@ walkthrough for running one yourself.
 - [Railway](#railway)
 - [Known limits](#known-limits)
 
+## Kubernetes and Terraform
+
+For isolated pods on a local k3d cluster, GKE, or an existing cluster on another cloud,
+use [the Kubernetes operator guide](kubernetes/README.md). It installs the published
+images with one Helm chart through Terraform, starts locally with the scripted model,
+and keeps cloud creation separate from application installation.
+
 ## What it runs
 
 One `docker compose up` brings up everything an organization needs, on your own machine or

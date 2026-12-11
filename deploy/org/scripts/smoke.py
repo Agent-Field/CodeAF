@@ -62,6 +62,7 @@ from urllib.parse import urlparse
 
 AGENTFIELD = os.environ.get('AGENTFIELD_URL', 'http://agentfield:8080').rstrip('/')
 KEY = os.environ.get('AGENTFIELD_API_KEY', '')
+FACTORY_NODE = os.environ.get('CODEAF_FACTORY_NODE_ID', 'codeaf-factory')
 ORG = os.environ.get('ORG_URL', 'http://codeaf:8787').rstrip('/')
 SOCKET = os.environ.get('RUNNER_SOCKET', '/data/engine.sock')
 FIXTURE_PATH = os.environ.get('SMOKE_FIXTURE_PATH', '/workspaces/smoke-fixture')  # on the swe-af container (compose.yaml, .env.stub)
@@ -167,9 +168,9 @@ def control():
     print('--- control plane and nodes')
     code, body = http('GET', AGENTFIELD + '/api/v1/health')
     check('AgentField answers its health check', code == 200, f'{code}')
-    ids = wait_until(lambda: (lambda c, n: n if {'swe-planner', 'pr-af', 'codeaf-factory'} <= set(n) else None)(*node_ids()), 120)
+    ids = wait_until(lambda: (lambda c, n: n if {'swe-planner', 'pr-af', FACTORY_NODE} <= set(n) else None)(*node_ids()), 120)
     code, ids = node_ids() if not ids else (200, ids)
-    for node in ('swe-planner', 'pr-af', 'codeaf-factory'):
+    for node in ('swe-planner', 'pr-af', FACTORY_NODE):
         check(f'{node} is registered on AgentField', node in ids, ids if node not in ids else '')
     diff = ('diff --git a/hello.py b/hello.py\n--- a/hello.py\n+++ b/hello.py\n@@ -1,2 +1,3 @@\n'
             ' def hello():\n-    return "hi"\n+    name = input()\n+    return "hi " + name\n')
@@ -319,7 +320,7 @@ def job():
 # ---------------------------------------------------------------------------------------------
 def after():
     print('--- after a restart')
-    ids = wait_until(lambda: (lambda c, n: n if {'swe-planner', 'pr-af', 'codeaf-factory'} <= set(n) else None)(*node_ids()), 180)
+    ids = wait_until(lambda: (lambda c, n: n if {'swe-planner', 'pr-af', FACTORY_NODE} <= set(n) else None)(*node_ids()), 180)
     check('every node is registered again after the restart', bool(ids), ids)
     code, body = af('GET', '/api/ui/v2/workflow-runs?limit=5')
     count = len(body.get('runs', [])) if isinstance(body, dict) else 0

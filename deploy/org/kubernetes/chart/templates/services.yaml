@@ -1,0 +1,94 @@
+{{- $root := . -}}
+{{- range $name, $port := dict "agentfield" 8080 "codeaf" 8787 "relay" 8788 "runner" 0 "swe-af" 8005 "pr-af" 8007 "sessionhost" 8790 "modelstub" 8890 "gitstub" 8891 -}}
+{{- $enabled := true -}}
+{{- if eq $name "sessionhost" }}{{ $enabled = $root.Values.sessionhost.enabled }}{{ end -}}
+{{- if eq $name "modelstub" }}{{ $enabled = $root.Values.stub.enabled }}{{ end -}}
+{{- if eq $name "gitstub" }}{{ $enabled = and $root.Values.stub.enabled $root.Values.stub.git.enabled }}{{ end -}}
+{{- if $enabled -}}
+{{- $expose := index $root.Values.expose $name | default dict -}}
+{{- $mode := ternary (default $root.Values.expose.type $expose.type) "none" (default false $expose.enabled) -}}
+{{- if not (has $mode (list "none" "nodePort" "loadBalancer" "ingress")) }}{{ fail "expose.type must be none, nodePort, loadBalancer or ingress" }}{{ end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "org.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $name }}
+  {{- if and (eq $mode "ingress") (hasKey $expose.annotations "networking.gke.io/managed-certificates") }}
+  annotations:
+    cloud.google.com/backend-config: {{ printf "{\"default\":\"%s\"}" $name | quote }}
+  {{- end }}
+spec:
+  type: {{ if or (eq $mode "nodePort") (and (eq $mode "ingress") (hasKey $expose.annotations "networking.gke.io/managed-certificates")) }}NodePort{{ else if eq $mode "loadBalancer" }}LoadBalancer{{ else }}ClusterIP{{ end }}
+  {{- if eq $name "runner" }}
+  # DNS identity only: runners serve a private Unix socket, never a TCP listener.
+  clusterIP: None
+  {{- end }}
+  selector:
+    app.kubernetes.io/instance: {{ $root.Release.Name }}
+    app.kubernetes.io/component: {{ $name }}
+  {{- if ne $name "runner" }}
+  ports:
+    - name: http
+      port: {{ $port }}
+      targetPort: {{ $port }}
+      {{- if eq $mode "nodePort" }}
+      nodePort: {{ $expose.nodePort }}
+      {{- end }}
+  {{- end }}
+{{- if eq $mode "ingress" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "org.labels" $root | nindent 4 }}
+  annotations:
+    {{- toYaml (mergeOverwrite (deepCopy $root.Values.expose.ingress.annotations) $expose.annotations) | nindent 4 }}
+spec:
+  {{- with $root.Values.expose.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with $root.Values.expose.ingress.tlsSecret }}
+  tls:
+    - secretName: {{ . }}
+      hosts: [{{ $expose.host | quote }}]
+  {{- end }}
+  rules:
+    - host: {{ $expose.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}
+                port: {number: {{ $port }}}
+{{- if hasKey $expose.annotations "networking.gke.io/managed-certificates" }}
+---
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: {{ $name }}
+spec:
+  timeoutSec: 3600
+  healthCheck:
+    type: HTTP
+    port: {{ $port }}
+    requestPath: {{ index (dict "codeaf" "/v1/about" "relay" "/p/health" "agentfield" "/api/v1/health") $name }}
+{{- end }}
+{{- with index $expose.annotations "networking.gke.io/managed-certificates" }}
+---
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: {{ . }}
+spec:
+  domains: [{{ $expose.host | quote }}]
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
