@@ -1072,6 +1072,28 @@ changed code, CI or feedback cannot reuse stale readiness approval. Marking read
 never grants merge authority. The repository's separate auto-merge setting is
 the explicit opt-in for automatic merge.
 
+## Following PR cannot read GitHub checks — token permissions, 403 and rate limits
+
+A token without **Checks: read** cannot read check runs. The job logs one line
+naming its repository and the missing permission. Give the token that permission,
+or use a GitHub App with the required repository permissions. Commit statuses
+have a separate **Commit statuses: read** permission; the factory follows those
+when available, and likewise keeps readable check runs if statuses are denied.
+Partial results can trigger repairs for visible failures, but cannot authorize
+readiness or merge as if all CI had passed.
+
+If neither API is readable, the job goes to **needs you** with the permission
+explanation instead of waiting in Following PR. Unreadable CI is never reported
+as a repository with no checks. The factory remembers each API's denial for one
+hour per repository and credential in the running process, shared by its jobs.
+A different credential probes immediately. A later readable observation releases
+this permission pause; deliberate stops and other pending decisions keep control.
+
+Rate limits are temporary, not permission failures. Check polling pauses across
+jobs using that credential until GitHub's reset or Retry-After time. If GitHub
+provides neither, it waits one minute before trying again. Unchanged readable
+results use ETags and GitHub's 304 responses.
+
 ## mark a draft pull request ready for review
 
 A job's assignee can mark its open draft pull request ready from the job,

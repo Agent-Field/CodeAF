@@ -280,21 +280,22 @@ func (p pullJSON) pull() Pull {
 }
 
 // retryAfter reads how long GitHub asked to be left alone: Retry-After in
-// seconds, or, when the rate limit is spent, the time until its reset.
+// seconds or an HTTP date, or, when the rate limit is spent, until its reset.
 func retryAfter(h http.Header, now time.Time) time.Duration {
+	var pause time.Duration
 	if s := strings.TrimSpace(h.Get("Retry-After")); s != "" {
 		if n, err := strconv.Atoi(s); err == nil && n > 0 {
-			return time.Duration(n) * time.Second
+			pause = time.Duration(n) * time.Second
+		} else if at, err := http.ParseTime(s); err == nil {
+			pause = max(0, at.Sub(now))
 		}
 	}
 	if strings.TrimSpace(h.Get("X-RateLimit-Remaining")) == "0" {
 		if n, err := strconv.ParseInt(strings.TrimSpace(h.Get("X-RateLimit-Reset")), 10, 64); err == nil {
-			if d := time.Unix(n, 0).Sub(now); d > 0 {
-				return d
-			}
+			pause = max(pause, time.Unix(n, 0).Sub(now))
 		}
 	}
-	return 0
+	return pause
 }
 
 // readRetryable is FetchPR's rule with one narrowing: transport failures,
@@ -307,7 +308,7 @@ func readRetryable(err error) bool {
 	if errors.As(err, &apiErr) {
 		s := apiErr.StatusCode
 		if s == 403 {
-			return apiErr.RetryAfter > 0 || strings.Contains(strings.ToLower(apiErr.Body), "rate limit")
+			return apiErr.IsRateLimited()
 		}
 		return s >= 500 || s == 429
 	}
@@ -335,6 +336,13 @@ func (c *client) readTagged(ctx context.Context, rawurl, etag string) ([]byte, s
 		body, tag, err := c.requestTagged(ctx, http.MethodGet, rawurl, headers, nil, 30*time.Second, etag)
 		if err == nil || errors.Is(err, ErrNotModified) {
 			return body, tag, err
+		}
+		if ctx.Value(checkPolling{}) != nil {
+			var ae *APIError
+			if errors.As(err, &ae) && ae.IsRateLimited() {
+				c.noteCheckRate(err)
+				return nil, "", err
+			}
 		}
 		if !readRetryable(err) {
 			return nil, "", err
