@@ -49,7 +49,14 @@ func (h *Handler) reposCredential(ctx context.Context) (string, error) {
 	if h.config.GitHubToken != nil && h.mode() == api.FactorySolo {
 		token = h.config.GitHubToken(ctx)
 	} else if h.mode() == api.FactoryTeam {
-		token, _, err = factorygithub.ReadTokenAt(ctx, h.config.ProfileDir, factorygithub.GrantPath(h.config.TokensPath))
+		var via string
+		token, via, err = factorygithub.ReadTokenAt(ctx, h.config.ProfileDir, factorygithub.GrantPath(h.config.TokensPath))
+		// AN APP'S TOKEN ROTATES EVERY HOUR; its installation does not. The list
+		// it read stays known across rotations and is read again only when the
+		// installation itself changes.
+		if app := factorygithub.ServerApp(); err == nil && token != "" && via == factorygithub.ViaApp && app != nil {
+			return app.Identity(), nil
+		}
 	} else {
 		token, err = h.setupToken(ctx)
 	}

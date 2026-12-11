@@ -617,8 +617,11 @@ func (c *client) PermissionStrict(ctx context.Context, owner, repo, user string)
 }
 
 // Me is the login the token belongs to, or "" with no token.
+//
+// An installation token is a GitHub App's, not a person's: it has no login,
+// and GitHub refuses /user for it, so it answers "" without asking.
 func (c *client) Me(ctx context.Context) (string, error) {
-	if c.token == "" {
+	if c.token == "" || c.installation() {
 		return "", nil
 	}
 	url := c.baseURL + "/user"
@@ -641,19 +644,40 @@ func (c *client) Checks(ctx context.Context, owner, repo, sha string) (CheckStat
 	return state, err
 }
 
+// installationTokenPrefix starts every GitHub App installation access token.
+const installationTokenPrefix = "ghs_"
+
+// installation is whether this client holds a GitHub App installation token.
+func (c *client) installation() bool { return strings.HasPrefix(c.token, installationTokenPrefix) }
+
 // Repos is every repository the token can see as an owner, a collaborator or
-// an organisation member, most recently pushed first.
+// an organisation member, most recently pushed first. For a GitHub App
+// installation token it is exactly the repositories the installation was
+// given, all or the chosen few, whatever any person can see.
 func (c *client) Repos(ctx context.Context) ([]RepoInfo, error) {
 	q := url.Values{"affiliation": {"owner,collaborator,organization_member"}, "per_page": {"100"}, "sort": {"pushed"}}
+	path := "/user/repos?"
+	if c.installation() {
+		q, path = url.Values{"per_page": {"100"}}, "/installation/repositories?"
+	}
 	var out []RepoInfo
 	allUnchanged := true
 	for page := 1; page <= listPages; page++ {
 		q.Set("page", strconv.Itoa(page))
-		pageURL := c.baseURL + "/user/repos?" + q.Encode()
+		pageURL := c.baseURL + path + q.Encode()
 		body, _, changed, err := c.cachedReadChanged(pageURL, 0, func(etag string) ([]byte, string, error) { return c.readTagged(ctx, pageURL, etag) })
 		allUnchanged = allUnchanged && !changed
 		if err != nil {
 			return nil, err
+		}
+		if c.installation() {
+			var wrapped struct {
+				Repositories json.RawMessage `json:"repositories"`
+			}
+			if err := json.Unmarshal(body, &wrapped); err != nil {
+				return nil, err
+			}
+			body = wrapped.Repositories
 		}
 		var rows []struct {
 			FullName string    `json:"full_name"`

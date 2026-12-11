@@ -73,6 +73,16 @@ func SaveReadGrant(path string, grant ReadGrant) error {
 
 // ReadTokenAt preserves explicit host overrides; write callers still use TokenAt.
 func ReadTokenAt(ctx context.Context, profileDir, path string) (string, string, error) {
+	// A CONFIGURED GITHUB APP IS THE ORGANIZATION'S GITHUB. Its installation
+	// decides what the organization reads, so a shell token or a person's grant
+	// never stands in for it, not even while GitHub refuses it.
+	if app := ServerApp(); app != nil {
+		token, err := app.Token(ctx)
+		if err != nil {
+			return "", ViaApp, err
+		}
+		return token, ViaApp, nil
+	}
 	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
 		if token := strings.TrimSpace(env.Value(name)); token != "" {
 			return token, "env", nil

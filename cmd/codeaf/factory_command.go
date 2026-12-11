@@ -175,6 +175,15 @@ func serveFactory(ctx context.Context, configPath, listen string, out io.Writer,
 	// signed-in identity supplies Activity and job ownership.
 	limit := newGitHubLimit(os.Stderr)
 	cfg.githubLimit = limit
+	// A GITHUB APP THE HOST NAMES IS THE ORGANIZATION'S GITHUB: its installation
+	// decides which repositories the server lists and reads. A key that cannot
+	// be read stops the start here, in words, instead of serving an
+	// organization that silently reads nothing.
+	app, err := factorygithub.AppFromEnv()
+	if err != nil {
+		return fmt.Errorf("factory GitHub App: %w", err)
+	}
+	factorygithub.UseApp(app)
 	seam := factoryServerSeam(st, factoryTokensPath(configPath), limit)
 	service, err := startFactoryService(ctx, st, seam, listener, cfg.AccessToken, factoryTokensPath(configPath), cfg)
 	if err != nil {

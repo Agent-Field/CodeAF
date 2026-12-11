@@ -209,6 +209,50 @@ file added to it, which was not tried here. Port 443 on the host must be free. `
   `SameSite=Strict`. The origin check also protects against pages on sibling names of the same site. There is no setting to
   allow another origin because no client needs one.
 
+## GitHub App
+
+An organization reads GitHub through a GitHub App that your GitHub organization owns. Its installation is the one list of
+repositories the organization can reach: **Add repos** lists exactly those, the factory reads issues only there, and
+people who sign in with GitHub through the same App reach only those repositories, however many more their own account
+can open. A GitHub owner changes the list on GitHub, at any time, and the organization follows within minutes.
+
+Without an App, **Add repos** lists nothing, and GitHub sign-in (an OAuth app's client ID) asks each person for every
+repository their account can reach, private ones included.
+
+1. **Create the App**, as an owner of the GitHub organization: Settings, Developer settings, GitHub Apps,
+   **New GitHub App**.
+   - Name it for your organization, and set the homepage to the organization's address.
+   - Leave **Callback URL** empty. Turn **Expire user authorization tokens** on (the server renews them) and
+     **Enable Device Flow** on (that is how people sign in).
+   - Turn the webhook off: the organization reads GitHub; GitHub does not call it.
+   - Repository permissions: **Contents**, **Issues** and **Pull requests** read and write (a job pushes its branch,
+     opens its pull request and answers on its issue as the person who started it); **Checks**, **Commit statuses** and
+     **Actions** read-only; **Metadata** read-only (GitHub requires it). Add **Workflows** read and write only if jobs
+     may change files under `.github/workflows`.
+   - **Only on this account.** Create it.
+2. **Keep its three facts.** On the App's page: the **App ID**, the **Client ID**, and, under Private keys,
+   **Generate a private key** (a `.pem` file GitHub gives once). Keep the file in your password manager.
+3. **Install it** (Install App, your organization) and choose **Only select repositories**, or all of them.
+   This choice is the organization's reach. Change it later in your GitHub organization's settings, GitHub Apps,
+   Configure.
+4. **Tell the server.** In `.env`:
+
+   ```sh
+   CODEAF_GITHUB_CLIENT_ID=Iv23li...        # the App's Client ID: people sign in through the App
+   CODEAF_GITHUB_APP_ID=1234567
+   CODEAF_GITHUB_APP_PRIVATE_KEY=-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----
+   ```
+
+   `awk '{printf "%s\\n", $0}' app.private-key.pem` prints the key on one line. Set `CODEAF_GITHUB_APP_OWNER` to
+   your GitHub organization's name only if the App is installed on more than one account. A key the server cannot
+   read stops it at start with the reason in its log; an App that is not installed yet starts, and Settings says so.
+5. **Sign in again.** Restart the server (`docker compose up -d codeaf`). Anyone who signed in with GitHub before
+   signs in once more, now through the App. An owner who used an OAuth app before can then revoke it on GitHub
+   (Settings, Applications, Authorized OAuth Apps).
+
+What each person sees is still their own: a repository the organization has turned on, and its jobs, show only to
+people whose own GitHub account can open it, and a job reaches GitHub as the person who started it.
+
 ## Real work
 
 Put your keys in `.env` and `docker compose up -d`. `ORG_MODEL`, `SWE_DEFAULT_MODEL` and `PR_AF_MODEL` choose the
@@ -1051,8 +1095,8 @@ What it leaves for you:
 - The server names itself by its listen address, so without `CODEAF_PUBLIC_DOMAIN` its links say `http://[::]:8787`,
   which does not connect to the published port and which the server would not take a password over anyway. Even a trial needs
   a name and an HTTPS proxy ("Trying it on one machine"); a real deployment serves HTTPS on a name.
-- GitHub sign-in (`CODEAF_GITHUB_CLIENT_ID`) and invitation mail (`CODEAF_SMTP_URL`) are optional and untested here;
-  username and password is the default way in.
+- GitHub sign-in (`CODEAF_GITHUB_CLIENT_ID`, through the organization's GitHub App: "GitHub App") and invitation mail
+  (`CODEAF_SMTP_URL`) are optional; username and password is the default way in.
 - `scripts/serve.sh` writes the organization server's host config from the environment on every start, so a setting with
   no variable here, such as `loopback_trust` (always off for this team server; see "Claim the organization"), cannot be
   changed in this stack, and a hand edit of the file is replaced.

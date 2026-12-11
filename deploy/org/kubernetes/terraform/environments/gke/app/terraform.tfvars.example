@@ -7,3 +7,6 @@ relay_url               = "https://relay.example.com"
 # The cluster output ingress_ip_names, so each Ingress uses its reserved address:
 # static_ip_names = { codeaf = "codeaf-org-codeaf", relay = "codeaf-org-relay" }
 # Provider credentials belong in TF_VAR_provider_keys or an existing Secret, never chart values.
+# The organization's GitHub App (deploy/org/README.md "GitHub App"): its ID and client ID are not secret.
+# Its private key is: pass it as CODEAF_GITHUB_APP_PRIVATE_KEY in TF_VAR_provider_keys.
+# overrides = { codeaf = { env = { CODEAF_GITHUB_APP_ID = "1234567", CODEAF_GITHUB_CLIENT_ID = "Iv23li..." } } }
