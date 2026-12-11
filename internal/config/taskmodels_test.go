@@ -541,3 +541,33 @@ func TestACapChangeDoesNotMoveTheRevision(t *testing.T) {
 		t.Error("a cap moved the task models' revision")
 	}
 }
+
+// A FREE POOL IS PINNED AS ITSELF: the suffix is a route, not a thinking
+// level, and the pin keeps it or the role would run on the paid route.
+func TestAFreeRoutePinKeepsItsFreePool(t *testing.T) {
+	dir := taskModelsWithAiand(t)
+	rows := append(CrewCatalog(), catalog.Model{ID: "z-ai/glm-5.3-flash:free", OpenWeights: true, ContextLength: 1310720, Parameters: []string{"tools"}})
+	CrewCatalog = func() []catalog.Model { return rows }
+	for _, provider := range []string{"openrouter", ""} {
+		ref := CrewPin{Model: "z-ai/glm-5.3-flash:free", Provider: provider}
+		applyTaskModels(t, dir, TaskModelsChange{One: &ref, Pins: map[crewroute.Seat]*CrewPin{crewroute.Worker: &ref}})
+		if pin, ok := CrewPinAt(dir, crewroute.Worker); !ok || pin != ref {
+			t.Errorf("worker pin %+v, want %+v", pin, ref)
+		}
+		if pin, ok := TaskOneModelAt(dir); !ok || pin != ref {
+			t.Errorf("one model %+v, want %+v", pin, ref)
+		}
+	}
+	// A provider without that pool, and a model without one, are refused: never
+	// quietly turned into the paid model.
+	for _, ref := range []CrewPin{
+		{Model: "z-ai/glm-5.3-flash:free", Provider: "aiand"},
+		{Model: "moonshotai/kimi-k3:free", Provider: "openrouter"},
+	} {
+		err := ApplyTaskModels(context.Background(), dir, TaskModelsChange{Pins: map[crewroute.Seat]*CrewPin{crewroute.Worker: &ref}})
+		var refusal TaskModelsRefusal
+		if !errors.As(err, &refusal) {
+			t.Errorf("%s: %v, want a refusal", ref.String(), err)
+		}
+	}
+}
