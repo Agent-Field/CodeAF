@@ -1261,13 +1261,26 @@ func cloneTests(t *factory.TestCounts) *factory.TestCounts {
 }
 
 // explained reports whether the log already ends on this return's reason: a
-// failure line (the worker's refusal, reported on its own before this
-// completion) or a line this completion wrote just before. A Backlog return
-// then carries that one explanation, not it and a generic one.
+// line this completion wrote just before, or one that says the job's recorded
+// failure (the worker's refusal, reported on its own before this completion).
+// A Backlog return then carries that one explanation, not it and a generic
+// one. Any other last line, a failure from an earlier step included, does not
+// explain the return.
 func explained(it *factory.Item, now time.Time) bool {
 	if it.Stream == nil || len(it.Stream.Log) == 0 {
 		return false
 	}
 	last := it.Stream.Log[len(it.Stream.Log)-1]
-	return strings.TrimSpace(last.Text) != "" && (last.Tone == "fail" || last.At.Equal(now))
+	text := strings.TrimSpace(last.Text)
+	if text == "" {
+		return false
+	}
+	if last.At.Equal(now) {
+		return true
+	}
+	if it.Failure == nil {
+		return false
+	}
+	detail := strings.TrimSpace(it.Failure.Detail)
+	return detail != "" && (strings.Contains(text, loopFirstLine(detail)) || strings.Contains(detail, text))
 }

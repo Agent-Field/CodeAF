@@ -15,9 +15,10 @@ withdrawal and publication receipt rules are unchanged.
 
 Publish-check timeouts, server failures, 408s and 429s hold the current boundary
 with backoff while heartbeats renew the lease. Stop and lease loss end the wait,
-and so do ten minutes without an answer, after which the round asks for Approve
-again; explicit refusals still return immediately. A return to Backlog whose log
-already ends on the worker's reason adds no second, generic explanation. A persistent outage is explained in the job
+and so do ten minutes without an answer, after which the write gives up and says
+nothing was written; explicit refusals still return immediately. A return to
+Backlog whose log already ends on the worker's reason for it adds no second,
+generic explanation; a failure line left from an earlier step does not count. A persistent outage is explained in the job
 log, and an unavailable check never enters the failed-round recovery path.
 
 The burst benchmark seeds 150 live leases and mixes publish checks, renewals,

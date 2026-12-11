@@ -1294,8 +1294,9 @@ server error, a 408 or a 429, the boundary waits and retries automatically with 
 `could not confirm Stop before publishing; work held, retrying` with the read
 error. No write is attempted until confirmation succeeds. This wait does not
 fail a step, consume another round, or require another **Approve**, unless it
-lasts ten minutes: then the round gives up with `could not confirm Stop before
-publishing for 10m0s; press Approve again`.
+lasts ten minutes: then the write gives up with `the factory did not confirm
+Stop for 10m0s, so nothing was written`, and the job offers its usual way to try
+again (Approve for a publication, Retry for a step).
 
 Each request has up to five seconds within the caller's deadline. The worker
 keeps renewing its lease during the wait; Stop or loss of the lease ends that

@@ -1108,8 +1108,9 @@ unconfirmed results and spending rather than deleting their only retained copy.
 If a runner returns an unfinished job to Backlog without a recorded failure,
 the job log says `Runner returned this job to Backlog without completing it.
 Start it to try again.` This explanation is saved with the return even when the
-runner's earlier report could not be delivered. When the runner's own reason is
-already the last line of the log, that reason stands alone.
+runner's earlier report could not be delivered. When the last line of the log is the
+runner's own reason for this return, or says the job's recorded failure, that
+reason stands alone.
 
 This delivery bridge does not automatically replay old leases after a restart.
 The server's response cache still has a gap between applying results and saving

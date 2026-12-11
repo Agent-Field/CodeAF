@@ -95,7 +95,7 @@ func TestPublishCheckOutageAllowsStopWhilePublishing(t *testing.T) {
 
 // THE HOLD HAS AN END. A factory that keeps the lease alive but never answers
 // the Stop check would hold the work for good; after publishHoldLimit the
-// round gives up and asks for Approve again, as it did before it waited.
+// write gives up and says nothing was written, as it did before it waited.
 func TestPublishCheckOutageHoldEndsAfterItsLimit(t *testing.T) {
 	was := publishHoldLimit
 	publishHoldLimit = 300 * time.Millisecond
@@ -117,9 +117,12 @@ func TestPublishCheckOutageHoldEndsAfterItsLimit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(it.PublishError, "press Approve again") {
+		if strings.Contains(it.PublishError, "nothing was written") {
 			if len(g.src.got) != 0 {
 				t.Fatalf("a write went out without a Stop check: %d", len(g.src.got))
+			}
+			if strings.Contains(it.PublishError, "work held, retrying") {
+				t.Fatalf("the given-up write still says it is held: %q", it.PublishError)
 			}
 			return
 		}
