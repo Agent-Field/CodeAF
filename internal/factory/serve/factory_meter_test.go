@@ -225,6 +225,52 @@ func TestAServiceAccessHasEveryLiveJobsPlacesInFlight(t *testing.T) {
 	}
 }
 
+// A SERVICE'S SERVER TAKES EACH CALL'S ROOM. The calls of a service access
+// that stands for several live builds are no one job's, so they leave every
+// job's budget where it was, and the server that carries them stays open while
+// any one is in flight. Kept at the room it opened with, its ceiling refused
+// every later call once the fleet had spent that much between them, and the
+// refusal paused every live build at a budget none of them had reached.
+func TestASharedServiceServerTakesEachCallsRoom(t *testing.T) {
+	rg := newFactoryRig(t)
+	for j := 1; j <= 2; j++ {
+		rg.grant(t, api.FactoryModelGrant{Job: 70 + j, Step: "build", Role: "worker", Repo: "acme/api", StartedBy: "abir",
+			Services: []string{"swe-af"}, BudgetUSD: 0.05})
+	}
+	gate := make(chan struct{})
+	rg.mu.Lock()
+	rg.gate, rg.started = gate, make(chan struct{}, 1)
+	rg.mu.Unlock()
+	held := make(chan int, 1)
+	go func() { held <- rg.call(testSweafToken, 10).Code }()
+	select {
+	case <-rg.started:
+	case <-time.After(5 * time.Second):
+		close(gate)
+		t.Fatal("the call that keeps the server open never reached the provider")
+	}
+	rg.mu.Lock()
+	rg.gate, rg.started = nil, nil
+	rg.mu.Unlock()
+	// Each answer costs the rig's $0.01: eight of them pass the $0.05 room the
+	// server opened with, while each job's own room stays $0.05.
+	for i := range 8 {
+		if w := rg.call(testSweafToken, 10); w.Code != http.StatusOK {
+			close(gate)
+			t.Fatalf("service call %d while its server stayed open = %d %s, want 200", i+1, w.Code, w.Body)
+		}
+	}
+	close(gate)
+	if code := <-held; code != http.StatusOK {
+		t.Errorf("the call that kept the server open = %d", code)
+	}
+	for _, job := range []int{71, 72} {
+		if spent, _ := rg.st.FactoryJobSpend(job); spent.USD != 0 {
+			t.Errorf("job %d was booked $%.2f for calls that were no one job's", job, spent.USD)
+		}
+	}
+}
+
 // THE BUDGET ACTS BEFORE THE SPEND. A call whose quote would pass what is left
 // of the job's budget is refused with a sentence and never reaches the
 // provider; the grant says it is capped so the runner can pause the job and ask

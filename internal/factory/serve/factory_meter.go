@@ -154,8 +154,6 @@ type factoryMeterState struct {
 type factoryModel struct {
 	server   *modelapi.Server
 	inFlight int
-	// limit is the binding limit the server's ceiling was set from.
-	limit factoryLimit
 	// call is the attribution of the call the bank is booking; the bank is
 	// told one charge at a time.
 	mu   sync.Mutex
@@ -377,8 +375,31 @@ func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[strin
 			best = factoryLimit{kind: kind, words: words, room: room, set: true}
 		}
 	}
+	// ONE READ PER FIGURE, NOT PER CANDIDATE. A service access stands for every
+	// live build naming it, and every call it makes is checked here under the
+	// meter's lock: the builds' own spends are read together, and a repo's or a
+	// team's month, which many builds share, is read once.
+	monthlies := map[string]float64{}
 	monthly := func(by store.FactoryGroup, key string) (float64, error) {
-		return h.config.Store.FactorySpendSince(since, by, key)
+		memo := string(by) + "\x00" + key
+		if spent, ok := monthlies[memo]; ok {
+			return spent, nil
+		}
+		spent, err := h.config.Store.FactorySpendSince(since, by, key)
+		if err == nil {
+			monthlies[memo] = spent
+		}
+		return spent, err
+	}
+	var jobSpends map[int]float64
+	if jobs {
+		ids := make([]int, 0, len(candidates))
+		for _, g := range candidates {
+			ids = append(ids, g.Job)
+		}
+		if jobSpends, err = h.config.Store.FactoryJobSpends(ids); err != nil {
+			return factoryLimit{}, err
+		}
 	}
 	for _, g := range candidates {
 		budget := g.BudgetUSD
@@ -386,11 +407,7 @@ func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[strin
 			budget = limits.JobBudgetUSD
 		}
 		if budget > 0 && jobs {
-			spent, err := h.config.Store.FactoryJobSpend(g.Job)
-			if err != nil {
-				return factoryLimit{}, err
-			}
-			consider(api.FactoryLimitJob, "job:"+strconv.Itoa(g.Job), factoryJobSentence(g, budget), budget, spent.USD)
+			consider(api.FactoryLimitJob, "job:"+strconv.Itoa(g.Job), factoryJobSentence(g, budget), budget, jobSpends[g.Job])
 		}
 		if capUSD := limits.RepoCap(g.Repo); capUSD > 0 {
 			spent, err := monthly(store.FactoryByRepo, g.Repo)
@@ -487,8 +504,8 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 	request.URL.RawPath = ""
 	request.Header.Set("Authorization", "Bearer "+entry.server.API().Token)
 	reply := &factoryModelWriter{ResponseWriter: w, call: call, refused: func() string {
-		h.factoryCapped(candidates, entry.limit, quote)
-		return entry.limit.words
+		h.factoryCapped(candidates, limit, quote)
+		return limit.words
 	}}
 	entry.server.Handler().ServeHTTP(reply, request)
 }
@@ -539,9 +556,15 @@ func factoryPlaces(candidates []api.FactoryModelGrant) int {
 }
 
 // factoryAdmit reserves one of places on the attribution's metered server,
-// opening one with the room left as its ceiling when none is in flight. Calls
-// of one attribution in flight together share one server and so share its
-// reservations.
+// opening one when none is in flight. Calls of one attribution in flight
+// together share one server and so share its reservations.
+//
+// EACH CALL SETS THE SERVER'S ROOM. A server stays open while any call is in
+// flight, and a service access's server, carrying every live build's calls,
+// may never be empty. Its ceiling is moved to this call's room on every
+// admission: kept at the room it opened with, it would refuse at a figure
+// long past, and a refusal there pauses every live job the service stands
+// for at a budget none of them reached.
 func (h *Handler) factoryAdmit(key string, attr factoryAttribution, limit factoryLimit, places int) (*factoryModel, int, string) {
 	st := h.config.FactoryMeter.state
 	st.mu.Lock()
@@ -549,24 +572,24 @@ func (h *Handler) factoryAdmit(key string, attr factoryAttribution, limit factor
 	if st.closed {
 		return nil, http.StatusServiceUnavailable, modelNotAnswer
 	}
+	room := 0.0
+	if limit.set {
+		room = limit.room
+	}
 	entry := st.models[key]
 	if entry == nil {
-		ceiling := 0.0
-		if limit.set {
-			ceiling = limit.room
-		}
 		var err error
-		if entry, err = h.openFactoryModel(ceiling); err != nil {
+		if entry, err = h.openFactoryModel(room); err != nil {
 			log.Print("factory model: could not open the local model server")
 			return nil, http.StatusServiceUnavailable, modelNotAnswer
 		}
-		entry.limit = limit
 		entry.call = attr
 		st.models[key] = entry
 	}
 	if entry.inFlight >= places {
 		return nil, http.StatusTooManyRequests, factoryBusy
 	}
+	entry.server.SetRoom(room)
 	entry.inFlight++
 	return entry, 0, ""
 }

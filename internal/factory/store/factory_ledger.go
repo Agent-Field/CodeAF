@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // ── THE FACTORY LEDGER ─────────────────────────────────────────────────────
@@ -193,6 +194,40 @@ func (st *Store) FactoryJobSpend(job int) (FactoryTotal, error) {
 	err = db.QueryRow(`SELECT coalesce(sum(usd), 0), coalesce(sum(quote_usd), 0), count(*), coalesce(sum(over_quote), 0)
 		FROM factory_spend WHERE job = ?`, job).Scan(&t.USD, &t.QuoteUSD, &t.Calls, &t.OverQuote)
 	return t, err
+}
+
+// FactoryJobSpends is the whole Factory spend of each of jobs, whenever it was
+// made, in one read: a job with no calls is absent. It is what a call that may
+// belong to any of a service's live jobs is checked against, so a fleet of N
+// builds costs one read per call and not N.
+func (st *Store) FactoryJobSpends(jobs []int) (map[int]float64, error) {
+	out := make(map[int]float64, len(jobs))
+	if len(jobs) == 0 {
+		return out, nil
+	}
+	db, err := st.wsDB(false)
+	if err != nil || db == nil {
+		return out, err
+	}
+	args := make([]any, len(jobs))
+	marks := make([]string, len(jobs))
+	for i, job := range jobs {
+		args[i], marks[i] = job, "?"
+	}
+	rows, err := db.Query(`SELECT job, coalesce(sum(usd), 0) FROM factory_spend WHERE job IN (`+strings.Join(marks, ",")+`) GROUP BY job`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var job int
+		var usd float64
+		if err := rows.Scan(&job, &usd); err != nil {
+			return nil, err
+		}
+		out[job] = usd
+	}
+	return out, rows.Err()
 }
 
 // FactoryJobCalls is one job's calls, oldest first: the job's quote-vs-actual page.
