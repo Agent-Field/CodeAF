@@ -8,5 +8,5 @@ surface: [build, factory]
 The organization's SWE-AF image now pins a SWE-AF that declares `git_access`, so the factory
 hands each step the job's git and GitHub API doors. Clones, pushes, pull requests, checks and
 review threads go as the member who started the job, with their GitHub access, and the step's
-processes start without the stack's `GH_TOKEN`. Failed Actions logs are not read through the
-door yet. PR-AF still uses the stack's `GH_TOKEN`.
+processes start without the stack's `GH_TOKEN`, and its CI fixer reads failed Actions logs
+through the door (#3089). PR-AF still uses the stack's `GH_TOKEN`.
