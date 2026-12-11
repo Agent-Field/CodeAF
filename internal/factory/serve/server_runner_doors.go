@@ -2,6 +2,8 @@ package serve
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -283,12 +286,18 @@ var (
 	// storage: one Actions job's log.
 	jobAPILogPath = regexp.MustCompile(`^repos/[^/]+/[^/]+/actions/jobs/[0-9]+/logs$`)
 	// jobAPILogHosts are where GitHub keeps Actions logs; a log redirect to
-	// anywhere else is refused. jobAPILogHostsHook replaces them in tests.
+	// anywhere else is refused. The address itself comes only from GitHub's
+	// own redirect, never from the caller. jobAPILogHostsHook replaces them in
+	// tests.
 	jobAPILogHosts     = []string{".actions.githubusercontent.com", ".blob.core.windows.net"}
 	jobAPILogHostsHook []string
 	// jobAPILogCap is how much of a log the door hands back: its end, where a
 	// failure is.
 	jobAPILogCap = 8 << 20
+	// jobAPILogWait bounds one fetch from log storage, body included.
+	jobAPILogWait = 60 * time.Second
+	// jobAPILogFetches bounds the logs fetched at once, and so their memory.
+	jobAPILogFetches = make(chan struct{}, 4)
 	// jobAPIReads are the parts of its repository a job may read; "" is the
 	// repository itself.
 	jobAPIReads = map[string]bool{"": true, "pulls": true, "issues": true, "commits": true, "actions": true, "check-suites": true,
@@ -359,7 +368,15 @@ func (h *Handler) followJobLog(res *http.Response) error {
 	if err != nil || !jobLogHostAllowed(where) {
 		return errors.New("upstream redirected outside GitHub's log storage")
 	}
-	req, err := http.NewRequestWithContext(res.Request.Context(), http.MethodGet, where.String(), nil)
+	ctx, cancel := context.WithTimeout(res.Request.Context(), jobAPILogWait)
+	defer cancel()
+	select {
+	case jobAPILogFetches <- struct{}{}:
+		defer func() { <-jobAPILogFetches }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, where.String(), nil)
 	if err != nil {
 		return err
 	}
@@ -369,19 +386,26 @@ func (h *Handler) followJobLog(res *http.Response) error {
 		return err
 	}
 	defer got.Body.Close()
-	if got.StatusCode != http.StatusOK {
+	status := http.StatusOK
+	var tail []byte
+	switch got.StatusCode {
+	case http.StatusOK:
+		if tail, err = readTail(got.Body, jobAPILogCap); err != nil {
+			return err
+		}
+	case http.StatusNotFound, http.StatusGone:
+		// GitHub keeps Actions logs for a limited time: an expired log is gone,
+		// not a door that is not answering.
+		status, tail = http.StatusNotFound, []byte("That Actions log is no longer kept.\n")
+	default:
 		return errors.New("GitHub's log storage did not answer with the log")
 	}
-	tail, err := readTail(got.Body, jobAPILogCap)
-	if err != nil {
-		return err
-	}
 	_ = res.Body.Close()
-	res.StatusCode, res.Status = http.StatusOK, "200 OK"
+	res.StatusCode, res.Status = status, strconv.Itoa(status)+" "+http.StatusText(status)
 	res.Header = http.Header{"Content-Type": {"text/plain; charset=utf-8"}}
 	res.Header.Set("Content-Length", strconv.Itoa(len(tail)))
 	res.ContentLength = int64(len(tail))
-	res.Body = io.NopCloser(strings.NewReader(string(tail)))
+	res.Body = io.NopCloser(bytes.NewReader(tail))
 	return nil
 }
 
@@ -393,6 +417,9 @@ func jobLogHostAllowed(u *url.URL) bool {
 		hosts, scheme, host = jobAPILogHostsHook, u.Scheme, u.Host
 	}
 	if u.Scheme != scheme || u.User != nil || u.Hostname() == "" {
+		return false
+	}
+	if jobAPILogHostsHook == nil && u.Port() != "" && u.Port() != "443" {
 		return false
 	}
 	for _, allowed := range hosts {
