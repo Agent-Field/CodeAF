@@ -1261,8 +1261,9 @@ func cloneTests(t *factory.TestCounts) *factory.TestCounts {
 }
 
 // explained reports whether the log already ends on this return's reason: a
-// line this completion wrote just before, or one that says the job's recorded
-// failure (the worker's refusal, reported on its own before this completion).
+// line this completion wrote just before, the worker's refusal (reported on
+// its own just before this completion, [factory.RefusedLine]), or a line that
+// says the job's recorded failure.
 // A Backlog return then carries that one explanation, not it and a generic
 // one. Any other last line, a failure from an earlier step included, does not
 // explain the return.
@@ -1275,7 +1276,7 @@ func explained(it *factory.Item, now time.Time) bool {
 	if text == "" {
 		return false
 	}
-	if last.At.Equal(now) {
+	if last.At.Equal(now) || last.Tone == "fail" && strings.HasPrefix(text, factory.RefusedLine) {
 		return true
 	}
 	if it.Failure == nil {

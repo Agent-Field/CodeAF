@@ -25,6 +25,7 @@ func TestABacklogReturnIsExplainedOnceAndAlways(t *testing.T) {
 		{"a stale failure from an earlier step", []factory.LogLine{{At: earlier, Tone: "fail", Text: "tests failed: 2 of 40"}}, "", "Runner returned this job to Backlog without completing it"},
 		{"a failure line that is not the recorded one", []factory.LogLine{{At: earlier, Tone: "fail", Text: "tests failed: 2 of 40"}}, refusal, "Runner ended this job without completing it: " + refusal},
 		{"the worker's refusal, reported before", []factory.LogLine{{At: earlier, Tone: "fail", Text: refusal}}, refusal, ""},
+		{"the worker's refusal with no recorded failure", []factory.LogLine{{At: earlier, Tone: "fail", Text: factory.RefusedLine + "the day rail is $1 and today's spend has reached it"}}, "", ""},
 		{"a reason this completion wrote", []factory.LogLine{{At: now, Tone: "fail", Text: "Runner shut down."}}, "", ""},
 		{"no log at all", nil, "", "Runner returned this job to Backlog without completing it"},
 	} {

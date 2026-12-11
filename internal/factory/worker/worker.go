@@ -1228,7 +1228,7 @@ func (j *job) keepLocal(held api.WorkerLease) {
 
 // refuse says why this worker could not run the job, and gives it back.
 func (j *job) refuse(ctx context.Context, why error) {
-	line := factory.LogLine{At: time.Now(), Tone: "fail", Text: "this machine could not run it: " + why.Error()}
+	line := factory.LogLine{At: time.Now(), Tone: "fail", Text: factory.RefusedLine + why.Error()}
 	report := factory.RunReport{Log: []factory.LogLine{line}}
 	var refused run.WriteAccessRefusal
 	if errors.As(why, &refused) {
