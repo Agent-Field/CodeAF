@@ -212,4 +212,19 @@ func TestOrgEventsDoNotRelayTheFloorsJobTicks(t *testing.T) {
 	if e, w := nextOrgEvent(t, got), (appwire.FactoryOrgChanged{Connection: id, Kind: "workstream.changed", ID: "ws_2"}); !reflect.DeepEqual(e, w) {
 		t.Fatalf("a job tick after the gap was relayed: %+v, want %+v next", e, w)
 	}
+
+	// Reopened within the window: the server replays what was missed and writes
+	// no gap, so the tick after the replay is a tick, not a resync.
+	o.frames <- ""
+	if last := nextOpening(t, o).Get("Last-Event-ID"); last != "6" {
+		t.Fatalf("the stream was reopened from %q, want 6", last)
+	}
+	o.frames <- "id: 7\nevent: team.changed\ndata: {\"kind\":\"team.changed\",\"id\":\"tm_3\"}\n\n"
+	o.frames <- "event: changed\ndata: *\n\n"
+	o.frames <- "id: 8\nevent: canvas.changed\ndata: {\"kind\":\"canvas.changed\",\"id\":\"cv_1\"}\n\n"
+	for _, w := range []appwire.FactoryOrgChanged{{Connection: id, Kind: "team.changed", ID: "tm_3"}, {Connection: id, Kind: "canvas.changed", ID: "cv_1"}} {
+		if e := nextOrgEvent(t, got); !reflect.DeepEqual(e, w) {
+			t.Fatalf("after a replay the follower relayed %+v, want %+v (a tick read as a gap)", e, w)
+		}
+	}
 }

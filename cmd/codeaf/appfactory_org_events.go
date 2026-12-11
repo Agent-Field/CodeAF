@@ -205,10 +205,16 @@ func (h *appFactoryHub) orgStream(ctx context.Context, origin, id string, f *app
 		if eventID != "" {
 			next = eventID
 		}
-		if kind == "changed" {
+		switch {
+		case kind == "changed":
 			if !gap {
 				kind = "" // a job tick: nothing an organization's lists hold
 			}
+			gap = false
+		case kind != "" && eventID != "":
+			// A replayed event: the server could replay from last, so no gap
+			// follows. (A reopen with nothing to replay still reads its first
+			// tick as the gap: one extra resync per reconnect, never a loop.)
 			gap = false
 		}
 		if !h.relayOrg(id, f, kind, data) {
