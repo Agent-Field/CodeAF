@@ -175,3 +175,56 @@ func TestOrgAccessChangesAreRelayed(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+// A JOB TICK IS NOT A RESYNC: while a factory is busy its floor says
+// "changed *" (more than one job file moved) on the same stream many times a
+// second. Only the gap the server writes right after replaying a reopened
+// stream reads the organization's lists again; a tick before it or after it
+// relays nothing, so an open window does not re-read every list per tick.
+func TestOrgEventsDoNotRelayTheFloorsJobTicks(t *testing.T) {
+	o, wire, id, got := orgRelay(t)
+	var teams appwire.OrgTeams
+	wire.must("factory.teams", map[string]any{"connection": id}, &teams)
+	nextOpening(t, o)
+	o.frames <- "event: changed\ndata: *\n\n"
+	o.frames <- "event: changed\ndata: 12\n\n"
+	o.frames <- "event: changed\ndata: *\n\n"
+	o.frames <- "id: 5\nevent: team.changed\ndata: {\"kind\":\"team.changed\",\"id\":\"tm_1\"}\n\n"
+	if e, w := nextOrgEvent(t, got), (appwire.FactoryOrgChanged{Connection: id, Kind: "team.changed", ID: "tm_1"}); !reflect.DeepEqual(e, w) {
+		t.Fatalf("a job tick on a fresh stream was relayed: %+v, want %+v first", e, w)
+	}
+
+	// Reopened past the server's window: the gap is a resync of every kind, once.
+	o.frames <- ""
+	if last := nextOpening(t, o).Get("Last-Event-ID"); last != "5" {
+		t.Fatalf("the stream was reopened from %q, want 5", last)
+	}
+	o.frames <- "event: changed\ndata: *\n\n"
+	for _, kind := range []string{"team.changed", "workstream.changed", "canvas.changed"} {
+		if e := nextOrgEvent(t, got); !reflect.DeepEqual(e, appwire.FactoryOrgChanged{Connection: id, Kind: kind}) {
+			t.Fatalf("the gap relayed %+v, want %s with no id", e, kind)
+		}
+	}
+	o.frames <- "event: changed\ndata: *\n\n"
+	o.frames <- ": keepalive\n\n"
+	o.frames <- "event: changed\ndata: *\n\n"
+	o.frames <- "id: 6\nevent: workstream.changed\ndata: {\"kind\":\"workstream.changed\",\"id\":\"ws_2\"}\n\n"
+	if e, w := nextOrgEvent(t, got), (appwire.FactoryOrgChanged{Connection: id, Kind: "workstream.changed", ID: "ws_2"}); !reflect.DeepEqual(e, w) {
+		t.Fatalf("a job tick after the gap was relayed: %+v, want %+v next", e, w)
+	}
+
+	// Reopened within the window: the server replays what was missed and writes
+	// no gap, so the tick after the replay is a tick, not a resync.
+	o.frames <- ""
+	if last := nextOpening(t, o).Get("Last-Event-ID"); last != "6" {
+		t.Fatalf("the stream was reopened from %q, want 6", last)
+	}
+	o.frames <- "id: 7\nevent: team.changed\ndata: {\"kind\":\"team.changed\",\"id\":\"tm_3\"}\n\n"
+	o.frames <- "event: changed\ndata: *\n\n"
+	o.frames <- "id: 8\nevent: canvas.changed\ndata: {\"kind\":\"canvas.changed\",\"id\":\"cv_1\"}\n\n"
+	for _, w := range []appwire.FactoryOrgChanged{{Connection: id, Kind: "team.changed", ID: "tm_3"}, {Connection: id, Kind: "canvas.changed", ID: "cv_1"}} {
+		if e := nextOrgEvent(t, got); !reflect.DeepEqual(e, w) {
+			t.Fatalf("after a replay the follower relayed %+v, want %+v (a tick read as a gap)", e, w)
+		}
+	}
+}
