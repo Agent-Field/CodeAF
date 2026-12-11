@@ -94,3 +94,27 @@ func TestLegacyBacklogBuildIsTakenForReconciliation(t *testing.T) {
 		t.Fatalf("legacy build left unread in Backlog: hold=%+v err=%v", held, err)
 	}
 }
+
+// A live remote run recorded on the job alone (no step, no stream yet) whose
+// lease expires is queued again with its line, not a panic inside the store.
+func TestLeaseExpiryOfALiveRemoteRunWithoutAStream(t *testing.T) {
+	f := setup(t)
+	it := liveRemoteJob(false)
+	it.AgentField, it.AgentFieldSteps, it.Stream = it.AgentFieldSteps["build"], nil, nil
+	saved := f.add(t, it)
+	held, err := f.desk.Pull(worker("runner", "sam"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = held.ExpiresAt
+	if _, err := f.desk.Expire(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.store.Get(saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Stream == nil || len(got.Stream.Log) == 0 || !strings.Contains(got.Stream.Log[len(got.Stream.Log)-1].Text, "runner went offline") {
+		t.Fatalf("expired live run left no line: state=%s stream=%+v", got.State, got.Stream)
+	}
+}

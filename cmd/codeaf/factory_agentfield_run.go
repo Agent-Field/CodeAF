@@ -735,7 +735,8 @@ func (r *afRemote) follow(ctx context.Context, client afClient, job int, runID s
 			if err == nil && !afEnded(tree.Status) {
 				_, _ = r.syncTo(ctx, client, r.items, job, tree, place)
 			}
-			if it, readErr := r.items.Get(job); readErr == nil {
+			// A person's Stop is the Stop path's to end, never a loss.
+			if it, readErr := r.items.Get(job); readErr == nil && !factory.StoppedByPerson(it) {
 				if run := place.recorded(it); run != nil {
 					if words := r.lostRun(ctx, client, *run, tree, err); words != "" {
 						tree = afLostTree(*run, tree, words)
@@ -748,9 +749,7 @@ func (r *afRemote) follow(ctx context.Context, client afClient, job int, runID s
 			ended, failure := r.syncTo(ctx, client, r.items, job, tree, place)
 			if ended {
 				if lost {
-					cancelCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-					_ = r.cancelTreeOnce(cancelCtx, client, runID)
-					cancel()
+					r.cancelLostTree(ctx, client, runID)
 					return failure
 				}
 				// A RUN THAT ENDED IS STILL READ TO ITS LAST LINE: a node

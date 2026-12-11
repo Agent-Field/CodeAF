@@ -822,6 +822,9 @@ func (d *Desk) queueJob(id int, lost time.Time, machine string) error {
 			// reads that end as the step's (factory.AgentFieldRunOwed). It was
 			// never "offline mid-step".
 			it.State = factory.StateQueued
+			if it.Stream == nil {
+				it.Stream = &factory.Stream{}
+			}
 			it.Stream.Log = append(it.Stream.Log, factory.LogLine{At: lost, Tone: "said", Text: "The runner went offline. Waiting for a runner to follow the same build."})
 		} else {
 			failed = markRunnerLost(it, lost, machine)

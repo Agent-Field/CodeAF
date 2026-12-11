@@ -51,10 +51,12 @@ func TestLostAgentFieldBuildEndsItsStep(t *testing.T) {
 			case "not_found":
 				cp.readErr = &agentfield.Error{Code: http.StatusNotFound}
 			case "restart":
-				cp.instance = "new"
-				now = now.Add(31 * time.Minute)
+				// The control plane marks an execution its node's restart
+				// left behind; the factory reads that mark.
+				orphaned := "agent_restart_orphaned: previous instance old is gone"
+				cp.tree.StatusReason = &orphaned
 			case "silent":
-				now = now.Add(31 * time.Minute)
+				now = now.Add(afLostAfter + time.Minute)
 			default:
 				cp.status = scenario
 			}
@@ -141,15 +143,18 @@ func TestAgentFieldLossDoesNotMistakeProgressOrApprovalForSilence(t *testing.T) 
 	cp := &afLostCP{afFakeCP: &afFakeCP{tree: afNode("exec-root", "build_issue", "running", "2026-11-08T12:00:00Z", "")}, status: "running"}
 	now := time.Now()
 	remote := &afRemote{items: st, now: func() time.Time { return now }}
-	run := factory.AgentFieldRun{Target: stage.Target, ExecutionID: "exec-root", RunID: "run-1", Began: now.Add(-time.Hour), ProgressAt: now.Add(-time.Hour), ProgressKey: remote.progressKey(cp.tree)}
-	for _, scenario := range []string{"approval", "changed_tree", "transient_error", "recent_progress", "recent_note", "closing"} {
+	quiet := now.Add(-afLostAfter - time.Hour)
+	run := factory.AgentFieldRun{Target: stage.Target, ExecutionID: "exec-root", RunID: "run-1", Began: quiet, ProgressAt: quiet, ProgressKey: remote.progressKey(cp.tree), NodeInstance: "old"}
+	for _, scenario := range []string{"approval", "changed_tree", "transient_error", "recent_progress", "recent_note", "closing", "long_quiet_call", "other_instance", "unreadable_tree", "rejected"} {
 		t.Run(scenario, func(t *testing.T) {
 			observed := run
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			tree := cp.tree
+			var treeErr error
 			cp.readErr = nil
 			cp.notes = nil
+			cp.status, cp.instance = "running", "old"
 			switch scenario {
 			case "closing":
 				cancel()
@@ -164,8 +169,27 @@ func TestAgentFieldLossDoesNotMistakeProgressOrApprovalForSilence(t *testing.T) 
 				observed.ProgressAt = now.Add(-time.Minute)
 			case "recent_note":
 				cp.notes = map[string][]agentfield.Note{"exec-root": {{Message: "Checking the build", Timestamp: now.Add(-time.Minute)}}}
+			case "long_quiet_call":
+				// One long coder call: no new line for well over half an hour.
+				observed.ProgressAt = now.Add(-90 * time.Minute)
+			case "other_instance":
+				// A node with several instances, or one draining for a
+				// redeploy, reports another instance than the one running this
+				// build; the build itself is still running.
+				cp.instance = "new"
+				observed.ProgressAt = now.Add(-45 * time.Minute)
+			case "unreadable_tree":
+				// The control plane cannot be read: no evidence of loss, however
+				// long ago the last progress was.
+				treeErr = errors.New("connection refused")
+			case "rejected":
+				// A person's Reject: the control plane says cancelled before the
+				// tree shows its end.
+				observed.Decisions = []factory.AgentFieldDecision{{Execution: "exec-root", Decision: factory.AgentFieldRejected}}
+				observed.ProgressAt = now
+				cp.status = "cancelled"
 			}
-			if words := remote.lostRun(ctx, cp, observed, tree, nil); words != "" {
+			if words := remote.lostRun(ctx, cp, observed, tree, treeErr); words != "" {
 				t.Fatal(words)
 			}
 		})

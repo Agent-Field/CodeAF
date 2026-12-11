@@ -4,9 +4,9 @@ title: Lost builds end their steps and job state agrees with what needs attentio
 pr: 3091
 surface: [factory, engine, app, docs]
 invalidates:
-  - "A missing AgentField execution could be polled forever while its build stayed running. Execution status, node instance changes and a 30-minute progress deadline now end lost builds, and startup checks saved executions."
+  - "A missing AgentField execution could be polled forever while its build stayed running. An execution AgentField no longer knows, one it reports failed, cancelled or orphaned by its node's restart, or one with no progress for 2 hours now ends its build; startup checks saved executions. A person's Reject or Stop, an unreadable control plane and a node's other instance never count as a loss."
   - "A worker's lost refusal report could return started work to Backlog without a log line. Completion now carries the reason, and the store supplies an explanation for otherwise silent returns."
-  - "Organization jobs could offer Take over although their chats were unavailable to this engine. The capability now uses the same local-host rule as the action."
+  - "Organization jobs could offer Take over although their chats were unavailable to this engine. The app engine now says take_over false on every factory but this machine's own; elsewhere the field stays absent and the app's own rule decides."
   - "A queued stall handed to its person could retain its queue position and stay outside Needs you. Its projected state and Needs-you grouping now agree with its wait."
 ---
 

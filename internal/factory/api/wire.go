@@ -1113,23 +1113,27 @@ type RoundModelCost struct {
 // and retry publishing; anyone who can see the repo for a plain question
 // and for reply. false is the app hiding the button.
 type Can struct {
-	// TakeOver is set by the app engine only when it serves this factory's chats.
-	TakeOver       bool `json:"take_over"`
-	PublishAnyway  bool `json:"publish_anyway"`
-	Run            bool `json:"run"`
-	StartNow       bool `json:"start_now"`
-	Stop           bool `json:"stop"`
-	Close          bool `json:"close"`
-	Reopen         bool `json:"reopen"`
-	Dismiss        bool `json:"dismiss"`
-	Drop           bool `json:"drop"`
-	ChangeAssignee bool `json:"change_assignee"`
-	Unassign       bool `json:"unassign"`
-	Nudge          bool `json:"nudge"`
-	RaiseBudget    bool `json:"raise_budget"`
-	StopAfterStep  bool `json:"stop_after_step"`
-	SpendAnswer    bool `json:"spend_answer"`
-	Undo           bool `json:"undo"`
+	// TakeOver is false where Take over is refused for good: the app engine
+	// sets it on a factory whose chats this machine never serves (an
+	// organization's, or one attached by address). Absent leaves the app's own
+	// rule to decide, so a factory's own answers and older engines change
+	// nothing.
+	TakeOver       *bool `json:"take_over,omitempty"`
+	PublishAnyway  bool  `json:"publish_anyway"`
+	Run            bool  `json:"run"`
+	StartNow       bool  `json:"start_now"`
+	Stop           bool  `json:"stop"`
+	Close          bool  `json:"close"`
+	Reopen         bool  `json:"reopen"`
+	Dismiss        bool  `json:"dismiss"`
+	Drop           bool  `json:"drop"`
+	ChangeAssignee bool  `json:"change_assignee"`
+	Unassign       bool  `json:"unassign"`
+	Nudge          bool  `json:"nudge"`
+	RaiseBudget    bool  `json:"raise_budget"`
+	StopAfterStep  bool  `json:"stop_after_step"`
+	SpendAnswer    bool  `json:"spend_answer"`
+	Undo           bool  `json:"undo"`
 
 	Approve      bool `json:"approve"`
 	RunAgain     bool `json:"run_again"`

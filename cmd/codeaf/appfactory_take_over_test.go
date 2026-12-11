@@ -10,22 +10,32 @@ import (
 	"testing"
 )
 
-func TestTakeOverCapabilityUsesLocalHostRule(t *testing.T) {
-	b := &appBackend{}
-	h := b.factoryHub()
-	b.local.running = true
-	b.local.id = "local"
-	b.local.host = &appFactoryHost{}
-	for _, id := range []string{"local", "org"} {
+// TAKE OVER IS REFUSED FOR GOOD ONLY WHERE THIS MACHINE NEVER SERVES THE
+// CHATS. Every row but this machine's own factory says so (false); the own
+// factory says nothing, so the app's own rule decides and a reading taken
+// while that factory resumes does not hide the button.
+func TestTakeOverCapabilityIsFalseOnlyOffThisMachine(t *testing.T) {
+	for _, row := range []appFactoryRow{{ID: "local", Local: true}, {ID: "org", URL: "https://factory.test"}} {
 		job := api.Job{State: api.StateNeedsYou, Can: api.Can{Close: true}}
-		h.presentJobControl(id, &job)
+		presentJobControl(row, &job)
 		raw, _ := json.Marshal(job.Can)
-		var can map[string]bool
+		var can map[string]any
 		_ = json.Unmarshal(raw, &can)
-		_, err := b.localHostOf(id)
-		if allowed, ok := can["take_over"]; !ok || allowed != (err == nil) {
-			t.Fatalf("%s capability=%s refusal=%v", id, raw, err)
+		got, said := can["take_over"]
+		if row.Local && said {
+			t.Fatalf("this machine's own factory said take_over=%v; the app's rule must decide", got)
 		}
+		if !row.Local && got != false {
+			t.Fatalf("%s capability=%s, want take_over false", row.ID, raw)
+		}
+	}
+}
+
+// A factory's own answer, and an older engine's, carry no take_over at all.
+func TestTakeOverIsAbsentUnlessAnEngineSaysNo(t *testing.T) {
+	raw, _ := json.Marshal(api.Can{Close: true})
+	if strings.Contains(string(raw), "take_over") {
+		t.Fatalf("a job's capabilities say take_over without an engine deciding: %s", raw)
 	}
 }
 
@@ -45,14 +55,14 @@ func TestOrganizationReadsNeverOfferTakeOver(t *testing.T) {
 	if err := h.readWithCredential(context.Background(), row, "fixture", "/v1/jobs/1", appFactoryBody, &job); err != nil {
 		t.Fatal(err)
 	}
-	if job.Can.TakeOver {
+	if job.Can.TakeOver == nil || *job.Can.TakeOver {
 		t.Fatal("job offered the refused action")
 	}
 	var queue api.Queue
 	if err := h.readWithCredential(context.Background(), row, "fixture", "/v1/queue", appFactoryBody, &queue); err != nil {
 		t.Fatal(err)
 	}
-	if queue.Jobs[0].Can.TakeOver {
+	if queue.Jobs[0].Can.TakeOver == nil || *queue.Jobs[0].Can.TakeOver {
 		t.Fatal("bulk selection offered the refused action")
 	}
 

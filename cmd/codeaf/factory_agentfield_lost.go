@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -16,9 +17,15 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
 )
 
-// afLostAfter allows a long, quiet model call. A pending approval has no
+// afLostAfter allows a long, quiet model call: one coder call of a large
+// build can run well past half an hour without a new line in its tree. It is
+// the last resort for an execution nothing else reports lost (AgentField marks
+// one its node's restart orphaned itself). A pending approval has no
 // inactivity deadline; its person may take as long as they need.
-const afLostAfter = 30 * time.Minute
+const afLostAfter = 2 * time.Hour
+
+// afLostAfterWords says afLostAfter as a person reads it.
+const afLostAfterWords = "2 hours"
 
 func afLostSubject(run factory.AgentFieldRun) string {
 	if strings.HasPrefix(run.Target, "swe-planner.") {
@@ -50,7 +57,10 @@ func (r *afRemote) lostRun(ctx context.Context, client afClient, run factory.Age
 		if errors.As(err, &refused) && (refused.Code == http.StatusNotFound || refused.Code == http.StatusGone) {
 			return subject + " was lost. AgentField no longer knows its execution."
 		}
-		if err == nil {
+		// A PERSON'S REJECT IS NOT A LOSS. The control plane may say cancelled
+		// before the tree shows the end; the Reject's own path ends the job
+		// Rejected with the person's words once the tree catches up.
+		if err == nil && !afRejectedRun(run, tree) {
 			switch strings.ToLower(strings.TrimSpace(state)) {
 			case "unknown", "not_found":
 				return subject + " was lost. AgentField no longer knows its execution."
@@ -69,17 +79,16 @@ func (r *afRemote) lostRun(ctx context.Context, client afClient, run factory.Age
 			}
 		}
 	}
-	if treeErr == nil && afEnded(tree.Status) {
+	// An unreadable tree is no evidence of loss: a control plane that cannot
+	// be reached for a while must not end every build it holds.
+	if treeErr != nil || afEnded(tree.Status) {
 		return ""
 	}
-	if nodes, ok := client.(interface {
-		NodeInstance(context.Context, string) string
-	}); ok && run.NodeInstance != "" {
-		node, _, _ := strings.Cut(run.Target, ".")
-		if current := nodes.NodeInstance(ctx, node); current != "" && current != run.NodeInstance {
-			return subject + " was lost when its node restarted."
-		}
-	}
+	// A NODE'S CURRENT INSTANCE IS NOT THIS BUILD'S FATE. A node may run several
+	// instances, and a redeploy drains the old one; the control plane reads the
+	// instance that ran the execution and marks it agent_restart_orphaned (read
+	// above) when that instance is gone. Comparing the node's one reported
+	// instance here ended healthy builds.
 	// A live approval is deliberate silence. Missing executions and node
 	// restarts above still end it, so an orphaned approval cannot pin a slot.
 	if run.Waiting != nil || tree.Status == "waiting" {
@@ -89,7 +98,7 @@ func (r *afRemote) lostRun(ctx context.Context, client afClient, run factory.Age
 	if !at.IsZero() && r.clock().Sub(at) >= afLostAfter {
 		// Read new activity before declaring silence: the tree or relay may have
 		// changed since the last saved reading.
-		if treeErr == nil && run.ProgressKey != "" && run.ProgressKey != r.progressKey(tree) {
+		if run.ProgressKey != "" && run.ProgressKey != r.progressKey(tree) {
 			return ""
 		}
 		if notes, ok := client.(interface {
@@ -103,9 +112,40 @@ func (r *afRemote) lostRun(ctx context.Context, client afClient, run factory.Age
 				}
 			}
 		}
-		return subject + " was lost after 30 minutes without progress."
+		return subject + " was lost after " + afLostAfterWords + " without progress."
 	}
 	return ""
+}
+
+// afRejectedRun says a person's Reject is on its way through this run: a
+// rejected decision recorded on it, or the control plane's reject cancel.
+func afRejectedRun(run factory.AgentFieldRun, tree agentfield.TreeNode) bool {
+	for _, d := range run.Decisions {
+		if d.Decision == factory.AgentFieldRejected {
+			return true
+		}
+	}
+	return tree.StatusReason != nil && strings.HasPrefix(strings.TrimSpace(*tree.StatusReason), factory.AgentFieldRejectCancel)
+}
+
+// cancelLostTree cancels a lost build's run, asking again a few times: a
+// cancel dropped once would leave a wrongly judged or briefly unreachable
+// execution running beside the Try again that follows.
+func (r *afRemote) cancelLostTree(ctx context.Context, client afClient, runID string) {
+	for attempt := 0; attempt < 3; attempt++ {
+		cancelCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := r.cancelTreeOnce(cancelCtx, client, runID)
+		cancel()
+		if err == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Duration(attempt+1) * time.Second):
+		}
+	}
+	log.Printf("factory: could not cancel lost AgentField run %s; the control plane may still be running it", runID)
 }
 
 func afLostTree(run factory.AgentFieldRun, tree agentfield.TreeNode, words string) agentfield.TreeNode {
@@ -197,9 +237,7 @@ func (r *afRemote) Reconcile(ctx context.Context) error {
 				return err
 			}
 			if ended {
-				cancelCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				_ = r.cancelTreeOnce(cancelCtx, client, run.RunID)
-				cancel()
+				r.cancelLostTree(ctx, client, run.RunID)
 				_ = r.meter.settle(jobs, it.ID)
 			}
 		}
