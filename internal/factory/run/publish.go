@@ -711,8 +711,17 @@ func (r *Runner) SetPublishCheck(id int, check func(context.Context) error) {
 
 // publishBoundary reads Stop and permission under the row lock before a write.
 func (r *Runner) publishBoundary(ctx context.Context, id int) error {
+	it, err := r.opts.Store.Get(id)
+	if err != nil {
+		return err
+	}
+	permissionErr := r.allowWrite(ctx, it, factory.Stage{Name: "publish", Kind: factory.StagePost})
+	var denied WriteAccessRefusal
+	if permissionErr != nil && !errors.As(permissionErr, &denied) {
+		return permissionErr
+	}
 	var refusal error
-	err := r.opts.Store.Update(id, func(it *factory.Item) error {
+	err = r.opts.Store.Update(id, func(it *factory.Item) error {
 		if factory.StoppedByPerson(*it) {
 			return factory.ErrPersonStopped
 		}
@@ -722,7 +731,10 @@ func (r *Runner) publishBoundary(ctx context.Context, id int) error {
 		if err := r.opts.Store.CheckJobTeamExecution(*it, ""); err != nil {
 			return err
 		}
-		err := r.allowWrite(ctx, *it, factory.Stage{Name: "publish", Kind: factory.StagePost})
+		err := permissionErr
+		if err == nil {
+			err = CheckWriteAccess(*it, "publish")
+		}
 		var refused WriteAccessRefusal
 		if errors.As(err, &refused) {
 			factory.StampFailure(it, refused.Failure(*it, r.now()))

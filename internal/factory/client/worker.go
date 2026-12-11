@@ -436,14 +436,19 @@ func (w *WorkerClient) StopAfterStep(ctx context.Context, lease string) (bool, e
 	return out.On, err
 }
 
+// ErrPublishCheckUnavailable holds a write whose Stop check could not be answered.
+// The worker retries the boundary while it still owns the lease.
+var ErrPublishCheckUnavailable = errors.New("could not confirm Stop before publishing; work held, retrying")
+
 // CheckPublish confirms publication is still authorized on the factory's current row.
 func (w *WorkerClient) CheckPublish(ctx context.Context, lease string) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
+		// Bound each request without shortening the caller's retry window.
+		requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		var status int
-		status, err = w.send(ctx, http.MethodGet, leasePath(lease, "publish-check"), w.credential, nil, nil)
+		status, err = w.send(requestCtx, http.MethodGet, leasePath(lease, "publish-check"), w.credential, nil, nil)
+		cancel()
 		// Older factories have no endpoint and cannot confirm Stop at this boundary.
 		if status == http.StatusNotFound && errors.Is(err, ErrLeaseGone) && !errors.Is(err, ErrLeaseWithdrawn) {
 			return nil
@@ -451,16 +456,18 @@ func (w *WorkerClient) CheckPublish(ctx context.Context, lease string) error {
 		if err == nil {
 			return nil
 		}
-		if status >= 400 && status < 500 {
+		// A 408 or a 429 is the factory busy, not a refusal: asked again it may
+		// answer, so it holds the work like a 5xx.
+		if status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests {
 			return err
 		}
 		if attempt < 2 {
 			select {
 			case <-ctx.Done():
-				return fmt.Errorf("could not confirm Stop before publishing; press Approve again: %w", ctx.Err())
+				return fmt.Errorf("%w: %w", ErrPublishCheckUnavailable, ctx.Err())
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
 	}
-	return fmt.Errorf("could not confirm Stop before publishing; press Approve again: %w", err)
+	return fmt.Errorf("%w: %w", ErrPublishCheckUnavailable, err)
 }

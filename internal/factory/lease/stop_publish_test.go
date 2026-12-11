@@ -48,3 +48,26 @@ func TestStopPublishWorkerReceipt(t *testing.T) {
 		t.Fatal("person was not told PR remains open")
 	}
 }
+
+func TestPublishCheckLeavesHealthyJobUnchanged(t *testing.T) {
+	f := setup(t)
+	it := f.add(t, factory.Item{Assignee: "sam", State: factory.StateQueued})
+	held, err := f.desk.Pull(worker("writer", "sam"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := f.store.Revision(it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.desk.CheckPublish(held.ID, held.Worker); err != nil {
+		t.Fatal(err)
+	}
+	after, err := f.store.Revision(it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before != after {
+		t.Fatalf("permission read rewrote healthy job: revision %d -> %d", before, after)
+	}
+}

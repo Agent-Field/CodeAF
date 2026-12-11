@@ -999,6 +999,15 @@ func FinishReport(it *factory.Item, state factory.State, now time.Time) error {
 		it.State = state
 		it.Stream.Ended = now
 	case factory.StateNew, factory.StateDismissed:
+		if state == factory.StateNew && !factory.StoppedByPerson(*it) && !explained(it, now) {
+			// The worker's separate refusal report may never have arrived.
+			// Keep an explanation with the completion that returns it to Backlog.
+			words := "Runner returned this job to Backlog without completing it. Start it to try again."
+			if it.Failure != nil {
+				words = "Runner ended this job without completing it: " + it.Failure.Detail
+			}
+			loopSay(it, now, "said", words)
+		}
 		it.State = state
 		it.Stream.Ended = now
 	default:
@@ -1249,4 +1258,30 @@ func cloneTests(t *factory.TestCounts) *factory.TestCounts {
 	}
 	c := *t
 	return &c
+}
+
+// explained reports whether the log already ends on this return's reason: a
+// line this completion wrote just before, the worker's refusal (reported on
+// its own just before this completion, [factory.RefusedLine]), or a line that
+// says the job's recorded failure.
+// A Backlog return then carries that one explanation, not it and a generic
+// one. Any other last line, a failure from an earlier step included, does not
+// explain the return.
+func explained(it *factory.Item, now time.Time) bool {
+	if it.Stream == nil || len(it.Stream.Log) == 0 {
+		return false
+	}
+	last := it.Stream.Log[len(it.Stream.Log)-1]
+	text := strings.TrimSpace(last.Text)
+	if text == "" {
+		return false
+	}
+	if last.At.Equal(now) || last.Tone == "fail" && strings.HasPrefix(text, factory.RefusedLine) {
+		return true
+	}
+	if it.Failure == nil {
+		return false
+	}
+	detail := strings.TrimSpace(it.Failure.Detail)
+	return detail != "" && (strings.Contains(text, loopFirstLine(detail)) || strings.Contains(detail, text))
 }

@@ -714,6 +714,12 @@ func NewFailure(step, code, detail, machine, next string, attempts int, at time.
 // that step is in the run. The step's state is left as it was: a requeued
 // step is still the one a worker continues, and marking it failed would
 // skip it.
+// RefusedLine opens the failure line a worker logs when it gives a job back
+// without running it ("this machine could not run it: <why>"). The line is
+// reported on its own just before the job is returned, so it is that return's
+// explanation.
+const RefusedLine = "this machine could not run it: "
+
 func StampFailure(it *Item, f Failure) {
 	if it == nil {
 		return
