@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/automation"
@@ -25,6 +26,11 @@ func TestAppOrderFeedbackTargetsAFinishedRun(t *testing.T) {
 	first.Outcome, first.Line = automation.OutcomeDone, "Drafted the update"
 	if err := store.Finish(first); err != nil {
 		t.Fatal(err)
+	}
+	// A run is keyed by its order, due millisecond and reason, so the second Run now must come at a later
+	// millisecond than the first; on a fast machine both can land in the same one.
+	for start := time.Now().UnixMilli(); time.Now().UnixMilli() == start; {
+		time.Sleep(time.Millisecond)
 	}
 	later, err := store.QueueNow(a.ID)
 	if err != nil {
