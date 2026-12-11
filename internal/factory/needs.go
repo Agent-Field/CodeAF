@@ -725,6 +725,27 @@ func NewFailure(step, code, detail, machine, next string, attempts int, at time.
 // explanation.
 const RefusedLine = "this machine could not run it: "
 
+// LineExplainsReturn reports whether line, the last of a job's log, already
+// says why the job went back to Backlog: it is the worker's refusal
+// ([RefusedLine]) or it says the job's recorded failure. Any other line, a
+// failure left from an earlier step included, explains nothing about the
+// return, so the return still gets its own words.
+func LineExplainsReturn(it Item, line LogLine) bool {
+	text := strings.TrimSpace(line.Text)
+	if text == "" {
+		return false
+	}
+	if line.Tone == "fail" && strings.HasPrefix(text, RefusedLine) {
+		return true
+	}
+	if it.Failure == nil {
+		return false
+	}
+	detail := strings.TrimSpace(it.Failure.Detail)
+	first, _, _ := strings.Cut(detail, "\n")
+	return detail != "" && (strings.Contains(text, strings.TrimSpace(first)) || strings.Contains(detail, text))
+}
+
 func StampFailure(it *Item, f Failure) {
 	if it == nil {
 		return
