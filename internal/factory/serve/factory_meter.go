@@ -395,7 +395,9 @@ func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[strin
 	if jobs {
 		ids := make([]int, 0, len(candidates))
 		for _, g := range candidates {
-			ids = append(ids, g.Job)
+			if g.BudgetUSD > 0 || limits.JobBudgetUSD > 0 {
+				ids = append(ids, g.Job)
+			}
 		}
 		if jobSpends, err = h.config.Store.FactoryJobSpends(ids); err != nil {
 			return factoryLimit{}, err
@@ -562,9 +564,10 @@ func factoryPlaces(candidates []api.FactoryModelGrant) int {
 // EACH CALL SETS THE SERVER'S ROOM. A server stays open while any call is in
 // flight, and a service access's server, carrying every live build's calls,
 // may never be empty. Its ceiling is moved to this call's room on every
-// admission: kept at the room it opened with, it would refuse at a figure
-// long past, and a refusal there pauses every live job the service stands
-// for at a budget none of them reached.
+// admission (raised only, see [modelapi.Server.SetRoom]): kept at the room it
+// opened with, it would refuse at a figure long past, and a refusal there
+// pauses every live job the service stands for at a budget none of them
+// reached.
 func (h *Handler) factoryAdmit(key string, attr factoryAttribution, limit factoryLimit, places int) (*factoryModel, int, string) {
 	st := h.config.FactoryMeter.state
 	st.mu.Lock()
@@ -589,7 +592,9 @@ func (h *Handler) factoryAdmit(key string, attr factoryAttribution, limit factor
 	if entry.inFlight >= places {
 		return nil, http.StatusTooManyRequests, factoryBusy
 	}
-	entry.server.SetRoom(room)
+	if limit.set {
+		entry.server.SetRoom(room)
+	}
 	entry.inFlight++
 	return entry, 0, ""
 }

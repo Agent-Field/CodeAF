@@ -254,18 +254,22 @@ func (s *Server) Spent() float64 {
 	return s.spent
 }
 
-// SetRoom moves the run's dollar ceiling to what the run has spent and holds
-// for calls in flight, plus room: zero or less is no ceiling. A server shared
-// by calls that keep it open (the organization's Factory model door) takes
-// each new call's room this way, instead of the room it had when it opened.
+// SetRoom raises the run's dollar ceiling to what the run has spent and holds
+// for calls in flight, plus room, when that is higher. A server shared by calls
+// that keep it open (the organization's Factory model door) takes each new
+// call's room this way, instead of keeping the room it had when it opened.
+//
+// IT ONLY RAISES. Two calls admitted together each set their room before
+// either is made; the second's room already counts the first's quote, and a
+// ceiling lowered to it would refuse the first. The caller's own check before
+// each call is the tight one; this ceiling only keeps up with it.
 func (s *Server) SetRoom(room float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if room <= 0 {
-		s.config.Ceiling = 0
-		return
+	if s.config.Ceiling <= 0 {
+		return // no ceiling stays none
 	}
-	s.config.Ceiling = s.spent + s.reserved + room
+	s.config.Ceiling = max(s.config.Ceiling, s.spent+s.reserved+room)
 }
 
 // RefusedAtCeiling is how many calls were refused because the run's dollar
