@@ -237,7 +237,7 @@ what it is about to call.
 
 ## Some accounts bring their own tools
 
-Airtable, Atlassian, Buildkite, Calendly, Canva, CircleCI, ClickUp, Cloudflare,
+AI/ML API, Airtable, Atlassian, Buildkite, Calendly, Canva, CircleCI, ClickUp, Cloudflare,
 Datadog, GitLab, Grafana, Heroku, Hugging Face, Klaviyo, LaunchDarkly, Linear, Miro,
 Neon, Netlify, Notion, PayPal, PostHog, Postman, Railway, Sanity, Sentry,
 Supabase and Todoist sign in through a browser the way Google and Slack do, and then they do one
@@ -279,7 +279,7 @@ nothing to change here.
 | Supabase | `https://mcp.supabase.com/mcp` | your projects, tables and queries |
 | Todoist | `https://ai.todoist.net/mcp` | your tasks, projects and labels |
 
-**All 28 work with zero setup here.** GitLab may need its admin to turn its AI
+**All 29 work with zero setup here.** GitLab may need its admin to turn its AI
 features on first, and an Airtable enterprise account may need its admin to
 allow the connection first. Datadog asks which site the account is on before it
 opens, and a Datadog admin may restrict who may connect this way. Postman's EU

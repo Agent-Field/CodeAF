@@ -436,7 +436,7 @@ A real-turn 401 also marks that key invalid. An invalid key says
 
 The app's setup and its Settings offer every provider `/connect` offers, in the
 same order, and ask each for what `/connect` asks: OpenRouter a key or a browser
-sign-in; DeepSeek, MiniMax and ai& a key; Z.ai, Moonshot and Alibaba Qwen a region
+sign-in; DeepSeek, MiniMax, ai& and AI/ML API a key; Z.ai, Moonshot and Alibaba Qwen a region
 (International or China) and then a key; Ollama and a custom OpenAI-compatible endpoint
 an address, with a key only if they want one; Codex the ChatGPT plan sign-in in the
 browser and nothing else. Setup connects as many of them as you like, one after another,
@@ -1001,7 +1001,7 @@ ssh -L 1455:localhost:1455 <that machine>
 ```
 
 If that sign-in chose port 1457 instead, the printed command uses 1457. DeepSeek,
-MiniMax and OpenCode Go take a key through the same checked connection as `/connect`;
+MiniMax, OpenCode Go and AI/ML API take a key through the same checked connection as `/connect`;
 Ollama takes none. Z.ai, Moonshot and Qwen take a key and also need `--region intl` or
 `--region cn`. A key
 is read from stdin when it is piped, or asked for without echo on a terminal. A new custom

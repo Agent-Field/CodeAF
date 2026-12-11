@@ -664,6 +664,25 @@ func Vendored() []Source {
 			Listing:       ListingModels, Probe: listingProbe(), Preferred: opencodeGoPreferred,
 			PlanProof: Probe{Address: "/usage", Method: "GET", Accepts: []int{200}, Timeout: ProbeTimeout},
 		},
+		{
+			// OBSERVED 2026-12-08 against api.aimlapi.com: one OpenAI-compatible
+			// door at <base>/chat/completions, and <base>/models answering 200
+			// under <vendor>/<model> ids. Like ai& it is itself a router, so a
+			// send keeps the listed id whole. Usage is pay-as-you-go from one
+			// balance, so there is no second door and no region. Its keys are
+			// not sk- shaped, so the row takes any non-blank key and lets the
+			// listing probe decide.
+			ID: "aimlapi", Written: "aimlapi", Name: "AI/ML API", KeyEnv: "AIMLAPI_API_KEY",
+			Address: "https://api.aimlapi.com/v1",
+			// READ 2026-12-08 off https://api.aimlapi.com/v1/models?include=all,
+			// rows of type openai/chat-completions. The probe is the cheapest row
+			// that lists tools, vision and streaming ($0.0675/$0.27 per million);
+			// the preference is google/gemini-3.8-flash, which lists the same
+			// three plus parallel tool calls and a 1048576-token context at
+			// $0.75/$3.75.
+			Listing: ListingModels, ProbeModel: "deepseek/deepseek-v4.1-flash",
+			Probe: listingProbe(), Preferred: "google/gemini-3.8-flash",
+		},
 	}
 }
 

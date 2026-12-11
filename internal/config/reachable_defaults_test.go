@@ -313,6 +313,12 @@ func TestEveryShippedProviderGetsReachableDefaultsOfItsOwn(t *testing.T) {
 			talk:    "opencode-go/" + vendoredSource(t, "opencode-go").Preferred, fallback: "opencode-go/kimi-k3",
 		},
 		{
+			name:    "AI/ML API",
+			service: modelsource.Connected{Source: vendoredSource(t, "aimlapi"), Key: "FAKE-aimlapi-key"},
+			models:  ids("google/gemini-3.8-flash", "deepseek/deepseek-v4.1-flash"),
+			talk:    "aimlapi/google/gemini-3.8-flash", fallback: "aimlapi/deepseek/deepseek-v4.1-flash",
+		},
+		{
 			name:    "Claude Code",
 			service: modelsource.Connected{Source: vendoredSource(t, claudemodel.ID), Key: claudemodel.Sentinel},
 			models:  claudemodel.Models(),

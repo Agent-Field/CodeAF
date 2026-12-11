@@ -204,7 +204,7 @@ request goes to the provider that has been fastest for that kind of call.
 <img src="assets/readme/screens/models.webp" alt="The right model for each call: the spend page showing what ran it, by model and role: glm-5.3, deepseek-v4-flash and qwen3.8-27b with calls, tokens and dollars" width="100%">
 
 Providers built in: OpenRouter, DeepSeek, GLM, Kimi, MiniMax, Qwen, OpenCode Go,
-Codex through a ChatGPT plan, Ollama and any OpenAI-compatible endpoint.
+AI/ML API, Codex through a ChatGPT plan, Ollama and any OpenAI-compatible endpoint.
 
 ## Model Pool
 

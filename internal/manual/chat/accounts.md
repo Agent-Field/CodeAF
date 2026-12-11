@@ -36,11 +36,11 @@ has no tools for it. Do the work without it and say so plainly.`
 
 ## How many accounts can be connected
 
-**130 accounts register in this build: 99 are connected with a pasted key, and 31 are
+**131 accounts register in this build: 99 are connected with a pasted key, and 32 are
 connected in a browser.**
 
-The 31 browser ones are **Google** (Gmail and Calendar), **Slack**, **GitHub**, and the 28 tool servers
-**Airtable, Atlassian, Buildkite, Calendly, Canva, CircleCI, ClickUp, Cloudflare,
+The 32 browser ones are **Google** (Gmail and Calendar), **Slack**, **GitHub**, and the 29 tool servers
+**AI/ML API, Airtable, Atlassian, Buildkite, Calendly, Canva, CircleCI, ClickUp, Cloudflare,
 Datadog, GitLab, Grafana, Heroku, Hugging Face, Klaviyo, LaunchDarkly, Linear,
 Miro, Neon, Netlify, Notion, PayPal, PostHog, Postman, Railway, Sanity, Sentry,
 Supabase** and **Todoist**. In the desktop app, a build without GitHub's sign-in
@@ -140,7 +140,7 @@ read; searching, listing channels and posting are not under that limit.
 
 ## Tool-server and Datadog browser questions
 
-**The 28 tool servers listed below need nothing registered first.** codeaf introduces
+**The 29 tool servers listed below need nothing registered first.** codeaf introduces
 itself to the account at connect time and is issued an identity on the spot, then
 makes the same browser trip.
 
@@ -419,6 +419,7 @@ Twenty-eight ship, each at the address on the vendor's own page:
 
 | Service | Address | What it brings |
 | --- | --- | --- |
+| AI/ML API | `https://mcp.aimlapi.com/mcp` | web search, page reading, social and SEO data and AI models, paid per run (model lookups and account checks are free) |
 | Airtable | `https://mcp.airtable.com/mcp` | your bases, tables and records |
 | Atlassian | `https://mcp.atlassian.com/v1/mcp/authv2` | Jira issues and Confluence pages |
 | Buildkite | `https://mcp.buildkite.com/mcp` | your pipelines, builds and logs |
@@ -453,11 +454,11 @@ Airtable's adds: "An enterprise admin may have to allow it first."
 Postman's adds: "Postman's EU workspaces cannot be reached this way." — Postman's EU
 address signs in with a key and nothing else, so it is deliberately not shipped.
 
-**All 28 work with zero registration.** codeaf introduces itself to the account at
+**All 29 work with zero registration.** codeaf introduces itself to the account at
 connect time and is issued an identity on the spot, kept in `toolservers.json`. Keys
 minted for one account cannot be spent at another.
 
-**GitHub is not one of the 28**, because its sign-in does not let a program introduce
+**GitHub is not one of the 29**, because its sign-in does not let a program introduce
 itself. It is connected with the application codeaf ships for it instead; see
 "Connect GitHub". Slack now signs in through a browser
 with the application codeaf ships; the Slack paragraph above describes that trip. Any

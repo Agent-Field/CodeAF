@@ -1357,6 +1357,9 @@ func fetch(ctx context.Context, options Options) ([]Model, error) {
 	}
 	models := make([]Model, 0, len(payload.Data))
 	for _, raw := range payload.Data {
+		if !ChatListingRow(raw) {
+			continue
+		}
 		var item modelWire
 		if json.Unmarshal(raw, &item) != nil {
 			continue
@@ -1399,6 +1402,33 @@ func fetch(ctx context.Context, options Options) ([]Model, error) {
 		return nil, &statusError{status: "empty catalog"}
 	}
 	return models, nil
+}
+
+// chatListingType is the one endpoint type a conversation can be sent to.
+const chatListingType = "openai/chat-completions"
+
+// ChatListingRow says whether a /models row can carry a conversation. A row
+// that names the endpoint it answers on as `<api>/<endpoint>` in a `type`
+// field is kept only for chat completions.
+//
+// OBSERVED 2026-12-08 on https://api.aimlapi.com/v1/models: 1519 rows, of
+// which 361 are `openai/chat-completions` and the rest are image, video,
+// speech, embedding, batch and responses endpoints a chat send would be
+// refused at. A listing without that field (OpenRouter, OpenAI-shaped
+// vendors) or with a slash-less one (Anthropic's `"type": "model"`) is kept
+// whole, as before.
+func ChatListingRow(raw json.RawMessage) bool {
+	var row struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &row) != nil {
+		return true
+	}
+	kind := strings.TrimSpace(row.Type)
+	if !strings.Contains(kind, "/") {
+		return true
+	}
+	return kind == chatListingType
 }
 
 // modelWire is one row of OpenRouter's /models listing, in the shape this
