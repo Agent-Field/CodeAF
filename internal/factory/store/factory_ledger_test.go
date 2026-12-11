@@ -2,6 +2,7 @@ package store
 
 import (
 	"math"
+	"strconv"
 	"testing"
 )
 
@@ -110,5 +111,35 @@ func TestFactoryTotalsByJobKeysNoJobAsEmpty(t *testing.T) {
 	}
 	if len(keys) != 2 || keys["4"] != 1 || keys[""] != 0.0048 {
 		t.Fatalf("by job keys = %v, want job 4 and the empty no-job key", keys)
+	}
+}
+
+// One read answers every job's whole spend: a service's call is checked against
+// all its live builds at once, and a job with no calls is simply absent.
+func TestFactoryJobSpendsReadsEveryJobAtOnce(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []FactoryCall{
+		{At: "2026-11-20T00:00:00Z", Job: 1, CostUSD: 4},
+		{At: "2026-12-01T00:00:00Z", Job: 1, CostUSD: 1},
+		{At: "2026-12-02T00:00:00Z", Job: 2, CostUSD: 3},
+		{At: "2026-12-03T00:00:00Z", Job: 9, CostUSD: 7},
+	} {
+		c.Key = "fs-" + strconv.Itoa(i)
+		if err := st.AddFactoryCall(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := st.FactoryJobSpends([]int{1, 2, 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[1] != 5 || got[2] != 3 {
+		t.Fatalf("spends = %v, want job 1 at $5 and job 2 at $3, and nothing for job 3 or job 9", got)
+	}
+	if none, err := st.FactoryJobSpends(nil); err != nil || len(none) != 0 {
+		t.Fatalf("no jobs = %v, %v", none, err)
 	}
 }

@@ -254,6 +254,24 @@ func (s *Server) Spent() float64 {
 	return s.spent
 }
 
+// SetRoom raises the run's dollar ceiling to what the run has spent and holds
+// for calls in flight, plus room, when that is higher. A server shared by calls
+// that keep it open (the organization's Factory model door) takes each new
+// call's room this way, instead of keeping the room it had when it opened.
+//
+// IT ONLY RAISES. Two calls admitted together each set their room before
+// either is made; the second's room already counts the first's quote, and a
+// ceiling lowered to it would refuse the first. The caller's own check before
+// each call is the tight one; this ceiling only keeps up with it.
+func (s *Server) SetRoom(room float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.config.Ceiling <= 0 {
+		return // no ceiling stays none
+	}
+	s.config.Ceiling = max(s.config.Ceiling, s.spent+s.reserved+room)
+}
+
 // RefusedAtCeiling is how many calls were refused because the run's dollar
 // ceiling had been reached.
 //
@@ -544,7 +562,7 @@ const (
 // neither the log nor its thread's memory of what was last sent may count it:
 // a thread that remembered a held request would record nothing new when the
 // same request came back and was made.
-func (s *Server) open(request *call, thread, served, model string) (*record, float64, float64, admission) {
+func (s *Server) open(request *call, thread, served, model string) (*record, float64, float64, float64, admission) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ceiling := s.config.Ceiling
@@ -566,18 +584,18 @@ func (s *Server) open(request *call, thread, served, model string) (*record, flo
 		switch {
 		case ceilingReached(ceiling, s.spent) || reserve > ceiling-s.spent+ceilingDust:
 			s.refused++
-			return s.openTurn(request, thread, served), s.spent, 0, refused
+			return s.openTurn(request, thread, served), s.spent, 0, ceiling, refused
 		case ceilingReached(ceiling, s.spent+s.reserved) ||
 			(!known && s.spent >= ceiling/2 && s.inflight > 0) ||
 			reserve > ceiling-s.spent-s.reserved+ceilingDust:
 			s.held++
-			return nil, s.spent, 0, held
+			return nil, s.spent, 0, ceiling, held
 		}
 	}
 	entry := s.openTurn(request, thread, served)
 	s.reserved += reserve
 	s.inflight++
-	return entry, s.spent, reserve, admitted
+	return entry, s.spent, reserve, ceiling, admitted
 }
 
 // openTurn numbers one call that is being answered — made, or refused at the
@@ -726,7 +744,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, request *call) {
 	if thread == "" {
 		thread = delegate.MainThread
 	}
-	entry, spent, reserved, verdict := s.open(request, thread, served, model)
+	entry, spent, reserved, ceiling, verdict := s.open(request, thread, served, model)
 
 	if verdict == held {
 		// 429 AND A TIME TO ASK AGAIN: what is left of the ceiling is held by
@@ -739,14 +757,14 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, request *call) {
 		// spent.
 		w.Header().Set("Retry-After", "2")
 		w.Header().Set(HeldHeader, "ceiling")
-		writeError(w, http.StatusTooManyRequests, heldSentence(s.config.Ceiling, spent))
+		writeError(w, http.StatusTooManyRequests, heldSentence(ceiling, spent))
 		return
 	}
 	if verdict == refused {
 		// 402 AND NOTHING THAT READS AS PASSING: a program's client retries a
 		// 408, a 409, a 429 and a 5xx as the weather, and a ceiling is not
 		// weather — asked again it answers the same.
-		refused := ceilingSentence(s.config.Ceiling, spent)
+		refused := ceilingSentence(ceiling, spent)
 		s.log(entry.close(func(turn *delegate.Turn) { turn.Refused = refused }))
 		writeError(w, http.StatusPaymentRequired, refused)
 		return
