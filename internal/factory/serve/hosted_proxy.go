@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -96,11 +97,9 @@ type hostedState struct {
 	// no store. keysErr says why it cannot be used (no server key, a wrong one,
 	// a file it cannot read): a person's key that EXISTS but cannot be opened
 	// is refused, never replaced by the organization's.
-	keys    *personKeys
-	keysErr error
-	// Before App verification only people with expiring sign-ins need
-	// live access. The empty handle marks a deployment-wide migration.
-	liveGitHub sync.Map
+	keys     *personKeys
+	keysErr  error
+	migrated atomic.Bool
 	// models is the registry of each chat's metered model server (model_route.go).
 	models modelRegistry
 	// refusals keeps the operator's log to one line per refused key (model_refused.go).

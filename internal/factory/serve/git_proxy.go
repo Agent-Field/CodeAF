@@ -112,7 +112,7 @@ func (h *Handler) hostedGit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, gitHostDenied, http.StatusForbidden)
 		return
 	}
-	key, err := h.memberGitHub(row.person)
+	key, _, err := h.hostedKeyLookup()(row.person, "github")
 	if err != nil {
 		http.Error(w, gitAccessUnreadable, http.StatusForbidden)
 		return

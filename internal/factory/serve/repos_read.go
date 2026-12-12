@@ -58,7 +58,7 @@ func (h *Handler) failedDiscoveryLocked() string {
 
 // A status probe only sees the first page. Only another complete
 // discovery for this sign-in can clear a failed walk.
-func (h *Handler) rememberDiscovery(key string, err error) {
+func (h *Handler) rememberDiscovery(key string, err error, report *forge.DiscoveryReport) {
 	if h.mode() != api.FactoryTeam || h.config.Store == nil || factorygithub.ServerApp() != nil {
 		return
 	}
@@ -71,6 +71,8 @@ func (h *Handler) rememberDiscovery(key string, err error) {
 	failed := ""
 	if err != nil {
 		failed = key
+	} else if len(report.FailedAccounts) > 0 {
+		failed = key + "\n" + strings.Join(report.FailedAccounts, ", ")
 	}
 	if h.failedDiscoveryLocked() == failed {
 		return
@@ -233,8 +235,9 @@ func (h *Handler) startReposRead(identity, key string) {
 			h.reposRead.mu.Unlock()
 		}()
 		var repos []factory.RepoInfo
-		_, repos, err = h.seam.Repos(ctx)
-		h.rememberDiscovery(key, err)
+		walkCtx, report := forge.TrackDiscovery(ctx)
+		_, repos, err = h.seam.Repos(walkCtx)
+		h.rememberDiscovery(key, err, report)
 		if err == nil {
 			current, e := h.reposCredential(ctx)
 			if e != nil {

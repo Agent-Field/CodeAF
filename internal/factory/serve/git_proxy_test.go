@@ -166,9 +166,6 @@ func TestP1_6_RefusalsAreSentencesAndMakeNoUpstreamCall(t *testing.T) {
 func TestP1_6_AnotherPersonsTokenIsNeverUsed(t *testing.T) {
 	g := newGitRig(t, nil)
 	chat := g.create(t, "mia")
-	g.h.sessions.mu.Lock()
-	delete(g.h.sessions.ids, sessionHash(g.tokens["mia"]))
-	g.h.sessions.mu.Unlock()
 	wantGitSentence(t, g.git("GET", "org/repo/info/refs?service=git-upload-pack", g.hostedRig.host.tokenOf(chat)),
 		403, "You have no GitHub access stored on this server yet. Add it, then try again.")
 	if len(g.up.requests()) != 0 {

@@ -18,14 +18,19 @@ App or change the selection and when the owner needs to sign in again.
 Reopening Sources retries temporary verification and unfinished reader saves
 without overwriting a newer grant. If repository discovery fails on a later
 page, Sources warns about the incomplete list until a complete read succeeds.
+If only one installation fails, Add repos keeps the readable repositories
+and Sources names the affected account.
 Shared App mode requires `CODEAF_GITHUB_APP_SLUG` to retire old sign-ins at startup.
 Organizations can still use their own App and private key.
 
 Replacing the reader preserves a live operator session's renewed credentials.
 A temporary GitHub refusal leaves the sign-in available for retry.
 
-Runner pulls skip jobs awaiting an author permission check and reuse idle
-results before reading credentials. Queued jobs without GitHub access ask
+Hosted chats prefer a live App sign-in and can use the stored copy after
+sign-out until it expires. Removing stored access stops the chat's Git requests.
+
+Runner pulls allow approval-only jobs through while author permissions are
+unresolved. Idle checks reuse the result until the next permission retry. Queued jobs without GitHub access ask
 their starter for access. If access expires during a run, the runner keeps
 its lease to report results and spending.
 

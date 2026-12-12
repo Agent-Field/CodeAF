@@ -170,3 +170,26 @@ func (st *Store) tierDetail(it *factory.Item) {
 func isTierProjection(f *factory.Failure) bool {
 	return f != nil && strings.HasPrefix(f.Detail, factory.AuthorAccessUnknownPrefix)
 }
+
+// TierBlocksExecution leaves approval-only pipelines runnable during lookup.
+func TierBlocksExecution(it factory.Item) bool {
+	if !NeedsTier(it) {
+		return false
+	}
+	for _, stage := range it.Stages {
+		if stage.CanWrite() {
+			return true
+		}
+	}
+	return len(it.Stages) == 0
+}
+
+// TierRetryAt returns a stable deadline only after a failed lookup.
+func (st *Store) TierRetryAt(it factory.Item) time.Time {
+	st.tierMu.Lock()
+	defer st.tierMu.Unlock()
+	if r := st.tierReads[it.ID]; r != nil && r.done == nil && sameTierAuthor(it, r) {
+		return r.retryAt
+	}
+	return time.Time{}
+}

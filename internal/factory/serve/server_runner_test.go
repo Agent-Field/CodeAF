@@ -569,6 +569,7 @@ func TestRunnerRetriesQuietTier(t *testing.T) {
 	})
 	synctest.Test(t, func(t *testing.T) {
 		h := &Handler{config: o.h.config, seam: o.h.seam}
+		h.config.Now = time.Now
 		defer func() {
 			if h.jobsTimer != nil {
 				h.jobsTimer.Stop()
@@ -584,7 +585,13 @@ func TestRunnerRetriesQuietTier(t *testing.T) {
 		if calls != 1 {
 			t.Fatal("first lookup count", calls)
 		}
+		if !h.floorUnchanged() {
+			t.Error("unchanged floor was not cached during tier backoff")
+		}
 		time.Sleep(time.Minute)
+		if h.floorUnchanged() {
+			t.Error("idle look outlived the tier retry")
+		}
 		pass()
 		if calls != 2 {
 			t.Fatal("lookup count after backoff", calls)
@@ -594,5 +601,24 @@ func TestRunnerRetriesQuietTier(t *testing.T) {
 	o.request(t, "GET", "/v1/workers/pull", a.Credential, nil, 200, &pull)
 	if pull.Lease.Job != job.ID || api.ToItem(pull.Job).RefusesWrite() {
 		t.Fatal("recovered job did not dispatch with write access")
+	}
+}
+
+func TestRunnerApprovalOnly(t *testing.T) {
+	o := newServerRunnerOrg(t)
+	a := o.attachServerRunner(t, testRunnerToken, 201)
+	job := o.add(t, "abir")
+	if err := o.st.Update(job.ID, func(it *factory.Item) error {
+		it.Origin, it.Author, it.Num, it.Tier = factory.OriginForge, "visitor", 17, ""
+		it.Stages = []factory.Stage{{Name: "approve", Kind: factory.StageGate, On: true}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	o.h.workers.wait = time.Second
+	var pull api.WorkerPull
+	o.request(t, "GET", "/v1/workers/pull", a.Credential, nil, 200, &pull)
+	if pull.Lease.Job != job.ID || !api.ToItem(pull.Job).RefusesWrite() {
+		t.Fatal("expected the gate job without write access")
 	}
 }

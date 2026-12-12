@@ -45,7 +45,7 @@ func (st *Store) SetAvailableRepos(out AvailableRepos) error {
 	})
 }
 
-// FailedDiscovery holds only the shared reader's identity hash. A status
+// FailedDiscovery holds the shared reader's identity hash and any failed accounts. A status
 // read need not load the repository list or walk its pages again.
 func (st *Store) FailedDiscovery() (string, error) {
 	data, err := os.ReadFile(filepath.Join(st.root, "github-discovery-failed"))

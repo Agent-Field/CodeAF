@@ -754,3 +754,33 @@ func TestSharedAppVerificationDoesNotBlockJoin(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedAppPartialDiscovery(t *testing.T) {
+	f, g := sharedFixture(t, `{"installations":[{"id":7,"account":{"login":"healthy"}},{"id":8,"account":{"login":"blocked"}}]}`)
+	owner := signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+	transport := f.h.config.GitHubHTTPClient.Transport
+	f.h.config.GitHubHTTPClient.Transport = githubTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/user/installations/8/repositories" {
+			return &http.Response{StatusCode: 404, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("secret"))}, nil
+		}
+		return transport.RoundTrip(r)
+	})
+	var setup setupState
+	if err := f.h.discoverSetup(t.Context(), &setup); err != nil || len(setup.View.Repos) != 1 || setup.View.Repos[0].ID != "z/y" {
+		t.Fatal("healthy repositories lost", err)
+	}
+	f.h.config.GitHubHTTPClient.Transport = transport
+	var status struct{ App githubAppView }
+	f.request(t, "GET", "/v1/github", owner, nil, 200, &status)
+	if !strings.Contains(status.App.Problem, "blocked") || !strings.Contains(status.App.Problem, "incomplete") || strings.Contains(status.App.Problem, "secret") {
+		t.Fatal("missing incomplete-list warning for failed account")
+	}
+	if err := f.h.discoverSetup(t.Context(), &setup); err != nil {
+		t.Fatal(err)
+	}
+	status.App = githubAppView{}
+	f.request(t, "GET", "/v1/github", owner, nil, 200, &status)
+	if status.App.Problem != "" {
+		t.Fatal("warning survived complete discovery")
+	}
+}

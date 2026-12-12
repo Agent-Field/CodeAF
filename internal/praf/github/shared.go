@@ -81,6 +81,19 @@ func (c *client) InstallationStatus(ctx context.Context) ([]UserInstallation, er
 	return installs, err
 }
 
+type discoveryKey struct{}
+
+// TrackDiscovery collects inaccessible accounts without turning a usable
+// repository list into an error. Read the report after discovery returns.
+func TrackDiscovery(ctx context.Context) (context.Context, *DiscoveryReport) {
+	report := &DiscoveryReport{}
+	return context.WithValue(ctx, discoveryKey{}, report), report
+}
+
+type DiscoveryReport struct {
+	FailedAccounts []string
+}
+
 var ErrNoReadableInstallation = errors.New("GitHub could not read repositories from any installation")
 
 func (c *client) discoverInstallations(ctx context.Context, statusOnly, recheck bool) ([]UserInstallation, []InstallationRepo, error) {
@@ -89,6 +102,7 @@ func (c *client) discoverInstallations(ctx context.Context, statusOnly, recheck 
 		return nil, nil, err
 	}
 	var out []InstallationRepo
+	var failed []string
 	readable := false
 	for _, install := range installs {
 		if install.SuspendedAt != nil {
@@ -110,6 +124,11 @@ func (c *client) discoverInstallations(ctx context.Context, statusOnly, recheck 
 			if recheck && status != nil && (status.StatusCode == 403 || status.StatusCode == 404) {
 				return c.discoverInstallations(ctx, statusOnly, false)
 			}
+			account := install.Account.Login
+			if account == "" {
+				account = fmt.Sprintf("installation %d", install.ID)
+			}
+			failed = append(failed, account)
 			continue
 		}
 		// Even an empty selection proves the installation was readable.
@@ -121,6 +140,9 @@ func (c *client) discoverInstallations(ctx context.Context, statusOnly, recheck 
 	}
 	if len(installs) > 0 && !readable {
 		return installs, nil, ErrNoReadableInstallation
+	}
+	if report, _ := ctx.Value(discoveryKey{}).(*DiscoveryReport); report != nil && !statusOnly {
+		report.FailedAccounts = failed
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].FullName < out[j].FullName })
 	return installs, out, nil

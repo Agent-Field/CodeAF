@@ -304,8 +304,9 @@ func (h *Handler) discoverSetup(ctx context.Context, out *setupState) error {
 		var readErr error
 		if shared {
 			client := h.githubClient()
-			rows, readErr = forge.NewClient(token).WithHTTPClient(&client).InstallationRepos(ctx)
-			h.rememberDiscovery(credential, readErr)
+			walkCtx, report := forge.TrackDiscovery(ctx)
+			rows, readErr = forge.NewClient(token).WithHTTPClient(&client).InstallationRepos(walkCtx)
+			h.rememberDiscovery(credential, readErr, report)
 			changed = true
 		} else if installation {
 			var wrapped struct {

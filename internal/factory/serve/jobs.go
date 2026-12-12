@@ -1448,7 +1448,17 @@ func (h *Handler) rememberFloor(items []factory.Item, sig string, watch time.Tim
 	// A worker-owned step can become lost solely through the clock. Keep
 	// reading it until recovery records a deadline or its worker returns.
 	for _, it := range items {
-		if store.NeedsTier(it) || it.State == factory.StateRunning && it.WorktreeMachine != "" && !factory.RecoveryPaused(it) {
+		if store.NeedsTier(it) {
+			retry := h.config.Store.TierRetryAt(it)
+			if retry.IsZero() {
+				h.floorKept = floorLook{}
+				return
+			}
+			if watch.IsZero() || retry.Before(watch) {
+				watch = retry
+			}
+		}
+		if it.State == factory.StateRunning && it.WorktreeMachine != "" && !factory.RecoveryPaused(it) {
 			h.floorKept = floorLook{}
 			return
 		}

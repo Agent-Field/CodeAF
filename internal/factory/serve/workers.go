@@ -686,7 +686,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 					return lease.ErrNoJob
 				}
 				held, err = h.workers.desk.PullWithSpendAdmission(worker, orgCapErr == nil, func(it factory.Item) bool {
-					if store.NeedsTier(it) {
+					if store.TierBlocksExecution(it) {
 						tierBlocked = true
 						return false
 					}

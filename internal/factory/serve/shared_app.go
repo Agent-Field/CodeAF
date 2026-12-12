@@ -93,18 +93,10 @@ func (h *Handler) prepareReader(s *accessSession, verified bool) {
 		h.sessions.verifiedApp = s.githubClientID
 		h.dropOldGitHub()
 	}
-	if hc := h.config.Hosted; hc != nil && hc.state != nil && s.expiringGitHub() {
+	if hc := h.config.Hosted; verified && hc != nil && hc.state != nil {
 		hs := hc.state
-		person := profileHandle(*s)
-		if verified {
-			person = ""
-		}
-		if !hs.liveGitHubFor(person) {
-			hs.liveGitHub.Store(person, true)
-			if hs.keys != nil && !hs.keys.Locked() {
-				// Ignore stale copies even if cleanup has to wait for restart.
-				_ = hs.keys.RetireGitHubSignIns(hs.liveGitHubFor)
-			}
+		if !hs.migrated.Swap(true) && hs.keys != nil && !hs.keys.Locked() {
+			_ = hs.keys.RetireGitHubSignIns(h.config.GitHubClientID)
 		}
 	}
 	if (!verified && !s.readerVerifying) || gh.ServerApp() != nil || profileHandle(*s) != h.operatorLogin(nil) {
@@ -348,13 +340,15 @@ func (h *Handler) sharedAppView(ctx context.Context, grant gh.ReadGrant) *github
 	}
 	app.Account = strings.Join(accounts, ", ")
 	h.reposRead.mu.Lock()
-	failed := h.failedDiscoveryLocked() == grant.Identity()
+	failed, accountsFailed, _ := strings.Cut(h.failedDiscoveryLocked(), "\n")
 	h.reposRead.mu.Unlock()
 	if len(active) == 0 {
 		app.Problem = "The App is suspended on " + app.Account + ". Ask a GitHub organization owner to unsuspend the App."
 	} else if errors.Is(err, forge.ErrNoReadableInstallation) {
 		app.Problem = "GitHub could not read repositories on " + app.Account + ". Ask the account owner to check the App installation and choose its repositories."
-	} else if failed {
+	} else if failed == grant.Identity() && accountsFailed != "" {
+		app.Problem = "The repository list is incomplete. GitHub could not read repositories on " + accountsFailed + ". Check the App installation and try again in Add repos."
+	} else if failed == grant.Identity() {
 		app.Problem = "GitHub could not finish listing repositories. Check the App installation and try again in Add repos."
 	}
 	return app
