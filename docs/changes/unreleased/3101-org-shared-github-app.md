@@ -1,7 +1,7 @@
 ---
 kind: added
 title: Organization owners connect GitHub by signing in through the shared Agent-Field App
-pr: 9999
+pr: 3101
 surface: [factory, engine, app, docs]
 invalidates:
   - "A team needed its own GitHub App and private key or a host credential for Add repos. The owner's verified GitHub App sign-in now supplies renewable read access."
