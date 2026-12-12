@@ -1806,14 +1806,9 @@ func (b *appBackend) FactorySignInPoll(ctx context.Context, caller, flow string)
 			return appwire.FactorySignInState{}, appwire.Errorf(appwire.CodeEngine, "the factory sent an answer this app cannot read")
 		}
 		// A connection may have changed while GitHub was answering.
-		h.mu.Lock()
-		delete(h.signIns, flow)
-		if h.tokenLocked(factoryID) != bearer {
-			h.mu.Unlock()
+		if !h.keepSignIn(flow, factoryID, bearer, row.URL, signed) {
 			return appwire.FactorySignInState{}, appwire.Errorf(appwire.CodeConflict, "the sign-in changed while this was loading; try again")
 		}
-		h.holdAtLocked(factoryID, row.URL, signed.AccessToken, time.Duration(signed.ExpiresIn)*time.Second)
-		h.mu.Unlock()
 		me := signed.Me
 		me.SessionID = ""
 		return appwire.FactorySignInState{State: appwire.SignInSignedIn, Me: &me}, nil
@@ -1832,6 +1827,19 @@ func (b *appBackend) FactorySignInPoll(ctx context.Context, caller, flow string)
 	}
 	h.forgetSignIn(flow)
 	return appwire.FactorySignInState{}, appFactoryFailure(r)
+}
+
+// keepSignIn saves a finished sign-in on the connection that started it, and
+// reports false when that connection changed while GitHub was answering.
+func (h *appFactoryHub) keepSignIn(flow, factoryID, bearer, url string, signed api.SignedIn) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.signIns, flow)
+	if h.tokenLocked(factoryID) != bearer {
+		return false
+	}
+	h.holdAtLocked(factoryID, url, signed.AccessToken, time.Duration(signed.ExpiresIn)*time.Second)
+	return true
 }
 
 func (b *appBackend) FactorySignInCancel(ctx context.Context, caller, flow string) error {
