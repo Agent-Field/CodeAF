@@ -405,6 +405,14 @@ func TestEveryConditionalToolThePageNamesHasAFragment(t *testing.T) {
 	on, off := map[string]bool{}, map[string]bool{}
 	named := map[string]bool{}
 	for _, shape := range beltShapes {
+		// A BLINDERS RUN IS NOT ONE OF THE SHARED PAGE'S BELTS. Its page is
+		// its own ([blindersPage]), written for its one fixed belt and held to
+		// it by the forward law above, so the tools that belt leaves off make
+		// no sentence on the shared page conditional: the shared page is never
+		// shown with that belt.
+		if agentConfigFor(t, shape).minimalContext() {
+			continue
+		}
 		minted := beltShapeAgent(t, shape)
 		belt, page := minted.belt, minted.page
 		carried := beltNameSet(belt)
