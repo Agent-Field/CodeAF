@@ -100,6 +100,8 @@ func TestFactoryReposSharedAppRotation(t *testing.T) {
 	}
 	original := http.DefaultTransport
 	walks := 0
+	blocked := false
+	now := time.Now()
 	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		body := "{}"
 		switch r.URL.Path {
@@ -109,6 +111,9 @@ func TestFactoryReposSharedAppRotation(t *testing.T) {
 			walks++
 			body = `{"installations":[{"id":17}]}`
 		case "/user/installations/17/repositories":
+			if blocked {
+				return &http.Response{StatusCode: 403, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("{}"))}, nil
+			}
 			body = `{"repositories":[{"full_name":"acme/selected"}]}`
 		case "/graphql":
 		case "/login/oauth/access_token":
@@ -119,7 +124,7 @@ func TestFactoryReposSharedAppRotation(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	t.Cleanup(func() { http.DefaultTransport = original })
-	h := serve.New(factoryServerSeam(st, tokensPath, &githubLimit{}), serve.Config{Store: st, Mode: api.FactoryTeam, AccessToken: testHostToken, TokensPath: tokensPath, GitHubClientID: "app"})
+	h := serve.New(factoryServerSeam(st, tokensPath, &githubLimit{}), serve.Config{Now: func() time.Time { return now }, Store: st, Mode: api.FactoryTeam, AccessToken: testHostToken, TokensPath: tokensPath, GitHubClientID: "app"})
 	defer h.Close()
 	for i := range 2 {
 		if i == 1 {
@@ -141,5 +146,14 @@ func TestFactoryReposSharedAppRotation(t *testing.T) {
 	}
 	if walks != 1 {
 		t.Fatal("rediscovered after rotation", walks)
+	}
+	blocked = true
+	now = now.Add(time.Minute)
+	req := httptest.NewRequest("GET", "/v1/repos?refresh=1", nil)
+	req.Header.Set("Authorization", "Bearer "+testHostToken)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if walks <= 1 || w.Code != 200 || !strings.Contains(w.Body.String(), "acme/selected") {
+		t.Fatal("unreadable installation lost previous list", walks, w.Code)
 	}
 }

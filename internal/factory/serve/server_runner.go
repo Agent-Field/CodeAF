@@ -14,6 +14,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
+	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
 
 // ── THE ORGANIZATION'S SERVER RUNNER ───────────────────────────────────────
@@ -55,51 +56,40 @@ var memberGitHubHook func(handle string) (string, error)
 // memberGitHub is the GitHub access a member holds on this server: their own
 // stored access first, else the access their GitHub sign-in holds. "" is none.
 func (h *Handler) memberGitHub(handle string) (string, error) {
-	token, _, err := h.memberAccess(handle)
-	return token, err
-}
-
-func (h *Handler) memberAccess(handle string) (string, string, error) {
 	if memberGitHubHook != nil {
-		token, err := memberGitHubHook(handle)
-		return token, "", err
+		return memberGitHubHook(handle)
 	}
 	handle = factory.NormalizeHandle(handle)
 	if handle == "" {
-		return "", "", nil
+		return "", nil
 	}
 	if key, _, err := h.hostedKeyLookup()(handle, "github"); err != nil || key != "" {
-		return key, "", err
+		return key, err
 	}
-	return h.signedAccess(handle)
+	return h.signedGitHub(handle)
 }
 
 // Background work must renew access without extending the person's visit.
 func (h *Handler) signedGitHub(handle string) (string, error) {
-	token, _, err := h.signedAccess(handle)
-	return token, err
-}
-
-func (h *Handler) signedAccess(handle string) (string, string, error) {
 	h.sessions.mu.Lock()
 	defer h.sessions.mu.Unlock()
 	if h.sessions.err != nil {
-		return "", "", h.sessions.err
+		return "", h.sessions.err
 	}
 	var latest accessSession
 	var key string
 	for hash, s := range h.sessions.ids {
-		if profileHandle(s) == handle && s.githubToken != "" && h.sessionUsable(s) && (key == "" || s.created.After(latest.created)) {
+		if profileHandle(s) == handle && s.hasGitHubAccess(h.now()) && h.sessionUsable(s) && (key == "" || s.created.After(latest.created)) {
 			key, latest = hash, s
 		}
 	}
 	if key == "" {
-		return "", "", nil
+		return "", nil
 	}
 	if err := h.refreshSession(context.Background(), key, &latest); err != nil {
-		return "", "", err
+		return "", err
 	}
-	return latest.githubToken, key, nil
+	return latest.githubToken, nil
 }
 
 // withMemberGitHub marks a request to an organization's server as its
@@ -127,32 +117,48 @@ func (h *Handler) withMemberGitHub(r *http.Request, worker bool) *http.Request {
 	}))
 }
 
-// Admission records only facts about the starter. A second pass through
-// the spending and lease gates checks that the job is still eligible.
-type runnerAccess struct {
-	available, unknown bool
-	session            string
+func (s accessSession) hasGitHubAccess(now time.Time) bool {
+	valid := s.githubToken != "" && (s.githubExpires.IsZero() || now.Before(s.githubExpires))
+	return !s.githubExpired && (valid || s.githubRefresh != "")
 }
 
-// Keep session revocation ordered with reservation just like a personal
-// runner pull. The caller holds the worker lock, before policy and leases.
-func (h *Handler) withRunnerAccess(access map[string]runnerAccess, use func() error) error {
-	locked := false
-	for person, fact := range access {
-		if fact.session == "" {
-			continue
+// Take one snapshot before spending and lease locks. Only a job asking
+// for its credential may open a key or consume a rotating refresh token.
+func (h *Handler) runnerGitHubAccess() (map[string]bool, error) {
+	access := make(map[string]bool)
+	if hc := h.config.Hosted; hc != nil && hc.state != nil {
+		hs := hc.state
+		if hs.keys == nil && hs.keysErr != nil {
+			return nil, hs.keysErr
 		}
-		if !locked {
-			h.sessions.mu.Lock()
-			defer h.sessions.mu.Unlock()
-			locked = true
-		}
-		s, err := h.runnerParentSessionLocked(fact.session)
-		if err != nil || profileHandle(s) != factory.NormalizeHandle(person) || s.githubToken == "" || (!s.githubExpires.IsZero() && !h.now().Before(s.githubExpires)) {
-			access[person] = runnerAccess{unknown: true}
+		if hs.keys != nil {
+			var err error
+			access, err = hs.keys.OwnKeyHolders("github")
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
-	return use()
+	rows := sync.OnceValues(func() ([]tokens.Token, error) { return tokens.Load(h.config.TokensPath) })
+	h.sessions.mu.Lock()
+	defer h.sessions.mu.Unlock()
+	if h.sessions.err != nil {
+		return access, h.sessions.err
+	}
+	now := h.now()
+	var unknown error
+	for _, s := range h.sessions.ids {
+		person := profileHandle(s)
+		if person == "" || access[person] || !s.hasGitHubAccess(now) {
+			continue
+		}
+		if ok, err := h.sessionUsabilityWithRows(s, rows); err != nil {
+			unknown = err
+		} else if ok {
+			access[person] = true
+		}
+	}
+	return access, unknown
 }
 
 func (h *Handler) askGitHubAccess(asks map[int]bool) {
@@ -286,11 +292,14 @@ func (h *Handler) jobDoorOpen(w http.ResponseWriter, r *http.Request, job int, r
 		http.Error(w, jobGitNotHeld, http.StatusServiceUnavailable)
 		return "", false
 	}
-	holds := false
+	var hold lease.Lease
 	for _, l := range held {
-		holds = holds || l.Job == job && factory.NormalizeHandle(l.Handle) == factory.ServerRunnerHandle
+		if l.Job == job && factory.NormalizeHandle(l.Handle) == factory.ServerRunnerHandle {
+			hold = l
+			break
+		}
 	}
-	if !holds {
+	if hold.ID == "" {
 		http.Error(w, jobGitNotHeld, http.StatusForbidden)
 		return "", false
 	}
@@ -306,6 +315,13 @@ func (h *Handler) jobDoorOpen(w http.ResponseWriter, r *http.Request, job int, r
 		return "", false
 	}
 	key, err = h.memberGitHub(it.Person())
+	// Release only the lease we checked before the exchange. A replacement
+	// runner may already have taken the job while GitHub was answering.
+	if errors.Is(err, errGitHubExpired) || err == nil && key == "" {
+		if h.workers.desk.HandBack(hold.ID, hold.Worker) == nil {
+			h.askGitHubAccess(map[int]bool{job: true})
+		}
+	}
 	if err != nil {
 		http.Error(w, gitAccessUnreadable, http.StatusForbidden)
 		return "", false

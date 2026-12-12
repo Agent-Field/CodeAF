@@ -28,20 +28,21 @@ const accessFormLimit = 4096
 // row is revoked or expires, even inside the cookie's 30 days.
 // GitHub credentials are encrypted in the session file and never returned.
 type accessSession struct {
-	expires        time.Time
-	created        time.Time
-	lastSeen       time.Time
-	tokenID        string
-	id             string
-	device         string
-	githubClientID string
-	githubToken    string
-	githubRefresh  string
-	githubExpires  time.Time
-	refreshExpires time.Time
-	githubExpired  bool
-	readerPending  bool
-	profile        *api.Profile
+	expires            time.Time
+	created            time.Time
+	lastSeen           time.Time
+	tokenID            string
+	id                 string
+	device             string
+	githubClientID     string
+	githubToken        string
+	githubRefresh      string
+	githubExpires      time.Time
+	refreshExpires     time.Time
+	githubExpired      bool
+	readerPending      bool
+	readerEventPending bool
+	profile            *api.Profile
 	// network is the coarse network of the newest request ([coarseNetwork]).
 	network string
 	// credGen is the password account's generation the session was made
@@ -378,6 +379,10 @@ func (h *Handler) sessionUsable(session accessSession) bool {
 }
 
 func (h *Handler) sessionUsability(session accessSession) (bool, error) {
+	return h.sessionUsabilityWithRows(session, func() ([]tokens.Token, error) { return h.tokenRows(), nil })
+}
+
+func (h *Handler) sessionUsabilityWithRows(session accessSession, rows func() ([]tokens.Token, error)) (bool, error) {
 	if session.githubExpired || !h.now().Before(session.expires) {
 		return false, nil
 	}
@@ -396,7 +401,11 @@ func (h *Handler) sessionUsability(session accessSession) (bool, error) {
 		return true, nil
 	}
 	now := h.now()
-	for _, row := range h.tokenRows() {
+	links, err := rows()
+	if err != nil {
+		return false, err
+	}
+	for _, row := range links {
 		if row.ID != session.tokenID {
 			continue
 		}

@@ -92,3 +92,44 @@ func TestSharedReposSuspendedAndRemoved(t *testing.T) {
 		t.Fatal("healthy installation lost", err)
 	}
 }
+
+func TestSharedReposUnreadable(t *testing.T) {
+	for _, tc := range []struct {
+		second    string
+		malformed bool
+		count     int
+		failed    bool
+	}{
+		{"", false, 0, true},
+		{`[]`, false, 0, false},
+		{`[{"full_name":"a/b"}]`, false, 1, false},
+		{`[{"full_name":"a/b"}]`, true, 1, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/user/installations":
+				more := ""
+				if tc.second != "" {
+					more = `,{"id":2}`
+				}
+				fmt.Fprint(w, `{"installations":[{"id":1,"account":{"login":"blocked"}}`+more+`]}`)
+			case "/user/installations/2/repositories":
+				fmt.Fprint(w, `{"repositories":`+tc.second+`}`)
+			case "/user/installations/1/repositories":
+				if tc.malformed {
+					fmt.Fprint(w, "{}")
+					return
+				}
+				w.WriteHeader(403)
+			default:
+				t.Error("unexpected request", r.URL.Path)
+				w.WriteHeader(404)
+			}
+		}))
+		rows, err := NewClientAt("test", srv.URL).InstallationRepos(t.Context())
+		srv.Close()
+		if (err != nil) != tc.failed || len(rows) != tc.count {
+			t.Errorf("second=%s count=%d err=%v", tc.second, len(rows), err)
+		}
+	}
+}

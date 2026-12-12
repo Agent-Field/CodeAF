@@ -69,7 +69,9 @@ refused, and for now so is a project inside a folder. Run every command from the
    ```
 
    - For GitHub, use the [shared Agent-Field App](../README.md#github-app). Set its published values in
-     `overrides` before applying. A GitHub organization owner installs it and chooses repositories, then the
+     `overrides` before applying. Shared App mode requires `CODEAF_GITHUB_APP_SLUG`. It tells the server to
+     retire earlier all-repository sign-ins at startup. Leave the slug unset for OAuth.
+     A GitHub organization owner installs it and chooses repositories, then the
      operator claims the codeaf organization with GitHub sign-in through the operator link. There is no App to create or private key to supply.
 
    ```hcl

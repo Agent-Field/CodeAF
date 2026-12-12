@@ -33,7 +33,7 @@ func sharedFixture(t *testing.T, installations string) (*peopleV2Fixture, *fakeG
 			}
 			body = `{"login":"owner"}`
 		case "/apps/field":
-			body = `{"client_id":"client"}`
+			t.Fatal("migration contacted GitHub")
 		case "/user/installations":
 			if body == "" {
 				code = 403
@@ -364,7 +364,8 @@ func TestSharedAppMigrationBeforeOperator(t *testing.T) {
 	f.request(t, "GET", "/v1/me", signed, nil, 401, nil)
 }
 func TestSharedAppClaimRetry(t *testing.T) {
-	for _, event := range []bool{false, true} {
+	for _, failure := range []string{"grant", "event", "explicit"} {
+		event := failure != "grant"
 		f, g := sharedFixture(t, `{"installations":[]}`)
 		if err := os.Remove(f.st.Root() + "/operator.json"); err != nil {
 			t.Fatal(err)
@@ -413,6 +414,19 @@ func TestSharedAppClaimRetry(t *testing.T) {
 			}
 		}
 		f.h = restartIdentity(t, f.h)
+		if failure == "explicit" {
+			f.request(t, "PUT", "/v1/github/grant", signed, map[string]string{"token": "github-access-secret"}, 200, nil)
+			f.h = restartIdentity(t, f.h)
+			raw = f.request(t, "GET", "/v1/github", signed, nil, 200, nil)
+			if !strings.Contains(raw, `"via":"grant"`) || strings.Contains(raw, "secret") {
+				t.Fatal("explicit reader missing from status")
+			}
+			grant, err := gh.LoadReadGrant(gh.GrantPath(f.cfg.TokensPath))
+			if err != nil || grant.ClientID != "" || grant.SessionID != "" || grant.Login != "owner" {
+				t.Fatal("reader retry replaced explicit grant")
+			}
+			continue
+		}
 		raw = f.request(t, "GET", "/v1/github", signed, nil, 200, nil)
 		if !strings.Contains(raw, `"granted_by":"owner"`) || strings.Contains(raw, "could not") {
 			t.Fatal("reader did not recover")
@@ -445,5 +459,21 @@ func TestSharedReSignInAfterPassiveRefusal(t *testing.T) {
 	f.request(t, "GET", "/v1/setup/readiness", signed, nil, 401, nil)
 	if recovered := signInHandle(t, f.h, g, &f.now, "owner", signed); recovered != signed {
 		t.Fatal("lost connection")
+	}
+}
+
+func TestSharedAppUnreadable(t *testing.T) {
+	f, g := sharedFixture(t, `{"installations":[{"id":7,"account":{"login":"blocked"}}]}`)
+	owner := signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+	transport := f.h.config.GitHubHTTPClient.Transport
+	f.h.config.GitHubHTTPClient.Transport = githubTransport(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/repositories") {
+			return &http.Response{StatusCode: 404, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("secret"))}, nil
+		}
+		return transport.RoundTrip(r)
+	})
+	raw := f.request(t, "GET", "/v1/github", owner, nil, 200, nil)
+	if !strings.Contains(raw, `"problem"`) || !strings.Contains(raw, "blocked") || !strings.Contains(raw, "choose") || strings.Contains(raw, "secret") {
+		t.Fatal("missing safe installation remedy")
 	}
 }

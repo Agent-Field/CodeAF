@@ -15,5 +15,12 @@ with the same GitHub account, even after the operator link has been spent.
 Add repos and setup list the installations' repositories the owner can open.
 The server renews the grant after sign-out. Sources shows where to install the
 App or change the selection and when the owner needs to sign in again.
-Jobs and hosted chats use live sign-in access unless the person supplied a key. Organizations can still use
-their own App and private key.
+Shared App mode requires `CODEAF_GITHUB_APP_SLUG` to retire old sign-ins at startup.
+Organizations can still use their own App and private key.
+
+Even on an unchanged OAuth deployment, the server retires hosted GitHub copies
+saved from sign-ins. Those rows disappear from the hosted key list. Hosted git
+and jobs use the person's live GitHub sign-in unless they saved their own key.
+
+If the process stops after GitHub rotates the reader's refresh token but before
+the server saves it, reading stops. The operator signs in again to restore it.

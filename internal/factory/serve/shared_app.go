@@ -19,9 +19,8 @@ func (h *Handler) currentGrant(ctx context.Context) (gh.ReadGrant, error) {
 	return gh.CurrentGrant(ctx, gh.GrantPath(h.config.TokensPath), h.githubClient(), h.now)
 }
 
-// A public App lookup can confirm a configured slug only when GitHub
-// reports the exact sign-in client ID. Without a slug, a verified sign-in
-// by any member establishes the same fact independently of the reader.
+// The slug declares shared App mode for migration only. Installing a
+// reader still requires proof from GitHub during device sign-in.
 func (h *Handler) verifyMigration() bool {
 	id := h.config.GitHubClientID
 	if id == "" || h.mode() != api.FactoryTeam {
@@ -34,25 +33,7 @@ func (h *Handler) verifyMigration() bool {
 		h.sessions.verifiedApp = id
 		return true
 	}
-	slug := strings.TrimSpace(env.Value("CODEAF_GITHUB_APP_SLUG"))
-	if slug == "" {
-		return false
-	}
-	for _, s := range h.sessions.ids {
-		if s.githubToken == "" || s.githubClientID == id {
-			continue
-		}
-		var app struct {
-			ClientID string `json:"client_id"`
-		}
-		req, err := http.NewRequest(http.MethodGet, "https://api.github.com/apps/"+url.PathEscape(slug), nil)
-		if err == nil && h.githubJSON(req, http.MethodGet, req.URL.String(), "", "", &app) == nil && app.ClientID == id {
-			h.sessions.verifiedApp = id
-			return true
-		}
-		break
-	}
-	return false
+	return strings.TrimSpace(env.Value("CODEAF_GITHUB_APP_SLUG")) != ""
 }
 
 func (h *Handler) verifiedSignIn(r *http.Request, s accessSession) bool {
@@ -67,7 +48,7 @@ func (h *Handler) verifiedSignIn(r *http.Request, s accessSession) bool {
 
 // The session lock protects both the migration and its verification receipt.
 func (h *Handler) prepareReader(s *accessSession, verified bool) {
-	s.readerPending = false
+	s.readerPending, s.readerEventPending = false, false
 	if !verified {
 		return
 	}
@@ -76,13 +57,21 @@ func (h *Handler) prepareReader(s *accessSession, verified bool) {
 	if gh.ServerApp() != nil || profileHandle(*s) != h.operatorLogin(nil) {
 		return
 	}
+	h.clearPendingReaders()
+	s.readerPending = true
+}
+
+// The caller holds the session lock through grant replacement.
+func (h *Handler) clearPendingReaders() bool {
+	changed := false
 	for hash, old := range h.sessions.ids {
-		if old.readerPending {
-			old.readerPending = false
+		if old.readerPending || old.readerEventPending {
+			old.readerPending, old.readerEventPending = false, false
 			h.sessions.ids[hash] = old
+			changed = true
 		}
 	}
-	s.readerPending = true
+	return changed
 }
 
 // A reader failure cannot undo a claim. The pending session survives a
@@ -91,28 +80,40 @@ func (h *Handler) finishReader(r *http.Request, hash string, retry bool) error {
 	h.sessions.mu.Lock()
 	defer h.sessions.mu.Unlock()
 	s, ok := h.sessions.ids[hash]
-	if !ok || !s.readerPending || !h.sessionUsable(s) || s.githubToken == "" || s.githubClientID != h.config.GitHubClientID || gh.ServerApp() != nil || profileHandle(s) != h.operatorLogin(r) {
+	if !ok || (!s.readerPending && !s.readerEventPending) || !h.sessionUsable(s) || s.githubToken == "" || s.githubClientID != h.config.GitHubClientID || gh.ServerApp() != nil || profileHandle(s) != h.operatorLogin(r) {
 		return nil
 	}
 	path := gh.GrantPath(h.config.TokensPath)
 	var existing gh.ReadGrant
-	if retry {
+	if retry || s.readerEventPending {
 		var err error
 		existing, err = gh.LoadReadGrant(path)
 		if err != nil {
 			return err
 		}
+		if existing.SessionID != s.id && (existing.Login != "" || s.readerEventPending) {
+			s.readerPending, s.readerEventPending = false, false
+			h.sessions.ids[hash] = s
+			return h.saveSessions()
+		}
 	}
-	if existing.SessionID != s.id {
+	if s.readerPending && existing.SessionID != s.id {
 		grant := gh.ReadGrant{Token: s.githubToken, Login: profileHandle(s), GrantedAt: h.now(), Refresh: s.githubRefresh, Expires: s.githubExpires, RefreshExpires: s.refreshExpires, ClientID: s.githubClientID, SessionID: s.id}
 		if err := gh.SaveReadGrant(path, grant); err != nil {
+			return err
+		}
+	}
+	if s.readerPending {
+		s.readerPending, s.readerEventPending = false, true
+		h.sessions.ids[hash] = s
+		if err := h.saveSessions(); err != nil {
 			return err
 		}
 	}
 	if err := h.recordReadGrant(r); err != nil {
 		return err
 	}
-	s.readerPending = false
+	s.readerEventPending = false
 	h.sessions.ids[hash] = s
 	return h.saveSessions()
 }
@@ -122,7 +123,7 @@ func (h *Handler) retryReader(r *http.Request) error {
 		return nil
 	}
 	session, ok := h.credential(r)
-	if !ok || !session.readerPending {
+	if !ok || (!session.readerPending && !session.readerEventPending) {
 		return nil
 	}
 	return h.finishReader(r, sessionHash(sessionCredential(r)), true)
@@ -144,7 +145,7 @@ func (h *Handler) dropOldGitHub() bool {
 		if s.githubClientID == "" && s.githubRefresh != "" {
 			continue
 		}
-		s.githubToken, s.githubRefresh, s.githubExpired, s.readerPending = "", "", true, false
+		s.githubToken, s.githubRefresh, s.githubExpired, s.readerPending, s.readerEventPending = "", "", true, false, false
 		h.sessions.ids[hash] = s
 		h.releaseToken(profileHandle(s))
 		changed = true
@@ -176,8 +177,8 @@ func (h *Handler) sharedAppView(ctx context.Context, grant gh.ReadGrant) *github
 		return app
 	}
 	client := h.githubClient()
-	installs, err := forge.NewClient(current.Token).WithHTTPClient(&client).UserInstallations(ctx)
-	if err != nil {
+	installs, err := forge.NewClient(current.Token).WithHTTPClient(&client).InstallationStatus(ctx)
+	if err != nil && !errors.Is(err, forge.ErrNoReadableInstallation) {
 		app.Problem = "GitHub installations are temporarily unavailable"
 		var status *forge.APIError
 		if errors.As(err, &status) && status.StatusCode == 401 {
@@ -195,7 +196,6 @@ func (h *Handler) sharedAppView(ctx context.Context, grant gh.ReadGrant) *github
 	firstInstall := installs[0]
 	active := slices.DeleteFunc(installs, func(i forge.UserInstallation) bool { return i.SuspendedAt != nil })
 	if len(active) == 0 {
-		app.Problem = "All installations are suspended. Ask a GitHub organization owner to unsuspend the App."
 		installs = []forge.UserInstallation{firstInstall}
 	} else {
 		installs = active
@@ -226,5 +226,10 @@ func (h *Handler) sharedAppView(ctx context.Context, grant gh.ReadGrant) *github
 		}
 	}
 	app.Account = strings.Join(accounts, ", ")
+	if len(active) == 0 {
+		app.Problem = "The App is suspended on " + app.Account + ". Ask a GitHub organization owner to unsuspend the App."
+	} else if errors.Is(err, forge.ErrNoReadableInstallation) {
+		app.Problem = "GitHub could not read repositories on " + app.Account + ". Ask the account owner to check the App installation and choose its repositories."
+	}
 	return app
 }

@@ -21,19 +21,20 @@ import (
 // GitHub's credentials. The hash is also the encryption's associated data, so
 // moving a ciphertext to another credential cannot grant that caller access.
 type sessionRow struct {
-	Expires       time.Time    `json:"expires"`
-	Created       time.Time    `json:"created"`
-	LastSeen      time.Time    `json:"last_seen"`
-	TokenID       string       `json:"token_id,omitempty"`
-	ID            string       `json:"id"`
-	Device        string       `json:"device"`
-	Profile       *api.Profile `json:"profile,omitempty"`
-	GitHub        []byte       `json:"github,omitempty"`
-	ReaderPending bool         `json:"reader_pending,omitempty"`
-	GitHubExpired bool         `json:"github_expired,omitempty"`
-	CredGen       int64        `json:"cred_gen,omitempty"`
-	Via           string       `json:"via,omitempty"`
-	Network       string       `json:"network,omitempty"`
+	Expires            time.Time    `json:"expires"`
+	Created            time.Time    `json:"created"`
+	LastSeen           time.Time    `json:"last_seen"`
+	TokenID            string       `json:"token_id,omitempty"`
+	ID                 string       `json:"id"`
+	Device             string       `json:"device"`
+	Profile            *api.Profile `json:"profile,omitempty"`
+	GitHub             []byte       `json:"github,omitempty"`
+	ReaderEventPending bool         `json:"reader_event_pending,omitempty"`
+	ReaderPending      bool         `json:"reader_pending,omitempty"`
+	GitHubExpired      bool         `json:"github_expired,omitempty"`
+	CredGen            int64        `json:"cred_gen,omitempty"`
+	Via                string       `json:"via,omitempty"`
+	Network            string       `json:"network,omitempty"`
 }
 
 type githubCredentials struct {
@@ -101,7 +102,7 @@ func (h *Handler) loadSessions() error {
 			return errors.New("invalid factory session file")
 		}
 		s := accessSession{expires: row.Expires, created: row.Created, lastSeen: row.LastSeen,
-			tokenID: row.TokenID, id: row.ID, device: row.Device, profile: row.Profile, readerPending: row.ReaderPending, githubExpired: row.GitHubExpired, credGen: row.CredGen, via: row.Via, network: row.Network}
+			tokenID: row.TokenID, id: row.ID, device: row.Device, profile: row.Profile, readerPending: row.ReaderPending, readerEventPending: row.ReaderEventPending, githubExpired: row.GitHubExpired, credGen: row.CredGen, via: row.Via, network: row.Network}
 		// An account file that cannot be read now keeps the session: only
 		// an account really gone or moved on prunes it.
 		_, unknown := h.passwordSessionAlive(s)
@@ -174,7 +175,7 @@ func (h *Handler) saveSessions() error {
 	doc := sessionDocument{VerifiedApp: h.sessions.verifiedApp, Version: 1, Sessions: make(map[string]sessionRow)}
 	for hash, s := range h.sessions.ids {
 		row := sessionRow{Expires: s.expires, Created: s.created, LastSeen: s.lastSeen,
-			TokenID: s.tokenID, ID: s.id, Device: s.device, Profile: s.profile, ReaderPending: s.readerPending, GitHubExpired: s.githubExpired, CredGen: s.credGen, Via: s.via, Network: s.network}
+			TokenID: s.tokenID, ID: s.id, Device: s.device, Profile: s.profile, ReaderPending: s.readerPending, ReaderEventPending: s.readerEventPending, GitHubExpired: s.githubExpired, CredGen: s.credGen, Via: s.via, Network: s.network}
 		if s.githubToken != "" || s.githubRefresh != "" {
 			aead, err := h.sessionCipher(true)
 			if err != nil {

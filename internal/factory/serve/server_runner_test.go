@@ -17,9 +17,20 @@ import (
 
 // memberGitHub stands in for the members' GitHub access: abir has some,
 // santosh none until the test gives it.
-func memberGitHub(t *testing.T, keys map[string]string) *sync.Mutex {
+func memberGitHub(t *testing.T, keys map[string]string, runners ...*workerService) *sync.Mutex {
 	t.Helper()
 	var mu sync.Mutex
+	for _, runner := range runners {
+		runner.githubAccess = func() (map[string]bool, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			available := make(map[string]bool)
+			for person, key := range keys {
+				available[person] = key != ""
+			}
+			return available, nil
+		}
+	}
 	previous := memberGitHubHook
 	memberGitHubHook = func(handle string) (string, error) {
 		mu.Lock()
@@ -58,7 +69,7 @@ func (rg *wsOrg) attachServerRunner(t *testing.T, token string, status int) api.
 // access, under its own service identity, and leases any member's job.
 func TestTheServerRunnerAttachesWithItsServiceAccessAndLeasesAnyMembersJob(t *testing.T) {
 	rg := newServerRunnerOrg(t)
-	memberGitHub(t, map[string]string{"abir": "gh-abir", "mia": "gh-mia"})
+	memberGitHub(t, map[string]string{"abir": "gh-abir", "mia": "gh-mia"}, rg.h.workers)
 	rg.attachServerRunner(t, testSweafToken, http.StatusUnauthorized)
 	attached := rg.attachServerRunner(t, testRunnerToken, http.StatusCreated)
 
@@ -97,7 +108,7 @@ func TestTheServerRunnerAttachesWithItsServiceAccessAndLeasesAnyMembersJob(t *te
 func TestAJobWhoseStarterHasNoGitHubAccessAsksTheStarter(t *testing.T) {
 	rg := newServerRunnerOrg(t)
 	keys := map[string]string{}
-	mu := memberGitHub(t, keys)
+	mu := memberGitHub(t, keys, rg.h.workers)
 	attached := rg.attachServerRunner(t, testRunnerToken, http.StatusCreated)
 	job := rg.add(t, "santosh")
 	rg.request(t, "GET", "/v1/workers/pull", attached.Credential, nil, http.StatusNoContent, nil)
@@ -138,7 +149,7 @@ func TestTheJobGitDoorCarriesTheStartersAccessForAHeldJobOnly(t *testing.T) {
 	runnerGitHostsHook = []string{up.URL}
 	t.Cleanup(func() { runnerGitHostsHook = previous })
 	rg := newServerRunnerOrg(t)
-	memberGitHub(t, map[string]string{"abir": "gh-abir", "mia": "gh-mia"})
+	memberGitHub(t, map[string]string{"abir": "gh-abir", "mia": "gh-mia"}, rg.h.workers)
 	attached := rg.attachServerRunner(t, testRunnerToken, http.StatusCreated)
 	abirs := rg.add(t, "abir")
 	mias := rg.add(t, "mia")
@@ -188,7 +199,7 @@ func TestTheJobGitDoorCarriesTheStartersAccessForAHeldJobOnly(t *testing.T) {
 // A NO STOPS the job; the words "stop" stop it even with yes set.
 func TestStoppingAJobThatWaitsOnGitHubAccess(t *testing.T) {
 	rg := newServerRunnerOrg(t)
-	memberGitHub(t, map[string]string{})
+	memberGitHub(t, map[string]string{}, rg.h.workers)
 	attached := rg.attachServerRunner(t, testRunnerToken, http.StatusCreated)
 	job := rg.add(t, "santosh")
 	rg.request(t, "GET", "/v1/workers/pull", attached.Credential, nil, http.StatusNoContent, nil)
@@ -206,10 +217,9 @@ func TestRunnerAdmissionConcurrentSessionPull(t *testing.T) {
 	personal := attachSessionRunner(t, o.h, o.tokens["abir"], "abir")
 	o.add(t, "abir")
 	entered, release := make(chan struct{}), make(chan struct{})
-	old := hostedKeyForHook
-	defer func() { hostedKeyForHook = old }()
+	snapshot := o.h.workers.githubAccess
 	once := sync.OnceFunc(func() { close(entered); <-release })
-	hostedKeyForHook = func(person, provider string) (string, bool, error) { once(); return "", false, nil }
+	o.h.workers.githubAccess = func() (map[string]bool, error) { once(); return snapshot() }
 	pull := func(token string) <-chan int {
 		done := make(chan int, 1)
 		go func() { done <- identityRequest(o.h, "GET", "/v1/workers/pull", "", token, nil).Code }()
@@ -278,5 +288,87 @@ func TestHostedRunnerRefresh(t *testing.T) {
 	w := rg.send("", "GET", path, nil, map[string]string{"Authorization": gitBasic(testRunnerToken)})
 	if w.Code != 200 || g.refreshes != 1 {
 		t.Fatal("runner did not renew", w.Code, g.refreshes)
+	}
+}
+
+func TestRunnerAdmissionStartNow(t *testing.T) {
+	o := newServerRunnerOrg(t)
+	o.h.workers.wait = time.Second
+	for i := 1; i <= 2; i++ {
+		var a api.WorkerAttached
+		o.request(t, "POST", "/v1/workers/attach", testRunnerToken, api.WorkerAttach{Name: "org runner", Machine: "org-runner", Slots: 1, Slot: i}, 201, &a)
+		job := o.add(t, "abir")
+		if i == 2 {
+			o.request(t, "GET", "/v1/workers/pull", a.Credential, nil, 204, nil)
+			if err := o.st.Update(job.ID, func(it *factory.Item) error { it.OverLimit = true; return nil }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var pull api.WorkerPull
+		o.request(t, "GET", "/v1/workers/pull", a.Credential, nil, 200, &pull)
+		if pull.Lease.Job != job.ID {
+			t.Fatal("wrong lease")
+		}
+	}
+}
+
+func TestRunnerAdmissionRefreshRefused(t *testing.T) {
+	o := newServerRunnerOrg(t)
+	o.h.workers.wait = time.Second
+	a := o.attachServerRunner(t, testRunnerToken, 201)
+	g := &fakeGitHub{t: t, refreshStatus: 400, refresh: `{"error":"bad_refresh_token"}`}
+	o.h.config.GitHubHTTPClient = g.client()
+	for _, person := range []string{"abir", "mia"} {
+		hash := sessionHash(o.tokens[person])
+		s := o.h.sessions.ids[hash]
+		s.githubRefresh, s.githubExpires = "github-refresh-secret", o.now.Add(-time.Hour)
+		o.h.sessions.ids[hash] = s
+		o.add(t, person)
+	}
+	var pull api.WorkerPull
+	o.request(t, "GET", "/v1/workers/pull", a.Credential, nil, 200, &pull)
+	if g.refreshes != 0 {
+		t.Fatal("pull renewed access")
+	}
+	job := pull.Lease.Job
+	r := httptest.NewRequest("GET", api.FactoryGitPath+strconv.Itoa(job)+"/localhost/acme/api.git/info/refs?service=git-upload-pack", nil)
+	r.Header.Set("Authorization", gitBasic(testRunnerToken))
+	w := httptest.NewRecorder()
+	o.h.ServeHTTP(w, r)
+	it, _ := o.st.Get(job)
+	held, err := o.h.workers.desk.HasLiveHold(job)
+	if w.Code != 403 || g.refreshes != 1 || held || err != nil || it.State != factory.StateNeedsYou || it.QKind != factory.QKindGitHubAccess {
+		t.Fatalf("refusal: %d refreshes=%d held=%v state=%s question=%s", w.Code, g.refreshes, held, it.State, it.QKind)
+	}
+}
+
+func TestRunnerAdmissionUnresolvedAccessIsRetried(t *testing.T) {
+	o := newServerRunnerOrg(t)
+	o.h.workers.wait = 100 * time.Millisecond
+	a := o.attachServerRunner(t, testRunnerToken, 201)
+	job := o.add(t, "abir")
+	snapshot := o.h.workers.githubAccess
+	o.h.workers.githubAccess = func() (map[string]bool, error) { return nil, io.ErrUnexpectedEOF }
+	o.request(t, "GET", "/v1/workers/pull", a.Credential, nil, 204, nil)
+	if it, _ := o.st.Get(job.ID); it.State != factory.StateQueued {
+		t.Fatal("unknown access asked starter")
+	}
+	o.h.workers.githubAccess = snapshot
+	o.request(t, "GET", "/v1/workers/pull", a.Credential, nil, 200, nil)
+}
+
+func TestRunnerAdmissionOwnKey(t *testing.T) {
+	rg := newHostedRig(t)
+	rg.withServerKey(t, rigServerKey)
+	keys := rg.h.config.Hosted.state.keys
+	if err := keys.Put("former", "github", "legacy-copy", "sign-in", rg.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.Put("personal", "github", "own-key", "own", rg.now); err != nil {
+		t.Fatal(err)
+	}
+	access, err := rg.h.runnerGitHubAccess()
+	if err != nil || access["former"] || !access["personal"] {
+		t.Fatal("wrong saved key availability", err)
 	}
 }

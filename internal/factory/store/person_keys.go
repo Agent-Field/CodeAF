@@ -222,6 +222,21 @@ func (pk *PersonKeys) AnyPeople() bool {
 	return err == nil && len(doc.People) > 0
 }
 
+// OwnKeyHolders reports explicit keys for admission without opening secrets.
+func (pk *PersonKeys) OwnKeyHolders(provider string) (map[string]bool, error) {
+	doc, err := pk.snapshot()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool)
+	for person, rec := range doc.People {
+		if rec != nil && rec.Keys[provider].Source == PersonKeyOwn {
+			out[person] = true
+		}
+	}
+	return out, nil
+}
+
 // Has says person has a secret stored for provider. It needs no server key, so
 // a locked store can still tell a caller that a key EXISTS and must not be
 // replaced by the organization's.

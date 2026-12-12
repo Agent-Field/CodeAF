@@ -961,8 +961,6 @@ func TestAppFactorySharedReSignIn(t *testing.T) {
 	g.mu.Lock()
 	g.rest = func(r *http.Request) (int, string, bool) {
 		switch r.URL.Path {
-		case "/apps/field":
-			return 200, `{"client_id":"client"}`, true
 		case "/login/oauth/access_token":
 			return 200, `{"access_token":"new-github-test","refresh_token":"renew-github-test","expires_in":28800}`, true
 		case "/user":
@@ -1002,19 +1000,37 @@ func TestAppFactorySharedReSignIn(t *testing.T) {
 }
 
 func TestAppFactoryReSignInKeepsNewerConnection(t *testing.T) {
-	f := startRealFactory(t)
-	hub := testFactoryHub(t)
-	hub.now = f.clock.now
-	w := newFactoryWire(t, hub)
-	var conn appwire.FactoryConnection
-	w.must("factory.attach", map[string]any{"url": f.URL, "token": testHostToken}, &conn)
-	var flow appwire.FactorySignIn
-	w.must("factory.sign_in_start", map[string]any{"factory": conn.ID, "caller": "desk"}, &flow)
-	f.github.grant("github-device-secret-1")
-	f.clock.advance(6 * time.Second)
-	hub.hold(conn.ID, "newer-connection", 0)
-	w.mustFail("factory.sign_in_poll", map[string]any{"flow": flow.Flow, "caller": "desk"}, appwire.CodeConflict)
-	if hub.tokenFor(conn.ID) != "newer-connection" {
-		t.Fatal("replaced newer session")
+	for _, phase := range []string{"before", "during"} {
+		t.Run(phase, func(t *testing.T) {
+			f := startRealFactory(t)
+			hub := testFactoryHub(t)
+			hub.now = f.clock.now
+			w := newFactoryWire(t, hub)
+			var conn appwire.FactoryConnection
+			w.must("factory.attach", map[string]any{"url": f.URL, "token": testHostToken}, &conn)
+			var flow appwire.FactorySignIn
+			w.must("factory.sign_in_start", map[string]any{"factory": conn.ID, "caller": "desk"}, &flow)
+			f.github.grant("github-device-secret-1")
+			f.clock.advance(6 * time.Second)
+			replace := func() { hub.hold(conn.ID, "newer-connection", 0) }
+			if phase == "before" {
+				replace()
+			} else {
+				// The real server has received the poll and is exchanging the device code.
+				f.github.mu.Lock()
+				f.github.rest = func(r *http.Request) (int, string, bool) {
+					if r.URL.Path == "/login/oauth/access_token" {
+						replace()
+					}
+					return 0, "", false
+				}
+				f.github.mu.Unlock()
+			}
+			w.mustFail("factory.sign_in_poll", map[string]any{"flow": flow.Flow, "caller": "desk"}, appwire.CodeConflict)
+			if hub.tokenFor(conn.ID) != "newer-connection" {
+				t.Fatal("replaced newer session")
+			}
+			w.neverSaid("newer-connection", "github-token-secret-1")
+		})
 	}
 }

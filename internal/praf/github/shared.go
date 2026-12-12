@@ -36,10 +36,10 @@ type InstallationRepo struct {
 }
 
 func (c *client) UserInstallations(ctx context.Context) ([]UserInstallation, error) {
-	return installationPages[UserInstallation](ctx, c, "/user/installations", "installations")
+	return installationPages[UserInstallation](ctx, c, "/user/installations", "installations", false)
 }
 
-func installationPages[T any](ctx context.Context, c *client, path, field string) ([]T, error) {
+func installationPages[T any](ctx context.Context, c *client, path, field string, firstOnly bool) ([]T, error) {
 	var out []T
 	for page := 1; page <= 100; page++ {
 		u := fmt.Sprintf("%s%s?per_page=100&page=%d", c.baseURL, path, page)
@@ -63,7 +63,7 @@ func installationPages[T any](ctx context.Context, c *client, path, field string
 		out = append(out, rows...)
 		var total int
 		_ = json.Unmarshal(envelope["total_count"], &total)
-		if (total > 0 && len(out) >= total) || len(rows) == 0 || (total == 0 && len(rows) < 100) {
+		if firstOnly || (total > 0 && len(out) >= total) || len(rows) == 0 || (total == 0 && len(rows) < 100) {
 			return out, nil
 		}
 	}
@@ -71,40 +71,59 @@ func installationPages[T any](ctx context.Context, c *client, path, field string
 }
 
 func (c *client) InstallationRepos(ctx context.Context) ([]InstallationRepo, error) {
-	installs, err := c.UserInstallations(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return c.installationRepos(ctx, installs, true)
+	_, rows, err := c.discoverInstallations(ctx, false, true)
+	return rows, err
 }
 
-func (c *client) installationRepos(ctx context.Context, installs []UserInstallation, recheck bool) ([]InstallationRepo, error) {
+// InstallationStatus checks repository access without walking every page.
+func (c *client) InstallationStatus(ctx context.Context) ([]UserInstallation, error) {
+	installs, _, err := c.discoverInstallations(ctx, true, true)
+	return installs, err
+}
+
+var ErrNoReadableInstallation = errors.New("GitHub could not read repositories from any installation")
+
+func (c *client) discoverInstallations(ctx context.Context, statusOnly, recheck bool) ([]UserInstallation, []InstallationRepo, error) {
+	installs, err := c.UserInstallations(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 	var out []InstallationRepo
+	readable := false
 	for _, install := range installs {
 		if install.SuspendedAt != nil {
 			continue
 		}
-		rows, err := installationPages[InstallationRepo](ctx, c, fmt.Sprintf("/user/installations/%d/repositories", install.ID), "repositories")
+		rows, err := installationPages[InstallationRepo](ctx, c, fmt.Sprintf("/user/installations/%d/repositories", install.ID), "repositories", statusOnly)
 		if err != nil {
 			var status *APIError
-			if !errors.As(err, &status) || status.RateLimited || (status.StatusCode != 403 && status.StatusCode != 404) {
-				return nil, err
+			// Cancellation, authentication and rate limits affect the entire
+			// walk. Other failures can be confined to one account.
+			if ctx.Err() != nil {
+				return nil, nil, ctx.Err()
 			}
-			// Membership may have changed between listing the installations and
-			// opening one. Rebuild once, then skip any still inaccessible accounts.
-			if recheck {
-				current, e := c.UserInstallations(ctx)
-				if e != nil {
-					return nil, e
-				}
-				return c.installationRepos(ctx, current, false)
+			if errors.As(err, &status) && (status.RateLimited || status.StatusCode == 401 || status.StatusCode == 429) {
+				return installs, nil, err
+			}
+			// Membership can change during the walk. Rebuild once before
+			// treating the remaining inaccessible installations as unavailable.
+			if recheck && status != nil && (status.StatusCode == 403 || status.StatusCode == 404) {
+				return c.discoverInstallations(ctx, statusOnly, false)
 			}
 			continue
 		}
+		// Even an empty selection proves the installation was readable.
+		readable = true
+		if statusOnly {
+			break
+		}
 		out = append(out, rows...)
 	}
+	if len(installs) > 0 && !readable {
+		return installs, nil, ErrNoReadableInstallation
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].FullName < out[j].FullName })
-	return out, nil
+	return installs, out, nil
 }
 
 // SharedRepos scopes conditional reads to one verified sign-in across rotations.

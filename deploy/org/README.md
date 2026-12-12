@@ -216,6 +216,8 @@ Use the shared Agent-Field GitHub App. There is no App to create or private key 
 
 1. Set `CODEAF_GITHUB_CLIENT_ID`, `CODEAF_GITHUB_APP_SLUG` and `CODEAF_GITHUB_APP_NAME` in the server's
    `.env` to the published client ID, URL slug and display name. Leave the App ID, key and host token empty.
+   The slug is required for shared App mode. It tells the server at startup to retire earlier all-repository
+   sign-ins. Without it, migration waits for a verified GitHub App sign-in. Leave it unset for OAuth.
    Restart with `docker compose up -d codeaf`.
 2. A GitHub organization owner installs the App on GitHub and chooses repositories.
 3. The operator must claim the codeaf organization through the operator link with GitHub sign-in. In Sources, **Choose repos on GitHub** opens the
@@ -1055,7 +1057,8 @@ deploy/org/railway/operator-link.sh        # prints the operator link (a secret;
 It reads `railway logs --service codeaf` and prints the newest `codeaf://factory/join?operator=true...` link; with no link in the log it
 says why (claimed already, not started yet, or the line scrolled past `OPERATOR_LINK_LINES`, default 300). The dashboard's log view for the
 `codeaf` service shows the same line (`operator access link: ...`). Open the link in the desktop app (or paste it into **Join an organization...**),
-choose a username and password, and you are the operator. **Anyone who can read the project's logs can read the link**, so claim the
+then **sign in with GitHub to claim the organization** if you use the [shared App](#github-app).
+For a password account, choose a username and password. **Anyone who can read the project's logs can read the link**, so claim the
 organization before you add people to the Railway project. A restart of an unclaimed `codeaf` prints a fresh link and the older one stops
 working: always use the newest.
 
