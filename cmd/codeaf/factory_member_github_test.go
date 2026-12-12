@@ -33,6 +33,10 @@ func memberGitHubStandIn(t *testing.T) *[]string {
 		mu.Lock()
 		*seen = append(*seen, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 		mu.Unlock()
+		if r.URL.Path == "/users/visitor" {
+			_ = json.NewEncoder(w).Encode(map[string]string{"login": "visitor"})
+			return
+		}
 		if r.URL.Path != "/repos/acme/api/contents/"+pipeline.RepoFile {
 			http.NotFound(w, r)
 			return
@@ -51,7 +55,7 @@ func memberGitHubStandIn(t *testing.T) *[]string {
 // to GitHub with that member's own access, never the server's connection.
 func TestAMembersPipelineReadUsesTheirOwnGitHubAccess(t *testing.T) {
 	seen := memberGitHubStandIn(t)
-	ctx := factorygithub.WithMember(context.Background(), func() (string, error) { return "gh-abir", nil })
+	ctx := factorygithub.WithMember(context.Background(), "abir", func() (string, error) { return "gh-abir", nil })
 	f, err := factoryPipelineRead(ctx, nil, "acme/api", "")
 	if err != nil || f.Source != pipeline.SourceFile || f.Steps["test"].Prompt != "The member's prompt" {
 		t.Fatalf("abir's read = %+v, %v", f.Steps, err)
@@ -69,7 +73,7 @@ func TestAMembersPipelineReadUsesTheirOwnGitHubAccess(t *testing.T) {
 // A member with no GitHub access is told what to add, and GitHub is not asked.
 func TestAMemberWithNoGitHubAccessReadsNothing(t *testing.T) {
 	seen := memberGitHubStandIn(t)
-	ctx := factorygithub.WithMember(context.Background(), func() (string, error) { return "", nil })
+	ctx := factorygithub.WithMember(context.Background(), "abir", func() (string, error) { return "", nil })
 	_, err := factoryPipelineRead(ctx, nil, "acme/api", "")
 	var needs factory.NeedsGitHubAccess
 	if !errors.As(err, &needs) || needs.Repo != "acme/api" {
@@ -95,7 +99,7 @@ func TestTheServersRecipeReadAsksGitHubNothing(t *testing.T) {
 	if len(*seen) != 0 {
 		t.Fatalf("the server's recipe asked GitHub as %q", *seen)
 	}
-	ctx := factorygithub.WithMember(context.Background(), func() (string, error) { return "gh-abir", nil })
+	ctx := factorygithub.WithMember(context.Background(), "abir", func() (string, error) { return "gh-abir", nil })
 	if _, err := factoryPipelineRead(ctx, nil, "acme/api", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -106,5 +110,51 @@ func TestTheServersRecipeReadAsksGitHubNothing(t *testing.T) {
 	}
 	if len(*seen) != asked {
 		t.Fatalf("the server's recipe asked GitHub again as %q", (*seen)[asked:])
+	}
+}
+
+func TestSharedAppPipelineLoaderRenewsAccess(t *testing.T) {
+	seen := memberGitHubStandIn(t)
+	current := "first"
+	ctx := factorygithub.WithMember(context.Background(), "abir", func() (string, error) { return current, nil })
+	loader := factoryMemberRules(ctx, current)
+	current = "renewed"
+	if _, err := loader.Load(ctx, "acme/api", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(*seen) == 0 || (*seen)[0] != current {
+		t.Fatal("loader retained stale access")
+	}
+}
+
+func TestMemberLoadersSeparateSharedCredentials(t *testing.T) {
+	seen := memberGitHubStandIn(t)
+	current := "shared"
+	member := func(name string) context.Context {
+		return factorygithub.WithCaller(t.Context(), func() (string, error) { return name, nil }, func(handle string) (string, error) {
+			if handle == "first" {
+				return current, nil
+			}
+			return "shared", nil
+		})
+	}
+	first, second := member("first"), member("second")
+	factoryMemberRules(first, current)
+	factoryMemberPeople(first, current)
+	current = "replacement"
+	if _, err := factoryMainRead(second, "acme/api", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	pipelineCalls := len(*seen)
+	if _, err := factoryMemberProfile(nil)(second, "visitor"); err != nil {
+		t.Fatal(err)
+	}
+	if pipelineCalls == 0 || len(*seen) == pipelineCalls {
+		t.Fatal("expected both uncached reads")
+	}
+	for i, token := range *seen {
+		if token != "shared" {
+			t.Errorf("request %d used another member's replacement", i)
+		}
 	}
 }

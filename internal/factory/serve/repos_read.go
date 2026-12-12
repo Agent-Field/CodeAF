@@ -24,13 +24,15 @@ const (
 )
 
 type reposReader struct {
-	mu     sync.Mutex
-	walk   *reposWalk
-	cancel context.CancelFunc
-	closed bool
-	tried  time.Time
-	key    string
-	err    error
+	failedDiscovery string
+	discoveryLoaded bool
+	mu              sync.Mutex
+	walk            *reposWalk
+	cancel          context.CancelFunc
+	closed          bool
+	tried           time.Time
+	key             string
+	err             error
 }
 
 type reposWalk struct {
@@ -41,6 +43,44 @@ type reposWalk struct {
 	err error
 }
 
+// The caller holds reposRead.mu. Use the in-memory answer even when
+// server storage is temporarily unable to persist a discovery receipt.
+func (h *Handler) failedDiscoveryLocked() string {
+	if !h.reposRead.discoveryLoaded && h.config.Store != nil {
+		key, err := h.config.Store.FailedDiscovery()
+		if err == nil {
+			h.reposRead.failedDiscovery = key
+			h.reposRead.discoveryLoaded = true
+		}
+	}
+	return h.reposRead.failedDiscovery
+}
+
+// A status probe only sees the first page. Only another complete
+// discovery for this sign-in can clear a failed walk.
+func (h *Handler) rememberDiscovery(key string, err error, report *forge.DiscoveryReport) {
+	if h.mode() != api.FactoryTeam || h.config.Store == nil || factorygithub.ServerApp() != nil {
+		return
+	}
+	h.reposRead.mu.Lock()
+	defer h.reposRead.mu.Unlock()
+	grant, loadErr := factorygithub.LoadReadGrant(factorygithub.GrantPath(h.config.TokensPath))
+	if loadErr != nil || grant.ClientID == "" || grant.Identity() != key {
+		return
+	}
+	failed := ""
+	if err != nil {
+		failed = key
+	} else if len(report.FailedAccounts) > 0 {
+		failed = key + "\n" + strings.Join(report.FailedAccounts, ", ")
+	}
+	if h.failedDiscoveryLocked() == failed {
+		return
+	}
+	h.reposRead.failedDiscovery, h.reposRead.discoveryLoaded = failed, true
+	_ = h.config.Store.SetFailedDiscovery(failed)
+}
+
 var errReposConnectionChanged = errors.New("GitHub connection changed during repository discovery")
 
 func (h *Handler) reposCredential(ctx context.Context) (string, error) {
@@ -49,12 +89,18 @@ func (h *Handler) reposCredential(ctx context.Context) (string, error) {
 	if h.config.GitHubToken != nil && h.mode() == api.FactorySolo {
 		token = h.config.GitHubToken(ctx)
 	} else if h.mode() == api.FactoryTeam {
-		var via string
-		token, via, err = factorygithub.ReadTokenAt(ctx, h.config.ProfileDir, factorygithub.GrantPath(h.config.TokensPath))
+		credential, via, e := factorygithub.ReadCredentialAt(ctx, h.config.ProfileDir, factorygithub.GrantPath(h.config.TokensPath), h.githubClient(), h.now)
+		if e != nil {
+			return "", e
+		}
+		if via == factorygithub.ViaSharedApp {
+			return credential.Identity(), nil
+		}
+		token = credential.Token
 		// AN APP'S TOKEN ROTATES EVERY HOUR; its installation does not. The list
 		// it read stays known across rotations and is read again only when the
 		// installation itself changes.
-		if app := factorygithub.ServerApp(); err == nil && token != "" && via == factorygithub.ViaApp && app != nil {
+		if app := factorygithub.ServerApp(); token != "" && via == factorygithub.ViaApp && app != nil {
 			return app.Identity(), nil
 		}
 	} else {
@@ -189,7 +235,9 @@ func (h *Handler) startReposRead(identity, key string) {
 			h.reposRead.mu.Unlock()
 		}()
 		var repos []factory.RepoInfo
-		_, repos, err = h.seam.Repos(ctx)
+		walkCtx, report := forge.TrackDiscovery(ctx)
+		_, repos, err = h.seam.Repos(walkCtx)
+		h.rememberDiscovery(key, err, report)
 		if err == nil {
 			current, e := h.reposCredential(ctx)
 			if e != nil {

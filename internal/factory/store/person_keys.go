@@ -79,8 +79,7 @@ const (
 	personKeysCanary = "codeaf person keys"
 )
 
-// PersonKeyRow is one stored secret as a screen may see it: which provider,
-// the last four characters and nothing more.
+// PersonKeyRow is the public metadata for one stored secret.
 type PersonKeyRow struct {
 	Provider string
 	Last4    string
@@ -100,10 +99,11 @@ type personRecord struct {
 }
 
 type personKeyRow struct {
-	Sealed string `json:"sealed"`
-	Last4  string `json:"last4"`
-	At     string `json:"at"`
-	Source string `json:"source"`
+	Expires time.Time `json:"expires,omitzero"`
+	Sealed  string    `json:"sealed"`
+	Last4   string    `json:"last4"`
+	At      string    `json:"at"`
+	Source  string    `json:"source"`
 }
 
 // PersonKeys is the sealed store of every person's own keys.
@@ -222,6 +222,25 @@ func (pk *PersonKeys) AnyPeople() bool {
 	return err == nil && len(doc.People) > 0
 }
 
+// GitHubKeyHolders reports available GitHub keys for admission without opening secrets.
+func (pk *PersonKeys) GitHubKeyHolders(now time.Time) (map[string]bool, error) {
+	doc, err := pk.snapshot()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool)
+	for person, rec := range doc.People {
+		if rec == nil {
+			continue
+		}
+		row := rec.Keys["github"]
+		if row.Source == PersonKeyOwn || row.Source == PersonKeySignIn && (row.Expires.IsZero() || now.Before(row.Expires)) {
+			out[person] = true
+		}
+	}
+	return out, nil
+}
+
 // Has says person has a secret stored for provider. It needs no server key, so
 // a locked store can still tell a caller that a key EXISTS and must not be
 // replaced by the organization's.
@@ -258,44 +277,61 @@ func (pk *PersonKeys) List(person string) []PersonKeyRow {
 	return out
 }
 
-// Get opens person's secret for provider. It is the only call that answers a
-// secret. A missing one is ("", false, nil); one that exists and will not open
+// Get opens a person's secret for provider. A missing one is ("", false, nil); one that exists and will not open
 // is an error, never a quiet miss, because the caller must refuse and not fall
 // back to somebody else's key.
 func (pk *PersonKeys) Get(person, provider string) (string, bool, error) {
+	secret, found, _, err := pk.GetWithSignIn(person, provider)
+	return secret, found, err
+}
+
+// GetWithSignIn reads the credential and its sign-in expiry from one snapshot.
+// Explicit keys return nil. A sign-in with no known expiry returns a zero time.
+func (pk *PersonKeys) GetWithSignIn(person, provider string) (string, bool, *time.Time, error) {
 	person = factory.NormalizeHandle(person)
 	doc, err := pk.snapshot()
 	if err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
 	rec := doc.People[person]
 	if rec == nil {
-		return "", false, nil
+		return "", false, nil, nil
 	}
 	row, ok := rec.Keys[provider]
 	if !ok {
-		return "", false, nil
+		return "", false, nil, nil
 	}
 	if pk.kek == nil {
-		return "", true, ErrServerKeyLocked
+		return "", true, nil, ErrServerKeyLocked
 	}
 	dek, err := openGCM(pk.kek, rec.DEK, []byte("dek|"+person))
 	if err != nil {
-		return "", true, ErrPersonKeyOpen
+		return "", true, nil, ErrPersonKeyOpen
 	}
 	defer zero(dek)
 	plain, err := openGCM(dek, row.Sealed, []byte(person+"|"+provider))
 	if err != nil {
-		return "", true, ErrPersonKeyOpen
+		return "", true, nil, ErrPersonKeyOpen
 	}
 	secret := string(plain)
 	zero(plain)
-	return secret, true, nil
+	if row.Source == PersonKeySignIn {
+		return secret, true, &row.Expires, nil
+	}
+	return secret, true, nil, nil
 }
 
 // Put seals secret as person's key for provider, replacing the one before.
 // source is [PersonKeyOwn] or [PersonKeySignIn].
 func (pk *PersonKeys) Put(person, provider, secret, source string, at time.Time) error {
+	return pk.put(person, provider, secret, source, at, time.Time{})
+}
+
+func (pk *PersonKeys) PutGitHubSignIn(person, secret string, at, expires time.Time) error {
+	return pk.put(person, "github", secret, PersonKeySignIn, at, expires)
+}
+
+func (pk *PersonKeys) put(person, provider, secret, source string, at, expires time.Time) error {
 	person = factory.NormalizeHandle(person)
 	if pk.kek == nil {
 		return ErrServerKeyLocked
@@ -312,6 +348,9 @@ func (pk *PersonKeys) Put(person, provider, secret, source string, at time.Time)
 			doc.Canary = canary
 		}
 		rec := doc.People[person]
+		if rec != nil && source == PersonKeySignIn && rec.Keys[provider].Source == PersonKeyOwn {
+			return nil
+		}
 		var dek []byte
 		if rec == nil {
 			dek = make([]byte, 32)
@@ -336,7 +375,7 @@ func (pk *PersonKeys) Put(person, provider, secret, source string, at time.Time)
 		if err != nil {
 			return err
 		}
-		rec.Keys[provider] = personKeyRow{Sealed: sealed, Last4: lastFour(secret), At: at.UTC().Format(time.RFC3339), Source: source}
+		rec.Keys[provider] = personKeyRow{Expires: expires, Sealed: sealed, Last4: lastFour(secret), At: at.UTC().Format(time.RFC3339), Source: source}
 		return nil
 	})
 }

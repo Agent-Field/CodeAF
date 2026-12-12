@@ -60,7 +60,7 @@ func (h *Handler) prepareAutomaticRepairs(items []factory.Item) ([]factory.Item,
 				})
 			}
 		}
-		if fresh, e := h.config.Store.Get(candidate.ID); e == nil {
+		if fresh, e := h.config.Store.GetSaved(candidate.ID); e == nil {
 			items[i] = fresh
 		}
 	}

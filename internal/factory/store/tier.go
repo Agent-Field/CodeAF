@@ -59,7 +59,7 @@ func (st *Store) readHydrated(it factory.Item) (factory.Item, error) {
 // hydrateTier looks up the author's tier when the document has none, and says
 // whether the saved document may now differ from it.
 func (st *Store) hydrateTier(it factory.Item) bool {
-	if it.Tier != "" || !it.RefusesWrite() || it.Author == "" || factory.RepoOf(it) == "" {
+	if !NeedsTier(it) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -169,4 +169,14 @@ func (st *Store) tierDetail(it *factory.Item) {
 
 func isTierProjection(f *factory.Failure) bool {
 	return f != nil && strings.HasPrefix(f.Detail, factory.AuthorAccessUnknownPrefix)
+}
+
+// TierRetryAt returns a stable deadline only after a failed lookup.
+func (st *Store) TierRetryAt(it factory.Item) time.Time {
+	st.tierMu.Lock()
+	defer st.tierMu.Unlock()
+	if r := st.tierReads[it.ID]; r != nil && r.done == nil && sameTierAuthor(it, r) {
+		return r.retryAt
+	}
+	return time.Time{}
 }

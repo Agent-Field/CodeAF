@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/coder/websocket"
 )
 
@@ -292,12 +293,12 @@ func TestP1_5_SignInGitHubCredentialIsKeptForAChatButNeverOverANewerOwnKey(t *te
 	t.Cleanup(srv.Close)
 	id := rg.create(t, "santosh")
 	if key, own, _ := rg.h.hostedKeyFor("santosh", "github"); own || key != "" {
-		t.Fatalf("a chat's creation stored a credential: %q", key)
+		t.Fatal("a chat's creation stored a credential")
 	}
 	dial(t, srv, rg.tokens["santosh"], id).Close(websocket.StatusNormalClosure, "")
 	signedIn, own, err := rg.h.hostedKeyFor("santosh", "github")
 	if !own || err != nil || len(signedIn) < 8 {
-		t.Fatalf("after an attach the sign-in's credential = %q, %v, %v", signedIn, own, err)
+		t.Fatal("missing hosted OAuth credential", err)
 	}
 	var listed struct {
 		Keys []struct{ Provider, Source string }
@@ -310,7 +311,7 @@ func TestP1_5_SignInGitHubCredentialIsKeptForAChatButNeverOverANewerOwnKey(t *te
 		t.Fatal("the sign-in's credential is in the clear")
 	}
 	if key, _, _ := rg.h.hostedKeyFor("abir", "github"); key != "" {
-		t.Fatalf("santosh's sign-in credential answered for abir: %q", key)
+		t.Fatal("santosh's sign-in credential answered for abir")
 	}
 	// The person's own key replaces it and survives the next attach.
 	if w := rg.putKey("santosh", "github", "ghp_test_santosh_own_0007"); w.Code != 204 {
@@ -318,11 +319,53 @@ func TestP1_5_SignInGitHubCredentialIsKeptForAChatButNeverOverANewerOwnKey(t *te
 	}
 	dial(t, srv, rg.tokens["santosh"], id).Close(websocket.StatusNormalClosure, "")
 	if key, _, _ := rg.h.hostedKeyFor("santosh", "github"); key != "ghp_test_santosh_own_0007" {
-		t.Fatalf("an attach replaced the person's own key with %q", key)
+		t.Fatal("an attach replaced the person's own key")
 	}
 	w = rg.send("santosh", "GET", "/v1/hosted/keys", nil, nil)
 	if json.Unmarshal(w.Body.Bytes(), &listed) != nil || len(listed.Keys) != 1 || listed.Keys[0].Source != "own" {
 		t.Fatalf("the own key's source = %s", w.Body)
+	}
+}
+
+func TestHostedChatUsesLiveExpiringSignIn(t *testing.T) {
+	rg := newHostedRig(t)
+	rg.withServerKey(t, rigServerKey)
+	if err := rg.h.config.Hosted.state.keys.Put("santosh", "github", "legacy-copy", "sign-in", rg.now); err != nil {
+		t.Fatal(err)
+	}
+	rg.cfg.GitHubClientID = "client"
+	t.Setenv("CODEAF_GITHUB_APP_SLUG", "")
+	hash := sessionHash(rg.tokens["santosh"])
+	s := rg.h.sessions.ids[hash]
+	s.githubRefresh, s.githubExpires = "github-refresh-secret", rg.now.Add(8*time.Hour)
+	rg.h.sessions.ids[hash] = s
+	if err := rg.h.saveSessions(); err != nil {
+		t.Fatal(err)
+	}
+	rg.withServerKey(t, rigServerKey)
+	if key, ok, err := rg.h.hostedKeyFor("santosh", "github"); err != nil || !ok || key != s.githubToken {
+		t.Error("live session did not supersede the legacy copy")
+	}
+	srv := httptest.NewServer(rg.h)
+	t.Cleanup(srv.Close)
+	id := rg.create(t, "santosh")
+	dial(t, srv, rg.tokens["santosh"], id).Close(websocket.StatusNormalClosure, "")
+	if token, err := rg.h.memberGitHub("santosh"); err != nil || token == "" || token == "legacy-copy" {
+		t.Fatal("missing live access")
+	}
+	var listed struct {
+		Keys []struct{ Provider, Source string }
+	}
+	w := rg.send("santosh", "GET", "/v1/hosted/keys", nil, nil)
+	if json.Unmarshal(w.Body.Bytes(), &listed) != nil || len(listed.Keys) != 1 || listed.Keys[0].Source != "sign-in" {
+		t.Fatal("missing sign-in copy")
+	}
+	if w := rg.putKey("santosh", "github", "ghp_test_santosh_own_0007"); w.Code != 204 {
+		t.Fatal("own save failed", w.Code)
+	}
+	dial(t, srv, rg.tokens["santosh"], id).Close(websocket.StatusNormalClosure, "")
+	if key, err := rg.h.memberGitHub("santosh"); err != nil || key != "ghp_test_santosh_own_0007" {
+		t.Fatal("live sign-in displaced an explicit key", err)
 	}
 }
 
@@ -765,4 +808,73 @@ func TestP1_9_PlainWordsOfTheKeyRoutes(t *testing.T) {
 		t.Fatalf("create with the save failing = %d %s", w.Code, w.Body)
 	}
 	plain("not started", errorOf(t, w.Body.Bytes()))
+}
+
+func TestHostedGitSignInExpiry(t *testing.T) {
+	for _, mode := range []string{"own", "shared"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("CODEAF_GITHUB_APP_SLUG", "")
+			if mode == "own" {
+				defer gh.UseApp(gh.ServerApp())
+				gh.UseApp(&gh.App{})
+			}
+			rg := newHostedRig(t)
+			rg.cfg.GitHubClientID = "client"
+			hash := sessionHash(rg.tokens["santosh"])
+			s := rg.h.sessions.ids[hash]
+			s.githubClientID, s.githubToken = "client", "attached-access"
+			s.githubRefresh, s.githubExpires = "github-refresh-secret", rg.now.Add(time.Hour)
+			rg.h.sessions.ids[hash] = s
+			if err := rg.h.saveSessions(); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "shared" {
+				t.Setenv("CODEAF_GITHUB_APP_SLUG", "field")
+			}
+			rg.withServerKey(t, rigServerKey)
+			rg.h.config.Hosted.state.gitHosts = []string{rg.upSrv.URL}
+			srv := httptest.NewServer(rg.h)
+			defer srv.Close()
+			id := rg.create(t, "santosh")
+			dial(t, srv, rg.tokens["santosh"], id).Close(websocket.StatusNormalClosure, "")
+			g := gitRig{hostedRig: rg, host: strings.TrimPrefix(rg.upSrv.URL, "http://"), access: rg.host.tokenOf(id)}
+			check := func(want string) {
+				t.Helper()
+				before := len(rg.up.requests())
+				w := g.git("GET", "org/repo/info/refs?service=git-upload-pack", g.access)
+				got := rg.up.requests()
+				if want == "" {
+					if w.Code != 403 || len(got) != before {
+						t.Fatal("unexpected git access", w.Code)
+					}
+				} else if w.Code != 200 || len(got) != before+1 || got[before].header.Get("Authorization") != "Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+want)) {
+					t.Fatal("wrong git access", w.Code)
+				}
+			}
+			rg.h.sessions.mu.Lock()
+			s.githubExpires = rg.now.Add(time.Minute)
+			rg.h.config.GitHubHTTPClient = (&fakeGitHub{t: t, refreshStatus: 503}).client()
+			rg.h.sessions.ids[hash] = s
+			rg.h.sessions.mu.Unlock()
+			check("attached-access")
+			rg.h.sessions.mu.Lock()
+			s.githubExpires = rg.now.Add(-time.Minute)
+			rg.h.config.GitHubHTTPClient = (&fakeGitHub{t: t, refresh: `{"access_token":"renewed-access","refresh_token":"new-refresh","expires_in":28800}`}).client()
+			rg.h.sessions.ids[hash] = s
+			rg.h.sessions.mu.Unlock()
+			check("renewed-access")
+			rg.h.sessions.mu.Lock()
+			delete(rg.h.sessions.ids, hash)
+			rg.h.sessions.mu.Unlock()
+			check("attached-access")
+			if access, err := rg.h.runnerGitHubAccess(); err != nil || !access["santosh"] {
+				t.Fatal("runner lost valid copy", err)
+			}
+			rg.h.config.Now = func() time.Time { return rg.now.Add(time.Hour) }
+			if access, err := rg.h.runnerGitHubAccess(); err != nil || access["santosh"] {
+				t.Fatal("runner retained expired copy", err)
+			}
+			check("")
+		})
+	}
 }

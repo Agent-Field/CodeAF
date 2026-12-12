@@ -87,6 +87,8 @@ func (g *fakeGitHub) client() *http.Client {
 			if body == "" {
 				body = `{"access_token":"github-access-secret","scope":"read:user,read:org","token_type":"bearer"}`
 			}
+		case "https://api.github.com/user/installations":
+			status, body = 403, "{}"
 		case "https://api.github.com/user":
 			g.users++
 			if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer github-access-secret" {

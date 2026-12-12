@@ -218,48 +218,47 @@ func (h *Handler) hostedKeyFor(person, provider string) (key string, own bool, e
 		return "", false, hs.keysErr
 	}
 	person = factory.NormalizeHandle(person)
-	has, err := hs.keys.Has(person, provider)
-	if err != nil {
-		return "", false, err
-	}
-	if !has {
-		return "", false, nil
-	}
-	if hs.keysErr != nil {
+	secret, found, expires, err := hs.keys.GetWithSignIn(person, provider)
+	if found && hs.keysErr != nil {
 		return "", false, hs.keysErr
 	}
-	secret, found, err := hs.keys.Get(person, provider)
-	if err != nil {
+	if err != nil || !found {
 		return "", false, err
 	}
-	if !found {
-		return "", false, nil
+	if provider == "github" && expires != nil {
+		// Renewal can fail while the attached chat's copy is still valid.
+		if token, err := h.signedGitHub(person); err == nil && token != "" {
+			return token, true, nil
+		}
+		if !expires.IsZero() && !h.clock().Before(*expires) {
+			return "", false, nil
+		}
 	}
 	return secret, true, nil
 }
 
-// keepSignInGitHub keeps the GitHub credential a person's sign-in carries, so a
-// chat of theirs can reach their repositories without them storing anything. It
-// never replaces a key the person stored themselves, never logs the value, and
-// ignores a failure to store: the wire opens either way.
+// keepSignInGitHub lets hosted chats use the owner's GitHub
+// credential after sign-out. An explicit key takes precedence. Failure to
+// save the credential does not prevent the chat from opening.
 func (h *Handler) keepSignInGitHub(r *http.Request, person string) {
 	hs := h.config.Hosted.state
 	if hs.keys == nil || hs.keys.Locked() || hs.keysErr != nil {
 		return
 	}
-	token, viaSignIn := h.personGitHubToken(r)
-	if !viaSignIn || len(token) < 8 || len(token) > 512 || strings.IndexFunc(token, func(c rune) bool { return c < 0x21 || c > 0x7e }) >= 0 {
+	session, ok := h.credential(r)
+	if !ok {
 		return
 	}
-	for _, row := range hs.keys.List(person) {
-		if row.Provider == "github" && row.Source == store.PersonKeyOwn {
+	token := session.githubToken
+	if len(token) < 8 || len(token) > 512 || strings.IndexFunc(token, func(c rune) bool { return c < 0x21 || c > 0x7e }) >= 0 {
+		return
+	}
+	if held, found, old, err := hs.keys.GetWithSignIn(person, "github"); err == nil && found {
+		if old == nil || held == token && old.Equal(session.githubExpires) {
 			return
 		}
 	}
-	if held, ok, err := hs.keys.Get(person, "github"); err == nil && ok && held == token {
-		return
-	}
-	_ = hs.keys.Put(person, "github", token, store.PersonKeySignIn, h.clock())
+	_ = hs.keys.PutGitHubSignIn(person, token, h.clock(), session.githubExpires)
 }
 
 // hostedKeyRow is one stored key as the person's screen may see it.

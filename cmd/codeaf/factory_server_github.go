@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -23,14 +24,19 @@ func factoryServerSeam(st *store.Store, tokensPath string, limit *githubLimit) f
 	registerFactoryTierResolver(st, home.Dir(), grantPath)
 	seam := factory.LocalSeam(st, time.Now(), factoryRunnerDoors(st), factoryServerPipelineOption(st), factory.WithRepoDirs(st.CheckoutDir),
 		factory.WithRepoLister(func(ctx context.Context) ([]factory.RepoInfo, error) {
-			token, _, err := factorygithub.ReadTokenAt(ctx, home.Dir(), grantPath)
+			grant, via, err := factorygithub.ReadCredentialAt(ctx, home.Dir(), grantPath, http.Client{}, time.Now)
+			token := grant.Token
 			if err != nil || token == "" {
 				return nil, err
+			}
+			if via == factorygithub.ViaSharedApp {
+				repos, err := forge.NewClient(token).SharedRepos(ctx, grant.Identity())
+				return factorygithub.RepoInfos(repos), err
 			}
 			repos, err := forge.NewClient(token).Repos(ctx)
 			return factorygithub.RepoInfos(repos), err
 		}), factory.WithRefetch(factoryMemberRefetch(factorygithub.Refetcher(st, func(ctx context.Context) *factorygithub.Source {
-			return factoryGitHub(ctx, st, factoryMemberToken(readToken))
+			return factoryGitHubSource(ctx, st, factoryMemberToken(readToken), true)
 		}))))
 	seam.GitHub = func(ctx context.Context) (factory.GitHubLink, error) {
 		token, via, err := factorygithub.ReadTokenAt(ctx, home.Dir(), grantPath)
@@ -71,7 +77,7 @@ func startFactoryServerPoll(ctx context.Context, st *store.Store, tokensPath str
 				t, _, _ := factorygithub.ReadTokenAt(ctx, home.Dir(), factorygithub.GrantPath(tokensPath))
 				return t
 			}
-			if src := factoryGitHub(ctx, st, token); src != nil {
+			if src := factoryGitHubSource(ctx, st, token, true); src != nil {
 				next, err := factorygithub.PollOnce(ctx, src, st, cursor, time.Now)
 				cursor = next
 				limit.saw(err)

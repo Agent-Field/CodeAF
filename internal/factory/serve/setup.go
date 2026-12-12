@@ -104,16 +104,20 @@ func (h *Handler) setupReadsApp() bool {
 }
 
 func (h *Handler) setupToken(ctx context.Context) (string, error) {
+	grant, err := h.setupCredential(ctx)
+	return grant.Token, err
+}
+
+func (h *Handler) setupCredential(ctx context.Context) (factorygithub.ReadGrant, error) {
 	if h.mode() == api.FactoryTeam {
-		// The organization's GitHub App, when one is configured, before any grant.
 		if app := factorygithub.ServerApp(); app != nil {
-			return app.Token(ctx)
+			token, err := app.Token(ctx)
+			return factorygithub.ReadGrant{Token: token}, err
 		}
-		grant, err := factorygithub.LoadReadGrant(factorygithub.GrantPath(h.config.TokensPath))
-		return grant.Token, err
+		return h.currentGrant(ctx)
 	}
 	token, _ := factorygithub.TokenAt(ctx, h.config.ProfileDir)
-	return token, nil
+	return factorygithub.ReadGrant{Token: token}, nil
 }
 
 // setupTokenRefused is whether GitHub refused token outright, as opposed to
@@ -213,6 +217,9 @@ func (h *Handler) reconnectSetupIfNeeded(ctx context.Context, out *setupState) {
 	token, err := h.setupToken(ctx)
 	// An App GitHub did not answer is not an App GitHub refused: setup keeps
 	// its place, and only a refusal (a wrong key, an uninstalled App) reopens it.
+	if errors.Is(err, factorygithub.ErrRefreshUnavailable) || errors.Is(err, factorygithub.ErrGrantStorage) {
+		return
+	}
 	if err != nil && h.setupReadsApp() && !factorygithub.AppRefused(err) {
 		return
 	}
@@ -237,7 +244,8 @@ func (h *Handler) discoverSetup(ctx context.Context, out *setupState) error {
 			out.View.GitHub.GH = &api.SetupGH{Login: login, Path: path}
 		}
 	}
-	token, err := h.setupToken(ctx)
+	grant, err := h.setupCredential(ctx)
+	token := grant.Token
 	if err != nil || token == "" {
 		return err
 	}
@@ -249,6 +257,11 @@ func (h *Handler) discoverSetup(ctx context.Context, out *setupState) error {
 	// An App installation has no person behind it: it is said as the account it
 	// is installed on, and it lists the repositories that installation was given.
 	installation := h.setupReadsApp()
+	credential := fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
+	shared := grant.ClientID != ""
+	if shared {
+		credential = grant.Identity()
+	}
 	if app := factorygithub.ServerApp(); installation && app != nil {
 		info, err := app.Installation(ctx)
 		if err != nil {
@@ -289,7 +302,13 @@ func (h *Handler) discoverSetup(ctx context.Context, out *setupState) error {
 		var rows []setupRepoRow
 		var changed bool
 		var readErr error
-		if installation {
+		if shared {
+			client := h.githubClient()
+			walkCtx, report := forge.TrackDiscovery(ctx)
+			rows, readErr = forge.NewClient(token).WithHTTPClient(&client).InstallationRepos(walkCtx)
+			h.rememberDiscovery(credential, readErr, report)
+			changed = true
+		} else if installation {
 			var wrapped struct {
 				Repositories *[]setupRepoRow `json:"repositories"`
 			}
@@ -331,7 +350,7 @@ func (h *Handler) discoverSetup(ctx context.Context, out *setupState) error {
 			owner, name, _ := strings.Cut(row.FullName, "/")
 			available = append(available, factory.RepoInfo{Full: row.FullName, Name: name, Owner: owner, Private: row.Private, Pushed: row.Pushed, Open: row.Open, Language: row.Language})
 		}
-		if len(rows) < 100 {
+		if shared || len(rows) < 100 {
 			break
 		}
 		if page == 100 {
@@ -358,7 +377,7 @@ func (h *Handler) discoverSetup(ctx context.Context, out *setupState) error {
 		}
 	}
 	factory.AttachCheckouts(available, func(repo string) string { return dirs[strings.ToLower(repo)] })
-	if err := h.config.Store.SetAvailableRepos(store.AvailableRepos{Identity: strings.ToLower(user.Login), Credential: fmt.Sprintf("%x", sha256.Sum256([]byte(token))), ReadAt: h.clock().UTC(), Repos: available}); err != nil {
+	if err := h.config.Store.SetAvailableRepos(store.AvailableRepos{Identity: strings.ToLower(user.Login), Credential: credential, ReadAt: h.clock().UTC(), Repos: available}); err != nil {
 		return err
 	}
 	out.View.GitHub.VisibleRepos = len(out.View.Repos)
@@ -895,13 +914,14 @@ func (h *Handler) ingestSetupRepo(ctx context.Context, repo *api.SetupRepo, curs
 		return nil, errors.New("GitHub is already being read")
 	}
 	defer release()
-	token, err := h.setupToken(ctx)
-	if err != nil || token == "" {
-		return nil, errors.New("GitHub is not connected")
-	}
 	count := repo.ReadCount
-	tiers := setupTiers{h: h, token: token, repo: repo.ID, seen: map[string]factory.Tier{}}
+	tiers := setupTiers{h: h, repo: repo.ID, seen: map[string]factory.Tier{}}
 	for page := max(1, cursor); page <= 1000; page++ {
+		token, err := h.setupToken(ctx)
+		if err != nil || token == "" {
+			return nil, errors.New("GitHub is not connected")
+		}
+		tiers.token = token
 		var rows []struct {
 			Number  int             `json:"number"`
 			Title   string          `json:"title"`
@@ -1123,12 +1143,4 @@ func (s *setupTiers) of(ctx context.Context, login string) factory.Tier {
 
 // setupRepoRow is one repository as GitHub lists it, for a person or for an
 // App installation.
-type setupRepoRow struct {
-	FullName string    `json:"full_name"`
-	Private  bool      `json:"private"`
-	Pushed   time.Time `json:"pushed_at"`
-	Open     int       `json:"open_issues_count"`
-	Language string    `json:"language"`
-	Archived bool      `json:"archived"`
-	SizeKB   int       `json:"size"`
-}
+type setupRepoRow = forge.InstallationRepo

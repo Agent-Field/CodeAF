@@ -244,7 +244,7 @@ func (h *Handler) jobPipeline(ctx context.Context, it factory.Item, dir string) 
 	// read for the job it holds is made as the job's starter, as its doors
 	// are ([Handler.jobDoorOpen]).
 	if _, member, err := factorygithub.Member(ctx); member && errors.Is(err, factorygithub.ErrNoMember) {
-		ctx = factorygithub.WithMember(ctx, func() (string, error) { return h.memberGitHub(it.Person()) })
+		ctx = factorygithub.WithMember(ctx, it.Person(), func() (string, error) { return h.memberGitHub(it.Person()) })
 	}
 	if h.config.JobPipeline != nil {
 		return h.config.JobPipeline(ctx, it, dir)

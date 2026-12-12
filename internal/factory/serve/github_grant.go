@@ -65,9 +65,28 @@ func (h *Handler) signedInOperator(r *http.Request) string {
 }
 
 func (h *Handler) keepReadGrant(r *http.Request, grant factorygithub.ReadGrant) error {
-	if err := factorygithub.SaveReadGrant(factorygithub.GrantPath(h.config.TokensPath), grant); err != nil {
-		return err
+	h.sessions.mu.Lock()
+	defer h.sessions.mu.Unlock()
+	for {
+		wait, err := factorygithub.ReplaceReadGrant(factorygithub.GrantPath(h.config.TokensPath), grant, h.preserveReader)
+		if err != nil {
+			return err
+		}
+		if wait == nil {
+			break
+		}
+		if err := h.waitForReader(r.Context(), wait); err != nil {
+			return err
+		}
 	}
+	if h.clearPendingReaders() {
+		if err := h.saveSessions(); err != nil {
+			return err
+		}
+	}
+	return h.recordReadGrant(r)
+}
+func (h *Handler) recordReadGrant(r *http.Request) error {
 	if err := h.operatorEvent(r, record.GitHubGranted, "GitHub", "read issues and repositories"); err != nil {
 		return err
 	}

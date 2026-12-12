@@ -384,6 +384,10 @@ const factoryPollEvery = 60 * time.Second
 // CAPABILITY THAT CANNOT WORK IS ABSENT, NOT BROKEN. The token goes into the
 // client and nowhere else.
 func factoryGitHub(ctx context.Context, st *store.Store, token func(context.Context) string) *factorygithub.Source {
+	return factoryGitHubSource(ctx, st, token, false)
+}
+
+func factoryGitHubSource(ctx context.Context, st *store.Store, token func(context.Context) string, renew bool) *factorygithub.Source {
 	if st == nil || token == nil {
 		return nil
 	}
@@ -395,7 +399,11 @@ func factoryGitHub(ctx context.Context, st *store.Store, token func(context.Cont
 	if tok == "" {
 		return nil
 	}
-	src := factorygithub.New(forge.NewClient(tok), repos, nil)
+	client := forge.NewClient(tok)
+	if renew {
+		client.WithTokenSource(token)
+	}
+	src := factorygithub.New(client, repos, nil)
 	src.SetVerificationRecovery(func(it factory.Item) bool {
 		dir := factoryrun.NewWorkdirs(filepath.Join(st.Root(), "work"), nil).Dir(it)
 		return factoryVerificationRecovered(it, dir)

@@ -42,13 +42,14 @@ const workerPollEvery = time.Second
 const presenceSaveEvery = 15 * time.Second
 
 type workerService struct {
-	st          *store.Store
-	desk        *lease.Desk
-	err         error
-	now         func() time.Time
-	wait        time.Duration
-	mu          sync.RWMutex
-	credentials map[[32]byte]registeredWorker
+	githubAccess func() (map[string]bool, error)
+	st           *store.Store
+	desk         *lease.Desk
+	err          error
+	now          func() time.Time
+	wait         time.Duration
+	mu           sync.RWMutex
+	credentials  map[[32]byte]registeredWorker
 	// idle is each worker's last look that found nothing, by the floor it
 	// read ([Handler.idleFloor]): a pull on the same floor looks no again.
 	idle   map[string]idleLook
@@ -122,7 +123,7 @@ func (h *Handler) workerRoutes() {
 	if wait <= 0 || wait > workerPollLimit {
 		wait = workerPollLimit
 	}
-	svc := &workerService{st: h.config.Store, now: now, wait: wait, credentials: map[[32]byte]registeredWorker{}}
+	svc := &workerService{githubAccess: h.runnerGitHubAccess, st: h.config.Store, now: now, wait: wait, credentials: map[[32]byte]registeredWorker{}}
 	if svc.st != nil {
 		opts := h.config.LeaseOptions
 		if opts.Record == nil {
@@ -191,6 +192,10 @@ func (h *Handler) authorizeWorker(w http.ResponseWriter, r *http.Request) (*http
 	}
 	// Heard after the lock is released: heard takes the write lock, and
 	// holding the read lock across it would deadlock.
+	if strings.HasSuffix(r.URL.Path, "/pull") {
+		// Include pre-handler settlement in the heartbeat budget.
+		worker.Worker.PullDeadline = time.Now().Add(h.workers.wait)
+	}
 	h.workers.heard(worker.Worker.ID, h.workers.now())
 	return r.WithContext(context.WithValue(r.Context(), workerKey{}, worker.Worker)), true
 }
@@ -558,6 +563,9 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	began := time.Now()
+	if limit := requestWorker(r).PullDeadline; !limit.IsZero() {
+		began = limit.Add(-h.workers.wait)
+	}
 	wait := time.NewTimer(h.workers.wait)
 	defer wait.Stop()
 	// AN OPEN PULL LOOKS AGAIN ONLY WHEN THE FLOOR CHANGED. Every runner slot
@@ -595,6 +603,15 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		// Authorization already recorded this request's heartbeat. The
 		// fixed pull deadline makes the next request renew it before expiry.
 		h.sweepQuietRunners(worker)
+		var access map[string]bool
+		var accessErr error
+		needSnapshot := lease.ServerRunner(worker)
+	recheck:
+		if !time.Now().Before(deadline) || ctx.Err() != nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		worker.PullDeadline = deadline
 		h.workers.mu.RLock()
 		// Authorization captured the worker before this handler (and possibly
 		// before a long-poll wait). A saved lowering governs every new lease,
@@ -642,8 +659,17 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
+		if needSnapshot {
+			// Snapshot outside the worker lock so other slots can report or
+			// pull. Capacity and credentials must be checked again afterwards.
+			h.workers.mu.RUnlock()
+			access, accessErr = h.workers.githubAccess()
+			needSnapshot = false
+			goto recheck
+		}
 		orgCapErr := h.checkOrgMonthlyCap(0)
 		githubAsks := map[int]bool{}
+		accessBlocked, tierBlocked := false, false
 		pullLooks.Add(1)
 		spendBlocked := false
 		var held lease.Lease
@@ -656,7 +682,14 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 					return h.factoryPeriodGate(current)
 				})
 				var err error
+				if !time.Now().Before(deadline) || ctx.Err() != nil {
+					return lease.ErrNoJob
+				}
 				held, err = h.workers.desk.PullWithSpendAdmission(worker, orgCapErr == nil, func(it factory.Item) bool {
+					if run.TierBlocksExecution(it) {
+						tierBlocked = true
+						return false
+					}
 					allowed := false
 					if policyErr == nil {
 						gate, err := periodGate()
@@ -665,7 +698,18 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 					spendBlocked = spendBlocked || !allowed
 					// The server runner's own rule comes after the spend gates,
 					// so a job held at a cap is never asked about GitHub.
-					return allowed && h.serverRunnerAdmits(worker, it, githubAsks)
+					if !allowed || !lease.ServerRunner(worker) {
+						return allowed
+					}
+					person := factory.NormalizeHandle(it.Person())
+					available := access[person]
+					if !available {
+						accessBlocked = true
+						if accessErr == nil && it.State == factory.StateQueued {
+							githubAsks[it.ID] = true
+						}
+					}
+					return available
 				})
 				return err
 			})
@@ -674,12 +718,15 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		// A member's job the server runner left for want of its starter's
 		// GitHub access asks the starter, now the pull's locks are let go.
 		h.askGitHubAccess(githubAsks)
+		if tierBlocked && !h.floorUnchanged() {
+			h.scheduleTierSettlement()
+		}
 		if h.workerSessionRefused(w, err) {
 			return
 		}
 		// A spend denial can clear while the files stay unchanged, including
 		// when UTC rolls into the next month.
-		if idle && orgCapErr == nil && !spendBlocked && errors.Is(err, lease.ErrNoJob) {
+		if time.Now().Before(deadline) && ctx.Err() == nil && idle && orgCapErr == nil && !spendBlocked && !accessBlocked && !tierBlocked && errors.Is(err, lease.ErrNoJob) {
 			h.workers.keepIdle(worker.ID, look)
 		}
 		if err == nil {
@@ -805,7 +852,7 @@ func workerLease(held lease.Lease) api.WorkerLease {
 }
 
 func (h *Handler) pulled(w http.ResponseWriter, r *http.Request, held lease.Lease) {
-	it, err := h.workers.st.Get(held.Job)
+	it, err := h.workers.st.GetSaved(held.Job)
 	if h.failed(w, err) {
 		return
 	}

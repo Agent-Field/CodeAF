@@ -1394,6 +1394,8 @@ var OperatorEnvPins = []string{
 	// GitHub through (internal/factory/github's app.go). They are a host's
 	// deployment identity and secret, never a setting a person keeps.
 	"CODEAF_GITHUB_APP_ID",
+	"CODEAF_GITHUB_APP_SLUG",
+	"CODEAF_GITHUB_APP_NAME",
 	"CODEAF_GITHUB_APP_PRIVATE_KEY",
 	"CODEAF_GITHUB_APP_PRIVATE_KEY_FILE",
 	"CODEAF_GITHUB_APP_OWNER",

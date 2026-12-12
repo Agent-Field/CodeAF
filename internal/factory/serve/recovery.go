@@ -31,7 +31,7 @@ func (h *Handler) prepareStepRecoveries(items []factory.Item, leases []lease.Lea
 			return items, err
 		}
 		if changed {
-			cur, err := h.config.Store.Get(it.ID)
+			cur, err := h.config.Store.GetSaved(it.ID)
 			if err != nil {
 				return items, err
 			}

@@ -37,3 +37,24 @@ func TestReadGrantIsPrivateAndNeverBecomesAWriteToken(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedGrantRefreshDeadline(t *testing.T) {
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	path := GrantPath(filepath.Join(t.TempDir(), "tokens.json"))
+	now := time.Now()
+	grant := ReadGrant{Token: "fixture", Refresh: "fixture-refresh", ClientID: "client", SessionID: "session", Login: "owner", GrantedAt: now.Add(-time.Hour), Expires: now.Add(time.Minute), RefreshExpires: now.Add(-time.Second)}
+	if err := SaveReadGrant(path, grant); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		token, via, err := ReadTokenAt(context.Background(), "", path)
+		if err != ErrGrantExpired || token != "" || via != ViaSharedApp {
+			t.Fatal("expired reader was not stopped")
+		}
+	}
+	saved, err := LoadReadGrant(path)
+	if err != nil || !saved.Expired || saved.Token != "" || saved.Refresh != "" || saved.Login != "owner" {
+		t.Fatal("expiry receipt lost or credentials retained")
+	}
+}

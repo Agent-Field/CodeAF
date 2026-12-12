@@ -37,7 +37,7 @@ func proofWorker(t *testing.T, exec run.Executor, wrap func(http.Handler) http.H
 		t.Fatal(err)
 	}
 	seam := factory.LocalSeam(st, time.Now(), factory.WithRunner(lease.NewDoors(desk)))
-	handler := serve.New(seam, serve.Config{Address: "http://test", Store: st, PullWait: time.Millisecond})
+	handler := serve.New(seam, serve.Config{Address: "http://test", Store: st, PullWait: 150 * time.Millisecond})
 	server := httptest.NewServer(wrap(handler))
 	t.Cleanup(func() { server.Close(); handler.Close() })
 	it, err := st.Create(factory.Item{Repo: "acme/api", Kind: factory.KindIssue, State: factory.StateNew, Autonomy: factory.AutonomyAuto, Assignee: "me", Cap: 10, Stages: []factory.Stage{{Name: "first", Kind: factory.StageCheck, On: true}, {Name: "second", Kind: factory.StageCheck, On: true}}})

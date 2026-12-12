@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	gh "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
@@ -26,18 +28,23 @@ const accessFormLimit = 4096
 // row is revoked or expires, even inside the cookie's 30 days.
 // GitHub credentials are encrypted in the session file and never returned.
 type accessSession struct {
-	expires        time.Time
-	created        time.Time
-	lastSeen       time.Time
-	tokenID        string
-	id             string
-	device         string
-	githubToken    string
-	githubRefresh  string
-	githubExpires  time.Time
-	refreshExpires time.Time
-	githubExpired  bool
-	profile        *api.Profile
+	expires            time.Time
+	created            time.Time
+	lastSeen           time.Time
+	tokenID            string
+	id                 string
+	device             string
+	githubClientID     string
+	githubToken        string
+	githubRefresh      string
+	githubExpires      time.Time
+	refreshExpires     time.Time
+	githubExpired      bool
+	readerVerifying    bool
+	readerPredecessor  string
+	readerPending      bool
+	readerEventPending bool
+	profile            *api.Profile
 	// network is the coarse network of the newest request ([coarseNetwork]).
 	network string
 	// credGen is the password account's generation the session was made
@@ -55,12 +62,14 @@ type accessSession struct {
 
 // accessSessions indexes sign-ins by credential hash, never the credential.
 type accessSessions struct {
-	mu   sync.Mutex
-	ids  map[string]accessSession
-	now  func() time.Time
-	path string
-	key  []byte
-	err  error
+	verifiedApp string
+	refreshing  map[string]*sessionRefresh
+	mu          sync.Mutex
+	ids         map[string]accessSession
+	now         func() time.Time
+	path        string
+	cipher      cipher.AEAD
+	err         error
 }
 
 func loopbackRequest(r *http.Request) bool {
@@ -139,7 +148,7 @@ func (h *Handler) resolveCredential(r *http.Request) (accessSession, bool) {
 			if session.profile != nil && h.viewer != nil && r.URL.Path != "/v1/auth/device" && r.URL.Path != "/v1/auth/device/poll" {
 				linked, found := h.linkedGitHubSession(r, session.profile.Handle)
 				if found {
-					session.githubToken = linked.githubToken
+					session.githubToken, session.githubExpires = linked.githubToken, linked.githubExpires
 				}
 				if passiveReadOf(r) == nil {
 					h.viewer.see(*session.profile, time.Time{}, h.now(), "")
@@ -171,7 +180,11 @@ func (h *Handler) readSessionHash(r *http.Request, key string, visit bool) (acce
 		return accessSession{}, false
 	}
 	session, ok := h.sessions.ids[key]
+	device := h.mode() == api.FactoryTeam && (r.URL.Path == "/v1/auth/device" || r.URL.Path == "/v1/auth/device/poll")
 	if ok && session.githubExpired && h.now().Before(session.expires) {
+		if device && session.canReSignIn(h) {
+			return session, true
+		}
 		h.setAuthError(r, errGitHubExpired)
 		return accessSession{}, false
 	}
@@ -196,11 +209,29 @@ func (h *Handler) readSessionHash(r *http.Request, key string, visit bool) (acce
 		return accessSession{}, false
 	}
 	if passive {
+		if session.gitHubRefreshDue(h.now()) && session.id != "" && h.mode() == api.FactoryTeam && profileHandle(session) == h.operatorLogin(nil) {
+			grant, err := gh.SavedGrant(gh.GrantPath(h.config.TokensPath))
+			if err == nil && session.linkedReader(grant) {
+				if grant.Expired {
+					h.setAuthError(r, errGitHubExpired)
+					return accessSession{}, false
+				}
+				session.githubToken, session.githubRefresh = grant.Token, grant.Refresh
+				session.githubExpires, session.refreshExpires = grant.Expires, grant.RefreshExpires
+			}
+		}
 		if !session.githubExpires.IsZero() && !h.now().Before(session.githubExpires) {
 			h.setAuthError(r, errGitHubExpired)
 			return accessSession{}, false
 		}
-	} else if err := h.refreshSession(r, key, &session); err != nil {
+	} else if err := h.refreshSession(r.Context(), key, &session); err != nil {
+		// A passive read can report expiry before an active request has
+		// recorded the refusal. The first device request can do both.
+		if device && err == errGitHubExpired {
+			if ended := h.sessions.ids[key]; ended.canReSignIn(h) {
+				return ended, true
+			}
+		}
 		h.setAuthError(r, err)
 		return accessSession{}, false
 	}
@@ -347,6 +378,25 @@ func (h *Handler) sessionUsable(session accessSession) bool {
 }
 
 func (h *Handler) sessionUsability(session accessSession) (bool, error) {
+	if ok, err := h.sessionAlive(session); !ok || err != nil || session.tokenID == "" {
+		return ok, err
+	}
+	now := h.now()
+	for _, row := range h.tokenRows() {
+		if row.ID != session.tokenID {
+			continue
+		}
+		if row.Counted() {
+			return session.profile == nil || row.Has(session.profile.Handle), nil
+		}
+		if linkActive(row, now) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (h *Handler) sessionAlive(session accessSession) (bool, error) {
 	if session.githubExpired || !h.now().Before(session.expires) {
 		return false, nil
 	}
@@ -358,30 +408,13 @@ func (h *Handler) sessionUsability(session accessSession) (bool, error) {
 	// A password person's session lives only while their account does, at
 	// the password it was made with: an operator who removes them, a change
 	// and a reset each end it. A file that cannot be read is not usable now.
-	if alive, err := h.passwordSessionAlive(session); !alive || err != nil {
-		return false, err
-	}
-	if session.tokenID == "" {
-		return true, nil
-	}
-	now := h.now()
-	for _, row := range h.tokenRows() {
-		if row.ID != session.tokenID {
-			continue
-		}
-		// A link with its own use limit invites people; it does not hold their
-		// sessions. Revoke or expiry stops new joins, and a person leaves
-		// through the session's own expiry or the operator removing them.
-		// Only while the row still counts the person: a use given back removes
-		// them, and a session of theirs left behind must not outlive it.
-		if row.Counted() {
-			return session.profile == nil || row.Has(session.profile.Handle), nil
-		}
-		if !row.Revoked && ((row.Operator && !row.Joined.IsZero()) || row.Expires.IsZero() || now.Before(row.Expires)) {
-			return true, nil
-		}
-	}
-	return false, nil
+	return h.passwordSessionAlive(session)
+}
+
+// Counted links keep their members after expiry or revocation. Only
+// older links and operator claims require the link itself to stay active.
+func linkActive(row tokens.Token, now time.Time) bool {
+	return !row.Revoked && ((row.Operator && !row.Joined.IsZero()) || row.Expires.IsZero() || now.Before(row.Expires))
 }
 
 // refuseToken answers 401 for a secret that was presented and refused.

@@ -7,12 +7,14 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
+	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
 
 // ── THE ORGANIZATION'S SERVER RUNNER ───────────────────────────────────────
@@ -64,7 +66,36 @@ func (h *Handler) memberGitHub(handle string) (string, error) {
 	if key, _, err := h.hostedKeyLookup()(handle, "github"); err != nil || key != "" {
 		return key, err
 	}
-	return h.viewer.token(handle), nil
+	return h.signedGitHub(handle)
+}
+
+// Background work must renew access without extending the person's visit.
+func (h *Handler) signedGitHub(handle string) (string, error) {
+	h.sessions.mu.Lock()
+	defer h.sessions.mu.Unlock()
+	if h.sessions.err != nil {
+		return "", h.sessions.err
+	}
+	var latest accessSession
+	var key string
+	for hash, s := range h.sessions.ids {
+		if profileHandle(s) == handle && s.hasGitHubAccess(h.now()) && h.sessionUsable(s) && (key == "" || s.created.After(latest.created)) {
+			key, latest = hash, s
+		}
+	}
+	if key == "" {
+		return "", nil
+	}
+	if err := h.refreshSession(context.Background(), key, &latest); err != nil {
+		// Renewal drops the lock and can outlast the token or the session.
+		current := h.sessions.ids[key]
+		if errors.Is(err, factorygithub.ErrRefreshUnavailable) && current.id == latest.id &&
+			current.githubToken != "" && h.sessionUsable(current) && h.now().Before(current.githubExpires) {
+			return current.githubToken, nil
+		}
+		return "", err
+	}
+	return latest.githubToken, nil
 }
 
 // withMemberGitHub marks a request to an organization's server as its
@@ -79,38 +110,88 @@ func (h *Handler) withMemberGitHub(r *http.Request, worker bool) *http.Request {
 		return r
 	}
 	if worker && lease.ServerRunner(requestWorker(r)) {
-		return r.WithContext(factorygithub.WithMember(r.Context(), nil))
+		return r.WithContext(factorygithub.WithMember(r.Context(), "", nil))
 	}
-	caller := r
-	return r.WithContext(factorygithub.WithMember(r.Context(), func() (string, error) {
-		handle, err := h.callerHandle(caller)
-		if err != nil {
-			return "", err
+	return r.WithContext(factorygithub.WithCaller(r.Context(), func() (string, error) { return h.callerHandle(r) }, h.memberGitHub))
+}
+
+func (s accessSession) hasGitHubAccess(now time.Time) bool {
+	valid := s.githubToken != "" && (s.githubExpires.IsZero() || now.Before(s.githubExpires))
+	return !s.githubExpired && (valid || s.githubRefresh != "")
+}
+
+// Take one snapshot before spending and lease locks. Only a job asking
+// for its credential may open a key or consume a rotating refresh token.
+func (h *Handler) runnerGitHubAccess() (map[string]bool, error) {
+	access := make(map[string]bool)
+	if hc := h.config.Hosted; hc != nil && hc.state != nil {
+		hs := hc.state
+		if hs.keys == nil && hs.keysErr != nil {
+			return nil, hs.keysErr
 		}
-		return h.memberGitHub(handle)
-	}))
+		if hs.keys != nil {
+			var err error
+			access, err = hs.keys.GitHubKeyHolders(h.clock())
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	h.sessions.mu.Lock()
+	defer h.sessions.mu.Unlock()
+	if h.sessions.err != nil {
+		return access, h.sessions.err
+	}
+	now := h.now()
+	// A nil member set means the link itself is active. Counted links
+	// instead retain exactly the people whose uses are still recorded.
+	links := sync.OnceValues(func() (map[string]map[string]bool, error) {
+		rows, err := tokens.Load(h.config.TokensPath)
+		if err != nil {
+			return nil, err
+		}
+		index := make(map[string]map[string]bool, len(rows))
+		for _, row := range rows {
+			if row.Counted() {
+				members := make(map[string]bool)
+				for _, j := range row.Members() {
+					members[j.Profile.Handle] = true
+				}
+				index[row.ID] = members
+			} else if linkActive(row, now) {
+				index[row.ID] = nil
+			}
+		}
+		return index, nil
+	})
+	var unknown error
+	for _, s := range h.sessions.ids {
+		person := profileHandle(s)
+		if person == "" || access[person] || !s.hasGitHubAccess(now) {
+			continue
+		}
+		if ok, err := h.sessionAlive(s); err != nil {
+			unknown = err
+			continue
+		} else if !ok {
+			continue
+		}
+		if s.tokenID != "" {
+			index, err := links()
+			if err != nil {
+				unknown = err
+				continue
+			}
+			members, found := index[s.tokenID]
+			if !found || members != nil && !members[s.profile.Handle] {
+				continue
+			}
+		}
+		access[person] = true
+	}
+	return access, unknown
 }
 
-// serverRunnerAdmits is the server runner's own admission rule for a job: its
-// starter has GitHub access here. Jobs refused on it are added to asks, to be
-// put in Needs you once the pull's locks are let go.
-func (h *Handler) serverRunnerAdmits(worker lease.Worker, it factory.Item, asks map[int]bool) bool {
-	if !lease.ServerRunner(worker) {
-		return true
-	}
-	key, err := h.memberGitHub(it.Person())
-	if err != nil {
-		// Unknown is not "none": the job waits for the next look.
-		return false
-	}
-	if key == "" && it.State == factory.StateQueued {
-		asks[it.ID] = true
-	}
-	return key != ""
-}
-
-// askGitHubAccess puts each job in asks in Needs you on its starter's missing
-// GitHub access.
 func (h *Handler) askGitHubAccess(asks map[int]bool) {
 	if h.config.Store == nil {
 		return
@@ -262,7 +343,7 @@ func (h *Handler) jobDoorOpen(w http.ResponseWriter, r *http.Request, job int, r
 		return "", false
 	}
 	key, err = h.memberGitHub(it.Person())
-	if err != nil {
+	if err != nil && !errors.Is(err, errGitHubExpired) {
 		http.Error(w, gitAccessUnreadable, http.StatusForbidden)
 		return "", false
 	}

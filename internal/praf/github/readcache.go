@@ -122,7 +122,11 @@ func (c *client) cachedRead(rawurl string, stands time.Duration, ask func(etag s
 }
 
 func (c *client) cachedReadChanged(rawurl string, stands time.Duration, ask func(string) ([]byte, string, error)) ([]byte, string, bool, error) {
-	k := keyOf(c.token, rawurl)
+	identity := c.cacheIdentity
+	if identity == "" {
+		identity = c.token
+	}
+	k := keyOf(identity, rawurl)
 	row, known := cache.get(k)
 	if known && readCacheNow().Sub(row.at) < stands {
 		return row.body, row.etag, false, nil
@@ -135,7 +139,7 @@ func (c *client) cachedReadChanged(rawurl string, stands time.Duration, ask func
 	case err == nil && len(body) <= readCacheBody && (tag != "" || stands > 0):
 		cache.put(k, readRow{body: body, etag: tag})
 	case isStatusErr(err, http.StatusUnauthorized):
-		cache.forgetToken(c.token)
+		cache.forgetToken(identity)
 	}
 	return body, tag, true, err
 }

@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	gh "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/fsreplace"
 )
 
@@ -21,21 +21,26 @@ import (
 // GitHub's credentials. The hash is also the encryption's associated data, so
 // moving a ciphertext to another credential cannot grant that caller access.
 type sessionRow struct {
-	Expires       time.Time    `json:"expires"`
-	Created       time.Time    `json:"created"`
-	LastSeen      time.Time    `json:"last_seen"`
-	TokenID       string       `json:"token_id,omitempty"`
-	ID            string       `json:"id"`
-	Device        string       `json:"device"`
-	Profile       *api.Profile `json:"profile,omitempty"`
-	GitHub        []byte       `json:"github,omitempty"`
-	GitHubExpired bool         `json:"github_expired,omitempty"`
-	CredGen       int64        `json:"cred_gen,omitempty"`
-	Via           string       `json:"via,omitempty"`
-	Network       string       `json:"network,omitempty"`
+	Expires            time.Time    `json:"expires"`
+	Created            time.Time    `json:"created"`
+	LastSeen           time.Time    `json:"last_seen"`
+	TokenID            string       `json:"token_id,omitempty"`
+	ID                 string       `json:"id"`
+	Device             string       `json:"device"`
+	Profile            *api.Profile `json:"profile,omitempty"`
+	GitHub             []byte       `json:"github,omitempty"`
+	ReaderEventPending bool         `json:"reader_event_pending,omitempty"`
+	ReaderVerifying    bool         `json:"reader_verifying,omitempty"`
+	ReaderPredecessor  string       `json:"reader_predecessor,omitempty"`
+	ReaderPending      bool         `json:"reader_pending,omitempty"`
+	GitHubExpired      bool         `json:"github_expired,omitempty"`
+	CredGen            int64        `json:"cred_gen,omitempty"`
+	Via                string       `json:"via,omitempty"`
+	Network            string       `json:"network,omitempty"`
 }
 
 type githubCredentials struct {
+	ClientID       string    `json:"client_id,omitempty"`
 	Access         string    `json:"access_token"`
 	Refresh        string    `json:"refresh_token,omitempty"`
 	Expires        time.Time `json:"expires"`
@@ -43,8 +48,9 @@ type githubCredentials struct {
 }
 
 type sessionDocument struct {
-	Version  int                   `json:"version"`
-	Sessions map[string]sessionRow `json:"sessions"`
+	VerifiedApp string                `json:"verified_github_app,omitempty"`
+	Version     int                   `json:"version"`
+	Sessions    map[string]sessionRow `json:"sessions"`
 }
 
 func sessionHash(credential string) string {
@@ -98,7 +104,8 @@ func (h *Handler) loadSessions() error {
 			return errors.New("invalid factory session file")
 		}
 		s := accessSession{expires: row.Expires, created: row.Created, lastSeen: row.LastSeen,
-			tokenID: row.TokenID, id: row.ID, device: row.Device, profile: row.Profile, githubExpired: row.GitHubExpired, credGen: row.CredGen, via: row.Via, network: row.Network}
+			tokenID: row.TokenID, id: row.ID, device: row.Device, profile: row.Profile,
+			readerVerifying: row.ReaderVerifying, readerPredecessor: row.ReaderPredecessor, readerPending: row.ReaderPending, readerEventPending: row.ReaderEventPending, githubExpired: row.GitHubExpired, credGen: row.CredGen, via: row.Via, network: row.Network}
 		// An account file that cannot be read now keeps the session: only
 		// an account really gone or moved on prunes it.
 		_, unknown := h.passwordSessionAlive(s)
@@ -122,12 +129,17 @@ func (h *Handler) loadSessions() error {
 			if err := json.Unmarshal(plain, &credentials); err != nil {
 				return err
 			}
+			s.githubClientID = credentials.ClientID
 			s.githubToken, s.githubRefresh = credentials.Access, credentials.Refresh
 			s.githubExpires, s.refreshExpires = credentials.Expires, credentials.RefreshExpires
 		}
 		loaded[hash] = s
 	}
 	h.sessions.ids = loaded
+	h.sessions.verifiedApp = doc.VerifiedApp
+	if h.verifyMigration() && h.dropOldGitHub() {
+		pruned = true
+	}
 	for _, s := range loaded {
 		if s.profile != nil && !s.githubExpired {
 			h.viewer.see(*s.profile, s.created, s.lastSeen, s.githubToken)
@@ -139,52 +151,15 @@ func (h *Handler) loadSessions() error {
 	return nil
 }
 
-// sessionCipher uses a private random key beside tokens.json. File permissions
-// match the host config; AES-GCM keeps access and refresh tokens out of JSON.
-// A missing key for an existing ciphertext is an error, never a new identity.
 func (h *Handler) sessionCipher(create bool) (cipher.AEAD, error) {
-	if h.sessions.key == nil {
-		path := filepath.Join(filepath.Dir(h.sessions.path), "sessions.key")
-		key, err := os.ReadFile(path)
-		if errors.Is(err, os.ErrNotExist) && create {
-			key = make([]byte, 32)
-			if _, err = rand.Read(key); err != nil {
-				return nil, err
-			}
-			// The factory owns one serving process. Exclusive creation still
-			// protects the key if two handlers initialize at the same instant.
-			f, openErr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-			if errors.Is(openErr, os.ErrExist) {
-				key, err = os.ReadFile(path)
-			} else if openErr != nil {
-				return nil, openErr
-			} else {
-				_, err = f.Write(key)
-				if err == nil {
-					err = f.Sync()
-				}
-				closeErr := f.Close()
-				if err == nil {
-					err = closeErr
-				}
-			}
-		}
+	if h.sessions.cipher == nil {
+		aead, err := gh.SessionCipher(h.sessions.path, create)
 		if err != nil {
 			return nil, err
 		}
-		if len(key) != 32 {
-			return nil, errors.New("invalid factory session key")
-		}
-		if err := os.Chmod(path, 0o600); err != nil {
-			return nil, err
-		}
-		h.sessions.key = key
+		h.sessions.cipher = aead
 	}
-	block, err := aes.NewCipher(h.sessions.key)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
+	return h.sessions.cipher, nil
 }
 
 // saveSessions is called with the session lock held. Sign-in, refresh and
@@ -200,16 +175,17 @@ func (h *Handler) saveSessions() error {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return err
 	}
-	doc := sessionDocument{Version: 1, Sessions: make(map[string]sessionRow)}
+	doc := sessionDocument{VerifiedApp: h.sessions.verifiedApp, Version: 1, Sessions: make(map[string]sessionRow)}
 	for hash, s := range h.sessions.ids {
 		row := sessionRow{Expires: s.expires, Created: s.created, LastSeen: s.lastSeen,
-			TokenID: s.tokenID, ID: s.id, Device: s.device, Profile: s.profile, GitHubExpired: s.githubExpired, CredGen: s.credGen, Via: s.via, Network: s.network}
+			TokenID: s.tokenID, ID: s.id, Device: s.device, Profile: s.profile,
+			ReaderVerifying: s.readerVerifying, ReaderPredecessor: s.readerPredecessor, ReaderPending: s.readerPending, ReaderEventPending: s.readerEventPending, GitHubExpired: s.githubExpired, CredGen: s.credGen, Via: s.via, Network: s.network}
 		if s.githubToken != "" || s.githubRefresh != "" {
 			aead, err := h.sessionCipher(true)
 			if err != nil {
 				return err
 			}
-			plain, err := json.Marshal(githubCredentials{s.githubToken, s.githubRefresh, s.githubExpires, s.refreshExpires})
+			plain, err := json.Marshal(githubCredentials{s.githubClientID, s.githubToken, s.githubRefresh, s.githubExpires, s.refreshExpires})
 			if err != nil {
 				return err
 			}

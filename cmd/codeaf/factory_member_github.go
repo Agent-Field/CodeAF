@@ -27,16 +27,20 @@ import (
 // reads nothing and is told what to add ([factory.NeedsGitHubAccess]).
 //
 // Each member's access keeps its own loaders, so one member's read is never
-// answered from another's: the cache is keyed by the access itself.
+// answered from another's: the cache is keyed by both the member and the access.
 
 // factoryMemberGitHubBase is the GitHub API members' reads call, "" for
 // GitHub's own; a test points it at a stand-in.
 var factoryMemberGitHubBase = ""
 
-func factoryMemberClient(token string) interface {
+func factoryMemberClient(read func() (string, error)) interface {
 	factorygithub.PipelineAPI
 	factorygithub.PeopleAPI
 } {
+	token, err := read()
+	if err != nil || token == "" {
+		return nil
+	}
 	if factoryMemberGitHubBase != "" {
 		return forge.NewClientAt(token, factoryMemberGitHubBase)
 	}
@@ -52,33 +56,33 @@ var factoryMemberCaches = struct {
 	last map[string]pipeline.File
 }{rules: map[string]*factorygithub.PipelineLoader{}, people: map[string]*factorygithub.PeopleLoader{}, last: map[string]pipeline.File{}}
 
-func memberCacheKey(token string) string {
+func memberCacheKey(handle, token string) string {
 	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
+	return handle + ":" + hex.EncodeToString(sum[:])
 }
 
-func factoryMemberRules(token string) *factorygithub.PipelineLoader {
-	key := memberCacheKey(token)
+func factoryMemberRules(ctx context.Context, token string) *factorygithub.PipelineLoader {
+	handle, read := factorygithub.MemberSource(ctx)
+	key := memberCacheKey(handle, token)
 	factoryMemberCaches.Lock()
 	defer factoryMemberCaches.Unlock()
 	if loader := factoryMemberCaches.rules[key]; loader != nil {
 		return loader
 	}
-	client := factoryMemberClient(token)
-	loader := factorygithub.NewPipelineLoader(func(context.Context) factorygithub.PipelineAPI { return client })
+	loader := factorygithub.NewPipelineLoader(func(context.Context) factorygithub.PipelineAPI { return factoryMemberClient(read) })
 	factoryMemberCaches.rules[key] = loader
 	return loader
 }
 
-func factoryMemberPeople(token string) *factorygithub.PeopleLoader {
-	key := memberCacheKey(token)
+func factoryMemberPeople(ctx context.Context, token string) *factorygithub.PeopleLoader {
+	handle, read := factorygithub.MemberSource(ctx)
+	key := memberCacheKey(handle, token)
 	factoryMemberCaches.Lock()
 	defer factoryMemberCaches.Unlock()
 	if loader := factoryMemberCaches.people[key]; loader != nil {
 		return loader
 	}
-	client := factoryMemberClient(token)
-	loader := factorygithub.NewPeopleLoader(func(context.Context) factorygithub.PeopleAPI { return client }, nil)
+	loader := factorygithub.NewPeopleLoader(func(context.Context) factorygithub.PeopleAPI { return factoryMemberClient(read) }, nil)
 	factoryMemberCaches.people[key] = loader
 	return loader
 }
@@ -143,7 +147,7 @@ func factoryMainRead(ctx context.Context, repo, dir, personal string) (pipeline.
 		f.Source, f.From = pipeline.SourceDefaults, factory.FromDefault
 		return f, err
 	}
-	f, err := factoryMemberRules(token).Load(ctx, repo, dir, "")
+	f, err := factoryMemberRules(ctx, token).Load(ctx, repo, dir, "")
 	if err == nil && f.Source != "" {
 		keepMemberRead(repo, f)
 	}
@@ -224,7 +228,7 @@ func factoryMemberProfile(people func() *factorygithub.PeopleLoader) func(contex
 		case token == "":
 			return factory.GitHubPerson{}, errNoMemberGitHub
 		}
-		return factoryMemberPeople(token).Profile(ctx, handle)
+		return factoryMemberPeople(ctx, token).Profile(ctx, handle)
 	}
 }
 
@@ -237,7 +241,7 @@ func factoryMemberOwners(people func() *factorygithub.PeopleLoader) func(context
 		case err != nil:
 			return nil, err
 		}
-		return factoryMemberPeople(token).Owners(ctx, repo)
+		return factoryMemberPeople(ctx, token).Owners(ctx, repo)
 	}
 }
 

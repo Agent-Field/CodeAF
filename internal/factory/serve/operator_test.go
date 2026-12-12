@@ -127,6 +127,9 @@ func TestGitHubReadGrantOnlyForOperator(t *testing.T) {
 	f.request(t, "PUT", "/v1/github/grant", member, map[string]string{"token": "github-access-secret"}, 403, nil)
 	f.request(t, "PUT", "/v1/github/grant", owner, map[string]string{"token": "github-access-secret"}, 403, nil)
 	g.login = "owner"
+	if err := os.WriteFile(factorygithub.GrantPath(f.cfg.TokensPath), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	raw := f.request(t, "PUT", "/v1/github/grant", owner, map[string]string{"token": "github-access-secret"}, 200, nil)
 	if strings.Contains(raw, "github-access-secret") {
 		t.Fatal("grant response exposed token")

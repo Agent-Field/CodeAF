@@ -204,7 +204,7 @@ func TestDropRecordsAndStopsTheHolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config
-	cfg.Store, cfg.Record, cfg.PullWait = st, rec, time.Millisecond
+	cfg.Store, cfg.Record, cfg.PullWait = st, rec, 150*time.Millisecond
 	seam := factory.Seam{
 		Load: func() (factory.Snapshot, error) {
 			items, err := st.List()

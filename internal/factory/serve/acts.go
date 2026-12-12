@@ -728,7 +728,7 @@ func (h *Handler) forgeFor(token string) factorygithub.API {
 // host's.
 func (h *Handler) actsToken(ctx context.Context, it factory.Item) string {
 	if person := it.Person(); person != "" && h.viewer != nil {
-		if token := h.viewer.token(person); token != "" {
+		if token, _ := h.signedGitHub(person); token != "" {
 			return token
 		}
 	}
