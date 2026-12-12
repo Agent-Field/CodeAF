@@ -597,6 +597,26 @@ again.
 `exec` still reads the state root for two things: the model catalog cache and,
 if you have one there, a persisted API key. `CODEAF_HOME` moves both.
 
+### `codeaf scout` — read-only code lookups
+
+```sh
+codeaf scout "Where is the timeout set?" --dir . --max-turns 12 --timeout 5m --json
+```
+
+Use `--model slug` to choose a connected model. The example shows the default
+limits. One worker has in-process grep, find, ls and numbered file reads.
+Git can read log, show, diff (index against a revision), grep (index), blame,
+ls-files, branch -a and rev-parse. No shell, builds, verification run or
+workspace snapshot precedes the lookup.
+
+The answer goes to stdout. With `--json`, `answer` and `text` include corrected
+line numbers. Each `citations` entry has `path`, `line`, `ok` and `corrected_from`
+(zero if unchanged). The check covers file and range validity and any adjacent
+backticked identifier within ten lines. A more distant match moves the
+reference to its nearest occurrence. Inspect citation status independently of
+the run's `ok`. Exit codes follow the shared ladder above. Provider throttling
+and quota exhaustion return 3 with `stop` set to `budget`.
+
 ---
 
 ## 3. Recipes
