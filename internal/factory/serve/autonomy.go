@@ -109,7 +109,7 @@ func (h *Handler) prepareAutomaticApprovals(items []factory.Item) ([]factory.Ite
 		if !h.automaticApprovalAllowed(candidate) {
 			continue
 		}
-		cur, e := h.config.Store.Get(candidate.ID)
+		cur, e := h.config.Store.GetSaved(candidate.ID)
 		if e != nil {
 			return items, e
 		}
@@ -139,7 +139,7 @@ func (h *Handler) prepareAutomaticApprovals(items []factory.Item) ([]factory.Ite
 		}); e != nil {
 			return items, e
 		}
-		items[i], e = h.config.Store.Get(cur.ID)
+		items[i], e = h.config.Store.GetSaved(cur.ID)
 		if e != nil {
 			return items, e
 		}

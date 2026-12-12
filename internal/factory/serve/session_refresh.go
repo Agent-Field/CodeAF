@@ -40,6 +40,10 @@ func (h *Handler) authFailed(w http.ResponseWriter, r *http.Request) bool {
 	if !ok || state.err == nil {
 		return false
 	}
+	if errors.Is(state.err, gh.ErrGrantStorage) {
+		h.fail(w, http.StatusBadGateway, "The server could not save GitHub access. Check server storage and try again.")
+		return true
+	}
 	if errors.Is(state.err, errGitHubExpired) || errors.Is(state.err, errSessionEnded) {
 		reason := api.ReasonGitHubExpired
 		if errors.Is(state.err, errSessionEnded) {
@@ -109,48 +113,101 @@ func (s accessSession) terminalGitHubExpiry(now time.Time) bool {
 	return !s.refreshExpires.IsZero() && !now.Before(s.refreshExpires)
 }
 
-// refreshSession runs under the session lock, so a rotating refresh token is
-// consumed once even when two reads arrive together. Save the replacement
-// before either read can reuse it. GitHub device grants need no client secret.
+type sessionRefresh struct {
+	done chan struct{}
+	err  error
+}
+
+// The caller holds sessions.mu on entry and return. Only the owner of
+// this session's exchange may spend its rotating refresh token.
 func (h *Handler) refreshSession(ctx context.Context, hash string, session *accessSession) error {
+	if !session.gitHubRefreshDue(h.now()) {
+		return nil
+	}
+	if flight := h.sessions.refreshing[hash]; flight != nil {
+		h.sessions.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			h.sessions.mu.Lock()
+			return ctx.Err()
+		case <-flight.done:
+		}
+		h.sessions.mu.Lock()
+		if flight.err != nil {
+			return flight.err
+		}
+		current := h.sessions.ids[hash]
+		if current.id != session.id || !h.sessionUsable(current) {
+			return errSessionEnded
+		}
+		*session = current
+		return nil
+	}
+	if h.sessions.refreshing == nil {
+		h.sessions.refreshing = make(map[string]*sessionRefresh)
+	}
+	flight := &sessionRefresh{done: make(chan struct{})}
+	h.sessions.refreshing[hash] = flight
+	h.sessions.mu.Unlock()
+	next, err := h.renewSession(ctx, *session)
+	h.sessions.mu.Lock()
+	defer func() { delete(h.sessions.refreshing, hash); close(flight.done) }()
+	current, ok := h.sessions.ids[hash]
+	switch {
+	case !ok || current.id != session.id || current.githubRefresh != session.githubRefresh || current.githubExpired:
+		flight.err = errSessionEnded
+	case errors.Is(err, gh.ErrGrantExpired):
+		flight.err = h.endGitHubLocked(hash)
+		if errors.Is(err, gh.ErrGrantStorage) {
+			flight.err = errors.Join(flight.err, gh.ErrGrantStorage)
+		}
+	case err != nil:
+		flight.err = err
+	default:
+		if next.githubToken != current.githubToken || next.githubRefresh != current.githubRefresh || !next.githubExpires.Equal(current.githubExpires) || !next.refreshExpires.Equal(current.refreshExpires) {
+			current.githubToken, current.githubRefresh = next.githubToken, next.githubRefresh
+			current.githubExpires, current.refreshExpires = next.githubExpires, next.refreshExpires
+			flight.err = h.saveRotation(hash, current)
+		}
+		if flight.err == nil && !h.sessionUsable(current) {
+			flight.err = errSessionEnded
+		}
+		*session = current
+	}
+	return flight.err
+}
+
+func (h *Handler) renewSession(ctx context.Context, session accessSession) (accessSession, error) {
 	now := h.now()
-	// Only one owner may spend a rotating refresh token. The originating
-	// session follows the durable grant even when a poll renewed it first.
-	if session.gitHubRefreshDue(now) && session.id != "" && session.githubClientID != "" && h.mode() == api.FactoryTeam && profileHandle(*session) == h.operatorLogin(nil) {
+	// The originating session follows the durable grant even when a poll renewed it first.
+	if session.id != "" && session.githubClientID != "" && h.mode() == api.FactoryTeam && profileHandle(session) == h.operatorLogin(nil) {
 		grant, err := gh.LoadReadGrant(gh.GrantPath(h.config.TokensPath))
 		if err != nil {
-			return err
+			return session, err
 		}
 		if grant.SessionID == session.id {
 			grant, err = h.currentGrant(ctx)
-			if errors.Is(err, gh.ErrGrantExpired) {
-				return h.endGitHubLocked(hash)
-			}
 			if err != nil {
-				return err
+				return session, err
 			}
 			if grant.SessionID == session.id {
 				session.githubToken, session.githubRefresh = grant.Token, grant.Refresh
 				session.githubExpires, session.refreshExpires = grant.Expires, grant.RefreshExpires
-				return h.saveRotation(hash, *session)
+				return session, nil
 			}
 		}
 	}
 	if session.terminalGitHubExpiry(now) {
-		return h.endGitHubLocked(hash)
+		return session, gh.ErrGrantExpired
 	}
-	if !session.gitHubRefreshDue(now) || session.githubRefresh == "" {
-		return nil
+	if session.githubRefresh == "" {
+		return session, nil
 	}
 	exchange, err := gh.RefreshDevice(ctx, h.githubClient(), h.config.GitHubClientID, session.githubRefresh)
-	if errors.Is(err, gh.ErrGrantExpired) {
-		return h.endGitHubLocked(hash)
+	if err == nil {
+		session.setGitHub(exchange, h.now())
 	}
-	if err != nil {
-		return err
-	}
-	session.setGitHub(exchange, h.now())
-	return h.saveRotation(hash, *session)
+	return session, err
 }
 
 func (h *Handler) saveRotation(hash string, session accessSession) error {
@@ -172,12 +229,13 @@ func (h *Handler) saveRotation(hash string, session accessSession) error {
 func (h *Handler) endGitHubLocked(hash string) error {
 	s := h.sessions.ids[hash]
 	s.githubExpired = true
+	s.clearReader()
 	s.githubToken, s.githubRefresh = "", ""
 	h.sessions.ids[hash] = s
 	h.releaseToken(profileHandle(s))
 	if err := h.saveSessions(); err != nil {
 		h.sessions.err = err
-		return err
+		return errors.Join(errGitHubExpired, gh.ErrGrantStorage)
 	}
 	return errGitHubExpired
 }
@@ -187,7 +245,7 @@ func (h *Handler) endGitHub(r *http.Request, token string) {
 	defer h.sessions.mu.Unlock()
 	for hash, s := range h.sessions.ids {
 		if s.githubToken == token {
-			if err := h.endGitHubLocked(hash); !errors.Is(err, errGitHubExpired) {
+			if err := h.endGitHubLocked(hash); err != errGitHubExpired {
 				h.setAuthError(r, err)
 				return
 			}

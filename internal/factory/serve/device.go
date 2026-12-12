@@ -334,7 +334,7 @@ func (h *Handler) pollDevice(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, githubNameHeldWords)
 		return
 	}
-	verified := h.verifiedSignIn(r, session)
+	verified := h.verifySignIn(r, &session)
 	h.sessions.mu.Lock()
 	h.prepareReader(&session, verified)
 	for key, old := range h.sessions.ids {
@@ -367,7 +367,7 @@ func (h *Handler) pollDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if session.readerPending {
-		_ = h.finishReader(r, sessionHash(credential), false)
+		_ = h.finishReader(r, sessionHash(credential))
 	}
 	h.viewer.see(profile, now, now, exchange.AccessToken)
 	h.setSessionCookie(w, r, credential, session)
@@ -425,7 +425,7 @@ func (h *Handler) renewDevice(w http.ResponseWriter, r *http.Request, flow *devi
 	s.githubClientID = h.config.GitHubClientID
 	s.profile = &profile
 	s.setGitHub(exchange, h.now())
-	verified := h.verifiedSignIn(r, s)
+	verified := h.verifySignIn(r, &s)
 	h.sessions.mu.Lock()
 	old := h.sessions.ids[hash]
 	if old.id != flow.renewID || !old.canReSignIn(h) {
@@ -444,7 +444,7 @@ func (h *Handler) renewDevice(w http.ResponseWriter, r *http.Request, flow *devi
 		return
 	}
 	if s.readerPending {
-		_ = h.finishReader(r, hash, false)
+		_ = h.finishReader(r, hash)
 	}
 	h.viewer.see(profile, s.created, h.now(), s.githubToken)
 	me := h.meBody(profile, s.id)

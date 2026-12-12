@@ -103,7 +103,9 @@ const EveryRepo = "*"
 // Worker carries authenticated identity and repository-specific consent.
 // TakesUnassigned never grants access to a job that already has a person.
 type Worker struct {
-	ModelQuote      bool `json:"-"`
+	// PullDeadline bounds this request even when policy or item locks contend.
+	PullDeadline    time.Time `json:"-"`
+	ModelQuote      bool      `json:"-"`
 	ID              string
 	Machine         string
 	Handle          string
@@ -365,6 +367,9 @@ func (d *Desk) PullWithSpendAdmission(worker Worker, allowOrg bool, allow func(f
 			return false, err
 		}
 		for _, it := range items {
+			if !worker.PullDeadline.IsZero() && !time.Now().Before(worker.PullDeadline) {
+				return false, ErrNoJob
+			}
 			if !eligible(it, worker) || find(doc, it.ID) != nil || full && !overLimit(it) {
 				continue
 			}
@@ -440,6 +445,9 @@ func (d *Desk) reserve(doc *document, worker Worker, taken *Lease, candidateRepo
 		// A Stop may have landed after List. A pending reply may still borrow
 		// its manager, but only the locked job can authorize running steps.
 		taken.ThreadOnly = factory.StoppedByPerson(*it) || it.State != factory.StateQueued && !owesFollow(*it) || paused(*it)
+		if !worker.PullDeadline.IsZero() && !time.Now().Before(worker.PullDeadline) {
+			return ErrNoJob
+		}
 		delete(doc.Withdrawn, worker.ID)
 		delete(doc.Stopped, worker.ID)
 		doc.Leases = append(doc.Leases, *taken)

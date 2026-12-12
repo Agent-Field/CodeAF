@@ -24,13 +24,15 @@ const (
 )
 
 type reposReader struct {
-	mu     sync.Mutex
-	walk   *reposWalk
-	cancel context.CancelFunc
-	closed bool
-	tried  time.Time
-	key    string
-	err    error
+	failedDiscovery string
+	discoveryLoaded bool
+	mu              sync.Mutex
+	walk            *reposWalk
+	cancel          context.CancelFunc
+	closed          bool
+	tried           time.Time
+	key             string
+	err             error
 }
 
 type reposWalk struct {
@@ -39,6 +41,42 @@ type reposWalk struct {
 	key      string
 	// A waiter reads this after done closes, even if another walk has started.
 	err error
+}
+
+// The caller holds reposRead.mu. Use the in-memory answer even when
+// server storage is temporarily unable to persist a discovery receipt.
+func (h *Handler) failedDiscoveryLocked() string {
+	if !h.reposRead.discoveryLoaded && h.config.Store != nil {
+		key, err := h.config.Store.FailedDiscovery()
+		if err == nil {
+			h.reposRead.failedDiscovery = key
+			h.reposRead.discoveryLoaded = true
+		}
+	}
+	return h.reposRead.failedDiscovery
+}
+
+// A status probe only sees the first page. Only another complete
+// discovery for this sign-in can clear a failed walk.
+func (h *Handler) rememberDiscovery(key string, err error) {
+	if h.mode() != api.FactoryTeam || h.config.Store == nil || factorygithub.ServerApp() != nil {
+		return
+	}
+	h.reposRead.mu.Lock()
+	defer h.reposRead.mu.Unlock()
+	grant, loadErr := factorygithub.LoadReadGrant(factorygithub.GrantPath(h.config.TokensPath))
+	if loadErr != nil || grant.ClientID == "" || grant.Identity() != key {
+		return
+	}
+	failed := ""
+	if err != nil {
+		failed = key
+	}
+	if h.failedDiscoveryLocked() == failed {
+		return
+	}
+	h.reposRead.failedDiscovery, h.reposRead.discoveryLoaded = failed, true
+	_ = h.config.Store.SetFailedDiscovery(failed)
 }
 
 var errReposConnectionChanged = errors.New("GitHub connection changed during repository discovery")
@@ -196,6 +234,7 @@ func (h *Handler) startReposRead(identity, key string) {
 		}()
 		var repos []factory.RepoInfo
 		_, repos, err = h.seam.Repos(ctx)
+		h.rememberDiscovery(key, err)
 		if err == nil {
 			current, e := h.reposCredential(ctx)
 			if e != nil {

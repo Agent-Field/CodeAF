@@ -27,7 +27,7 @@ func TestBacklogCompletionKeepsReasonWithoutAReport(t *testing.T) {
 			}
 			cfg := config
 			cfg.Store = st
-			cfg.PullWait = time.Millisecond
+			cfg.PullWait = 150 * time.Millisecond
 			handler := serve.New(factory.Seam{GitHub: func(context.Context) (factory.GitHubLink, error) { return factory.GitHubLink{Login: "sam"}, nil }, Load: func() (factory.Snapshot, error) { items, err := st.List(); return factory.Snapshot{Items: items}, err }}, cfg)
 			t.Cleanup(handler.Close)
 			request := func(method, path, credential string, body, out any, status int) {

@@ -40,6 +40,8 @@ type accessSession struct {
 	githubExpires      time.Time
 	refreshExpires     time.Time
 	githubExpired      bool
+	readerVerifying    bool
+	readerPredecessor  string
 	readerPending      bool
 	readerEventPending bool
 	profile            *api.Profile
@@ -61,6 +63,7 @@ type accessSession struct {
 // accessSessions indexes sign-ins by credential hash, never the credential.
 type accessSessions struct {
 	verifiedApp string
+	refreshing  map[string]*sessionRefresh
 	mu          sync.Mutex
 	ids         map[string]accessSession
 	now         func() time.Time

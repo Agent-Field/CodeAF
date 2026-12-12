@@ -59,7 +59,7 @@ func (st *Store) readHydrated(it factory.Item) (factory.Item, error) {
 // hydrateTier looks up the author's tier when the document has none, and says
 // whether the saved document may now differ from it.
 func (st *Store) hydrateTier(it factory.Item) bool {
-	if it.Tier != "" || !it.RefusesWrite() || it.Author == "" || factory.RepoOf(it) == "" {
+	if !NeedsTier(it) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

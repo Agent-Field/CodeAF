@@ -101,6 +101,8 @@ func TestFactoryReposSharedAppRotation(t *testing.T) {
 	original := http.DefaultTransport
 	walks := 0
 	blocked := false
+	paged, failPage := false, true
+	secondPages := 0
 	now := time.Now()
 	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		body := "{}"
@@ -111,6 +113,18 @@ func TestFactoryReposSharedAppRotation(t *testing.T) {
 			walks++
 			body = `{"installations":[{"id":17}]}`
 		case "/user/installations/17/repositories":
+			if paged {
+				if r.URL.Query().Get("page") == "2" {
+					secondPages++
+					if failPage {
+						return &http.Response{StatusCode: 500, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("secret"))}, nil
+					}
+					body = `{"repositories":[{"full_name":"acme/second"}]}`
+				} else {
+					body = `{"total_count":2,"repositories":[{"full_name":"acme/first"}]}`
+				}
+				break
+			}
 			if blocked {
 				return &http.Response{StatusCode: 403, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("{}"))}, nil
 			}
@@ -124,8 +138,12 @@ func TestFactoryReposSharedAppRotation(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	t.Cleanup(func() { http.DefaultTransport = original })
-	h := serve.New(factoryServerSeam(st, tokensPath, &githubLimit{}), serve.Config{Now: func() time.Time { return now }, Store: st, Mode: api.FactoryTeam, AccessToken: testHostToken, TokensPath: tokensPath, GitHubClientID: "app"})
-	defer h.Close()
+	open := func() *serve.Handler {
+		h := serve.New(factoryServerSeam(st, tokensPath, &githubLimit{}), serve.Config{Now: func() time.Time { return now }, Store: st, Mode: api.FactoryTeam, AccessToken: testHostToken, TokensPath: tokensPath, GitHubClientID: "app"})
+		t.Cleanup(h.Close)
+		return h
+	}
+	h := open()
 	for i := range 2 {
 		if i == 1 {
 			grant.Expires = time.Now()
@@ -155,5 +173,36 @@ func TestFactoryReposSharedAppRotation(t *testing.T) {
 	h.ServeHTTP(w, req)
 	if walks <= 1 || w.Code != 200 || !strings.Contains(w.Body.String(), "acme/selected") {
 		t.Fatal("unreadable installation lost previous list", walks, w.Code)
+	}
+
+	paged = true
+	get := func(path string) string {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Authorization", "Bearer "+testHostToken)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != 200 {
+			t.Fatal("status", w.Code)
+		}
+		return w.Body.String()
+	}
+	now = now.Add(time.Minute)
+	if raw := get("/v1/repos?refresh=1"); !strings.Contains(raw, "acme/selected") || strings.Contains(raw, "acme/first") {
+		t.Fatal("partial walk replaced picker")
+	}
+	h = open()
+	before := secondPages
+	for range 2 {
+		if raw := get("/v1/github"); !strings.Contains(raw, `"problem"`) || !strings.Contains(raw, "try again") || strings.Contains(raw, "secret") {
+			t.Error("missing safe discovery remedy")
+		}
+	}
+	if before == 0 || secondPages != before {
+		t.Fatal("unexpected page two count", before, secondPages)
+	}
+	failPage = false
+	now = now.Add(time.Minute)
+	if !strings.Contains(get("/v1/repos?refresh=1"), "acme/second") || strings.Contains(get("/v1/github"), `"problem"`) {
+		t.Fatal("complete discovery did not clear warning")
 	}
 }

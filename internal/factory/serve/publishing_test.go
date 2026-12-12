@@ -45,7 +45,7 @@ func publishingSetup(t *testing.T) (*workerFixture, *record.Record, factory.Item
 		GitHub:  func(context.Context) (factory.GitHubLink, error) { return factory.GitHubLink{Login: "sam"}, nil },
 	}
 	cfg := config
-	cfg.Store, cfg.Record, cfg.PullWait, cfg.LeaseOptions = st, rec, time.Millisecond, lease.Options{Now: clock}
+	cfg.Store, cfg.Record, cfg.PullWait, cfg.LeaseOptions = st, rec, 150*time.Millisecond, lease.Options{Now: clock}
 	f.handler = serve.New(s, cfg)
 	f.server = httptest.NewServer(f.handler)
 	t.Cleanup(f.server.Close)

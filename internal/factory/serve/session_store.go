@@ -30,6 +30,8 @@ type sessionRow struct {
 	Profile            *api.Profile `json:"profile,omitempty"`
 	GitHub             []byte       `json:"github,omitempty"`
 	ReaderEventPending bool         `json:"reader_event_pending,omitempty"`
+	ReaderVerifying    bool         `json:"reader_verifying,omitempty"`
+	ReaderPredecessor  string       `json:"reader_predecessor,omitempty"`
 	ReaderPending      bool         `json:"reader_pending,omitempty"`
 	GitHubExpired      bool         `json:"github_expired,omitempty"`
 	CredGen            int64        `json:"cred_gen,omitempty"`
@@ -102,7 +104,8 @@ func (h *Handler) loadSessions() error {
 			return errors.New("invalid factory session file")
 		}
 		s := accessSession{expires: row.Expires, created: row.Created, lastSeen: row.LastSeen,
-			tokenID: row.TokenID, id: row.ID, device: row.Device, profile: row.Profile, readerPending: row.ReaderPending, readerEventPending: row.ReaderEventPending, githubExpired: row.GitHubExpired, credGen: row.CredGen, via: row.Via, network: row.Network}
+			tokenID: row.TokenID, id: row.ID, device: row.Device, profile: row.Profile,
+			readerVerifying: row.ReaderVerifying, readerPredecessor: row.ReaderPredecessor, readerPending: row.ReaderPending, readerEventPending: row.ReaderEventPending, githubExpired: row.GitHubExpired, credGen: row.CredGen, via: row.Via, network: row.Network}
 		// An account file that cannot be read now keeps the session: only
 		// an account really gone or moved on prunes it.
 		_, unknown := h.passwordSessionAlive(s)
@@ -175,7 +178,8 @@ func (h *Handler) saveSessions() error {
 	doc := sessionDocument{VerifiedApp: h.sessions.verifiedApp, Version: 1, Sessions: make(map[string]sessionRow)}
 	for hash, s := range h.sessions.ids {
 		row := sessionRow{Expires: s.expires, Created: s.created, LastSeen: s.lastSeen,
-			TokenID: s.tokenID, ID: s.id, Device: s.device, Profile: s.profile, ReaderPending: s.readerPending, ReaderEventPending: s.readerEventPending, GitHubExpired: s.githubExpired, CredGen: s.credGen, Via: s.via, Network: s.network}
+			TokenID: s.tokenID, ID: s.id, Device: s.device, Profile: s.profile,
+			ReaderVerifying: s.readerVerifying, ReaderPredecessor: s.readerPredecessor, ReaderPending: s.readerPending, ReaderEventPending: s.readerEventPending, GitHubExpired: s.githubExpired, CredGen: s.credGen, Via: s.via, Network: s.network}
 		if s.githubToken != "" || s.githubRefresh != "" {
 			aead, err := h.sessionCipher(true)
 			if err != nil {

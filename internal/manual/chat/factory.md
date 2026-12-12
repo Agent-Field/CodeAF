@@ -370,6 +370,12 @@ After a switch from an OAuth app or a refused renewal, sign in with the same Git
 
 **Add repos** lists the repositories the owner can open across the App's visible installations. **Choose repos on GitHub** opens installation settings or, if there are no installations yet, the install page. The server renews the owner's read access even after sign-out. If GitHub refuses renewal, the owner signs in again. Jobs use the GitHub access of the person who started them.
 
+## Sources reports temporary GitHub App verification or an incomplete repository list
+
+If GitHub cannot verify the operator's App sign-in, the claim still succeeds. Reopen **Sources** on that connection to retry. The server waits for GitHub to confirm the App before it saves the new reader. If the server reports a storage problem, fix the storage and reopen **Sources**. A newer grant takes precedence.
+
+If GitHub cannot finish listing repositories, **Add repos** keeps the last complete list for that sign-in. Check the installation and refresh **Add repos**. The warning in **Sources** clears after a complete read succeeds.
+
 ## the organization's GitHub App — which repositories Add repos lists, CODEAF_GITHUB_APP_ID, "not installed on any account"
 
 For the advanced option with your own GitHub App, set `CODEAF_GITHUB_APP_ID`, the App's private key in `CODEAF_GITHUB_APP_PRIVATE_KEY` (the `.pem` GitHub gives, or the same on one line with `\n`) or a file named by `CODEAF_GITHUB_APP_PRIVATE_KEY_FILE`, and `CODEAF_GITHUB_APP_OWNER` only when the App is installed on more than one account. The App's installation is the organization's whole reach on GitHub: **Add repos** lists exactly the repositories it was given, all or the chosen few, and issues are read only there. An owner of that GitHub account changes the list on GitHub (the organization's settings, GitHub Apps, Configure), and the server reads it again within minutes. A configured App comes before `GH_TOKEN` and any grant, and when GitHub refuses it the server says why instead of reading with something else.

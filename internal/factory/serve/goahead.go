@@ -288,7 +288,7 @@ func (h *Handler) waitingOn(job *api.Job, byID map[int]factory.Item) {
 	for _, id := range job.WaitsOn {
 		dep, ok := byID[id]
 		if !ok && h.config.Store != nil {
-			got, err := h.config.Store.Get(id)
+			got, err := h.config.Store.GetSaved(id)
 			dep, ok = got, err == nil
 		}
 		if !ok || !factory.Merged(dep) {

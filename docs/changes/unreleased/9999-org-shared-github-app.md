@@ -15,12 +15,19 @@ with the same GitHub account, even after the operator link has been spent.
 Add repos and setup list the installations' repositories the owner can open.
 The server renews the grant after sign-out. Sources shows where to install the
 App or change the selection and when the owner needs to sign in again.
+Reopening Sources retries temporary verification and unfinished reader saves
+without overwriting a newer grant. If repository discovery fails on a later
+page, Sources warns about the incomplete list until a complete read succeeds.
 Shared App mode requires `CODEAF_GITHUB_APP_SLUG` to retire old sign-ins at startup.
 Organizations can still use their own App and private key.
 
 Even on an unchanged OAuth deployment, the server retires hosted GitHub copies
 saved from sign-ins. Those rows disappear from the hosted key list. Hosted git
 and jobs use the person's live GitHub sign-in unless they saved their own key.
+
+Runner pulls use saved access and author permissions. A slow GitHub renewal
+no longer delays other runners. A refused renewal returns the job to its
+starter for access even if the server cannot save the refusal.
 
 If the process stops after GitHub rotates the reader's refresh token but before
 the server saves it, reading stops. The operator signs in again to restore it.

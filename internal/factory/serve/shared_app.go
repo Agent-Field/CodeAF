@@ -36,37 +36,77 @@ func (h *Handler) verifyMigration() bool {
 	return strings.TrimSpace(env.Value("CODEAF_GITHUB_APP_SLUG")) != ""
 }
 
-func (h *Handler) verifiedSignIn(r *http.Request, s accessSession) bool {
+var errReaderVerification = errors.New("GitHub App verification is temporarily unavailable. Open Sources again to retry.")
+
+// A shared reader keeps its identity across rotation and refusal. An
+// explicit grant has no session ID, so include its replacement receipt.
+func readerIdentity(g gh.ReadGrant) string {
+	if g.ClientID != "" {
+		return g.Identity()
+	}
+	if g.Login == "" {
+		return ""
+	}
+	return sessionHash(g.Login + "\x00" + g.GrantedAt.UTC().String() + "\x00" + g.Token)
+}
+
+func (h *Handler) verifySignIn(r *http.Request, s *accessSession) bool {
+	s.clearReader()
 	if h.mode() != api.FactoryTeam || s.githubClientID == "" || s.githubRefresh == "" || s.githubExpires.IsZero() || len(s.profile.Scopes) > 0 {
 		return false
 	}
+	// Capture the predecessor before the verification request. A grant
+	// installed while GitHub answers takes precedence over this sign-in.
+	if gh.ServerApp() == nil && profileHandle(*s) == h.operatorLogin(r) {
+		if previous, err := gh.LoadReadGrant(gh.GrantPath(h.config.TokensPath)); err == nil {
+			s.readerPredecessor = readerIdentity(previous)
+		}
+	}
+	verified, pending := h.verifyReader(r, *s)
+	s.readerVerifying = pending
+	return verified
+}
+
+func (h *Handler) verifyReader(r *http.Request, s accessSession) (bool, bool) {
 	var answer struct {
 		Installations []struct{} `json:"installations"`
 	}
-	return h.githubJSON(r, http.MethodGet, "https://api.github.com/user/installations", "", s.githubToken, &answer) == nil && answer.Installations != nil
+	err := h.githubJSON(r, http.MethodGet, "https://api.github.com/user/installations", "", s.githubToken, &answer)
+	if err == nil && answer.Installations != nil {
+		return true, false
+	}
+	var status githubStatusError
+	if errors.As(err, &status) && (status == 400 || status == 401 || status == 404 || status == 422) {
+		return false, false
+	}
+	return false, true
+}
+
+func (s *accessSession) clearReader() {
+	s.readerVerifying, s.readerPending, s.readerEventPending = false, false, false
+	s.readerPredecessor = ""
 }
 
 // The session lock protects both the migration and its verification receipt.
 func (h *Handler) prepareReader(s *accessSession, verified bool) {
-	s.readerPending, s.readerEventPending = false, false
-	if !verified {
-		return
+	if verified {
+		h.sessions.verifiedApp = s.githubClientID
+		h.dropOldGitHub()
 	}
-	h.sessions.verifiedApp = s.githubClientID
-	h.dropOldGitHub()
-	if gh.ServerApp() != nil || profileHandle(*s) != h.operatorLogin(nil) {
+	if (!verified && !s.readerVerifying) || gh.ServerApp() != nil || profileHandle(*s) != h.operatorLogin(nil) {
+		s.clearReader()
 		return
 	}
 	h.clearPendingReaders()
-	s.readerPending = true
+	s.readerPending = verified
 }
 
 // The caller holds the session lock through grant replacement.
 func (h *Handler) clearPendingReaders() bool {
 	changed := false
 	for hash, old := range h.sessions.ids {
-		if old.readerPending || old.readerEventPending {
-			old.readerPending, old.readerEventPending = false, false
+		if old.readerVerifying || old.readerPending || old.readerEventPending {
+			old.clearReader()
 			h.sessions.ids[hash] = old
 			changed = true
 		}
@@ -76,26 +116,48 @@ func (h *Handler) clearPendingReaders() bool {
 
 // A reader failure cannot undo a claim. The pending session survives a
 // restart, and an event retry must never overwrite a rotated grant.
-func (h *Handler) finishReader(r *http.Request, hash string, retry bool) error {
+func (h *Handler) finishReader(r *http.Request, hash string) error {
 	h.sessions.mu.Lock()
 	defer h.sessions.mu.Unlock()
+	return h.finishReaderLocked(r, hash)
+}
+
+func (h *Handler) finishReaderLocked(r *http.Request, hash string) error {
 	s, ok := h.sessions.ids[hash]
-	if !ok || (!s.readerPending && !s.readerEventPending) || !h.sessionUsable(s) || s.githubToken == "" || s.githubClientID != h.config.GitHubClientID || gh.ServerApp() != nil || profileHandle(s) != h.operatorLogin(r) {
+	if !ok || (!s.readerVerifying && !s.readerPending && !s.readerEventPending) || !h.sessionUsable(s) || s.githubToken == "" || s.githubClientID != h.config.GitHubClientID || gh.ServerApp() != nil || profileHandle(s) != h.operatorLogin(r) {
 		return nil
 	}
 	path := gh.GrantPath(h.config.TokensPath)
-	var existing gh.ReadGrant
-	if retry || s.readerEventPending {
-		var err error
-		existing, err = gh.LoadReadGrant(path)
-		if err != nil {
+	existing, err := gh.LoadReadGrant(path)
+	if err != nil {
+		return err
+	}
+	if existing.SessionID != s.id && (s.readerEventPending || readerIdentity(existing) != s.readerPredecessor) {
+		s.clearReader()
+		h.sessions.ids[hash] = s
+		return h.saveSessions()
+	}
+	if s.readerVerifying {
+		h.sessions.mu.Unlock()
+		verified, pending := h.verifyReader(r, s)
+		h.sessions.mu.Lock()
+		current := h.sessions.ids[hash]
+		if current.id != s.id || !current.readerVerifying || !h.sessionUsable(current) {
+			return nil
+		}
+		if pending || current.githubToken != s.githubToken {
+			return errReaderVerification
+		}
+		current.readerVerifying = false
+		h.prepareReader(&current, verified)
+		h.sessions.ids[hash] = current
+		if err := h.saveSessions(); err != nil || !current.readerPending {
 			return err
 		}
-		if existing.SessionID != s.id && (existing.Login != "" || s.readerEventPending) {
-			s.readerPending, s.readerEventPending = false, false
-			h.sessions.ids[hash] = s
-			return h.saveSessions()
-		}
+		return h.finishReaderLocked(r, hash)
+	}
+	if h.sessions.refreshing[hash] != nil {
+		return errReaderVerification
 	}
 	if s.readerPending && existing.SessionID != s.id {
 		grant := gh.ReadGrant{Token: s.githubToken, Login: profileHandle(s), GrantedAt: h.now(), Refresh: s.githubRefresh, Expires: s.githubExpires, RefreshExpires: s.refreshExpires, ClientID: s.githubClientID, SessionID: s.id}
@@ -113,7 +175,7 @@ func (h *Handler) finishReader(r *http.Request, hash string, retry bool) error {
 	if err := h.recordReadGrant(r); err != nil {
 		return err
 	}
-	s.readerEventPending = false
+	s.clearReader()
 	h.sessions.ids[hash] = s
 	return h.saveSessions()
 }
@@ -123,10 +185,10 @@ func (h *Handler) retryReader(r *http.Request) error {
 		return nil
 	}
 	session, ok := h.credential(r)
-	if !ok || (!session.readerPending && !session.readerEventPending) {
+	if !ok || (!session.readerVerifying && !session.readerPending && !session.readerEventPending) {
 		return nil
 	}
-	return h.finishReader(r, sessionHash(sessionCredential(r)), true)
+	return h.finishReader(r, sessionHash(sessionCredential(r)))
 }
 
 // The caller holds the session lock or is restoring the store at startup.
@@ -145,7 +207,8 @@ func (h *Handler) dropOldGitHub() bool {
 		if s.githubClientID == "" && s.githubRefresh != "" {
 			continue
 		}
-		s.githubToken, s.githubRefresh, s.githubExpired, s.readerPending, s.readerEventPending = "", "", true, false, false
+		s.githubToken, s.githubRefresh, s.githubExpired = "", "", true
+		s.clearReader()
 		h.sessions.ids[hash] = s
 		h.releaseToken(profileHandle(s))
 		changed = true
@@ -226,10 +289,15 @@ func (h *Handler) sharedAppView(ctx context.Context, grant gh.ReadGrant) *github
 		}
 	}
 	app.Account = strings.Join(accounts, ", ")
+	h.reposRead.mu.Lock()
+	failed := h.failedDiscoveryLocked() == grant.Identity()
+	h.reposRead.mu.Unlock()
 	if len(active) == 0 {
 		app.Problem = "The App is suspended on " + app.Account + ". Ask a GitHub organization owner to unsuspend the App."
 	} else if errors.Is(err, forge.ErrNoReadableInstallation) {
 		app.Problem = "GitHub could not read repositories on " + app.Account + ". Ask the account owner to check the App installation and choose its repositories."
+	} else if failed {
+		app.Problem = "GitHub could not finish listing repositories. Check the App installation and try again in Add repos."
 	}
 	return app
 }

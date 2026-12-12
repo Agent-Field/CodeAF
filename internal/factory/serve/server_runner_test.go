@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"encoding/base64"
 	"io"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -313,32 +315,40 @@ func TestRunnerAdmissionStartNow(t *testing.T) {
 }
 
 func TestRunnerAdmissionRefreshRefused(t *testing.T) {
-	o := newServerRunnerOrg(t)
-	o.h.workers.wait = time.Second
-	a := o.attachServerRunner(t, testRunnerToken, 201)
-	g := &fakeGitHub{t: t, refreshStatus: 400, refresh: `{"error":"bad_refresh_token"}`}
-	o.h.config.GitHubHTTPClient = g.client()
-	for _, person := range []string{"abir", "mia"} {
-		hash := sessionHash(o.tokens[person])
-		s := o.h.sessions.ids[hash]
-		s.githubRefresh, s.githubExpires = "github-refresh-secret", o.now.Add(-time.Hour)
-		o.h.sessions.ids[hash] = s
-		o.add(t, person)
-	}
-	var pull api.WorkerPull
-	o.request(t, "GET", "/v1/workers/pull", a.Credential, nil, 200, &pull)
-	if g.refreshes != 0 {
-		t.Fatal("pull renewed access")
-	}
-	job := pull.Lease.Job
-	r := httptest.NewRequest("GET", api.FactoryGitPath+strconv.Itoa(job)+"/localhost/acme/api.git/info/refs?service=git-upload-pack", nil)
-	r.Header.Set("Authorization", gitBasic(testRunnerToken))
-	w := httptest.NewRecorder()
-	o.h.ServeHTTP(w, r)
-	it, _ := o.st.Get(job)
-	held, err := o.h.workers.desk.HasLiveHold(job)
-	if w.Code != 403 || g.refreshes != 1 || held || err != nil || it.State != factory.StateNeedsYou || it.QKind != factory.QKindGitHubAccess {
-		t.Fatalf("refusal: %d refreshes=%d held=%v state=%s question=%s", w.Code, g.refreshes, held, it.State, it.QKind)
+	for _, failedSave := range []bool{false, true} {
+		o := newServerRunnerOrg(t)
+		o.h.workers.wait = time.Second
+		a := o.attachServerRunner(t, testRunnerToken, 201)
+		g := &fakeGitHub{t: t, refreshStatus: 400, refresh: `{"error":"bad_refresh_token"}`}
+		o.h.config.GitHubHTTPClient = g.client()
+		for _, person := range []string{"abir", "mia"} {
+			hash := sessionHash(o.tokens[person])
+			s := o.h.sessions.ids[hash]
+			s.githubRefresh, s.githubExpires = "github-refresh-secret", o.now.Add(-time.Hour)
+			o.h.sessions.ids[hash] = s
+			o.add(t, person)
+		}
+		var pull api.WorkerPull
+		o.request(t, "GET", "/v1/workers/pull", a.Credential, nil, 200, &pull)
+		if g.refreshes != 0 {
+			t.Fatal("pull renewed access")
+		}
+		if failedSave {
+			o.h.sessions.path = t.TempDir()
+		}
+		job := pull.Lease.Job
+		r := httptest.NewRequest("GET", api.FactoryGitPath+strconv.Itoa(job)+"/localhost/acme/api.git/info/refs?service=git-upload-pack", nil)
+		r.Header.Set("Authorization", gitBasic(testRunnerToken))
+		w := httptest.NewRecorder()
+		o.h.ServeHTTP(w, r)
+		if failedSave && (o.h.sessions.err == nil || !strings.Contains(w.Body.String(), "storage")) {
+			t.Error("missing storage error")
+		}
+		it, _ := o.st.Get(job)
+		held, err := o.h.workers.desk.HasLiveHold(job)
+		if w.Code != 403 || g.refreshes != 1 || held || err != nil || it.State != factory.StateNeedsYou || it.QKind != factory.QKindGitHubAccess {
+			t.Fatalf("refusal: %d refreshes=%d held=%v state=%s question=%s", w.Code, g.refreshes, held, it.State, it.QKind)
+		}
 	}
 }
 
@@ -370,5 +380,103 @@ func TestRunnerAdmissionOwnKey(t *testing.T) {
 	access, err := rg.h.runnerGitHubAccess()
 	if err != nil || access["former"] || !access["personal"] {
 		t.Fatal("wrong saved key availability", err)
+	}
+}
+
+func TestRunnerAdmissionDuringRenewal(t *testing.T) {
+	o := newServerRunnerOrg(t)
+	o.h.workers.wait = time.Second
+	a := o.attachServerRunner(t, testRunnerToken, 201)
+	o.add(t, "abir")
+	hash := sessionHash(o.tokens["mia"])
+	s := o.h.sessions.ids[hash]
+	s.githubRefresh, s.githubExpires = "github-refresh-secret", o.now.Add(-time.Hour)
+	o.h.sessions.ids[hash] = s
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	g := &fakeGitHub{t: t, refresh: `{"access_token":"next","refresh_token":"another","expires_in":28800}`}
+	o.h.config.GitHubHTTPClient = &http.Client{Transport: githubTransport(func(r *http.Request) (*http.Response, error) {
+		close(entered)
+		<-release
+		return g.client().Transport.RoundTrip(r)
+	})}
+	go func() { defer close(done); _, _ = o.h.memberGitHub("mia") }()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("no renewal")
+	}
+	pulled := make(chan int, 1)
+	go func() { pulled <- identityRequest(o.h, "GET", "/v1/workers/pull", "", a.Credential, nil).Code }()
+	select {
+	case code := <-pulled:
+		if code != 200 {
+			t.Error("pull", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("pull blocked on renewal")
+		close(release)
+		<-done
+		<-pulled
+		return
+	}
+	close(release)
+	<-done
+}
+
+func TestRunnerAdmissionDeadline(t *testing.T) {
+	o := newServerRunnerOrg(t)
+	o.h.workers.wait = 100 * time.Millisecond
+	a := o.attachServerRunner(t, testRunnerToken, 201)
+	job := o.add(t, "abir")
+	snapshot := o.h.workers.githubAccess
+	o.h.workers.githubAccess = func() (map[string]bool, error) { time.Sleep(150 * time.Millisecond); return snapshot() }
+	o.request(t, "GET", "/v1/workers/pull", a.Credential, nil, 204, nil)
+	if held, err := o.h.workers.desk.HasLiveHold(job.ID); held || err != nil {
+		t.Fatal("late reservation")
+	}
+}
+
+func TestRunnerAdmissionSavedTier(t *testing.T) {
+	o := newServerRunnerOrg(t)
+	o.h.workers.wait = time.Second
+	a := o.attachServerRunner(t, testRunnerToken, 201)
+	job := o.add(t, "abir")
+	if err := o.st.Update(job.ID, func(it *factory.Item) error {
+		it.Origin, it.Author, it.Num, it.Tier = factory.OriginForge, "visitor", 17, ""
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	resolved := make(chan struct{}, 1)
+	reader := http.Client{Transport: githubTransport(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		select {
+		case resolved <- struct{}{}:
+		default:
+		}
+		return nil, io.ErrUnexpectedEOF
+	})}
+	o.st.SetTierResolver(func(ctx context.Context, it factory.Item) (factory.Tier, time.Time, error) {
+		req, _ := http.NewRequestWithContext(ctx, "GET", "https://api.github.com/user", nil)
+		_, err := reader.Do(req)
+		return "", time.Time{}, err
+	})
+	var pull api.WorkerPull
+	o.request(t, "GET", "/v1/workers/pull", a.Credential, nil, 200, &pull)
+	if !api.ToItem(pull.Job).RefusesWrite() {
+		t.Fatal("worker received write permission for an unknown author")
+	}
+	if calls.Load() != 0 {
+		t.Fatal("pull contacted GitHub")
+	}
+	if it, err := o.st.GetSaved(job.ID); err != nil || !it.RefusesWrite() {
+		t.Fatal("unknown author permitted")
+	}
+	select {
+	case <-resolved:
+	case <-time.After(5 * time.Second):
+		t.Fatal("background pass did not look up the author")
 	}
 }

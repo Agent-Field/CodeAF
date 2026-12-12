@@ -44,3 +44,18 @@ func (st *Store) SetAvailableRepos(out AvailableRepos) error {
 		return writeAtomic(filepath.Join(st.root, "available-repos.json"), data)
 	})
 }
+
+// FailedDiscovery holds only the shared reader's identity hash. A status
+// read need not load the repository list or walk its pages again.
+func (st *Store) FailedDiscovery() (string, error) {
+	data, err := os.ReadFile(filepath.Join(st.root, "github-discovery-failed"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	return string(data), err
+}
+
+// SetFailedDiscovery changes the receipt independently of the last good list.
+func (st *Store) SetFailedDiscovery(identity string) error {
+	return writeAtomic(filepath.Join(st.root, "github-discovery-failed"), []byte(identity))
+}

@@ -1208,6 +1208,27 @@ type floorLook struct {
 // settleJobs is run at deadlines, before reads and after a restart. Consent is
 // locked across processes so two servers cannot open the same decision twice.
 func (h *Handler) settleJobs(approvalsOnly bool, held []lease.Lease) {
+	h.settleFloor(approvalsOnly, held, false)
+}
+
+// Some settlement actions reopen jobs through write admission. Leave
+// those jobs for a normal pass that can resolve their authors outside
+// the pull. The lease desk still sees the entire saved queue.
+func (h *Handler) scheduleTierSettlement() {
+	h.jobsMu.Lock()
+	defer h.jobsMu.Unlock()
+	if h.jobsClosed || h.tierTimer != nil {
+		return
+	}
+	h.tierTimer = time.AfterFunc(workerSettleEvery, func() {
+		h.runJobTimer()
+		h.jobsMu.Lock()
+		h.tierTimer = nil
+		h.jobsMu.Unlock()
+	})
+}
+
+func (h *Handler) settleFloor(approvalsOnly bool, held []lease.Lease, pull bool) {
 	if h.config.Store == nil {
 		return
 	}
@@ -1225,7 +1246,21 @@ func (h *Handler) settleJobs(approvalsOnly bool, held []lease.Lease) {
 	// the old ones.
 	h.rememberFloor(nil, "", time.Time{})
 	before := h.floorSignature()
-	pending, err := h.listFloor()
+	list := h.listFloor
+	deferred := false
+	if pull {
+		list = func() ([]factory.Item, error) {
+			items, err := h.config.Store.ListSharedSaved()
+			n := len(items)
+			items = slices.DeleteFunc(items, store.NeedsTier)
+			if len(items) != n {
+				deferred = true
+				h.scheduleTierSettlement()
+			}
+			return items, err
+		}
+	}
+	pending, err := list()
 	if err != nil {
 		return
 	}
@@ -1288,7 +1323,7 @@ func (h *Handler) settleJobs(approvalsOnly bool, held []lease.Lease) {
 		// Nothing to settle, so the next request can skip the decode until
 		// a document this look depends on changes or a deadline arrives.
 		// A signature that moved during the read is left unremembered.
-		if after := h.floorSignature(); sweep && after != "" && after == before {
+		if after := h.floorSignature(); sweep && !deferred && after != "" && after == before {
 			h.rememberFloor(pending, after, watchNext)
 		}
 		return
@@ -1298,7 +1333,7 @@ func (h *Handler) settleJobs(approvalsOnly bool, held []lease.Lease) {
 		return
 	}
 	defer unlock()
-	items, err := h.listFloor()
+	items, err := list()
 	if err != nil {
 		return
 	}
@@ -1488,7 +1523,7 @@ func (h *Handler) scheduleJobTimer() {
 		return
 	}
 	// The timer only reads deadlines, so the shared listing serves it.
-	items, err := h.config.Store.ListShared()
+	items, err := h.config.Store.ListSharedSaved()
 	if err != nil {
 		return
 	}

@@ -18,8 +18,9 @@ import (
 const ViaSharedApp = "shared_app"
 const RefreshBefore = 5 * time.Minute
 
-// The server owns one home. Serialize replacements with renewal because a
-// successful exchange invalidates the old refresh token immediately.
+// Only renewals wait for the exchange. Replacements and passive reads
+// can run under the session lock and must never wait for GitHub.
+var renewalMu sync.Mutex
 var grantMu sync.Mutex
 
 func (g ReadGrant) Identity() string {
@@ -32,11 +33,19 @@ var ErrRefreshUnavailable = errors.New("GitHub renewal is temporarily unavailabl
 var ErrGrantStorage = errors.New("could not save GitHub renewal")
 
 type renewal struct {
-	pending *ReadGrant
-	retry   time.Time
+	exchanging bool
+	pending    *ReadGrant
+	retry      time.Time
 }
 
 var renewals = make(map[string]renewal)
+
+func unsavedGrant(g ReadGrant) error {
+	if g.Expired {
+		return errors.Join(ErrGrantExpired, ErrGrantStorage)
+	}
+	return ErrGrantStorage
+}
 
 // SavedGrant reads only durable state. A failed directory sync may have
 // already made a replacement visible on disk.
@@ -44,7 +53,7 @@ func SavedGrant(path string) (ReadGrant, error) {
 	grantMu.Lock()
 	defer grantMu.Unlock()
 	if renewals[path].pending != nil {
-		return ReadGrant{}, ErrGrantStorage
+		return ReadGrant{}, unsavedGrant(*renewals[path].pending)
 	}
 	return LoadReadGrant(path)
 }
@@ -52,12 +61,14 @@ func SavedGrant(path string) (ReadGrant, error) {
 // CurrentGrant is shared by the poller, setup and the originating session.
 // A refused grant remains as a receipt so no broader credential takes over.
 func CurrentGrant(ctx context.Context, path string, client http.Client, clock func() time.Time) (ReadGrant, error) {
+	renewalMu.Lock()
+	defer renewalMu.Unlock()
 	grantMu.Lock()
 	defer grantMu.Unlock()
 	state := renewals[path]
 	if state.pending != nil {
 		if saveReadGrant(path, *state.pending) != nil {
-			return ReadGrant{}, ErrGrantStorage
+			return ReadGrant{}, unsavedGrant(*renewals[path].pending)
 		}
 		delete(renewals, path)
 	}
@@ -78,7 +89,16 @@ func CurrentGrant(ctx context.Context, path string, client http.Client, clock fu
 		if now.Before(state.retry) {
 			err = ErrRefreshUnavailable
 		} else {
+			renewals[path] = renewal{exchanging: true}
+			grantMu.Unlock()
 			err = g.renew(ctx, client, now)
+			grantMu.Lock()
+			// SaveReadGrant clears the entry when another sign-in or an
+			// explicit grant replaces this reader during the exchange.
+			if !renewals[path].exchanging {
+				return LoadReadGrant(path)
+			}
+			delete(renewals, path)
 			if err != nil && !errors.Is(err, ErrGrantExpired) {
 				delay := 30 * time.Second
 				var later retryAfter
@@ -100,7 +120,7 @@ func CurrentGrant(ctx context.Context, path string, client http.Client, clock fu
 	}
 	if saveErr := saveReadGrant(path, g); saveErr != nil {
 		renewals[path] = renewal{pending: &g}
-		return ReadGrant{}, ErrGrantStorage
+		return ReadGrant{}, unsavedGrant(*renewals[path].pending)
 	}
 	delete(renewals, path)
 	return g, err

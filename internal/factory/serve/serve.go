@@ -358,6 +358,7 @@ type Handler struct {
 
 	jobsMu     sync.Mutex
 	jobsTimer  *time.Timer
+	tierTimer  *time.Timer
 	jobsClosed bool
 	jobsBusy   sync.WaitGroup
 	// judging holds the manager-when approvals being judged now, by job and
@@ -644,6 +645,9 @@ func (h *Handler) Close() {
 	if h != nil {
 		h.jobsMu.Lock()
 		h.jobsClosed = true
+		if h.tierTimer != nil {
+			h.tierTimer.Stop()
+		}
 		if h.jobsTimer != nil {
 			h.jobsTimer.Stop()
 		}
@@ -802,7 +806,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !worker || h.workerSettleDue(workerSettleWindow(r.URL.Path)) {
-			h.settleJobs(r.Method == http.MethodPost, held)
+			if worker && strings.HasSuffix(r.URL.Path, "/pull") && h.config.Store != nil {
+				h.settleFloor(false, held, true)
+			} else {
+				h.settleJobs(r.Method == http.MethodPost, held)
+			}
 		}
 	}
 	if clientID := r.Header.Get(api.JobCreateClientIDHeader); clientID != "" &&
@@ -1281,8 +1289,12 @@ func (h *Handler) link(r *http.Request) (factory.GitHubLink, error) {
 }
 
 func (h *Handler) github(w http.ResponseWriter, r *http.Request) {
-	if h.retryReader(r) != nil {
-		h.write(w, http.StatusOK, map[string]any{"factory": h.factory, "via": factorygithub.ViaSharedApp, "app": githubAppView{Problem: "The organization could not finish saving GitHub read access. Check server storage and open Sources again."}})
+	if err := h.retryReader(r); err != nil {
+		problem := "The organization could not finish saving GitHub read access. Check server storage and open Sources again."
+		if err == errReaderVerification {
+			problem = errReaderVerification.Error()
+		}
+		h.write(w, http.StatusOK, map[string]any{"factory": h.factory, "via": factorygithub.ViaSharedApp, "app": githubAppView{Problem: problem}})
 		return
 	}
 	link, err := h.link(r)

@@ -70,6 +70,16 @@ var sharedAround = []string{"repos.json", "checkouts.json"}
 // every job whose file has not changed since the last shared listing. The
 // items are shared with every other caller: see the law above.
 func (st *Store) ListShared() ([]factory.Item, error) {
+	return st.listShared(true)
+}
+
+// ListSharedSaved keeps the shared floor cache without starting or
+// waiting for author lookups during worker pulls.
+func (st *Store) ListSharedSaved() ([]factory.Item, error) {
+	return st.listShared(false)
+}
+
+func (st *Store) listShared(hydrate bool) ([]factory.Item, error) {
 	st.RecoverQueuedWorkstreamJobs()
 	entries, err := os.ReadDir(st.root)
 	if err != nil {
@@ -137,7 +147,7 @@ func (st *Store) ListShared() ([]factory.Item, error) {
 	q.mu.Unlock()
 	items := make([]factory.Item, 0, len(saved))
 	for _, it := range saved {
-		if needsTier(it) {
+		if hydrate && NeedsTier(it) {
 			// A job whose author's access is still to be looked up goes the
 			// way [Store.List] takes it, lookup and fresh read included: the
 			// lookup may write the job, and few jobs are ever waiting on one.
@@ -160,9 +170,9 @@ func (st *Store) ListShared() ([]factory.Item, error) {
 	return items, nil
 }
 
-// needsTier says whether a read of it may look up its author's access
+// NeedsTier says whether a read of it may look up its author's access
 // ([Store.hydrateTier] does nothing for any other job).
-func needsTier(it factory.Item) bool {
+func NeedsTier(it factory.Item) bool {
 	return it.Tier == "" && it.RefusesWrite() && it.Author != "" && factory.RepoOf(it) != ""
 }
 

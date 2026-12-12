@@ -38,7 +38,7 @@ func TestSoloRunnerAttachesWithoutGitHub(t *testing.T) {
 			}
 			// No GitHub: the seam has no forge at all, as on a Mac that skipped it.
 			cfg := config
-			cfg.Store, cfg.PullWait, cfg.Mode = st, time.Millisecond, tc.mode
+			cfg.Store, cfg.PullWait, cfg.Mode = st, 150*time.Millisecond, tc.mode
 			h := serve.New(factory.Seam{}, cfg)
 			t.Cleanup(h.Close)
 			body, err := json.Marshal(api.WorkerAttach{Name: "laptop", Kind: api.RunnerThisMac, TakesUnassigned: map[string]bool{lease.EveryRepo: true}})

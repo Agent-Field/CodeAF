@@ -128,7 +128,7 @@ func (h *Handler) settleMerges(sweep bool, items []factory.Item) error {
 	defer unlock()
 	doors := lease.NewDoors(h.workers.desk)
 	for _, stale := range due {
-		it, err := h.config.Store.Get(stale.ID)
+		it, err := h.config.Store.GetSaved(stale.ID)
 		if err != nil {
 			return err
 		}

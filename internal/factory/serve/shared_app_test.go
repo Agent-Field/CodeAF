@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -475,5 +476,129 @@ func TestSharedAppUnreadable(t *testing.T) {
 	raw := f.request(t, "GET", "/v1/github", owner, nil, 200, nil)
 	if !strings.Contains(raw, `"problem"`) || !strings.Contains(raw, "blocked") || !strings.Contains(raw, "choose") || strings.Contains(raw, "secret") {
 		t.Fatal("missing safe installation remedy")
+	}
+}
+
+func TestSharedAppVerificationRetry(t *testing.T) {
+	for _, recovery := range []bool{false, true} {
+		f, g := sharedFixture(t, `{"installations":[]}`)
+		var credential string
+		if recovery {
+			credential = signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+			f.now = f.now.Add(9 * time.Hour)
+			g.refreshStatus = 400
+			g.refresh = `{"error":"bad_refresh_token"}`
+			f.request(t, "GET", "/v1/me", credential, nil, 401, nil)
+		} else {
+			if err := os.Remove(f.st.Root() + "/operator.json"); err != nil {
+				t.Fatal(err)
+			}
+			link, err := f.h.NewOperatorLink(t.Context(), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			credential = operatorSecret(t, link)
+		}
+		transport := f.h.config.GitHubHTTPClient.Transport
+		down := true
+		f.h.config.GitHubHTTPClient.Transport = githubTransport(func(r *http.Request) (*http.Response, error) {
+			if down && r.URL.Path == "/user/installations" {
+				return &http.Response{StatusCode: 503, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("secret"))}, nil
+			}
+			return transport.RoundTrip(r)
+		})
+		signed := signInHandle(t, f.h, g, &f.now, "owner", credential)
+		raw := f.request(t, "GET", "/v1/github", signed, nil, 200, nil)
+		if !strings.Contains(raw, "temporar") || strings.Contains(raw, "secret") {
+			t.Error("missing temporary verification warning")
+		}
+		if grant, err := gh.LoadReadGrant(gh.GrantPath(f.cfg.TokensPath)); err != nil || grant.Token != "" {
+			t.Fatal("installed unverified reader")
+		}
+		f.h = restartIdentity(t, f.h)
+		down = false
+		f.request(t, "GET", "/v1/github", signed, nil, 200, nil)
+		if grant, err := gh.LoadReadGrant(gh.GrantPath(f.cfg.TokensPath)); err != nil || grant.SessionID != f.h.sessions.ids[sessionHash(signed)].id || grant.Token == "" {
+			t.Error("Sources did not recover reader")
+		}
+	}
+}
+
+func TestSharedAppReplacementRetry(t *testing.T) {
+	for _, newer := range []bool{false, true} {
+		f, g := sharedFixture(t, `{"installations":[]}`)
+		signed := signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+		f.now = f.now.Add(9 * time.Hour)
+		g.refreshStatus = 400
+		g.refresh = `{"error":"bad_refresh_token"}`
+		f.request(t, "GET", "/v1/me", signed, nil, 401, nil)
+		path := gh.GrantPath(f.cfg.TokensPath)
+		old, err := gh.LoadReadGrant(path)
+		if err != nil || !old.Expired {
+			t.Fatal("expected expired predecessor")
+		}
+		transport := f.h.config.GitHubHTTPClient.Transport
+		once := sync.OnceFunc(func() {
+			if err := os.Rename(path, path+".saved"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+		})
+		f.h.config.GitHubHTTPClient.Transport = githubTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/user/installations" {
+				once()
+			}
+			return transport.RoundTrip(r)
+		})
+		signed = signInHandle(t, f.h, g, &f.now, "owner", signed)
+		want := f.h.sessions.ids[sessionHash(signed)].id
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".saved", path); err != nil {
+			t.Fatal(err)
+		}
+		if newer {
+			want = "newer"
+			old.SessionID, old.Token, old.Refresh, old.Expired, old.Expires = want, "another", "other", false, f.now.Add(time.Hour)
+			if err := gh.SaveReadGrant(path, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.h = restartIdentity(t, f.h)
+		f.request(t, "GET", "/v1/github", signed, nil, 200, nil)
+		if got, err := gh.LoadReadGrant(path); err != nil || got.Expired || got.SessionID != want {
+			t.Error("wrong reader after restart", newer)
+		}
+	}
+}
+
+func TestSharedRefusalStorage(t *testing.T) {
+	f, g := sharedFixture(t, `{"installations":[]}`)
+	signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+	f.now = f.now.Add(9 * time.Hour)
+	g.refreshStatus = 400
+	g.refresh = `{"error":"invalid_grant"}`
+	path := gh.GrantPath(f.cfg.TokensPath)
+	transport := f.h.config.GitHubHTTPClient.Transport
+	f.h.config.GitHubHTTPClient.Transport = githubTransport(func(r *http.Request) (*http.Response, error) {
+		if err := os.Rename(path, path+".old"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		return transport.RoundTrip(r)
+	})
+	if tok, err := f.h.memberGitHub("owner"); tok != "" || !errors.Is(err, gh.ErrGrantStorage) || !errors.Is(err, errGitHubExpired) {
+		t.Fatal("lost refusal or storage failure")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.h.currentGrant(t.Context()); !errors.Is(err, gh.ErrGrantExpired) || g.refreshes != 1 {
+		t.Fatal("lost pending refusal")
 	}
 }

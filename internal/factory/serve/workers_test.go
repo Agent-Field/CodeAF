@@ -43,7 +43,7 @@ func workerSetupAs(t *testing.T, login string) *workerFixture {
 	f := &workerFixture{st: st}
 	f.clock.Store(now.UnixNano())
 	cfg := config
-	cfg.Store, cfg.PullWait = st, time.Millisecond
+	cfg.Store, cfg.PullWait = st, 150*time.Millisecond
 	cfg.LeaseOptions = lease.Options{Now: func() time.Time { return time.Unix(0, f.clock.Load()).UTC() }}
 	desk, err := lease.Open(st, cfg.LeaseOptions)
 	if err != nil {
@@ -171,7 +171,7 @@ func TestWorkerAttachOwnerFallbackOnlyOnLoopback(t *testing.T) {
 				return factory.GitHubLink{Login: tc.login}, nil
 			}}
 			cfg := config
-			cfg.Store, cfg.PullWait = st, time.Millisecond
+			cfg.Store, cfg.PullWait = st, 150*time.Millisecond
 			h := serve.New(seam, cfg)
 			t.Cleanup(h.Close)
 			body, err := json.Marshal(api.WorkerAttach{Name: "laptop", Handle: tc.handle})

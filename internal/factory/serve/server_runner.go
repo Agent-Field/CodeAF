@@ -322,6 +322,10 @@ func (h *Handler) jobDoorOpen(w http.ResponseWriter, r *http.Request, job int, r
 			h.askGitHubAccess(map[int]bool{job: true})
 		}
 	}
+	if errors.Is(err, factorygithub.ErrGrantStorage) {
+		http.Error(w, "The server could not save GitHub access. Check server storage and try again.", http.StatusForbidden)
+		return "", false
+	}
 	if err != nil {
 		http.Error(w, gitAccessUnreadable, http.StatusForbidden)
 		return "", false

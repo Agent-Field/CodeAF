@@ -264,7 +264,7 @@ func (h *Handler) watchRewrite(id int) (factory.Item, bool) {
 	if err := h.config.Store.Annotate(id, func(*factory.Item) error { return nil }); err != nil {
 		return factory.Item{}, false
 	}
-	cur, err := h.config.Store.Get(id)
+	cur, err := h.config.Store.GetSaved(id)
 	return cur, err == nil
 }
 
@@ -283,7 +283,7 @@ func (h *Handler) watchSight(it factory.Item, stall factory.Stall, facts factory
 	if err != nil || now.Before(stall.NextAt) {
 		return
 	}
-	if cur, err := h.config.Store.Get(it.ID); err == nil && cur.Stall != nil {
+	if cur, err := h.config.Store.GetSaved(it.ID); err == nil && cur.Stall != nil {
 		h.watchStall(cur, facts, now)
 	}
 }
@@ -450,7 +450,7 @@ func (h *Handler) watchTurn(it factory.Item, st factory.Stall, now time.Time) {
 	if err != nil {
 		return
 	}
-	cur, err := h.config.Store.Get(it.ID)
+	cur, err := h.config.Store.GetSaved(it.ID)
 	if err != nil || cur.Stall == nil {
 		return
 	}

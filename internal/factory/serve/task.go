@@ -128,7 +128,7 @@ func (h *Handler) prepareHeldTasks(items []factory.Item, leases []lease.Lease) [
 		if err != nil || !started {
 			continue
 		}
-		if fresh, e := h.config.Store.Get(it.ID); e == nil {
+		if fresh, e := h.config.Store.GetSaved(it.ID); e == nil {
 			items[i] = fresh
 		}
 	}
