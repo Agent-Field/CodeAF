@@ -27,7 +27,7 @@ func TestTheWorkerCarriesAStopToARunThatGoesOnElsewhere(t *testing.T) {
 	// This runner attaches with no credential from the host's own computer, which a
 	// team factory no longer allows unless it is told to.
 	trustLoopback := true
-	h := serve.New(factory.LocalSeam(st, time.Now()), serve.Config{Mode: api.FactoryTeam, LoopbackTrust: &trustLoopback, Store: st, PullWait: time.Millisecond})
+	h := serve.New(factory.LocalSeam(st, time.Now()), serve.Config{Mode: api.FactoryTeam, LoopbackTrust: &trustLoopback, Store: st, PullWait: 150 * time.Millisecond})
 	s := httptest.NewServer(h)
 	t.Cleanup(func() { s.Close(); h.Close() })
 	it, err := st.Create(factory.Item{Title: "Add Debits", State: factory.StateRunning, Assignee: "sam", WorktreeMachine: "studio",

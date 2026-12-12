@@ -139,24 +139,57 @@ func (h *Handler) runnerGitHubAccess() (map[string]bool, error) {
 			}
 		}
 	}
-	rows := sync.OnceValues(func() ([]tokens.Token, error) { return tokens.Load(h.config.TokensPath) })
 	h.sessions.mu.Lock()
 	defer h.sessions.mu.Unlock()
 	if h.sessions.err != nil {
 		return access, h.sessions.err
 	}
 	now := h.now()
+	// A nil member set means the link itself is active. Counted links
+	// instead retain exactly the people whose uses are still recorded.
+	links := sync.OnceValues(func() (map[string]map[string]bool, error) {
+		rows, err := tokens.Load(h.config.TokensPath)
+		if err != nil {
+			return nil, err
+		}
+		index := make(map[string]map[string]bool, len(rows))
+		for _, row := range rows {
+			if row.Counted() {
+				members := make(map[string]bool)
+				for _, j := range row.Members() {
+					members[j.Profile.Handle] = true
+				}
+				index[row.ID] = members
+			} else if linkActive(row, now) {
+				index[row.ID] = nil
+			}
+		}
+		return index, nil
+	})
 	var unknown error
 	for _, s := range h.sessions.ids {
 		person := profileHandle(s)
 		if person == "" || access[person] || !s.hasGitHubAccess(now) {
 			continue
 		}
-		if ok, err := h.sessionUsabilityWithRows(s, rows); err != nil {
+		if ok, err := h.sessionAlive(s); err != nil {
 			unknown = err
-		} else if ok {
-			access[person] = true
+			continue
+		} else if !ok {
+			continue
 		}
+		if s.tokenID != "" {
+			index, err := links()
+			if err != nil {
+				unknown = err
+				continue
+			}
+			members, found := index[s.tokenID]
+			if !found || members != nil && !members[s.profile.Handle] {
+				continue
+			}
+		}
+		access[person] = true
 	}
 	return access, unknown
 }
@@ -292,14 +325,11 @@ func (h *Handler) jobDoorOpen(w http.ResponseWriter, r *http.Request, job int, r
 		http.Error(w, jobGitNotHeld, http.StatusServiceUnavailable)
 		return "", false
 	}
-	var hold lease.Lease
+	holds := false
 	for _, l := range held {
-		if l.Job == job && factory.NormalizeHandle(l.Handle) == factory.ServerRunnerHandle {
-			hold = l
-			break
-		}
+		holds = holds || l.Job == job && factory.NormalizeHandle(l.Handle) == factory.ServerRunnerHandle
 	}
-	if hold.ID == "" {
+	if !holds {
 		http.Error(w, jobGitNotHeld, http.StatusForbidden)
 		return "", false
 	}
@@ -315,18 +345,7 @@ func (h *Handler) jobDoorOpen(w http.ResponseWriter, r *http.Request, job int, r
 		return "", false
 	}
 	key, err = h.memberGitHub(it.Person())
-	// Release only the lease we checked before the exchange. A replacement
-	// runner may already have taken the job while GitHub was answering.
-	if errors.Is(err, errGitHubExpired) || err == nil && key == "" {
-		if h.workers.desk.HandBack(hold.ID, hold.Worker) == nil {
-			h.askGitHubAccess(map[int]bool{job: true})
-		}
-	}
-	if errors.Is(err, factorygithub.ErrGrantStorage) {
-		http.Error(w, "The server could not save GitHub access. Check server storage and try again.", http.StatusForbidden)
-		return "", false
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, errGitHubExpired) {
 		http.Error(w, gitAccessUnreadable, http.StatusForbidden)
 		return "", false
 	}

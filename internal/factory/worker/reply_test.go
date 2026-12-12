@@ -29,7 +29,7 @@ func TestTwoWorkersDeliverRepliesAndReportTheirManagerLines(t *testing.T) {
 	// The test says a person's words to the factory with no sign-in, as the host's
 	// own person on this computer; a team factory's default no longer allows that.
 	trustLoopback := true
-	h := serve.New(seam, serve.Config{Mode: api.FactoryTeam, LoopbackTrust: &trustLoopback, Store: st, PullWait: time.Millisecond})
+	h := serve.New(seam, serve.Config{Mode: api.FactoryTeam, LoopbackTrust: &trustLoopback, Store: st, PullWait: 150 * time.Millisecond})
 	s := httptest.NewServer(h)
 	t.Cleanup(func() { s.Close(); h.Close() })
 	ctx, cancel := context.WithCancel(context.Background())

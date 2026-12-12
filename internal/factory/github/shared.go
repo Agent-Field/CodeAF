@@ -33,7 +33,7 @@ var ErrRefreshUnavailable = errors.New("GitHub renewal is temporarily unavailabl
 var ErrGrantStorage = errors.New("could not save GitHub renewal")
 
 type renewal struct {
-	exchanging bool
+	exchanging chan struct{}
 	pending    *ReadGrant
 	retry      time.Time
 }
@@ -89,13 +89,15 @@ func CurrentGrant(ctx context.Context, path string, client http.Client, clock fu
 		if now.Before(state.retry) {
 			err = ErrRefreshUnavailable
 		} else {
-			renewals[path] = renewal{exchanging: true}
+			done := make(chan struct{})
+			defer close(done)
+			renewals[path] = renewal{exchanging: done}
 			grantMu.Unlock()
 			err = g.renew(ctx, client, now)
 			grantMu.Lock()
 			// SaveReadGrant clears the entry when another sign-in or an
 			// explicit grant replaces this reader during the exchange.
-			if !renewals[path].exchanging {
+			if renewals[path].exchanging != done {
 				return LoadReadGrant(path)
 			}
 			delete(renewals, path)
@@ -176,10 +178,10 @@ func RefreshDevice(ctx context.Context, client http.Client, id, refresh string) 
 	}
 	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&pair)
 	switch pair.Error {
-	case "bad_refresh_token", "expired_token", "invalid_grant", "access_denied", "revoked_token", "invalid_refresh_token":
+	case "bad_refresh_token", "expired_token", "invalid_grant":
 		return DeviceExchange{}, ErrGrantExpired
 	}
-	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+	if resp.StatusCode == 401 {
 		return DeviceExchange{}, ErrGrantExpired
 	}
 	if err != nil || resp.StatusCode != 200 || pair.Error != "" || pair.AccessToken == "" {

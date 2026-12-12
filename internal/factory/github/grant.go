@@ -90,13 +90,40 @@ type sealedGrant struct {
 
 // SaveReadGrant replaces a private file so concurrent readers see complete credentials.
 func SaveReadGrant(path string, grant ReadGrant) error {
+	_, err := ReplaceReadGrant(path, grant, nil)
+	return err
+}
+
+// ReplaceReadGrant lets the server persist the outgoing session's credentials
+// before replacing its reader. A busy caller retries after the returned
+// channel closes, releasing the session lock before waiting.
+func ReplaceReadGrant(path string, grant ReadGrant, preserve func(ReadGrant) (<-chan struct{}, error)) (<-chan struct{}, error) {
 	grantMu.Lock()
 	defer grantMu.Unlock()
+	if preserve != nil {
+		state := renewals[path]
+		if state.exchanging != nil {
+			return state.exchanging, nil
+		}
+		var previous ReadGrant
+		if state.pending != nil {
+			previous = *state.pending
+		} else {
+			var err error
+			previous, err = LoadReadGrant(path)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if wait, err := preserve(previous); wait != nil || err != nil {
+			return wait, err
+		}
+	}
 	if err := saveReadGrant(path, grant); err != nil {
-		return err
+		return nil, err
 	}
 	delete(renewals, path)
-	return nil
+	return nil, nil
 }
 
 func saveReadGrant(path string, grant ReadGrant) error {

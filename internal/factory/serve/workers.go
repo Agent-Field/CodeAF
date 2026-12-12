@@ -605,9 +605,8 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		h.sweepQuietRunners(worker)
 		var access map[string]bool
 		var accessErr error
-		if lease.ServerRunner(worker) {
-			access, accessErr = h.workers.githubAccess()
-		}
+		needSnapshot := lease.ServerRunner(worker)
+	recheck:
 		if !time.Now().Before(deadline) || ctx.Err() != nil {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -660,9 +659,17 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
+		if needSnapshot {
+			// Snapshot outside the worker lock so other slots can report or
+			// pull. Capacity and credentials must be checked again afterwards.
+			h.workers.mu.RUnlock()
+			access, accessErr = h.workers.githubAccess()
+			needSnapshot = false
+			goto recheck
+		}
 		orgCapErr := h.checkOrgMonthlyCap(0)
 		githubAsks := map[int]bool{}
-		accessBlocked := false
+		accessBlocked, tierBlocked := false, false
 		pullLooks.Add(1)
 		spendBlocked := false
 		var held lease.Lease
@@ -679,6 +686,10 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 					return lease.ErrNoJob
 				}
 				held, err = h.workers.desk.PullWithSpendAdmission(worker, orgCapErr == nil, func(it factory.Item) bool {
+					if store.NeedsTier(it) {
+						tierBlocked = true
+						return false
+					}
 					allowed := false
 					if policyErr == nil {
 						gate, err := periodGate()
@@ -707,12 +718,15 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		// A member's job the server runner left for want of its starter's
 		// GitHub access asks the starter, now the pull's locks are let go.
 		h.askGitHubAccess(githubAsks)
+		if tierBlocked {
+			h.scheduleTierSettlement()
+		}
 		if h.workerSessionRefused(w, err) {
 			return
 		}
 		// A spend denial can clear while the files stay unchanged, including
 		// when UTC rolls into the next month.
-		if time.Now().Before(deadline) && ctx.Err() == nil && idle && orgCapErr == nil && !spendBlocked && !accessBlocked && errors.Is(err, lease.ErrNoJob) {
+		if time.Now().Before(deadline) && ctx.Err() == nil && idle && orgCapErr == nil && !spendBlocked && !accessBlocked && !tierBlocked && errors.Is(err, lease.ErrNoJob) {
 			h.workers.keepIdle(worker.ID, look)
 		}
 		if err == nil {

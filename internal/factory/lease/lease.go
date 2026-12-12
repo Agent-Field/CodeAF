@@ -408,7 +408,7 @@ func (d *Desk) reserve(doc *document, worker Worker, taken *Lease, candidateRepo
 	blocked := false
 	stopRule := d.atBudgetStop()
 	err := d.store.Update(taken.Job, func(it *factory.Item) error {
-		if !eligible(*it, worker) {
+		if !eligible(*it, worker) || store.NeedsTier(*it) {
 			return ErrNoJob
 		}
 		if err := d.store.CheckJobTeamExecution(*it, ""); err != nil {

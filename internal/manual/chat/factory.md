@@ -368,7 +368,7 @@ A team server can use the shared Agent-Field GitHub App. Set `CODEAF_GITHUB_CLIE
 
 After a switch from an OAuth app or a refused renewal, sign in with the same GitHub account on the existing connection. You do not need another invitation. Hosted chats and jobs use your current GitHub sign-in unless you saved your own GitHub key. The picker skips suspended installations. If it cannot read any installation, it keeps the last list. Check Sources for the affected account and ask its owner to check the App and choose repositories.
 
-**Add repos** lists the repositories the owner can open across the App's visible installations. **Choose repos on GitHub** opens installation settings or, if there are no installations yet, the install page. The server renews the owner's read access even after sign-out. If GitHub refuses renewal, the owner signs in again. Jobs use the GitHub access of the person who started them.
+**Add repos** lists the repositories the owner can open across the App's visible installations. **Choose repos on GitHub** opens installation settings or, if there are no installations yet, the install page. The server renews the owner's read access even after sign-out. A temporary GitHub error leaves the sign-in available for retry. If GitHub refuses renewal permanently, the owner signs in again. Jobs use the GitHub access of the person who started them.
 
 ## Sources reports temporary GitHub App verification or an incomplete repository list
 
@@ -449,7 +449,9 @@ In an organization's factory the operator can make one of their own runners **th
 
 In an organization, Factory runs on the organization server. Its stack's runner joins the server as **the organization's server runner** on its own (the operator's `CODEAF_ORG_RUNNER_URL`), with its Factory service access and no person's sign-in, and starts its AgentField node when it registers. It takes any member's job; a person's own runner still takes only that person's jobs. Each job runs as the member who started it: its model calls are the job's own at the Factory model door, and its git goes through the server with that member's GitHub access.
 
-A job whose starter has no GitHub access on the server waits in Needs you: "This job runs as you on the organization's server, and you have no GitHub access there yet." Only the starter answers. Sign in with GitHub or add your GitHub access in Settings, then answer yes and the job goes back to the queue; a yes before that is refused with "You still have no GitHub access on the organization's server." No stops the job. The Computers list shows the server runner, owned by the organization, to admins and the operator.
+An older queued job with an unresolved GitHub author waits while the server checks the author’s permissions. If GitHub access expires during a run, the runner can still report its results and spending.
+
+A queued job whose starter has no GitHub access on the server waits in Needs you: "This job runs as you on the organization's server, and you have no GitHub access there yet." Only the starter answers. Sign in with GitHub or add your GitHub access in Settings, then answer yes and the job goes back to the queue; a yes before that is refused with "You still have no GitHub access on the organization's server." No stops the job. The Computers list shows the server runner, owned by the organization, to admins and the operator.
 
 ### a runner's model provider — needs a model provider, provider base URL is required
 

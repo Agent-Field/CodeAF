@@ -25,9 +25,13 @@ Even on an unchanged OAuth deployment, the server retires hosted GitHub copies
 saved from sign-ins. Those rows disappear from the hosted key list. Hosted git
 and jobs use the person's live GitHub sign-in unless they saved their own key.
 
-Runner pulls use saved access and author permissions. A slow GitHub renewal
-no longer delays other runners. A refused renewal returns the job to its
-starter for access even if the server cannot save the refusal.
+Replacing the reader preserves a live operator session's renewed credentials.
+A temporary GitHub refusal leaves the sign-in available for retry.
+
+Runner pulls skip jobs awaiting an author permission check and reuse idle
+results before reading credentials. Queued jobs without GitHub access ask
+their starter for access. If access expires during a run, the runner keeps
+its lease to report results and spending.
 
 If the process stops after GitHub rotates the reader's refresh token but before
 the server saves it, reading stops. The operator signs in again to restore it.

@@ -382,10 +382,25 @@ func (h *Handler) sessionUsable(session accessSession) bool {
 }
 
 func (h *Handler) sessionUsability(session accessSession) (bool, error) {
-	return h.sessionUsabilityWithRows(session, func() ([]tokens.Token, error) { return h.tokenRows(), nil })
+	if ok, err := h.sessionAlive(session); !ok || err != nil || session.tokenID == "" {
+		return ok, err
+	}
+	now := h.now()
+	for _, row := range h.tokenRows() {
+		if row.ID != session.tokenID {
+			continue
+		}
+		if row.Counted() {
+			return session.profile == nil || row.Has(session.profile.Handle), nil
+		}
+		if linkActive(row, now) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
-func (h *Handler) sessionUsabilityWithRows(session accessSession, rows func() ([]tokens.Token, error)) (bool, error) {
+func (h *Handler) sessionAlive(session accessSession) (bool, error) {
 	if session.githubExpired || !h.now().Before(session.expires) {
 		return false, nil
 	}
@@ -397,34 +412,13 @@ func (h *Handler) sessionUsabilityWithRows(session accessSession, rows func() ([
 	// A password person's session lives only while their account does, at
 	// the password it was made with: an operator who removes them, a change
 	// and a reset each end it. A file that cannot be read is not usable now.
-	if alive, err := h.passwordSessionAlive(session); !alive || err != nil {
-		return false, err
-	}
-	if session.tokenID == "" {
-		return true, nil
-	}
-	now := h.now()
-	links, err := rows()
-	if err != nil {
-		return false, err
-	}
-	for _, row := range links {
-		if row.ID != session.tokenID {
-			continue
-		}
-		// A link with its own use limit invites people; it does not hold their
-		// sessions. Revoke or expiry stops new joins, and a person leaves
-		// through the session's own expiry or the operator removing them.
-		// Only while the row still counts the person: a use given back removes
-		// them, and a session of theirs left behind must not outlive it.
-		if row.Counted() {
-			return session.profile == nil || row.Has(session.profile.Handle), nil
-		}
-		if !row.Revoked && ((row.Operator && !row.Joined.IsZero()) || row.Expires.IsZero() || now.Before(row.Expires)) {
-			return true, nil
-		}
-	}
-	return false, nil
+	return h.passwordSessionAlive(session)
+}
+
+// Counted links keep their members after expiry or revocation. Only
+// older links and operator claims require the link itself to stay active.
+func linkActive(row tokens.Token, now time.Time) bool {
+	return !row.Revoked && ((row.Operator && !row.Joined.IsZero()) || row.Expires.IsZero() || now.Before(row.Expires))
 }
 
 // refuseToken answers 401 for a secret that was presented and refused.

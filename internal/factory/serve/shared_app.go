@@ -114,6 +114,43 @@ func (h *Handler) clearPendingReaders() bool {
 	return changed
 }
 
+// The session and grant locks keep a poll from rotating the pair between
+// this save and replacement. A session renewal must finish its own write first.
+func (h *Handler) preserveReader(g gh.ReadGrant) (<-chan struct{}, error) {
+	if g.SessionID == "" || g.ClientID != h.config.GitHubClientID || g.Expired {
+		return nil, nil
+	}
+	for hash, s := range h.sessions.ids {
+		if s.id != g.SessionID || s.githubClientID != g.ClientID || profileHandle(s) != g.Login || s.githubExpired {
+			continue
+		}
+		if flight := h.sessions.refreshing[hash]; flight != nil {
+			return flight.done, nil
+		}
+		if ok, err := h.sessionUsability(s); !ok || err != nil {
+			return nil, err
+		}
+		if s.githubToken == g.Token && s.githubRefresh == g.Refresh {
+			return nil, nil
+		}
+		s.githubToken, s.githubRefresh = g.Token, g.Refresh
+		s.githubExpires, s.refreshExpires = g.Expires, g.RefreshExpires
+		return nil, h.saveRotation(hash, s)
+	}
+	return nil, nil
+}
+
+func (h *Handler) waitForReader(ctx context.Context, done <-chan struct{}) error {
+	h.sessions.mu.Unlock()
+	defer h.sessions.mu.Lock()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // A reader failure cannot undo a claim. The pending session survives a
 // restart, and an event retry must never overwrite a rotated grant.
 func (h *Handler) finishReader(r *http.Request, hash string) error {
@@ -161,8 +198,15 @@ func (h *Handler) finishReaderLocked(r *http.Request, hash string) error {
 	}
 	if s.readerPending && existing.SessionID != s.id {
 		grant := gh.ReadGrant{Token: s.githubToken, Login: profileHandle(s), GrantedAt: h.now(), Refresh: s.githubRefresh, Expires: s.githubExpires, RefreshExpires: s.refreshExpires, ClientID: s.githubClientID, SessionID: s.id}
-		if err := gh.SaveReadGrant(path, grant); err != nil {
+		wait, err := gh.ReplaceReadGrant(path, grant, h.preserveReader)
+		if err != nil {
 			return err
+		}
+		if wait != nil {
+			if err := h.waitForReader(r.Context(), wait); err != nil {
+				return err
+			}
+			return h.finishReaderLocked(r, hash)
 		}
 	}
 	if s.readerPending {

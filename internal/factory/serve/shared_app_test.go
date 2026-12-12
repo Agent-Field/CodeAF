@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -600,5 +601,101 @@ func TestSharedRefusalStorage(t *testing.T) {
 	}
 	if _, err := f.h.currentGrant(t.Context()); !errors.Is(err, gh.ErrGrantExpired) || g.refreshes != 1 {
 		t.Fatal("lost pending refusal")
+	}
+}
+
+func TestDisplacedReaderKeepsRotation(t *testing.T) {
+	for _, path := range []string{"sign-in", "retry", "explicit during exchange"} {
+		t.Run(path, func(t *testing.T) {
+			f, g := sharedFixture(t, `{"installations":[]}`)
+			signed := signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+			f.now = f.now.Add(8 * time.Hour)
+			expires := f.now.Add(8 * time.Hour)
+			var wantID string
+			transport := f.h.config.GitHubHTTPClient.Transport
+			if path == "explicit during exchange" {
+				entered, release := make(chan struct{}), make(chan struct{})
+				f.h.config.GitHubHTTPClient.Transport = githubTransport(func(r *http.Request) (*http.Response, error) {
+					resp, err := transport.RoundTrip(r)
+					if r.URL.Path == "/login/oauth/access_token" {
+						close(entered)
+						<-release
+					}
+					return resp, err
+				})
+				rotated := make(chan error, 1)
+				go func() { _, err := f.h.currentGrant(t.Context()); rotated <- err }()
+				select {
+				case <-entered:
+				case <-time.After(5 * time.Second):
+					close(release)
+					t.Fatal("no background renewal")
+				}
+				saved := make(chan error, 1)
+				go func() {
+					saved <- f.h.keepReadGrant(httptest.NewRequest("PUT", "/v1/github/grant", nil), gh.ReadGrant{Login: "owner", Token: "explicit", GrantedAt: f.now})
+				}()
+				select {
+				case <-saved:
+					close(release)
+					<-rotated
+					t.Fatal("replacement overtook the exchange")
+				case <-time.After(100 * time.Millisecond):
+				}
+				close(release)
+				if err := <-rotated; err != nil {
+					t.Fatal(err)
+				}
+				if err := <-saved; err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if _, err := f.h.currentGrant(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if path == "retry" {
+					f.h.config.GitHubHTTPClient.Transport = githubTransport(func(r *http.Request) (*http.Response, error) {
+						if r.URL.Path == "/user/installations" {
+							return nil, io.ErrUnexpectedEOF
+						}
+						return transport.RoundTrip(r)
+					})
+				}
+				next := signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+				wantID = f.h.sessions.ids[sessionHash(next)].id
+				if path == "retry" {
+					f.h.config.GitHubHTTPClient.Transport = transport
+					f.request(t, "GET", "/v1/github", next, nil, 200, nil)
+				}
+			}
+			f.h = restartIdentity(t, f.h)
+			s := f.h.sessions.ids[sessionHash(signed)]
+			if s.githubToken != "github-new-secret" || s.githubRefresh != "github-new-refresh" || !s.githubExpires.Equal(expires) || g.refreshes != 1 {
+				t.Fatal("displaced session lost rotation")
+			}
+			if grant, err := gh.LoadReadGrant(gh.GrantPath(f.cfg.TokensPath)); err != nil || grant.SessionID != wantID || wantID == "" && grant.Token != "explicit" {
+				t.Fatal("replacement lost")
+			}
+		})
+	}
+}
+
+func TestTemporaryRefreshRefusal(t *testing.T) {
+	for _, login := range []string{"owner", "member"} {
+		f, g := sharedFixture(t, `{"installations":[]}`)
+		signed := signInHandle(t, f.h, g, &f.now, login, f.cfg.AccessToken)
+		f.now = f.now.Add(9 * time.Hour)
+		g.refreshStatus = 403
+		for _, body := range []string{`{}`, `{"error":"access_denied"}`, `{"error":"invalid_refresh_token"}`, `{"error":"revoked_token"}`} {
+			g.refresh = body
+			f.request(t, "GET", "/v1/me", signed, nil, 502, nil)
+			f.now = f.now.Add(time.Minute)
+		}
+		g.refreshStatus = 200
+		g.refresh = `{"access_token":"github-new-secret","refresh_token":"github-new-refresh","expires_in":28800}`
+		f.request(t, "GET", "/v1/me", signed, nil, 200, nil)
+		if g.refreshes != 5 {
+			t.Fatal("renewal did not retry")
+		}
 	}
 }
