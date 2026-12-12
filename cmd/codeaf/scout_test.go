@@ -165,11 +165,14 @@ func scoutStubRun(t *testing.T, dir string) {
 	var got struct {
 		OK                        bool
 		Stop, Answer, Text, Model string
-		Turns                     int
+		Turns, Calls              int
 		Tokens                    envelopeTokens
 		Citations                 []scoutCitation
 	}
-	if err := json.Unmarshal(out.Bytes(), &got); err != nil || code != 0 || !got.OK || got.Stop != "done" || got.Answer != "Lookup is in src/a.go:2." || got.Text != got.Answer || got.Model != "ollama/local" || got.Turns != 2 || got.Tokens.In != 30 || got.Tokens.Out != 7 || len(got.Citations) != 1 || !got.Citations[0].OK {
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || code != 0 || !got.OK || got.Stop != "done" ||
+		got.Answer != "Lookup is in src/a.go:2." || got.Text != got.Answer || got.Model != "ollama/local" ||
+		got.Turns != 2 || got.Calls != 2 || got.Tokens.In != 30 || got.Tokens.Out != 7 ||
+		len(got.Citations) != 1 || !got.Citations[0].OK {
 		t.Fatalf("code %d: %s (%v)", code, out.String(), err)
 	}
 }
@@ -239,5 +242,37 @@ func TestScoutRateLimit(t *testing.T) {
 	var out bytes.Buffer
 	if code := scoutMain([]string{"question", "--model", "z-ai/glm-5.3-flash", "--json", "--timeout", "10s"}, &out); code != 3 || !strings.Contains(out.String(), `"stop":"budget"`) {
 		t.Fatalf("code %d: %s", code, out.String())
+	}
+}
+
+func TestScoutStops(t *testing.T) {
+	for _, tt := range []struct {
+		stop         string
+		code, status int
+		body         string
+	}{
+		{"question", 4, 200, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Question: Which module?"}}]}`},
+		{"turn-cap", 3, 200, `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"a","type":"function","function":{"name":"ls","arguments":"{}"}}]}}]}`},
+		{"budget", 3, 402, `{"error":{"message":"insufficient quota","code":402}}`},
+		{"incomplete", 2, 401, `{"error":{"message":"unauthorized","code":401}}`},
+	} {
+		t.Run(tt.stop, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.status)
+				fmt.Fprint(w, tt.body)
+			}))
+			defer server.Close()
+			home := t.TempDir()
+			t.Setenv("CODEAF_HOME", home)
+			t.Setenv("CODEAF_PROFILE_DIR", home)
+			t.Setenv("OPENROUTER_API_KEY", "test-key")
+			t.Setenv("CODEAF_BASE_URL", server.URL)
+			var out bytes.Buffer
+			code := scoutMain([]string{"question", "--model", "test/model", "--json", "--max-turns", "1", "--timeout", "10s"}, &out)
+			if code != tt.code || !strings.Contains(out.String(), `"stop":"`+tt.stop+`"`) {
+				t.Fatalf("exit %d: %s", code, out.String())
+			}
+		})
 	}
 }

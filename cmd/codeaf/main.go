@@ -609,20 +609,17 @@ Talk to it — a surface you sit in front of
       pick an earlier conversation by name and open it — /resume inside the chat
 
 Hand it work — nobody is watching, the answer is on stdout
-  codeaf do   "<task>" [--db path] [--keep] [--dir dir] [--timeout 15m]
-              [--json] [--yes-spend] [--model slug] [--plan-model slug]
-              [--check-model slug] [--slots N] [--best|--cheap]
-              [--pin seat=model[@provider]]
+  codeaf do   "<task>" [--db path] [--keep] [--dir dir] [--timeout 15m] [--json]
+              [--yes-spend] [--model slug] [--check-model slug] [--slots N]
+              [--plan-model slug] [--best|--cheap] [--pin seat=model[@provider]]
               [--context-fill 60] [--completion-reserve 65536] [--debug]
       do one task and exit — the same living agent the chat runs, unwatched
   codeaf exec ["<prompt>"] [--dir dir] [--system text] [--max-turns N]
-              [--token-budget N] [--timeout 15m] [--model slug]
-              [--context-fill N] [--completion-reserve N] [--json]
-              [--out file] [--debug]
+              [--token-budget N] [--timeout 15m] [--model slug] [--out file]
+              [--context-fill N] [--completion-reserve N] [--json] [--debug]
       run one worker for one pass, with no planning at all
   codeaf scout "<question>" [--dir dir] [--model slug] [--max-turns N]
-               [--timeout 5m] [--json]
-      answer a read-only code question with checked path:line citations
+               [--timeout 5m] [--json]  read-only lookup with path:line evidence
   codeaf run  <program> --input <file.json|-> [--dir dir] [--model slug]
               [--journal path] [--json]
       run a saved program: typed input and output; unanswered questions stop it
