@@ -87,6 +87,12 @@ func (h *Handler) signedGitHub(handle string) (string, error) {
 		return "", nil
 	}
 	if err := h.refreshSession(context.Background(), key, &latest); err != nil {
+		// Renewal drops the lock and can outlast the token or the session.
+		current := h.sessions.ids[key]
+		if errors.Is(err, factorygithub.ErrRefreshUnavailable) && current.id == latest.id &&
+			current.githubToken != "" && h.sessionUsable(current) && h.now().Before(current.githubExpires) {
+			return current.githubToken, nil
+		}
 		return "", err
 	}
 	return latest.githubToken, nil

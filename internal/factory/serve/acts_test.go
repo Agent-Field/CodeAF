@@ -1014,3 +1014,25 @@ func TestActsAreTheJobsPersonsOnly(t *testing.T) {
 		t.Fatalf("with no sign-in the act reads %+v, writes %q", a, f.github.Writes())
 	}
 }
+
+func TestApprovedActDuringRefreshOutage(t *testing.T) {
+	f := newActsFloor(t)
+	f.team = true
+	f.h.Close()
+	f.open()
+	g := &fakeGitHub{t: t, refreshStatus: 503}
+	f.h.config.GitHubClientID, f.h.config.GitHubHTTPClient = "client", g.client()
+	f.h.sessions.mu.Lock()
+	f.h.sessions.ids[sessionHash("member")] = accessSession{
+		profile: &api.Profile{Handle: "me"}, expires: f.clock().Add(time.Hour),
+		githubToken: "person-token", githubRefresh: "github-refresh-secret", githubExpires: f.clock().Add(time.Minute),
+	}
+	f.h.sessions.mu.Unlock()
+	it := f.job(factory.AutonomyManual, func(it *factory.Item) {
+		it.Acts = []factory.PublicAct{{ID: "act_1", Kind: factory.ActKindComment, Text: "Ready.\n\n" + factory.PublicActFooter, By: factory.ActByYou, State: factory.ActApproved, ApprovedBy: "me"}}
+	})
+	f.pass()
+	if a := f.sent(it.ID).Acts[0]; a.State != factory.ActDone || len(f.github.Writes()) != 1 || g.refreshes == 0 {
+		t.Fatalf("act %s (%s), writes %d, refreshes %d", a.State, a.Error, len(f.github.Writes()), g.refreshes)
+	}
+}

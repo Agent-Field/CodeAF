@@ -643,3 +643,45 @@ func TestRunnerTierBackoffListings(t *testing.T) {
 		t.Fatalf("pull during backoff caused %d full listings", n)
 	}
 }
+
+func TestRunnerGitDuringRefreshOutage(t *testing.T) {
+	o := newServerRunnerOrg(t)
+	attached := o.attachServerRunner(t, testRunnerToken, 201)
+	job := o.add(t, "abir")
+	o.request(t, "GET", "/v1/workers/pull", attached.Credential, nil, 200, nil)
+
+	g := &fakeGitHub{t: t, refreshStatus: 503}
+	o.h.config.GitHubHTTPClient = g.client()
+	hash := sessionHash(o.tokens["abir"])
+	o.h.sessions.mu.Lock()
+	s := o.h.sessions.ids[hash]
+	s.githubRefresh, s.githubExpires = "github-refresh-secret", o.now.Add(time.Second)
+	o.h.sessions.ids[hash] = s
+	o.h.sessions.mu.Unlock()
+
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pass, ok := r.BasicAuth(); !ok || pass == "" || pass != s.githubToken {
+			t.Error("git did not use the member's current token")
+		}
+		io.WriteString(w, "0000")
+	}))
+	defer up.Close()
+	old := runnerGitHostsHook
+	runnerGitHostsHook = []string{up.URL}
+	defer func() { runnerGitHostsHook = old }()
+	path := api.FactoryGitPath + strconv.Itoa(job.ID) + "/" + strings.TrimPrefix(up.URL, "http://") + "/acme/api.git/info/refs?service=git-upload-pack"
+	git := func() int {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Authorization", gitBasic(testRunnerToken))
+		w := httptest.NewRecorder()
+		o.h.ServeHTTP(w, r)
+		return w.Code
+	}
+	if code := git(); code != 200 || g.refreshes != 1 {
+		t.Errorf("before expiry: git %d, refreshes %d", code, g.refreshes)
+	}
+	o.now = o.now.Add(2 * time.Second)
+	if code := git(); code != 403 || g.refreshes != 2 {
+		t.Errorf("after expiry: git %d, refreshes %d", code, g.refreshes)
+	}
+}

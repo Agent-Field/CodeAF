@@ -34,7 +34,9 @@ Runner pulls allow approval-only jobs through while author permissions are
 unresolved. Only steps that run for the job count. Pulls skip repeat listings
 on an unchanged queue until the next permission retry. Queued jobs without GitHub access ask
 their starter for access. If access expires during a run, the runner keeps
-its lease to report results and spending.
+its lease to report results and spending. During a temporary renewal failure,
+runners and approved GitHub actions keep using the member's current token
+until it expires, even without a hosted copy.
 
 If the process stops after GitHub rotates the reader's refresh token but before
 the server saves it, reading stops. The operator signs in again to restore it.
