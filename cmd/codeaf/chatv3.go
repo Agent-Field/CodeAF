@@ -347,9 +347,9 @@ func openChatV3(name string, args []string, pickSession bool) error {
 	// into a terminal the surface is about to take over.
 	entryNotice := ""
 	hostWorkspace, take := v3HostRoad(v3HostChoice{
-		noHost: *noHost,
+		noHost:   *noHost,
 		blinders: *blinders,
-		once:   strings.TrimSpace(*once) != "",
+		once:     strings.TrimSpace(*once) != "",
 		// THE SWITCH AND NOT THE FLAG. --debug has already turned the record on
 		// above, and so has CODEAF_DEBUG in the shell that started this process
 		// (internal/trace's init) — both are this process being told to record,
@@ -411,7 +411,7 @@ func openChatV3(name string, args []string, pickSession bool) error {
 		// conversation this process opens is built from, so /new and /resume
 		// from inside it are blinders runs too (blinders.go).
 		Blinders: *blinders,
-		Model:  *model,
+		Model:    *model,
 		// Anchor the in-process launch (--no-host, --debug, CODEAF_DEBUG=1, or a
 		// fallback from the host road) to the same resolved workspace the hosted
 		// door hands the engine, so both doors open the folder with the same
