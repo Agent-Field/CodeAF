@@ -331,6 +331,12 @@ func renderSystemAt(config Config, now time.Time) string {
 		out.WriteString(workerFooter(config, now))
 		return out.String()
 	}
+	// A BLINDERS RUN READS A PAGE OF ITS OWN (minimal.go): the base identity and tool
+	// lines, no project instruction files, no skill catalog, and the blinders
+	// note where the project's guidance would have been.
+	if config.minimalContext() {
+		return blindersPage(config, now)
+	}
 	// A MODEL WITH NO TOOLS READS A PAGE WITHOUT THEM (chatpage.go).
 	if config.promptProfile().chat() {
 		return chatPage(config, now)

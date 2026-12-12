@@ -252,6 +252,10 @@ func attachedInstructions(attached []PlaceRef) string {
 // for. The set is taken as a copy first, so what is composed is one photograph of
 // it rather than a slice moving under the reader.
 func (a *Agent) keepAttached() {
+	// A BLINDERS RUN READS NO ATTACHED FOLDER'S RULES OR FILES INTO ITS PAGE (minimal.go).
+	if a.config.minimalContext() {
+		return
+	}
 	for {
 		places := a.referredPlaces()
 		text := attachedBlock(places, strings.TrimSpace(a.config.Workspace))

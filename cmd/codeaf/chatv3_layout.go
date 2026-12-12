@@ -238,6 +238,20 @@ type v3Session struct {
 	Bucket string
 }
 
+// A blinders launch only reads history when the caller named the conversation.
+func (opts v3Options) resolveSession(workspace, launchDir string, owned bool) (v3Session, error) {
+	explicit := strings.TrimSpace(opts.Session)
+	if !opts.Blinders || explicit != "" {
+		return v3ResolveSession(explicit, workspace, launchDir, owned)
+	}
+	bucket, err := v3ProjectDir(workspace)
+	if err != nil {
+		return v3Session{}, err
+	}
+	place, err := v3MintSession(bucket, workspace, launchDir, owned)
+	return v3Session{Place: place, Transcript: place.Transcript(), Bucket: bucket}, err
+}
+
 // v3ResolveSession decides which conversation this launch opens.
 //
 // THE ORDER IS THE LAW, and every step of it is Decision 26's:

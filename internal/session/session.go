@@ -2509,6 +2509,20 @@ type Config struct {
 	// through the registry, so an exchange still proposes and still hears yes.
 	Errand bool
 
+	// MinimalContext is `codeaf chat --blinders`: a small, self-contained task run
+	// with nothing else loaded. It is NOT [Config.Errand] above, which is the
+	// short exchange behind home's `ask here`; the two share a word and nothing
+	// else, and this one is named for what it does.
+	//
+	// What it takes away is spelled once, in minimal.go ([Config.applyMinimalContext],
+	// [blindersPage], [Agent.minimalBelt]): the project's own instruction files,
+	// everything a brain, a shelf or an index would put on the page or on the
+	// belt, the other windows' work, and every pass that runs a model besides
+	// the person's own turn. What it never touches is what keeps the run safe:
+	// the approval policy, the spending limits and the secret-file fence are
+	// read from the same places they always are.
+	MinimalContext bool
+
 	// roomThread says this agent is a node somebody TALKS TO rather than a
 	// worker a runner drives, and it is set on exactly one kind of node: the
 	// thread a sub-harness is designed in (harness_task.go).

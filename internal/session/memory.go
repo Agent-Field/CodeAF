@@ -1504,7 +1504,10 @@ func (a *Agent) refreshSystemLocked() {
 	}
 	if !a.recordRead {
 		a.recordRead = true
-		a.recordText = DecisionsSection(a.Decisions())
+		// A BLINDERS RUN CARRIES NO RECORD OF EARLIER DECISIONS (minimal.go).
+		if !a.config.minimalContext() {
+			a.recordText = DecisionsSection(a.Decisions())
+		}
 	}
 	head := a.system + a.placesText + a.memoryText
 	if head != a.systemHead {

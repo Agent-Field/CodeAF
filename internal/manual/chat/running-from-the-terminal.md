@@ -348,6 +348,36 @@ closes. Neither draws anything or reads a key. **`codeaf tick`** and **`codeaf w
 kept out of it as well, because they do nothing any more (see *codeaf wake and codeaf
 tick* below).
 
+## Run a small task with nothing else loaded — codeaf chat --blinders, codeaf exec --blinders, no project instructions, no memory, only the tools the task needs
+
+`--blinders` runs a small, self-contained task with minimal context and scoped tools. It is
+for a task that needs no knowledge of the project: convert a file, summarise one the task
+names, make a one-off edit. It is off by default. `codeaf chat` (interactive or with
+`--once`) and `codeaf exec` take it; `do`, `run` and `resume` do not.
+
+Without `--session`, `codeaf chat --blinders` starts a new conversation. With
+`--session`, it continues the named conversation, including earlier turns.
+A long chat may still be compacted. Compaction summarizes only that conversation's
+own turns, with no outside context. The Library skips the conversation from then
+on, even if you reopen it without `--blinders`.
+
+The run reads no `AGENTS.md`, `CLAUDE.md` or other instruction file, takes in and writes no
+memory or knowledge, is told nothing about other conversations, and builds no
+repository map. Nothing asks a model for a second look: no planner or splitting, no check of
+the answer by another model. The tools are `read`, `write`, `edit`, `bash`, `jobs` and
+`web_fetch` in the chat, and `sh`, `job`, `write`, `edit` and a `web` that fetches the pages
+it is given in `exec`: no grep, find, ls, search, recall or delegation tool. In place of the
+project's guidance the run is given one note: *This is a small, self-contained
+task. Do what was asked. Read only the files the task names or plainly needs; don't survey
+the project or look for background. If you decide not to do something, say so in one
+sentence and stop.*
+
+Nothing else changes. Spending limits, the secret-file protections and approval behavior stay
+as they are, `--blinders` never means `--yolo`, and a model that decides not to do something
+says so and the run ends. `exec --blinders` defaults `--max-turns` to 40; `--max-turns` and
+`CODEAF_EXEC_TURNS` still win. `chat --blinders` is built in its own process, so it cannot go
+with `--host`, `--at`, `--org`, `--max-hours` or `--max-cost`.
+
 ## The agent says gh or brew is command not found in the desktop app — PATH, Homebrew, zprofile
 
 The desktop app helps agents find Homebrew tools such as `gh` and `brew`

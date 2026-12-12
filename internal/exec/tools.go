@@ -463,6 +463,11 @@ type Toolbox struct {
 	// job with no siblings — the schema is only carried where somebody is
 	// listening. Installed from Task.Share at run start.
 	share func(line string) error
+
+	// minimal narrows this toolbox to the five tools a leaf with minimal context
+	// may hold: sh, job, write, edit, and web as a page fetcher. See
+	// [Linear.WithMinimalContext].
+	minimal bool
 }
 
 // The optional capability families, and the whole of why they are optional.
@@ -771,6 +776,9 @@ var toolGuidelines = map[string]string{
 		"edits in the same call moved the text.",
 }
 
+// minimalToolNames are the calls a toolbox with minimal context answers.
+var minimalToolNames = map[string]bool{"sh": true, "job": true, "write": true, "edit": true, "web": true}
+
 // Guidelines returns the guidance lines for the tools this leaf is actually
 // holding, in the order the tools are defined. It is read once, when the system
 // message is assembled: the set of tools a leaf holds is fixed at that point
@@ -844,6 +852,13 @@ func (t *Toolbox) Definitions() []ai.ToolDefinition {
 			"urls": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "page urls to fetch"},
 			"n":    prop("integer", "max search results, default 6"),
 		}),
+	}
+	if t.minimal {
+		// A leaf with minimal context fetches the pages it was told about and
+		// does not go looking for others, so its web tool has no search argument.
+		definitions[len(definitions)-1] = define("web", "Fetch pages as text. Pass urls to fetch several pages in one call, which is much faster than one at a time.", map[string]any{
+			"urls": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "page urls to fetch"},
+		}, "urls")
 	}
 	// An unavailable shell has no schema; direct callers still get the shared
 	// installation remedy before a process or background job can be created.
@@ -1083,6 +1098,11 @@ func (t *Toolbox) Execute(ctx context.Context, name string, arguments string) (o
 		}
 	}
 	var result Result
+	if t.minimal && !minimalToolNames[name] {
+		// The schemas this toolbox sends are the whole of what it holds. A name
+		// outside them is answered the way any unknown name is, and never run.
+		return t.finishResult(errorf("no tool named %q. Available: sh, job, write, edit, web", name))
+	}
 	switch name {
 	case "sh":
 		result = t.sh(ctx, args)
@@ -1911,6 +1931,13 @@ func (t *Toolbox) webCall(ctx context.Context, args map[string]any) Result {
 	}
 	query := stringArg(args, "q")
 	urls := stringsArg(args, "urls")
+	if t.minimal {
+		// Only the fetching half is offered, so only that half runs.
+		query = ""
+		if len(urls) == 0 {
+			return errorf("web needs urls")
+		}
+	}
 	if query == "" && len(urls) == 0 {
 		return errorf("web needs q or urls")
 	}

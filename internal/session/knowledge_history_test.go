@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -531,5 +532,51 @@ func TestKnowledgeHistoryPassesOverAWorkstreamsConversation(t *testing.T) {
 	}
 	if len(journals) != 1 {
 		t.Fatalf("journals = %d, want the ordinary chat alone", len(journals))
+	}
+}
+
+func TestKnowledgeHistorySkipsBlindersAfterReopen(t *testing.T) {
+	t.Setenv("CODEAF_HOME", t.TempDir())
+	root := PlacesRoot()
+	ordinary := writeKnowledgeChat(t, root, "project", "ordinary", knowledgeMessage("Keep this."))
+	path := writeKnowledgeChat(t, root, "project", "private", knowledgeMessage("Earlier turn."))
+	flat := filepath.Join(root, "project", "legacy.jsonl")
+	if err := os.WriteFile(flat, []byte("{\"type\":\"session\",\"version\":1,\"id\":\"legacy\"}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	history := KnowledgeHistory(root)
+	before, err := history.Inventory(t.Context())
+	if err != nil || len(before) != 3 {
+		t.Fatalf("inventory before marking: %+v, %v", before, err)
+	}
+	for _, file := range []string{path, flat} {
+		dir, _ := FolderOf(file)
+		for _, minimal := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/minimal=%t", filepath.Base(file), minimal), func(t *testing.T) {
+				agent, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) {
+					c.Place, c.SessionFile, c.MinimalContext = Place{Dir: dir}, file, minimal
+					c.ProfileDir = t.TempDir()
+				})
+				if !agent.config.excludesLibraryCapture() {
+					t.Fatal("reopened conversation allows live capture")
+				}
+			})
+		}
+	}
+	for _, journal := range before {
+		if journal.ID != path {
+			continue
+		}
+		batch, err := history.Read(t.Context(), journal, knowledge.JournalCursor{})
+		if err != nil || len(batch.Sources) != 0 {
+			t.Fatalf("stale inventory read the marked conversation: %+v, %v", batch, err)
+		}
+	}
+	journals, err := history.Inventory(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(journals) != 1 || journals[0].ID != ordinary {
+		t.Fatalf("want only the ordinary conversation, got %+v", journals)
 	}
 }

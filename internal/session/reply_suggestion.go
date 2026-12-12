@@ -25,7 +25,7 @@ const replySuggestionSystem = `Suggest one short next message the HUMAN might se
 // lifetime, and a cache shared across windows so remounting never pays twice.
 // Only one draft per agent may be in flight; it never queues behind another.
 func (a *Agent) SuggestReply(ctx context.Context, material string) (string, error) {
-	if len(material) == 0 || len(material) > ReplySuggestionContextBytes || !utf8.ValidString(material) {
+	if len(material) == 0 || len(material) > ReplySuggestionContextBytes || !utf8.ValidString(material) || a.config.minimalContext() {
 		return "", nil
 	}
 	answer, err := a.runErrand(ctx, ErrandAsk{

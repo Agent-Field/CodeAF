@@ -305,6 +305,8 @@ type Meta struct {
 	// workstream's Files, so it is never captured into the Library and has no
 	// app-wide `automation` verb. Absent is an ordinary conversation.
 	Workstream string `json:"workstream,omitempty"`
+	// MinimalContext permanently excludes this conversation from Library capture.
+	MinimalContext bool `json:"minimal_context,omitempty"`
 	// Created is when the session was minted.
 	Created time.Time `json:"created"`
 	// LastUserAt is when the PERSON last said something. Resume order is on
@@ -510,6 +512,8 @@ func saveMetaLocked(dir string, meta Meta) error {
 	if err := validateWorkspacePolicy(meta.WorkspacePolicy); err != nil {
 		return err
 	}
+	// An older snapshot must never clear the Library exclusion.
+	meta.MinimalContext = meta.MinimalContext || current.MinimalContext
 	if current.WorkspacePolicy != nil {
 		if meta.WorkspacePolicy != nil && *meta.WorkspacePolicy != *current.WorkspacePolicy {
 			return fmt.Errorf("save session meta: workspace policy cannot be replaced")

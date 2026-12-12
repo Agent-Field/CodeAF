@@ -218,6 +218,16 @@ func openV3Process(door string) (*v3Process, error) { return openV3ProcessWith(d
 // there to finish the browser trip, and a process that opened keyless would fail
 // on its first request instead of at the door where the sentence can be read.
 func openV3ProcessWith(door string, askKey bool) (*v3Process, error) {
+	return openV3ProcessMode(door, askKey, false)
+}
+
+// openV3ProcessMode is [openV3ProcessWith] with the one posture a door may ask
+// for beyond it: minimal, which is `codeaf chat --blinders`. A minimal process
+// opens no memory store, no conversation index and no skill shelf, and starts no
+// knowledge worker, so nothing it opens can be read into a conversation or
+// written from one (blinders.go). Every other part — the profile, the keys, the
+// catalog, the accounts — is the ordinary process's.
+func openV3ProcessMode(door string, askKey, minimal bool) (*v3Process, error) {
 	settings, err := config.Load()
 	if err != nil && askKey && errors.Is(err, config.ErrNoAPIKey) {
 		// A keyless process is useful only when the surface can answer it. The
@@ -271,15 +281,18 @@ func openV3ProcessWith(door string, askKey bool) (*v3Process, error) {
 	poolErrands := wirePoolIndex(settings.ProfileDir)
 	shelf := newV3ModelShelf(models, discovery)
 	shelf.setSources(settings.Sources)
-	memory := v3Memory(settings.ProfileDir)
+	var memory *store.Store
+	if !minimal {
+		memory = v3Memory(settings.ProfileDir)
+	}
 	// THE SEARCH STORE IS THE MEMORY STORE — one handle, one file — and its own
 	// handle of the same file only when the memory store could not be opened.
 	// Never two handles at once: [v3Process.Memory]'s law is about one file, one
-	// pool.
+	// pool. A minimal process opens neither.
 	var search *store.Store
 	if memory != nil {
 		search = memory
-	} else {
+	} else if !minimal {
 		search = v3SearchStore(settings.ProfileDir)
 	}
 	process := &v3Process{
@@ -298,17 +311,21 @@ func openV3ProcessWith(door string, askKey bool) (*v3Process, error) {
 		Conns:             v3Connect(settings.ProfileDir),
 		LaunchDir:         launchDir,
 	}
-	process.Skills, process.skillsDir = v3SkillShelf(process.Memory)
-	// AND THE QUARANTINE IS GIVEN ITS OWNERS BACK, once per process, only when
-	// there is something to give: rows the migration could not attribute are
-	// re-homed to the project their source session provably ran in. This is
-	// the "recover authoritative source ownership" half of the migration — the
-	// store quarantined rather than guessed, and the disk (where a session's
-	// workspace is a fact) is what does the proving.
-	v3RehomeLegacyMemories(memory)
+	if !minimal {
+		process.Skills, process.skillsDir = v3SkillShelf(process.Memory)
+		// AND THE QUARANTINE IS GIVEN ITS OWNERS BACK, once per process, only when
+		// there is something to give: rows the migration could not attribute are
+		// re-homed to the project their source session provably ran in. This is
+		// the "recover authoritative source ownership" half of the migration — the
+		// store quarantined rather than guessed, and the disk (where a session's
+		// workspace is a fact) is what does the proving.
+		v3RehomeLegacyMemories(memory)
+	}
 	process.creditWatcher = newV3CreditWatcher(process)
 	process.startPlaceSweep()
-	process.startKnowledge()
+	if !minimal {
+		process.startKnowledge()
+	}
 	return process, nil
 }
 

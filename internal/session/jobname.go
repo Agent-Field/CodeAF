@@ -130,7 +130,7 @@ const auxRoleJobName = "jobname"
 // inherits the name without knowing this file exists. THE JOB NEVER WAITS: the
 // process is already running, and this is fire-and-forget.
 func (a *Agent) nameJob(info jobInfo) {
-	if a == nil || a.jobs == nil || !jobNameNeeded(info) {
+	if a == nil || a.jobs == nil || a.config.minimalContext() || !jobNameNeeded(info) {
 		return
 	}
 	one := a.jobs.find(info.id)

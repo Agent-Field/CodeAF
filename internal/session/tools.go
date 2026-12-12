@@ -267,6 +267,12 @@ func (a *Agent) composeBelt() []bare.Tool {
 			}
 		}
 	}
+	// A BLINDERS RUN CARRIES THE FILE TOOLS AND bash, jobs AND web_fetch, AND NO
+	// OTHER (minimal.go): an allowlist, so a family added below tomorrow is not
+	// on its belt until somebody says so here.
+	if a.config.minimalContext() {
+		return a.minimalBelt(tools)
+	}
 	tools = append(tools, a.documentTool(), a.jobsTool(), a.manualTool())
 	tools = append(tools, a.askTool())
 	// script, on a conversation that asked for it (tool_script.go): the same

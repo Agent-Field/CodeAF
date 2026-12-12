@@ -87,6 +87,10 @@ type harnessAnswer struct {
 // harness ran and its report is in the transcript, or it failed, or the turn
 // was interrupted while the question was up.
 func (a *Agent) routeHarness(ctx context.Context, hub *eventHub, user userMessage, started time.Time) (bool, bool) {
+	// A BLINDERS RUN MATCHES NO SAVED PROGRAM (minimal.go).
+	if a.config.minimalContext() {
+		return false, false
+	}
 	// A HARNESS THE PERSON PICKED THEMSELVES IS READ FIRST, and it skips both
 	// halves of the question below: they chose the name off a list and then typed
 	// the request, so there is nothing to detect and nothing to ask

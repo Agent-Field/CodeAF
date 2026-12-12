@@ -146,6 +146,8 @@ func (a *Agent) newChildAgent(config Config) (*Agent, error) {
 // newAgent is the seam New and the tests share: everything except which
 // Completer the turns run against.
 func newAgent(config Config, client Completer) (*Agent, error) {
+	// A BLINDERS RUN OPENS ON A CONFIG WITH NOTHING ELSE IN IT (minimal.go).
+	config.applyMinimalContext()
 	if config.googleData == nil {
 		config.googleData = &atomic.Bool{}
 	}
@@ -367,6 +369,13 @@ func newAgent(config Config, client Completer) (*Agent, error) {
 		file, replayed, err := openSessionFile(config.SessionFile, config.Workspace, config.Model, config.Place.ID())
 		if err != nil {
 			return nil, err
+		}
+		// Only the caller that claimed the journal may permanently mark it.
+		if config.minimalContext() {
+			if err := config.markMinimalContext(); err != nil {
+				_ = file.Close()
+				return nil, fmt.Errorf("exclude conversation from Library: %w", err)
+			}
 		}
 		restored := replayed.messages
 		agent.file = file
@@ -1240,7 +1249,9 @@ func (a *Agent) submitTextAnswer(ctx context.Context, text string, person *messa
 	var lost []string
 	// A read-only brief carries a fixed set of recorded facts. Treat mentions
 	// and skill names in those facts as data instead of expanding them.
-	if !a.config.automationReadOnlyBrief {
+	// AND A BLINDERS RUN ADDS NOTHING TO THE WORDS: no teammate's digest, no note
+	// about lost copies, no digest of other runs (minimal.go).
+	if !a.config.automationReadOnlyBrief && !a.config.minimalContext() {
 		if note := a.mentionNote(text); note != "" {
 			text = text + "\n\n" + note
 		}
@@ -3576,6 +3587,11 @@ const bashBeltFrameOpening = "A note from the session, not from the person: wher
 // Empty is empty: a conversation with no card and no other window produces no
 // note at all, which is the emptiness law and not an optimisation.
 func (a *Agent) volatileBlockLocked() string {
+	// A BLINDERS RUN IS TOLD NOTHING ABOUT THE OTHER WINDOWS ON THE PROJECT
+	// (minimal.go): no card, no landed or running work from elsewhere.
+	if a.config.minimalContext() {
+		return ""
+	}
 	return strings.TrimSpace(a.cardText + a.elsewhereText)
 }
 

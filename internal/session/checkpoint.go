@@ -3286,7 +3286,9 @@ func (a *Agent) checkpointSettle(ctx context.Context, hub *eventHub, turn *Usage
 // makes.
 func (a *Agent) checkpoints(ctx context.Context, user userMessage) bool {
 	// The factory runner owns background completion, including its manager chat.
-	if a.config.InTask || a.jobChatOf() != nil {
+	// AND A BLINDERS RUN ASKS A MODEL NOTHING BESIDE THE PERSON'S OWN TURN (minimal.go):
+	// no reading of the turn, no handover, no goal owner's second look.
+	if a.config.InTask || a.config.minimalContext() || a.jobChatOf() != nil {
 		return false
 	}
 	// A SCREENLESS SESSION WITH NOBODY LEFT IN CHARGE HAS NO ONE TO READ THE

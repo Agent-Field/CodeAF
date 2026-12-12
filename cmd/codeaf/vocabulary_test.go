@@ -535,6 +535,7 @@ func TestOneConceptIsSpelledOneWayOnEveryDoor(t *testing.T) {
 		{"json", "jsonFlagHelp", []string{"runDo", "runExec", "runSubharnessCommand"}},
 		{"yes-spend", "yesSpendFlagHelp", []string{"runDo", "runGraph"}},
 		{"db", "storeFlagHelp", []string{"runDoctorWith", "runWhyTo", "runNotebookTo", "runServices", "runCompetenceTo", "runRebuildWith"}},
+		{"blinders", "minimalFlagHelp", []string{"openChatV3", "runExec"}},
 	} {
 		for _, door := range concept.doors {
 			said, declared := sentenceFor[concept.flag][door]

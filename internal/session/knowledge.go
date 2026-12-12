@@ -110,8 +110,29 @@ type knowledgeJournalStamp struct {
 	mod  time.Time
 }
 
+// Check the saved mark even on an ordinary reopen. Workstream membership
+// can change while the conversation is open.
+func (c Config) excludesLibraryCapture() bool {
+	if c.minimalContext() || c.Workstream != nil {
+		return true
+	}
+	return libraryCaptureExcludedAt(c.Place.Dir, c.transcriptPath())
+}
+
+func libraryCaptureExcludedAt(dir, path string) bool {
+	if dir == "" {
+		return flatMinimalContext(path)
+	}
+	meta, err := readMeta(dir)
+	return err != nil || meta.MinimalContext || meta.Workstream != ""
+}
+
 func (a *Agent) initKnowledge() {
 	a.knowledgeWake = make(chan struct{}, 1)
+	// A BLINDERS RUN OPENS NO VAULT AND CAPTURES NOTHING INTO ONE (minimal.go).
+	if a.config.minimalContext() {
+		return
+	}
 	if a.config.knowledgeReadVault != nil {
 		a.knowledgeVault = a.config.knowledgeReadVault
 		return
@@ -349,12 +370,10 @@ func (a *Agent) scanKnowledge(ctx context.Context, j *knowledgeJournal, path, se
 				return fmt.Errorf("knowledge: missing opt-in timestamp")
 			}
 		}
-		// A CONVERSATION IN A WORKSTREAM IS NEVER CAPTURED INTO THE LIBRARY
-		// (workstream_mark.go): its sources are read past, so the cursor still
-		// moves and nothing it said is filed on the app's shelf.
-		member := len(batch.Sources) > 0 && a.config.belongsToWorkstream()
+		// Advance the cursor even when the conversation is excluded.
+		excluded := len(batch.Sources) > 0 && a.config.excludesLibraryCapture()
 		for _, source := range batch.Sources {
-			if member || a.hasGoogleData() {
+			if excluded || a.hasGoogleData() {
 				break
 			}
 			if e = ctx.Err(); e != nil {
