@@ -33,6 +33,7 @@ func scoutCitations(ctx context.Context, dir, answer string) (string, []scoutCit
 	last := 0
 	cites := []scoutCitation{}
 	var names map[string][]string
+	named := scoutNamedPaths(dir, answer)
 	for _, m := range scoutLocation.FindAllStringSubmatchIndex(answer, -1) {
 		line, _ := strconv.Atoi(answer[m[2]:m[3]])
 		end := line
@@ -46,11 +47,17 @@ func scoutCitations(ctx context.Context, dir, answer string) (string, []scoutCit
 		} else if match := scoutAfter.FindStringSubmatch(answer[m[1]:]); match != nil {
 			id = match[1]
 		}
-		if names == nil && scoutBareMissing(dir, c.Path) {
-			names = scoutFileNames(ctx, dir)
-		}
-		if scoutBareMissing(dir, c.Path) && len(names[c.Path]) == 1 {
-			c.ResolvedFrom, c.Path = c.Path, names[c.Path][0]
+		if scoutBareMissing(dir, c.Path) {
+			if full := named[c.Path]; full != "" {
+				c.ResolvedFrom, c.Path = c.Path, full
+			} else {
+				if names == nil {
+					names = scoutFileNames(ctx, dir)
+				}
+				if len(names[c.Path]) == 1 {
+					c.ResolvedFrom, c.Path = c.Path, names[c.Path][0]
+				}
+			}
 		}
 		c.check(ctx, dir, end, id)
 		if c.CorrectedFrom != 0 || c.ResolvedFrom != "" {
@@ -77,6 +84,31 @@ func scoutBareMissing(dir, path string) bool {
 	_, err := os.Lstat(filepath.Join(dir, path))
 	return err != nil
 }
+
+// A bare name usually repeats a file the answer already named with its folders
+// ("crates/core/src/launch.rs ... launch.rs:275"), so that path wins over a
+// workspace-wide lookup. Names given with two different paths are ambiguous.
+func scoutNamedPaths(dir, answer string) map[string]string {
+	named := map[string]string{}
+	for _, path := range scoutPathToken.FindAllString(answer, -1) {
+		path = strings.Trim(filepath.ToSlash(path), "./")
+		if !filepath.IsLocal(path) {
+			continue
+		}
+		if info, err := os.Lstat(filepath.Join(dir, path)); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		base := filepath.Base(path)
+		if prev, ok := named[base]; ok && prev != path {
+			named[base] = ""
+			continue
+		}
+		named[base] = path
+	}
+	return named
+}
+
+var scoutPathToken = regexp.MustCompile(`[\pL\pN_.@+-]+(?:[/\\][\pL\pN_.@+-]+)+`)
 
 // Walk once per answer, skipping dependency and build folders. WalkDir does not
 // follow links, and Windows junctions do not report as directories.

@@ -42,6 +42,10 @@ func TestScoutCitations(t *testing.T) {
 		!reflect.DeepEqual(cites[0], scoutCitation{"lib/unique.go", 1, true, 0, "unique.go"}) || cites[1].OK || cites[1].ResolvedFrom != "" {
 		t.Fatalf("bare names: %q %+v", got, cites)
 	}
+	got, _ = scoutCitations(t.Context(), dir, "Both live in x/dup.go (see dup.go:1).")
+	if got != "Both live in x/dup.go (see x/dup.go:1)." {
+		t.Fatalf("named path: %q", got)
+	}
 	got, cites = scoutCitations(t.Context(), dir, "`Start` src/a.go:15, missing.go:20 and `src/a.go:42`.")
 	if got != "`Start` src/a.go:1, missing.go:20 and `src/a.go:42`." || len(cites) != 3 || !cites[2].OK {
 		t.Fatalf("multiple citations: %q %+v", got, cites)
