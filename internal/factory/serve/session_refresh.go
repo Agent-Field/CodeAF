@@ -177,20 +177,21 @@ func (h *Handler) refreshSession(ctx context.Context, hash string, session *acce
 	return flight.err
 }
 
+func (s accessSession) linkedReader(g gh.ReadGrant) bool {
+	return s.githubClientID != "" && g.ClientID == s.githubClientID && g.SessionID == s.id && g.Login == profileHandle(s)
+}
+
 func (h *Handler) renewSession(ctx context.Context, session accessSession) (accessSession, error) {
 	now := h.now()
 	// The originating session follows the durable grant even when a poll renewed it first.
 	if session.id != "" && session.githubClientID != "" && h.mode() == api.FactoryTeam && profileHandle(session) == h.operatorLogin(nil) {
 		grant, err := gh.LoadReadGrant(gh.GrantPath(h.config.TokensPath))
-		if err != nil {
-			return session, err
-		}
-		if grant.SessionID == session.id {
+		if err == nil && session.linkedReader(grant) {
 			grant, err = h.currentGrant(ctx)
 			if err != nil {
 				return session, err
 			}
-			if grant.SessionID == session.id {
+			if session.linkedReader(grant) {
 				session.githubToken, session.githubRefresh = grant.Token, grant.Refresh
 				session.githubExpires, session.refreshExpires = grant.Expires, grant.RefreshExpires
 				return session, nil

@@ -125,7 +125,7 @@ func (h *Handler) runnerGitHubAccess() (map[string]bool, error) {
 		}
 		if hs.keys != nil {
 			var err error
-			access, err = hs.keys.GitHubKeyHolders(h.hostedAppID(), h.clock())
+			access, err = hs.keys.GitHubKeyHolders(h.clock())
 			if err != nil {
 				return nil, err
 			}

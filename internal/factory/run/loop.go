@@ -359,6 +359,12 @@ func strangerStage(it factory.Item, st factory.Stage) error {
 	return nil
 }
 
+// TierBlocksExecution keeps unresolved authors from starting writes.
+// Jobs without a saved pipeline may still receive write steps at launch.
+func TierBlocksExecution(it factory.Item) bool {
+	return store.NeedsTier(it) && (len(it.Stages) == 0 || strangerWrites(it) != nil)
+}
+
 func strangerWrites(it factory.Item) error {
 	for _, st := range it.Stages {
 		if runsIn(it, st) {

@@ -432,13 +432,6 @@ func TestRunnerAdmissionOwnKey(t *testing.T) {
 	if err != nil || !access["abir"] || !access["personal"] {
 		t.Fatal("wrong saved key availability", err)
 	}
-	rg.cfg.GitHubClientID = "client"
-	t.Setenv("CODEAF_GITHUB_APP_SLUG", "field")
-	rg.withServerKey(t, rigServerKey)
-	access, err = rg.h.runnerGitHubAccess()
-	if err != nil || access["abir"] || !access["personal"] {
-		t.Fatal("App migration kept OAuth access or dropped an explicit key", err)
-	}
 }
 
 func TestRunnerAdmissionDuringRenewal(t *testing.T) {
@@ -610,7 +603,7 @@ func TestRunnerApprovalOnly(t *testing.T) {
 	job := o.add(t, "abir")
 	if err := o.st.Update(job.ID, func(it *factory.Item) error {
 		it.Origin, it.Author, it.Num, it.Tier = factory.OriginForge, "visitor", 17, ""
-		it.Stages = []factory.Stage{{Name: "approve", Kind: factory.StageGate, On: true}}
+		it.Stages = []factory.Stage{{Name: "approve", Kind: factory.StageGate, On: true}, {Name: "write", On: false}}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -620,5 +613,33 @@ func TestRunnerApprovalOnly(t *testing.T) {
 	o.request(t, "GET", "/v1/workers/pull", a.Credential, nil, 200, &pull)
 	if pull.Lease.Job != job.ID || !api.ToItem(pull.Job).RefusesWrite() {
 		t.Fatal("expected the gate job without write access")
+	}
+}
+
+func TestRunnerTierBackoffListings(t *testing.T) {
+	o := newServerRunnerOrg(t)
+	a := o.attachServerRunner(t, testRunnerToken, 201)
+	job := o.add(t, "abir")
+	if err := o.st.Update(job.ID, func(it *factory.Item) error {
+		it.Origin, it.Author, it.Num, it.Tier = factory.OriginForge, "visitor", 17, ""
+		it.Failure = &factory.Failure{Code: factory.CodeToolError, Summary: "previous attempt failed", Next: factory.FailureStopped}
+		it.Stages = []factory.Stage{{Name: "approve", Kind: factory.StageGate, On: true}, {Name: "write", On: true}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	o.st.SetTierResolver(func(context.Context, factory.Item) (factory.Tier, time.Time, error) {
+		return "", o.now.Add(time.Hour), io.ErrUnexpectedEOF
+	})
+	o.h.settleJobs(false, nil)
+	o.h.settleJobs(false, nil)
+	if !o.h.floorUnchanged() {
+		t.Fatal("expected cached tier backoff")
+	}
+	before := o.st.SharedListings()
+	o.request(t, "GET", "/v1/workers/pull", a.Credential, nil, 204, nil)
+	time.Sleep(workerSettleEvery + 100*time.Millisecond)
+	if n := o.st.SharedListings() - before; n != 0 {
+		t.Fatalf("pull during backoff caused %d full listings", n)
 	}
 }

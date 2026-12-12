@@ -686,7 +686,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 					return lease.ErrNoJob
 				}
 				held, err = h.workers.desk.PullWithSpendAdmission(worker, orgCapErr == nil, func(it factory.Item) bool {
-					if store.TierBlocksExecution(it) {
+					if run.TierBlocksExecution(it) {
 						tierBlocked = true
 						return false
 					}
@@ -718,7 +718,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		// A member's job the server runner left for want of its starter's
 		// GitHub access asks the starter, now the pull's locks are let go.
 		h.askGitHubAccess(githubAsks)
-		if tierBlocked {
+		if tierBlocked && !h.floorUnchanged() {
 			h.scheduleTierSettlement()
 		}
 		if h.workerSessionRefused(w, err) {

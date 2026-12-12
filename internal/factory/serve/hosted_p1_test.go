@@ -343,6 +343,9 @@ func TestHostedChatUsesLiveExpiringSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	rg.withServerKey(t, rigServerKey)
+	if key, ok, err := rg.h.hostedKeyFor("santosh", "github"); err != nil || !ok || key != s.githubToken {
+		t.Error("live session did not supersede the legacy copy")
+	}
 	srv := httptest.NewServer(rg.h)
 	t.Cleanup(srv.Close)
 	id := rg.create(t, "santosh")
@@ -848,6 +851,12 @@ func TestHostedGitSignInExpiry(t *testing.T) {
 					t.Fatal("wrong git access", w.Code)
 				}
 			}
+			rg.h.sessions.mu.Lock()
+			s.githubExpires = rg.now.Add(time.Minute)
+			rg.h.config.GitHubHTTPClient = (&fakeGitHub{t: t, refreshStatus: 503}).client()
+			rg.h.sessions.ids[hash] = s
+			rg.h.sessions.mu.Unlock()
+			check("attached-access")
 			rg.h.sessions.mu.Lock()
 			s.githubExpires = rg.now.Add(-time.Minute)
 			rg.h.config.GitHubHTTPClient = (&fakeGitHub{t: t, refresh: `{"access_token":"renewed-access","refresh_token":"new-refresh","expires_in":28800}`}).client()

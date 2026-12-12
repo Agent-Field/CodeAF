@@ -15,6 +15,8 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	gh "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
 
 func sharedFixture(t *testing.T, installations string) (*peopleV2Fixture, *fakeGitHub) {
@@ -782,5 +784,56 @@ func TestSharedAppPartialDiscovery(t *testing.T) {
 	f.request(t, "GET", "/v1/github", owner, nil, 200, &status)
 	if status.App.Problem != "" {
 		t.Fatal("warning survived complete discovery")
+	}
+}
+
+func TestHostedCopyAcrossVerification(t *testing.T) {
+	defer gh.UseApp(gh.ServerApp())
+	gh.UseApp(&gh.App{})
+	f, g := sharedFixture(t, `{"installations":[]}`)
+	t.Setenv("CODEAF_GITHUB_APP_SLUG", "")
+	hs := &hostedState{}
+	f.h.config.Hosted = &HostedConfig{state: hs}
+	f.h.hostedOpenKeys(hs, rigServerKey)
+	if err := hs.keys.Put("previous", "github", "previous-copy", store.PersonKeySignIn, f.now); err != nil {
+		t.Fatal(err)
+	}
+	signInHandle(t, f.h, g, &f.now, "member", f.cfg.AccessToken)
+	if key, ok, err := f.h.hostedKeyFor("previous", "github"); err != nil || !ok || key != "previous-copy" {
+		t.Error("verification lost an existing hosted copy")
+	}
+	row, err := tokens.Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Profile = &tokens.Profile{Handle: "member"}
+	row.Expires = f.now.Add(time.Hour)
+	if err := tokens.Save(f.cfg.TokensPath, []tokens.Token{row}); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "/v1/hosted/sessions", nil)
+	r.Header.Set("Authorization", "Bearer "+row.Token)
+	if session, ok := f.h.credential(r); !ok || session.githubToken == "" {
+		t.Fatal("invite was not linked")
+	}
+	f.h.keepSignInGitHub(r, "member")
+	if key, ok, expiry, err := hs.keys.GetWithSignIn("member", "github"); err != nil || !ok || key != "github-access-secret" || expiry == nil || expiry.IsZero() {
+		t.Error("missing invite-linked copy")
+	}
+}
+
+func TestOwnAppRenewalIgnoresMalformedGrant(t *testing.T) {
+	defer gh.UseApp(gh.ServerApp())
+	gh.UseApp(&gh.App{})
+	f, g := sharedFixture(t, `{"installations":[]}`)
+	owner := signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+	if err := os.WriteFile(gh.GrantPath(f.cfg.TokensPath), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(8*time.Hour - time.Minute)
+	f.request(t, "GET", "/v1/setup/readiness", owner, nil, 200, nil)
+	f.now = f.now.Add(time.Hour)
+	if tok, err := f.h.memberGitHub("owner"); err != nil || tok != "github-new-secret" {
+		t.Fatal("operator renewal failed", err)
 	}
 }

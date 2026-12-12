@@ -148,7 +148,7 @@ func (h *Handler) resolveCredential(r *http.Request) (accessSession, bool) {
 			if session.profile != nil && h.viewer != nil && r.URL.Path != "/v1/auth/device" && r.URL.Path != "/v1/auth/device/poll" {
 				linked, found := h.linkedGitHubSession(r, session.profile.Handle)
 				if found {
-					session.githubToken = linked.githubToken
+					session.githubToken, session.githubExpires = linked.githubToken, linked.githubExpires
 				}
 				if passiveReadOf(r) == nil {
 					h.viewer.see(*session.profile, time.Time{}, h.now(), "")
@@ -211,11 +211,7 @@ func (h *Handler) readSessionHash(r *http.Request, key string, visit bool) (acce
 	if passive {
 		if session.gitHubRefreshDue(h.now()) && session.id != "" && h.mode() == api.FactoryTeam && profileHandle(session) == h.operatorLogin(nil) {
 			grant, err := gh.SavedGrant(gh.GrantPath(h.config.TokensPath))
-			if err != nil {
-				h.setAuthError(r, err)
-				return accessSession{}, false
-			}
-			if grant.SessionID == session.id {
+			if err == nil && session.linkedReader(grant) {
 				if grant.Expired {
 					h.setAuthError(r, errGitHubExpired)
 					return accessSession{}, false

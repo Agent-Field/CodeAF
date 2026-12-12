@@ -79,12 +79,6 @@ const (
 	personKeysCanary = "codeaf person keys"
 )
 
-// SignInInfo identifies the sign-in app and bounds the lifetime of a hosted copy.
-type SignInInfo struct {
-	ClientID string    `json:"client_id,omitempty"`
-	Expires  time.Time `json:"expires,omitzero"`
-}
-
 // PersonKeyRow is the public metadata for one stored secret.
 type PersonKeyRow struct {
 	Provider string
@@ -105,11 +99,11 @@ type personRecord struct {
 }
 
 type personKeyRow struct {
-	SignInInfo
-	Sealed string `json:"sealed"`
-	Last4  string `json:"last4"`
-	At     string `json:"at"`
-	Source string `json:"source"`
+	Expires time.Time `json:"expires,omitzero"`
+	Sealed  string    `json:"sealed"`
+	Last4   string    `json:"last4"`
+	At      string    `json:"at"`
+	Source  string    `json:"source"`
 }
 
 // PersonKeys is the sealed store of every person's own keys.
@@ -229,7 +223,7 @@ func (pk *PersonKeys) AnyPeople() bool {
 }
 
 // GitHubKeyHolders reports available GitHub keys for admission without opening secrets.
-func (pk *PersonKeys) GitHubKeyHolders(clientID string, now time.Time) (map[string]bool, error) {
+func (pk *PersonKeys) GitHubKeyHolders(now time.Time) (map[string]bool, error) {
 	doc, err := pk.snapshot()
 	if err != nil {
 		return nil, err
@@ -240,7 +234,7 @@ func (pk *PersonKeys) GitHubKeyHolders(clientID string, now time.Time) (map[stri
 			continue
 		}
 		row := rec.Keys["github"]
-		if row.Source == PersonKeyOwn || row.Source == PersonKeySignIn && !row.obsolete(clientID) && (row.Expires.IsZero() || now.Before(row.Expires)) {
+		if row.Source == PersonKeyOwn || row.Source == PersonKeySignIn && (row.Expires.IsZero() || now.Before(row.Expires)) {
 			out[person] = true
 		}
 	}
@@ -291,9 +285,9 @@ func (pk *PersonKeys) Get(person, provider string) (string, bool, error) {
 	return secret, found, err
 }
 
-// GetWithSignIn reads the credential and its sign-in metadata from one snapshot.
-// Explicit keys have no sign-in metadata.
-func (pk *PersonKeys) GetWithSignIn(person, provider string) (string, bool, *SignInInfo, error) {
+// GetWithSignIn reads the credential and its sign-in expiry from one snapshot.
+// Explicit keys return nil. A sign-in with no known expiry returns a zero time.
+func (pk *PersonKeys) GetWithSignIn(person, provider string) (string, bool, *time.Time, error) {
 	person = factory.NormalizeHandle(person)
 	doc, err := pk.snapshot()
 	if err != nil {
@@ -322,7 +316,7 @@ func (pk *PersonKeys) GetWithSignIn(person, provider string) (string, bool, *Sig
 	secret := string(plain)
 	zero(plain)
 	if row.Source == PersonKeySignIn {
-		return secret, true, &row.SignInInfo, nil
+		return secret, true, &row.Expires, nil
 	}
 	return secret, true, nil, nil
 }
@@ -330,14 +324,14 @@ func (pk *PersonKeys) GetWithSignIn(person, provider string) (string, bool, *Sig
 // Put seals secret as person's key for provider, replacing the one before.
 // source is [PersonKeyOwn] or [PersonKeySignIn].
 func (pk *PersonKeys) Put(person, provider, secret, source string, at time.Time) error {
-	return pk.put(person, provider, secret, source, at, SignInInfo{})
+	return pk.put(person, provider, secret, source, at, time.Time{})
 }
 
-func (pk *PersonKeys) PutGitHubSignIn(person, secret string, at time.Time, info SignInInfo) error {
-	return pk.put(person, "github", secret, PersonKeySignIn, at, info)
+func (pk *PersonKeys) PutGitHubSignIn(person, secret string, at, expires time.Time) error {
+	return pk.put(person, "github", secret, PersonKeySignIn, at, expires)
 }
 
-func (pk *PersonKeys) put(person, provider, secret, source string, at time.Time, info SignInInfo) error {
+func (pk *PersonKeys) put(person, provider, secret, source string, at, expires time.Time) error {
 	person = factory.NormalizeHandle(person)
 	if pk.kek == nil {
 		return ErrServerKeyLocked
@@ -381,38 +375,9 @@ func (pk *PersonKeys) put(person, provider, secret, source string, at time.Time,
 		if err != nil {
 			return err
 		}
-		rec.Keys[provider] = personKeyRow{SignInInfo: info, Sealed: sealed, Last4: lastFour(secret), At: at.UTC().Format(time.RFC3339), Source: source}
+		rec.Keys[provider] = personKeyRow{Expires: expires, Sealed: sealed, Last4: lastFour(secret), At: at.UTC().Format(time.RFC3339), Source: source}
 		return nil
 	})
-}
-
-func (row personKeyRow) obsolete(clientID string) bool {
-	return row.Source == PersonKeySignIn && clientID != "" && row.ClientID != clientID
-}
-
-// RetireGitHubSignIns removes copies from a previous sign-in app. Check the
-// source again under the writer lock so a newly supplied key survives.
-func (pk *PersonKeys) RetireGitHubSignIns(clientID string) error {
-	doc, err := pk.snapshot()
-	if err != nil {
-		return err
-	}
-	for _, rec := range doc.People {
-		if rec.Keys["github"].obsolete(clientID) {
-			return pk.change(func(current *personKeysDoc) error {
-				for person, row := range current.People {
-					if row.Keys["github"].obsolete(clientID) {
-						delete(row.Keys, "github")
-						if len(row.Keys) == 0 {
-							delete(current.People, person)
-						}
-					}
-				}
-				return nil
-			})
-		}
-	}
-	return nil
 }
 
 // Delete forgets person's secret for provider and says whether there was one.

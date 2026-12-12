@@ -93,12 +93,6 @@ func (h *Handler) prepareReader(s *accessSession, verified bool) {
 		h.sessions.verifiedApp = s.githubClientID
 		h.dropOldGitHub()
 	}
-	if hc := h.config.Hosted; verified && hc != nil && hc.state != nil {
-		hs := hc.state
-		if !hs.migrated.Swap(true) && hs.keys != nil && !hs.keys.Locked() {
-			_ = hs.keys.RetireGitHubSignIns(h.config.GitHubClientID)
-		}
-	}
 	if (!verified && !s.readerVerifying) || gh.ServerApp() != nil || profileHandle(*s) != h.operatorLogin(nil) {
 		s.clearReader()
 		return

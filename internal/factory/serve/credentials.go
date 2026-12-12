@@ -198,19 +198,6 @@ func (h *Handler) hostedOpenKeys(hs *hostedState, serverKey string) {
 		hs.keysErr = errNoServerKey
 	}
 	hs.keys = keys
-	if h.verifyMigration() {
-		hs.migrated.Store(true)
-		if keys != nil && !keys.Locked() && hs.keysErr == nil {
-			hs.keysErr = keys.RetireGitHubSignIns(h.config.GitHubClientID)
-		}
-	}
-}
-
-func (h *Handler) hostedAppID() string {
-	if h.config.Hosted.state.migrated.Load() {
-		return h.config.GitHubClientID
-	}
-	return ""
 }
 
 // hostedKeyFor is the key a call for person goes out with: the person's own key
@@ -231,24 +218,20 @@ func (h *Handler) hostedKeyFor(person, provider string) (key string, own bool, e
 		return "", false, hs.keysErr
 	}
 	person = factory.NormalizeHandle(person)
-	secret, found, info, err := hs.keys.GetWithSignIn(person, provider)
+	secret, found, expires, err := hs.keys.GetWithSignIn(person, provider)
 	if found && hs.keysErr != nil {
 		return "", false, hs.keysErr
 	}
 	if err != nil || !found {
 		return "", false, err
 	}
-	if provider == "github" && info != nil {
-		if id := h.hostedAppID(); id != "" && info.ClientID != id {
-			return "", false, nil
+	if provider == "github" && expires != nil {
+		// Renewal can fail while the attached chat's copy is still valid.
+		if token, err := h.signedGitHub(person); err == nil && token != "" {
+			return token, true, nil
 		}
-		if !info.Expires.IsZero() {
-			if token, err := h.signedGitHub(person); token != "" || err != nil {
-				return token, token != "", err
-			}
-			if !h.clock().Before(info.Expires) {
-				return "", false, nil
-			}
+		if !expires.IsZero() && !h.clock().Before(*expires) {
+			return "", false, nil
 		}
 	}
 	return secret, true, nil
@@ -266,26 +249,16 @@ func (h *Handler) keepSignInGitHub(r *http.Request, person string) {
 	if !ok {
 		return
 	}
-	// Serialize the save with migration so an old attach cannot restore a retired copy.
-	h.sessions.mu.Lock()
-	defer h.sessions.mu.Unlock()
 	token := session.githubToken
 	if len(token) < 8 || len(token) > 512 || strings.IndexFunc(token, func(c rune) bool { return c < 0x21 || c > 0x7e }) >= 0 {
 		return
 	}
-	info := store.SignInInfo{ClientID: session.githubClientID, Expires: session.githubExpires}
-	if info.ClientID == "" && session.githubRefresh != "" {
-		info.ClientID = h.config.GitHubClientID
-	}
-	if id := h.hostedAppID(); id != "" && info.ClientID != id {
-		return
-	}
 	if held, found, old, err := hs.keys.GetWithSignIn(person, "github"); err == nil && found {
-		if old == nil || held == token && old.ClientID == info.ClientID && old.Expires.Equal(info.Expires) {
+		if old == nil || held == token && old.Equal(session.githubExpires) {
 			return
 		}
 	}
-	_ = hs.keys.PutGitHubSignIn(person, token, h.clock(), info)
+	_ = hs.keys.PutGitHubSignIn(person, token, h.clock(), session.githubExpires)
 }
 
 // hostedKeyRow is one stored key as the person's screen may see it.

@@ -49,7 +49,8 @@ func SharedReads() int64 { return sharedReads.Load() }
 
 // sharedList is a store's last shared listing. Its zero value is empty.
 type sharedList struct {
-	mu sync.Mutex
+	listings atomic.Int64
+	mu       sync.Mutex
 	// files is each job file the listing was made from, by name.
 	files map[string]sharedFile
 	// around is the identity of the documents a job's reading depends on
@@ -79,7 +80,11 @@ func (st *Store) ListSharedSaved() ([]factory.Item, error) {
 	return st.listShared(false)
 }
 
+// SharedListings counts full floor listings, including cache hits.
+func (st *Store) SharedListings() int64 { return st.shared.listings.Load() }
+
 func (st *Store) listShared(hydrate bool) ([]factory.Item, error) {
+	st.shared.listings.Add(1)
 	st.RecoverQueuedWorkstreamJobs()
 	entries, err := os.ReadDir(st.root)
 	if err != nil {
