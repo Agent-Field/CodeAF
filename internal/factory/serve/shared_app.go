@@ -57,7 +57,7 @@ func (h *Handler) verifySignIn(r *http.Request, s *accessSession) bool {
 	}
 	// Capture the predecessor before the verification request. A grant
 	// installed while GitHub answers takes precedence over this sign-in.
-	if gh.ServerApp() == nil && profileHandle(*s) == h.operatorLogin(r) {
+	if operator := h.operatorLogin(r); gh.ServerApp() == nil && (operator == "" || profileHandle(*s) == operator) {
 		if previous, err := gh.LoadReadGrant(gh.GrantPath(h.config.TokensPath)); err == nil {
 			s.readerPredecessor = readerIdentity(previous)
 		}
@@ -92,6 +92,20 @@ func (h *Handler) prepareReader(s *accessSession, verified bool) {
 	if verified {
 		h.sessions.verifiedApp = s.githubClientID
 		h.dropOldGitHub()
+	}
+	if hc := h.config.Hosted; hc != nil && hc.state != nil && s.expiringGitHub() {
+		hs := hc.state
+		person := profileHandle(*s)
+		if verified {
+			person = ""
+		}
+		if !hs.liveGitHubFor(person) {
+			hs.liveGitHub.Store(person, true)
+			if hs.keys != nil && !hs.keys.Locked() {
+				// Ignore stale copies even if cleanup has to wait for restart.
+				_ = hs.keys.RetireGitHubSignIns(hs.liveGitHubFor)
+			}
+		}
 	}
 	if (!verified && !s.readerVerifying) || gh.ServerApp() != nil || profileHandle(*s) != h.operatorLogin(nil) {
 		s.clearReader()

@@ -76,8 +76,8 @@ func TestP2_8_HostedPushKeepsOnlyTheOwnerSignInGitHub(t *testing.T) {
 	ownerRequest := httptest.NewRequest(http.MethodGet, hostedSessionsPath, nil)
 	ownerRequest.Header.Set("Authorization", "Bearer "+rg.tokens["santosh"])
 	ownerKey, signIn := rg.h.personGitHubToken(ownerRequest)
-	if key, err := rg.h.memberGitHub("santosh"); err != nil || !signIn || key != ownerKey || key == "" {
-		t.Fatal("owner access unavailable")
+	if key, exists, err := rg.h.hostedKeyFor("santosh", "github"); err != nil || !exists || !signIn || key != ownerKey || key == "" {
+		t.Fatalf("owner push did not keep the owner's sign-in credential, present=%v, error=%v", exists, err)
 	}
 }
 

@@ -30,12 +30,15 @@ func TestTheWorkerCarriesAStopToARunThatGoesOnElsewhere(t *testing.T) {
 	h := serve.New(factory.LocalSeam(st, time.Now()), serve.Config{Mode: api.FactoryTeam, LoopbackTrust: &trustLoopback, Store: st, PullWait: 150 * time.Millisecond})
 	s := httptest.NewServer(h)
 	t.Cleanup(func() { s.Close(); h.Close() })
-	it, err := st.Create(factory.Item{Title: "Add Debits", State: factory.StateRunning, Assignee: "sam", WorktreeMachine: "studio",
+	it, err := st.Create(factory.Item{Title: "Add Debits", Repo: "acme/api", Origin: factory.OriginForge, Author: "visitor", Num: 17, State: factory.StateRunning, Assignee: "sam", WorktreeMachine: "studio",
 		Stages:          []factory.Stage{{Name: "build", Kind: factory.StageAgentField, Target: "planner.build", On: true}},
 		AgentFieldSteps: map[string]*factory.AgentFieldRun{"build": {Target: "planner.build", ExecutionID: "exec-root", RunID: "run-1", Status: "running"}},
 		Stream:          &factory.Stream{Phases: []factory.Phase{{Name: "build", Kind: factory.StageAgentField, State: factory.PhaseRunning, Round: 1}}}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !store.NeedsTier(it) {
+		t.Fatal("expected unresolved legacy author")
 	}
 	desk, err := lease.Open(st, lease.Options{})
 	if err != nil {

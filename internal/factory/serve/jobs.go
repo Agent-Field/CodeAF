@@ -1444,10 +1444,11 @@ func (h *Handler) rememberFloor(items []factory.Item, sig string, watch time.Tim
 		h.floorKept = floorLook{}
 		return
 	}
+	// A failed tier lookup can become due without a document change.
 	// A worker-owned step can become lost solely through the clock. Keep
 	// reading it until recovery records a deadline or its worker returns.
 	for _, it := range items {
-		if it.State == factory.StateRunning && it.WorktreeMachine != "" && !factory.RecoveryPaused(it) {
+		if store.NeedsTier(it) || it.State == factory.StateRunning && it.WorktreeMachine != "" && !factory.RecoveryPaused(it) {
 			h.floorKept = floorLook{}
 			return
 		}

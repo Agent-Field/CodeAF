@@ -282,10 +282,63 @@ func TestP1_5_OwnKeyIsStoredSealedAndOnlyForItsPerson(t *testing.T) {
 	}
 }
 
-func TestHostedChatUsesLiveSignInAndPreservesOwnKey(t *testing.T) {
+// A person's own save replaces what their sign-in brought, a sign-in never
+// replaces what the person saved, and a wire attach keeps the sign-in's GitHub
+// credential for a person who has none.
+func TestP1_5_SignInGitHubCredentialIsKeptForAChatButNeverOverANewerOwnKey(t *testing.T) {
+	rg := newHostedRig(t)
+	rg.withServerKey(t, rigServerKey)
+	srv := httptest.NewServer(rg.h)
+	t.Cleanup(srv.Close)
+	id := rg.create(t, "santosh")
+	if key, own, _ := rg.h.hostedKeyFor("santosh", "github"); own || key != "" {
+		t.Fatal("a chat's creation stored a credential")
+	}
+	dial(t, srv, rg.tokens["santosh"], id).Close(websocket.StatusNormalClosure, "")
+	signedIn, own, err := rg.h.hostedKeyFor("santosh", "github")
+	if !own || err != nil || len(signedIn) < 8 {
+		t.Fatal("missing hosted OAuth credential", err)
+	}
+	var listed struct {
+		Keys []struct{ Provider, Source string }
+	}
+	w := rg.send("santosh", "GET", "/v1/hosted/keys", nil, nil)
+	if json.Unmarshal(w.Body.Bytes(), &listed) != nil || len(listed.Keys) != 1 || listed.Keys[0].Source != "sign-in" {
+		t.Fatalf("the kept credential's source = %s", w.Body)
+	}
+	if strings.Contains(w.Body.String(), signedIn) || strings.Contains(rg.readFile(t, "person-keys.json"), signedIn) {
+		t.Fatal("the sign-in's credential is in the clear")
+	}
+	if key, _, _ := rg.h.hostedKeyFor("abir", "github"); key != "" {
+		t.Fatal("santosh's sign-in credential answered for abir")
+	}
+	// The person's own key replaces it and survives the next attach.
+	if w := rg.putKey("santosh", "github", "ghp_test_santosh_own_0007"); w.Code != 204 {
+		t.Fatalf("own save = %d %s", w.Code, w.Body)
+	}
+	dial(t, srv, rg.tokens["santosh"], id).Close(websocket.StatusNormalClosure, "")
+	if key, _, _ := rg.h.hostedKeyFor("santosh", "github"); key != "ghp_test_santosh_own_0007" {
+		t.Fatal("an attach replaced the person's own key")
+	}
+	w = rg.send("santosh", "GET", "/v1/hosted/keys", nil, nil)
+	if json.Unmarshal(w.Body.Bytes(), &listed) != nil || len(listed.Keys) != 1 || listed.Keys[0].Source != "own" {
+		t.Fatalf("the own key's source = %s", w.Body)
+	}
+}
+
+func TestHostedChatUsesLiveExpiringSignIn(t *testing.T) {
 	rg := newHostedRig(t)
 	rg.withServerKey(t, rigServerKey)
 	if err := rg.h.config.Hosted.state.keys.Put("santosh", "github", "legacy-copy", "sign-in", rg.now); err != nil {
+		t.Fatal(err)
+	}
+	rg.cfg.GitHubClientID = "client"
+	t.Setenv("CODEAF_GITHUB_APP_SLUG", "")
+	hash := sessionHash(rg.tokens["santosh"])
+	s := rg.h.sessions.ids[hash]
+	s.githubRefresh, s.githubExpires = "github-refresh-secret", rg.now.Add(8*time.Hour)
+	rg.h.sessions.ids[hash] = s
+	if err := rg.h.saveSessions(); err != nil {
 		t.Fatal(err)
 	}
 	rg.withServerKey(t, rigServerKey)
@@ -303,17 +356,12 @@ func TestHostedChatUsesLiveSignInAndPreservesOwnKey(t *testing.T) {
 	if json.Unmarshal(w.Body.Bytes(), &listed) != nil || len(listed.Keys) != 0 {
 		t.Fatal("retained sign-in copy")
 	}
-	// The person's own key replaces it and survives the next attach.
 	if w := rg.putKey("santosh", "github", "ghp_test_santosh_own_0007"); w.Code != 204 {
-		t.Fatalf("own save = %d %s", w.Code, w.Body)
+		t.Fatal("own save failed", w.Code)
 	}
 	dial(t, srv, rg.tokens["santosh"], id).Close(websocket.StatusNormalClosure, "")
-	if key, _, _ := rg.h.hostedKeyFor("santosh", "github"); key != "ghp_test_santosh_own_0007" {
-		t.Fatalf("an attach replaced the person's own key with %q", key)
-	}
-	w = rg.send("santosh", "GET", "/v1/hosted/keys", nil, nil)
-	if json.Unmarshal(w.Body.Bytes(), &listed) != nil || len(listed.Keys) != 1 || listed.Keys[0].Source != "own" {
-		t.Fatalf("the own key's source = %s", w.Body)
+	if key, err := rg.h.memberGitHub("santosh"); err != nil || key != "ghp_test_santosh_own_0007" {
+		t.Fatal("live sign-in displaced an explicit key", err)
 	}
 }
 

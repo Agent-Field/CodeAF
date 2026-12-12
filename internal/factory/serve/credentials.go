@@ -197,10 +197,31 @@ func (h *Handler) hostedOpenKeys(hs *hostedState, serverKey string) {
 	if keys != nil && keys.Locked() && hs.keysErr == nil {
 		hs.keysErr = errNoServerKey
 	}
-	if keys != nil && !keys.Locked() && hs.keysErr == nil {
-		hs.keysErr = keys.RetireGitHubSignIns()
-	}
 	hs.keys = keys
+	if h.verifyMigration() {
+		hs.liveGitHub.Store("", true)
+	} else {
+		for _, s := range h.sessions.ids {
+			if person := profileHandle(s); person != "" && s.expiringGitHub() {
+				hs.liveGitHub.Store(person, true)
+			}
+		}
+	}
+	if keys != nil && !keys.Locked() && hs.keysErr == nil {
+		hs.keysErr = keys.RetireGitHubSignIns(hs.liveGitHubFor)
+	}
+}
+
+func (s accessSession) expiringGitHub() bool {
+	return s.githubRefresh != "" || !s.githubExpires.IsZero()
+}
+
+func (hs *hostedState) liveGitHubFor(person string) bool {
+	if _, all := hs.liveGitHub.Load(""); all {
+		return true
+	}
+	_, live := hs.liveGitHub.Load(person)
+	return live
 }
 
 // hostedKeyFor is the key a call for person goes out with: the person's own key
@@ -221,7 +242,7 @@ func (h *Handler) hostedKeyFor(person, provider string) (key string, own bool, e
 		return "", false, hs.keysErr
 	}
 	person = factory.NormalizeHandle(person)
-	if provider == "github" {
+	if provider == "github" && hs.liveGitHubFor(person) {
 		for _, row := range hs.keys.List(person) {
 			if row.Provider == provider && row.Source != store.PersonKeyOwn {
 				return "", false, nil
@@ -246,6 +267,39 @@ func (h *Handler) hostedKeyFor(person, provider string) (key string, own bool, e
 		return "", false, nil
 	}
 	return secret, true, nil
+}
+
+// keepSignInGitHub lets hosted chats use the owner's non-expiring OAuth
+// credential after sign-out. An explicit key takes precedence. Failure to
+// save the credential does not prevent the chat from opening.
+func (h *Handler) keepSignInGitHub(r *http.Request, person string) {
+	hs := h.config.Hosted.state
+	if hs.keys == nil || hs.keys.Locked() || hs.keysErr != nil {
+		return
+	}
+	session, ok := h.credential(r)
+	if !ok || session.expiringGitHub() {
+		return
+	}
+	// Serialize the save with migration so an old attach cannot restore a retired copy.
+	h.sessions.mu.Lock()
+	defer h.sessions.mu.Unlock()
+	if hs.liveGitHubFor(person) {
+		return
+	}
+	token := session.githubToken
+	if len(token) < 8 || len(token) > 512 || strings.IndexFunc(token, func(c rune) bool { return c < 0x21 || c > 0x7e }) >= 0 {
+		return
+	}
+	for _, row := range hs.keys.List(person) {
+		if row.Provider == "github" && row.Source == store.PersonKeyOwn {
+			return
+		}
+	}
+	if held, ok, err := hs.keys.Get(person, "github"); err == nil && ok && held == token {
+		return
+	}
+	_ = hs.keys.Put(person, "github", token, store.PersonKeySignIn, h.clock())
 }
 
 // hostedKeyRow is one stored key as the person's screen may see it.

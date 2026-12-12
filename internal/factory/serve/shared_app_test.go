@@ -14,6 +14,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	gh "github.com/Agent-Field/codeaf/internal/factory/github"
+	"github.com/Agent-Field/codeaf/internal/factory/record"
 )
 
 func sharedFixture(t *testing.T, installations string) (*peopleV2Fixture, *fakeGitHub) {
@@ -198,7 +199,7 @@ func TestSharedAppRenewsAfterLogout(t *testing.T) {
 func TestSharedAppMemberJobRefresh(t *testing.T) {
 	f, g := sharedFixture(t, `{"installations":[]}`)
 	signInHandle(t, f.h, g, &f.now, "member", f.cfg.AccessToken)
-	ctx := gh.WithMember(context.Background(), func() (string, error) { return f.h.memberGitHub("member") })
+	ctx := gh.WithMember(context.Background(), "member", func() (string, error) { return f.h.memberGitHub("member") })
 	if tok, _, err := gh.Member(ctx); err != nil || tok != "github-access-secret" {
 		t.Fatal("missing job access")
 	}
@@ -377,26 +378,29 @@ func TestSharedAppClaimRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 		path := gh.GrantPath(f.cfg.TokensPath)
+		// Verification now precedes the claim. Fail the grant event only
+		// after the claim event has been saved.
 		if event {
 			path = f.st.Root() + "/events.jsonl"
-		}
-		transport := f.h.config.GitHubHTTPClient.Transport
-		once := sync.OnceFunc(func() {
-			if event {
-				if err := os.Rename(path, path+".saved"); err != nil {
-					t.Fatal(err)
+			failed := false
+			f.h.config.Record, err = record.Open(f.st, record.Options{Now: func() time.Time {
+				if _, err := os.Stat(path); err == nil && !failed {
+					failed = true
+					if err := os.Rename(path, path+".saved"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Mkdir(path, 0700); err != nil {
+						t.Fatal(err)
+					}
 				}
-			}
-			if err := os.Mkdir(path, 0700); err != nil {
+				return f.now
+			}})
+			if err != nil {
 				t.Fatal(err)
 			}
-		})
-		f.h.config.GitHubHTTPClient.Transport = githubTransport(func(r *http.Request) (*http.Response, error) {
-			if r.URL.Path == "/user/installations" {
-				once()
-			}
-			return transport.RoundTrip(r)
-		})
+		} else if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
 		signed := signInHandle(t, f.h, g, &f.now, "owner", operatorSecret(t, link))
 		var me api.Me
 		f.request(t, "GET", "/v1/me", signed, nil, 200, &me)
@@ -696,6 +700,57 @@ func TestTemporaryRefreshRefusal(t *testing.T) {
 		f.request(t, "GET", "/v1/me", signed, nil, 200, nil)
 		if g.refreshes != 5 {
 			t.Fatal("renewal did not retry")
+		}
+	}
+}
+
+func TestSharedAppVerificationDoesNotBlockJoin(t *testing.T) {
+	for _, renew := range []bool{false, true} {
+		f, g := sharedFixture(t, `{"installations":[]}`)
+		gate := f.cfg.AccessToken
+		if renew {
+			gate = signInHandle(t, f.h, g, &f.now, "owner", gate)
+			f.now = f.now.Add(9 * time.Hour)
+			g.refreshStatus, g.refresh = 400, `{"error":"bad_refresh_token"}`
+			f.request(t, "GET", "/v1/me", gate, nil, 401, nil)
+		}
+		base := f.h.config.GitHubHTTPClient.Transport
+		entered, release := make(chan struct{}), make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		f.h.config.GitHubHTTPClient.Transport = githubTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/user/installations" {
+				close(entered)
+				<-release
+			}
+			return base.RoundTrip(r)
+		})
+		g.login = "owner"
+		first := startIdentity(t, f.h, gate, nil)
+		second := startIdentity(t, f.h, f.cfg.AccessToken, nil)
+		f.now = f.now.Add(5 * time.Second)
+		done := make(chan int, 2)
+		go func() { done <- pollIdentity(f.h, first, gate, nil).Code }()
+		select {
+		case <-entered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("verification never started")
+		}
+		g.login, g.exchange = "member", ""
+		go func() { done <- pollIdentity(f.h, second, f.cfg.AccessToken, nil).Code }()
+		select {
+		case code := <-done:
+			if code != 200 {
+				t.Error("concurrent join", code)
+			}
+		case <-time.After(time.Second):
+			t.Errorf("verification blocked another join (renew=%v)", renew)
+			unblock()
+			<-done
+		}
+		unblock()
+		if code := <-done; code != 200 {
+			t.Error("first join", code)
 		}
 	}
 }

@@ -36,6 +36,8 @@ func GrantPath(tokensPath string) string {
 	return filepath.Join(filepath.Dir(tokensPath), "github-grant.json")
 }
 
+var errInvalidGrant = errors.New("invalid factory GitHub read grant")
+
 // LoadReadGrant treats a missing grant as disconnected and refuses malformed state.
 func LoadReadGrant(path string) (ReadGrant, error) {
 	var grant ReadGrant
@@ -51,7 +53,7 @@ func LoadReadGrant(path string) (ReadGrant, error) {
 	}
 	var envelope sealedGrant
 	if json.Unmarshal(body, &envelope) != nil {
-		return ReadGrant{}, errors.New("invalid factory GitHub read grant")
+		return ReadGrant{}, errInvalidGrant
 	}
 	if envelope.Sealed != nil {
 		aead, err := SessionCipher(path, false)
@@ -60,7 +62,7 @@ func LoadReadGrant(path string) (ReadGrant, error) {
 		}
 		n := aead.NonceSize()
 		if len(envelope.Sealed) < n {
-			return ReadGrant{}, errors.New("invalid encrypted GitHub grant")
+			return ReadGrant{}, errInvalidGrant
 		}
 		body, err = aead.Open(nil, envelope.Sealed[:n], envelope.Sealed[n:], []byte(grantPurpose))
 		if err != nil {
@@ -69,13 +71,13 @@ func LoadReadGrant(path string) (ReadGrant, error) {
 	}
 	err = json.Unmarshal(body, &grant)
 	if err != nil {
-		return ReadGrant{}, errors.New("invalid factory GitHub read grant")
+		return ReadGrant{}, errInvalidGrant
 	}
 	if grant.ClientID != "" && (envelope.Sealed == nil || grant.SessionID == "" || !grant.Expired && (grant.Refresh == "" || grant.Expires.IsZero())) {
-		return ReadGrant{}, errors.New("invalid shared GitHub read grant")
+		return ReadGrant{}, errInvalidGrant
 	}
 	if grant.Expired != (grant.Token == "") || grant.Login == "" || grant.GrantedAt.IsZero() || grant.Expired && grant.ClientID == "" {
-		return ReadGrant{}, errors.New("invalid factory GitHub read grant")
+		return ReadGrant{}, errInvalidGrant
 	}
 	return grant, err
 }
@@ -111,7 +113,9 @@ func ReplaceReadGrant(path string, grant ReadGrant, preserve func(ReadGrant) (<-
 		} else {
 			var err error
 			previous, err = LoadReadGrant(path)
-			if err != nil {
+			// An explicit operator grant can repair malformed state. Preserve
+			// storage errors and require a valid predecessor for App rotation.
+			if err != nil && !(grant.ClientID == "" && errors.Is(err, errInvalidGrant)) {
 				return nil, err
 			}
 		}

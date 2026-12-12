@@ -408,7 +408,7 @@ func (d *Desk) reserve(doc *document, worker Worker, taken *Lease, candidateRepo
 	blocked := false
 	stopRule := d.atBudgetStop()
 	err := d.store.Update(taken.Job, func(it *factory.Item) error {
-		if !eligible(*it, worker) || store.NeedsTier(*it) {
+		if !eligible(*it, worker) {
 			return ErrNoJob
 		}
 		if err := d.store.CheckJobTeamExecution(*it, ""); err != nil {
@@ -421,7 +421,7 @@ func (d *Desk) reserve(doc *document, worker Worker, taken *Lease, candidateRepo
 		// The pre-reservation policy checks were for this repository and
 		// purpose. Never let a concurrent edit convert exempt work into
 		// execution or a manager reply.
-		if !taken.StopOnly && (stopOnly || writeOnly && !approvedWriteOnly(*it) ||
+		if !taken.StopOnly && (store.NeedsTier(*it) || stopOnly || writeOnly && !approvedWriteOnly(*it) ||
 			candidateRepo != factory.RepoOf(*it)) {
 			return ErrNoJob
 		}

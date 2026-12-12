@@ -104,17 +104,9 @@ func (h *Handler) withMemberGitHub(r *http.Request, worker bool) *http.Request {
 		return r
 	}
 	if worker && lease.ServerRunner(requestWorker(r)) {
-		return r.WithContext(factorygithub.WithMember(r.Context(), nil))
+		return r.WithContext(factorygithub.WithMember(r.Context(), "", nil))
 	}
-	// Resolve the caller once. The lookup may outlive the HTTP request.
-	caller := sync.OnceValues(func() (string, error) { return h.callerHandle(r) })
-	return r.WithContext(factorygithub.WithMember(r.Context(), func() (string, error) {
-		handle, err := caller()
-		if err != nil {
-			return "", err
-		}
-		return h.memberGitHub(handle)
-	}))
+	return r.WithContext(factorygithub.WithCaller(r.Context(), func() (string, error) { return h.callerHandle(r) }, h.memberGitHub))
 }
 
 func (s accessSession) hasGitHubAccess(now time.Time) bool {
@@ -133,7 +125,7 @@ func (h *Handler) runnerGitHubAccess() (map[string]bool, error) {
 		}
 		if hs.keys != nil {
 			var err error
-			access, err = hs.keys.OwnKeyHolders("github")
+			access, err = hs.keys.GitHubKeyHolders(hs.liveGitHubFor)
 			if err != nil {
 				return nil, err
 			}

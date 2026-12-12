@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -416,15 +417,27 @@ func TestRunnerAdmissionOwnKey(t *testing.T) {
 	rg := newHostedRig(t)
 	rg.withServerKey(t, rigServerKey)
 	keys := rg.h.config.Hosted.state.keys
-	if err := keys.Put("former", "github", "legacy-copy", "sign-in", rg.now); err != nil {
+	if err := keys.Put("abir", "github", "legacy-copy", "sign-in", rg.now); err != nil {
 		t.Fatal(err)
 	}
 	if err := keys.Put("personal", "github", "own-key", "own", rg.now); err != nil {
 		t.Fatal(err)
 	}
+	rg.request(t, "POST", "/v1/access/revoke-sessions", rg.cfg.AccessToken, nil, 200, nil)
+	rg.withServerKey(t, rigServerKey)
+	if key, err := rg.h.memberGitHub("abir"); err != nil || key != "legacy-copy" {
+		t.Error("lost hosted OAuth access after sign-out and restart")
+	}
 	access, err := rg.h.runnerGitHubAccess()
-	if err != nil || access["former"] || !access["personal"] {
+	if err != nil || !access["abir"] || !access["personal"] {
 		t.Fatal("wrong saved key availability", err)
+	}
+	rg.cfg.GitHubClientID = "client"
+	t.Setenv("CODEAF_GITHUB_APP_SLUG", "field")
+	rg.withServerKey(t, rigServerKey)
+	access, err = rg.h.runnerGitHubAccess()
+	if err != nil || access["abir"] || !access["personal"] {
+		t.Fatal("App migration kept OAuth access or dropped an explicit key", err)
 	}
 }
 
@@ -531,5 +544,55 @@ func TestRunnerAdmissionSavedTier(t *testing.T) {
 	o.request(t, "GET", "/v1/workers/pull", a.Credential, nil, 200, &pull)
 	if pull.Lease.Job != job.ID || api.ToItem(pull.Job).RefusesWrite() {
 		t.Fatal("authorized author lost write access")
+	}
+}
+
+func TestRunnerRetriesQuietTier(t *testing.T) {
+	o := newServerRunnerOrg(t)
+	a := o.attachServerRunner(t, testRunnerToken, 201)
+	job := o.add(t, "abir")
+	if err := o.st.Update(job.ID, func(it *factory.Item) error {
+		it.Origin, it.Author, it.Num, it.Tier = factory.OriginForge, "visitor", 17, ""
+		// Keep the saved wait stable when the store projects a lookup failure.
+		it.Failure = &factory.Failure{Code: factory.CodeToolError, Summary: "previous attempt failed", Next: factory.FailureStopped}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	o.st.SetTierResolver(func(context.Context, factory.Item) (factory.Tier, time.Time, error) {
+		calls++
+		if calls == 1 {
+			return "", time.Time{}, io.ErrUnexpectedEOF
+		}
+		return factory.TierCollab, time.Time{}, nil
+	})
+	synctest.Test(t, func(t *testing.T) {
+		h := &Handler{config: o.h.config, seam: o.h.seam}
+		defer func() {
+			if h.jobsTimer != nil {
+				h.jobsTimer.Stop()
+			}
+		}()
+		pass := func() {
+			h.scheduleTierSettlement()
+			time.Sleep(2 * workerSettleEvery)
+			synctest.Wait()
+		}
+		pass()
+		pass()
+		if calls != 1 {
+			t.Fatal("first lookup count", calls)
+		}
+		time.Sleep(time.Minute)
+		pass()
+		if calls != 2 {
+			t.Fatal("lookup count after backoff", calls)
+		}
+	})
+	var pull api.WorkerPull
+	o.request(t, "GET", "/v1/workers/pull", a.Credential, nil, 200, &pull)
+	if pull.Lease.Job != job.ID || api.ToItem(pull.Job).RefusesWrite() {
+		t.Fatal("recovered job did not dispatch with write access")
 	}
 }

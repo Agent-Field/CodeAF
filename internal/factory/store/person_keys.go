@@ -222,15 +222,19 @@ func (pk *PersonKeys) AnyPeople() bool {
 	return err == nil && len(doc.People) > 0
 }
 
-// OwnKeyHolders reports explicit keys for admission without opening secrets.
-func (pk *PersonKeys) OwnKeyHolders(provider string) (map[string]bool, error) {
+// GitHubKeyHolders reports available GitHub keys for admission without opening secrets.
+func (pk *PersonKeys) GitHubKeyHolders(live func(string) bool) (map[string]bool, error) {
 	doc, err := pk.snapshot()
 	if err != nil {
 		return nil, err
 	}
 	out := make(map[string]bool)
 	for person, rec := range doc.People {
-		if rec != nil && rec.Keys[provider].Source == PersonKeyOwn {
+		if rec == nil {
+			continue
+		}
+		source := rec.Keys["github"].Source
+		if source == PersonKeyOwn || source == PersonKeySignIn && !live(person) {
 			out[person] = true
 		}
 	}
@@ -358,16 +362,16 @@ func (pk *PersonKeys) Put(person, provider, secret, source string, at time.Time)
 
 // RetireGitHubSignIns removes copies made by earlier hosted chats. Check the
 // source again under the writer lock so a newly supplied key survives.
-func (pk *PersonKeys) RetireGitHubSignIns() error {
+func (pk *PersonKeys) RetireGitHubSignIns(live func(string) bool) error {
 	doc, err := pk.snapshot()
 	if err != nil {
 		return err
 	}
-	for _, rec := range doc.People {
-		if rec.Keys["github"].Source == PersonKeySignIn {
+	for person, rec := range doc.People {
+		if rec.Keys["github"].Source == PersonKeySignIn && live(person) {
 			return pk.change(func(current *personKeysDoc) error {
 				for person, row := range current.People {
-					if row.Keys["github"].Source == PersonKeySignIn {
+					if row.Keys["github"].Source == PersonKeySignIn && live(person) {
 						delete(row.Keys, "github")
 						if len(row.Keys) == 0 {
 							delete(current.People, person)

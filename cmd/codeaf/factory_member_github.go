@@ -27,7 +27,7 @@ import (
 // reads nothing and is told what to add ([factory.NeedsGitHubAccess]).
 //
 // Each member's access keeps its own loaders, so one member's read is never
-// answered from another's: the cache is keyed by the access itself.
+// answered from another's: the cache is keyed by both the member and the access.
 
 // factoryMemberGitHubBase is the GitHub API members' reads call, "" for
 // GitHub's own; a test points it at a stand-in.
@@ -56,32 +56,32 @@ var factoryMemberCaches = struct {
 	last map[string]pipeline.File
 }{rules: map[string]*factorygithub.PipelineLoader{}, people: map[string]*factorygithub.PeopleLoader{}, last: map[string]pipeline.File{}}
 
-func memberCacheKey(token string) string {
+func memberCacheKey(handle, token string) string {
 	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
+	return handle + ":" + hex.EncodeToString(sum[:])
 }
 
 func factoryMemberRules(ctx context.Context, token string) *factorygithub.PipelineLoader {
-	key := memberCacheKey(token)
+	handle, read := factorygithub.MemberSource(ctx)
+	key := memberCacheKey(handle, token)
 	factoryMemberCaches.Lock()
 	defer factoryMemberCaches.Unlock()
 	if loader := factoryMemberCaches.rules[key]; loader != nil {
 		return loader
 	}
-	read := factorygithub.MemberSource(ctx)
 	loader := factorygithub.NewPipelineLoader(func(context.Context) factorygithub.PipelineAPI { return factoryMemberClient(read) })
 	factoryMemberCaches.rules[key] = loader
 	return loader
 }
 
 func factoryMemberPeople(ctx context.Context, token string) *factorygithub.PeopleLoader {
-	key := memberCacheKey(token)
+	handle, read := factorygithub.MemberSource(ctx)
+	key := memberCacheKey(handle, token)
 	factoryMemberCaches.Lock()
 	defer factoryMemberCaches.Unlock()
 	if loader := factoryMemberCaches.people[key]; loader != nil {
 		return loader
 	}
-	read := factorygithub.MemberSource(ctx)
 	loader := factorygithub.NewPeopleLoader(func(context.Context) factorygithub.PeopleAPI { return factoryMemberClient(read) }, nil)
 	factoryMemberCaches.people[key] = loader
 	return loader

@@ -224,6 +224,8 @@ func (h *Handler) pollDevice(w http.ResponseWriter, r *http.Request) {
 		profile: &profile, tokenID: flow.tokenID, device: deviceLabel(r)}
 	session.setGitHub(exchange, now)
 	session.githubClientID = h.config.GitHubClientID
+	verified := h.verifySignIn(r, &session)
+	now = h.now()
 	consumed, joinLocked := false, false
 	defer func() {
 		if joinLocked {
@@ -285,7 +287,7 @@ func (h *Handler) pollDevice(w http.ResponseWriter, r *http.Request) {
 		h.joinMu.Lock()
 		joinLocked = true
 		var err error
-		consumed, err = h.bindDeviceProfile(r, flow.tokenID, profile, now)
+		consumed, err = h.bindDeviceProfile(r, flow.tokenID, profile, h.now())
 		if words := joinRefusal(err); words != "" {
 			h.fail(w, http.StatusForbidden, words)
 			return
@@ -334,7 +336,6 @@ func (h *Handler) pollDevice(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, githubNameHeldWords)
 		return
 	}
-	verified := h.verifySignIn(r, &session)
 	h.sessions.mu.Lock()
 	h.prepareReader(&session, verified)
 	for key, old := range h.sessions.ids {
@@ -405,8 +406,6 @@ func (s accessSession) canReSignIn(h *Handler) bool {
 func (h *Handler) renewDevice(w http.ResponseWriter, r *http.Request, flow *deviceFlow, profile api.Profile, exchange gh.DeviceExchange) {
 	credential := sessionCredential(r)
 	hash := sessionHash(credential)
-	h.joinMu.Lock()
-	defer h.joinMu.Unlock()
 	h.sessions.mu.Lock()
 	s := h.sessions.ids[hash]
 	h.sessions.mu.Unlock()
@@ -426,9 +425,11 @@ func (h *Handler) renewDevice(w http.ResponseWriter, r *http.Request, flow *devi
 	s.profile = &profile
 	s.setGitHub(exchange, h.now())
 	verified := h.verifySignIn(r, &s)
+	h.joinMu.Lock()
+	defer h.joinMu.Unlock()
 	h.sessions.mu.Lock()
 	old := h.sessions.ids[hash]
-	if old.id != flow.renewID || !old.canReSignIn(h) {
+	if old.id != flow.renewID || profileHandle(old) != profile.Handle || !old.canReSignIn(h) {
 		h.sessions.mu.Unlock()
 		h.fail(w, http.StatusUnauthorized, "The session has ended.")
 		return

@@ -21,10 +21,6 @@ page, Sources warns about the incomplete list until a complete read succeeds.
 Shared App mode requires `CODEAF_GITHUB_APP_SLUG` to retire old sign-ins at startup.
 Organizations can still use their own App and private key.
 
-Even on an unchanged OAuth deployment, the server retires hosted GitHub copies
-saved from sign-ins. Those rows disappear from the hosted key list. Hosted git
-and jobs use the person's live GitHub sign-in unless they saved their own key.
-
 Replacing the reader preserves a live operator session's renewed credentials.
 A temporary GitHub refusal leaves the sign-in available for retry.
 
