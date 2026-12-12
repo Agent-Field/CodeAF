@@ -1,6 +1,6 @@
 ---
 kind: added
-title: codeaf chat --blinders and codeaf exec --blinders run a small task with minimal context and scoped tools
+title: chat and exec --blinders run a small task with minimal context and scoped tools
 pr: 3100
 surface: [chat, engine, docs]
 invalidates:
