@@ -92,8 +92,16 @@ type Client interface {
 	PostReview(ctx context.Context, owner, repo string, number int, review schemas.GitHubReview, commitID string) (map[string]any, error)
 }
 
+// WithTokenSource resolves access again for each request in a long poll.
+func (c *client) WithTokenSource(source func(context.Context) string) *client {
+	c.source = source
+	return c
+}
+
 type client struct {
-	token string
+	source        func(context.Context) string
+	cacheIdentity string
+	token         string
 
 	baseURL    string
 	httpClient *http.Client
@@ -187,6 +195,13 @@ func (c *client) requestTagged(ctx context.Context, method, rawurl string, heade
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
+	}
+	if c.source != nil {
+		token := c.source(reqCtx)
+		if token == "" {
+			return nil, "", errors.New("GitHub access unavailable")
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	if jsonBody != nil {
 		req.Header.Set("Content-Type", "application/json")

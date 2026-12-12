@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -32,6 +33,7 @@ type accessSession struct {
 	tokenID        string
 	id             string
 	device         string
+	githubClientID string
 	githubToken    string
 	githubRefresh  string
 	githubExpires  time.Time
@@ -55,12 +57,12 @@ type accessSession struct {
 
 // accessSessions indexes sign-ins by credential hash, never the credential.
 type accessSessions struct {
-	mu   sync.Mutex
-	ids  map[string]accessSession
-	now  func() time.Time
-	path string
-	key  []byte
-	err  error
+	mu     sync.Mutex
+	ids    map[string]accessSession
+	now    func() time.Time
+	path   string
+	cipher cipher.AEAD
+	err    error
 }
 
 func loopbackRequest(r *http.Request) bool {
@@ -200,7 +202,7 @@ func (h *Handler) readSessionHash(r *http.Request, key string, visit bool) (acce
 			h.setAuthError(r, errGitHubExpired)
 			return accessSession{}, false
 		}
-	} else if err := h.refreshSession(r, key, &session); err != nil {
+	} else if err := h.refreshSession(r.Context(), key, &session); err != nil {
 		h.setAuthError(r, err)
 		return accessSession{}, false
 	}

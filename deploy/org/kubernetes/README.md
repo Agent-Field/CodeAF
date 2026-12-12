@@ -68,8 +68,20 @@ refused, and for now so is a project inside a folder. Run every command from the
    terraform -chdir=deploy/org/kubernetes/terraform/environments/gke/app apply
    ```
 
-   - For GitHub, create your organization's GitHub App first ([GitHub App](../README.md#github-app)). Its App ID and
-     Client ID are not secret: put them in `overrides`. Its private key is, so it goes in the same map as the model key.
+   - For GitHub, use the [shared Agent-Field App](../README.md#github-app). Set its published values in
+     `overrides` before applying. A GitHub organization owner installs it and chooses repositories, then the
+     codeaf organization owner signs in with GitHub. There is no App to create or private key to supply.
+
+   ```hcl
+   overrides = { codeaf = { env = {
+     CODEAF_GITHUB_CLIENT_ID = "<client ID>"
+     CODEAF_GITHUB_APP_SLUG  = "<URL slug>"
+     CODEAF_GITHUB_APP_NAME  = "<display name>"
+   } } }
+   ```
+
+   - For the advanced option with your own App, put its App ID and client ID in `overrides` and its private
+     key in the same secret map as the model key.
 
    ```hcl
    overrides = { codeaf = { env = { CODEAF_GITHUB_APP_ID = "1234567", CODEAF_GITHUB_CLIENT_ID = "Iv23li..." } } }

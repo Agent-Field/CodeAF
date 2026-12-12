@@ -13,6 +13,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	gh "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
@@ -132,7 +133,7 @@ func (h *Handler) pollDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	flow.next = h.now().Add(time.Duration(flow.interval) * time.Second)
-	var exchange githubExchange
+	var exchange gh.DeviceExchange
 	err := h.githubJSON(r, http.MethodPost, "https://github.com/login/oauth/access_token",
 		url.Values{"client_id": {h.config.GitHubClientID}, "device_code": {flow.code},
 			"grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}}.Encode(), "", &exchange)
@@ -213,6 +214,7 @@ func (h *Handler) pollDevice(w http.ResponseWriter, r *http.Request) {
 	session := accessSession{id: "session_" + id, expires: now.Add(accessSessionTTL), created: now, lastSeen: now,
 		profile: &profile, tokenID: flow.tokenID, device: deviceLabel(r)}
 	session.setGitHub(exchange, now)
+	session.githubClientID = h.config.GitHubClientID
 	consumed, joinLocked := false, false
 	defer func() {
 		if joinLocked {
@@ -351,6 +353,15 @@ func (h *Handler) pollDevice(w http.ResponseWriter, r *http.Request) {
 			h.giveBackUse(flow.tokenID, profile.Handle)
 		}
 		h.failed(w, err)
+		return
+	}
+	if err := h.keepSharedApp(r, session); err != nil {
+		// Do not leave an inaccessible signed-in session when storing the grant fails.
+		h.sessions.mu.Lock()
+		delete(h.sessions.ids, sessionHash(credential))
+		saveErr := h.saveSessions()
+		h.sessions.mu.Unlock()
+		h.failed(w, errors.Join(err, saveErr))
 		return
 	}
 	h.viewer.see(profile, now, now, exchange.AccessToken)

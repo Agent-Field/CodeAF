@@ -32,3 +32,14 @@ func TestFactoryGitHubStatusCarriesTheOrganizationsApp(t *testing.T) {
 		t.Fatalf("App: %+v", got)
 	}
 }
+
+func TestFactoryGitHubStatusSharedApp(t *testing.T) {
+	stub := newEditStub(t, api.Me{Mode: api.FactoryTeam})
+	r := newEditWire(t, stub, false, api.FactoryTeam, prToken)
+	stub.other = serveRaw(`{"via":"shared_app","granted_by":"owner","app":{"name":"Field","problem":"install it","manage_url":"https://github.com/apps/field/installations/new"}}`)
+	var got appwire.FactoryGitHubStatus
+	r.must("factory.github_status", appwire.FactoryRef{Factory: r.id}, &got)
+	if got.Via != "shared_app" || got.GrantedBy != "owner" || got.App == nil || got.App.Name != "Field" || got.App.Problem != "install it" || got.App.ManageURL != "https://github.com/apps/field/installations/new" {
+		t.Fatal("shared App status lost")
+	}
+}

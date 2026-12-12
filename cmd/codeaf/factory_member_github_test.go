@@ -108,3 +108,17 @@ func TestTheServersRecipeReadAsksGitHubNothing(t *testing.T) {
 		t.Fatalf("the server's recipe asked GitHub again as %q", (*seen)[asked:])
 	}
 }
+
+func TestSharedAppPipelineLoaderRenewsAccess(t *testing.T) {
+	seen := memberGitHubStandIn(t)
+	current := "first"
+	ctx := factorygithub.WithMember(context.Background(), func() (string, error) { return current, nil })
+	loader := factoryMemberRules(ctx, current)
+	current = "renewed"
+	if _, err := loader.Load(ctx, "acme/api", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(*seen) == 0 || (*seen)[0] != current {
+		t.Fatal("loader retained stale access")
+	}
+}

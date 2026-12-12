@@ -14,6 +14,9 @@ def test():
     docs = render('--set', 'stub.enabled=true,stub.git.enabled=true,sessionhost.enabled=true')
     workloads = {d['metadata']['name']: d for d in docs if d and d['kind'] in ('StatefulSet', 'Deployment')}
     compose = yaml.safe_load((ROOT.parent / 'compose.yaml').read_text())['services']
+    for key in ('CODEAF_GITHUB_CLIENT_ID', 'CODEAF_GITHUB_APP_SLUG', 'CODEAF_GITHUB_APP_NAME'):
+        assert key in compose['codeaf']['environment']
+        assert key + '=' in (ROOT.parent / '.env.example').read_text()
     for name, service in compose.items():
         pod = workloads[name]['spec']['template']['spec']
         env = {e['name']: e for e in pod['containers'][0]['env']}

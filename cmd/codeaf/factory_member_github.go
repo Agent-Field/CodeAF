@@ -33,10 +33,14 @@ import (
 // GitHub's own; a test points it at a stand-in.
 var factoryMemberGitHubBase = ""
 
-func factoryMemberClient(token string) interface {
+func factoryMemberClient(read func() (string, error)) interface {
 	factorygithub.PipelineAPI
 	factorygithub.PeopleAPI
 } {
+	token, err := read()
+	if err != nil || token == "" {
+		return nil
+	}
 	if factoryMemberGitHubBase != "" {
 		return forge.NewClientAt(token, factoryMemberGitHubBase)
 	}
@@ -57,28 +61,28 @@ func memberCacheKey(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func factoryMemberRules(token string) *factorygithub.PipelineLoader {
+func factoryMemberRules(ctx context.Context, token string) *factorygithub.PipelineLoader {
 	key := memberCacheKey(token)
 	factoryMemberCaches.Lock()
 	defer factoryMemberCaches.Unlock()
 	if loader := factoryMemberCaches.rules[key]; loader != nil {
 		return loader
 	}
-	client := factoryMemberClient(token)
-	loader := factorygithub.NewPipelineLoader(func(context.Context) factorygithub.PipelineAPI { return client })
+	read := factorygithub.MemberSource(ctx)
+	loader := factorygithub.NewPipelineLoader(func(context.Context) factorygithub.PipelineAPI { return factoryMemberClient(read) })
 	factoryMemberCaches.rules[key] = loader
 	return loader
 }
 
-func factoryMemberPeople(token string) *factorygithub.PeopleLoader {
+func factoryMemberPeople(ctx context.Context, token string) *factorygithub.PeopleLoader {
 	key := memberCacheKey(token)
 	factoryMemberCaches.Lock()
 	defer factoryMemberCaches.Unlock()
 	if loader := factoryMemberCaches.people[key]; loader != nil {
 		return loader
 	}
-	client := factoryMemberClient(token)
-	loader := factorygithub.NewPeopleLoader(func(context.Context) factorygithub.PeopleAPI { return client }, nil)
+	read := factorygithub.MemberSource(ctx)
+	loader := factorygithub.NewPeopleLoader(func(context.Context) factorygithub.PeopleAPI { return factoryMemberClient(read) }, nil)
 	factoryMemberCaches.people[key] = loader
 	return loader
 }
@@ -143,7 +147,7 @@ func factoryMainRead(ctx context.Context, repo, dir, personal string) (pipeline.
 		f.Source, f.From = pipeline.SourceDefaults, factory.FromDefault
 		return f, err
 	}
-	f, err := factoryMemberRules(token).Load(ctx, repo, dir, "")
+	f, err := factoryMemberRules(ctx, token).Load(ctx, repo, dir, "")
 	if err == nil && f.Source != "" {
 		keepMemberRead(repo, f)
 	}
@@ -224,7 +228,7 @@ func factoryMemberProfile(people func() *factorygithub.PeopleLoader) func(contex
 		case token == "":
 			return factory.GitHubPerson{}, errNoMemberGitHub
 		}
-		return factoryMemberPeople(token).Profile(ctx, handle)
+		return factoryMemberPeople(ctx, token).Profile(ctx, handle)
 	}
 }
 
@@ -237,7 +241,7 @@ func factoryMemberOwners(people func() *factorygithub.PeopleLoader) func(context
 		case err != nil:
 			return nil, err
 		}
-		return factoryMemberPeople(token).Owners(ctx, repo)
+		return factoryMemberPeople(ctx, token).Owners(ctx, repo)
 	}
 }
 

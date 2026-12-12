@@ -84,3 +84,59 @@ func TestFactoryReposExpiredReadGrantKeepsFailing(t *testing.T) {
 		}
 	}
 }
+
+func TestFactoryReposSharedAppRotation(t *testing.T) {
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokensPath := filepath.Join(t.TempDir(), "tokens.json")
+	path := factorygithub.GrantPath(tokensPath)
+	grant := factorygithub.ReadGrant{ClientID: "app", SessionID: "signed", Login: "owner", GrantedAt: time.Now(), Token: "initial", Refresh: "refresh", Expires: time.Now().Add(time.Hour)}
+	if err := factorygithub.SaveReadGrant(path, grant); err != nil {
+		t.Fatal(err)
+	}
+	original := http.DefaultTransport
+	walks := 0
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body := "{}"
+		switch r.URL.Path {
+		case "/user":
+			body = `{"login":"owner"}`
+		case "/user/installations":
+			walks++
+			body = `{"installations":[{"id":17}]}`
+		case "/user/installations/17/repositories":
+			body = `{"repositories":[{"full_name":"acme/selected"}]}`
+		case "/graphql":
+		case "/login/oauth/access_token":
+			body = `{"access_token":"renewed","refresh_token":"next","expires_in":28800}`
+		default:
+			t.Error("unexpected path", r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = original })
+	h := serve.New(factoryServerSeam(st, tokensPath, &githubLimit{}), serve.Config{Store: st, Mode: api.FactoryTeam, AccessToken: testHostToken, TokensPath: tokensPath, GitHubClientID: "app"})
+	defer h.Close()
+	for i := range 2 {
+		if i == 1 {
+			grant.Expires = time.Now()
+			if err := factorygithub.SaveReadGrant(path, grant); err != nil {
+				t.Fatal(err)
+			}
+		}
+		req := httptest.NewRequest("GET", "/v1/repos", nil)
+		req.Header.Set("Authorization", "Bearer "+testHostToken)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "acme/selected") {
+			t.Fatal("missing installation repository", w.Code)
+		}
+	}
+	if walks != 1 {
+		t.Fatal("rediscovered after rotation", walks)
+	}
+}

@@ -1299,10 +1299,14 @@ func (h *Handler) github(w http.ResponseWriter, r *http.Request) {
 		}
 		link, err = factory.GitHubLink{Login: info.Account, Via: factorygithub.ViaApp}, nil
 	}
-	if h.failed(w, err) {
+	grant, loadErr := factorygithub.LoadReadGrant(factorygithub.GrantPath(h.config.TokensPath))
+	if h.failed(w, loadErr) {
 		return
 	}
-	grant, err := factorygithub.LoadReadGrant(factorygithub.GrantPath(h.config.TokensPath))
+	if app == nil && grant.ClientID != "" && link.Via != "env" && h.mode() == api.FactoryTeam {
+		app = h.sharedAppView(r.Context(), grant)
+		link, err = factory.GitHubLink{Login: grant.Login, Via: factorygithub.ViaSharedApp}, nil
+	}
 	if h.failed(w, err) {
 		return
 	}

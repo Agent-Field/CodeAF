@@ -9,6 +9,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	gh "github.com/Agent-Field/codeaf/internal/factory/github"
 )
 
 // setupReadiness projects saved facts under the passive request's one caller.
@@ -34,6 +35,10 @@ func (h *Handler) setupReadiness(w http.ResponseWriter, r *http.Request) {
 	known := session.profile != nil && session.githubToken != "" && !saved.ReadAt.IsZero() &&
 		strings.EqualFold(saved.Identity, session.profile.Handle) &&
 		saved.Credential == fmt.Sprintf("%x", sha256.Sum256([]byte(session.githubToken)))
+	if !known && session.id != "" && session.githubToken != "" && h.mode() == api.FactoryTeam && !saved.ReadAt.IsZero() {
+		grant, err := gh.LoadReadGrant(gh.GrantPath(h.config.TokensPath))
+		known = err == nil && !grant.Expired && grant.SessionID == session.id && grant.Login == profileHandle(session) && saved.Credential == grant.Identity() && strings.EqualFold(saved.Identity, grant.Login)
+	}
 	if known {
 		for _, repo := range saved.Repos {
 			keys = append(keys, repo.Full)

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -64,7 +65,30 @@ func (h *Handler) memberGitHub(handle string) (string, error) {
 	if key, _, err := h.hostedKeyLookup()(handle, "github"); err != nil || key != "" {
 		return key, err
 	}
-	return h.viewer.token(handle), nil
+	return h.signedGitHub(handle)
+}
+
+// Background work must renew access without extending the person's visit.
+func (h *Handler) signedGitHub(handle string) (string, error) {
+	h.sessions.mu.Lock()
+	defer h.sessions.mu.Unlock()
+	if h.sessions.err != nil {
+		return "", h.sessions.err
+	}
+	var latest accessSession
+	var key string
+	for hash, s := range h.sessions.ids {
+		if profileHandle(s) == handle && s.githubToken != "" && h.sessionUsable(s) && (key == "" || s.created.After(latest.created)) {
+			key, latest = hash, s
+		}
+	}
+	if key == "" {
+		return "", nil
+	}
+	if err := h.refreshSession(context.Background(), key, &latest); err != nil {
+		return "", err
+	}
+	return latest.githubToken, nil
 }
 
 // withMemberGitHub marks a request to an organization's server as its
@@ -81,9 +105,10 @@ func (h *Handler) withMemberGitHub(r *http.Request, worker bool) *http.Request {
 	if worker && lease.ServerRunner(requestWorker(r)) {
 		return r.WithContext(factorygithub.WithMember(r.Context(), nil))
 	}
-	caller := r
+	// Resolve the caller once. The lookup may outlive the HTTP request.
+	caller := sync.OnceValues(func() (string, error) { return h.callerHandle(r) })
 	return r.WithContext(factorygithub.WithMember(r.Context(), func() (string, error) {
-		handle, err := h.callerHandle(caller)
+		handle, err := caller()
 		if err != nil {
 			return "", err
 		}

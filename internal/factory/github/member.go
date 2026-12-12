@@ -3,7 +3,6 @@ package github
 import (
 	"context"
 	"errors"
-	"sync"
 )
 
 // ErrNoMember is a read marked as a member's on the organization's server
@@ -14,15 +13,12 @@ var ErrNoMember = errors.New("no member is known for this GitHub read")
 type memberKey struct{}
 
 type memberAccess struct {
-	once  sync.Once
-	read  func() (string, error)
-	token string
-	err   error
+	read func() (string, error)
 }
 
 // WithMember marks ctx as a request a member makes of the organization's
 // server: every GitHub read made for it uses the member's own access, which
-// read answers when a read first needs it ("" is none). A nil read is a
+// read answers at the time of use ("" is none). A nil read is a
 // request whose member is not known ([ErrNoMember]).
 func WithMember(ctx context.Context, read func() (string, error)) context.Context {
 	return context.WithValue(ctx, memberKey{}, &memberAccess{read: read})
@@ -36,12 +32,19 @@ func Member(ctx context.Context) (token string, ok bool, err error) {
 	if m == nil {
 		return "", false, nil
 	}
-	m.once.Do(func() {
-		if m.read == nil {
-			m.err = ErrNoMember
-			return
-		}
-		m.token, m.err = m.read()
-	})
-	return m.token, true, m.err
+	if m.read == nil {
+		return "", true, ErrNoMember
+	}
+	token, err = m.read()
+	return token, true, err
+}
+
+// MemberSource lets background loaders keep a lookup without keeping a
+// request context or an expiring copy of the access it returned.
+func MemberSource(ctx context.Context) func() (string, error) {
+	m, _ := ctx.Value(memberKey{}).(*memberAccess)
+	if m == nil {
+		return nil
+	}
+	return m.read
 }

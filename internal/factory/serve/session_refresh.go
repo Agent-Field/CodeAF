@@ -4,14 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	gh "github.com/Agent-Field/codeaf/internal/factory/github"
 )
 
-const githubRefreshBefore = 5 * time.Minute
+const githubRefreshBefore = gh.RefreshBefore
 
 var errGitHubExpired = errors.New("GitHub sign-in has expired; sign in again")
 var errSessionEnded = errors.New("factory session has ended; sign in again")
@@ -79,17 +79,7 @@ func (h *Handler) linkedGitHubSession(r *http.Request, handle string) (accessSes
 	return h.liveSessionHash(r, key)
 }
 
-// githubExchange accepts both expiring tokens and tokens without deadlines.
-type githubExchange struct {
-	AccessToken      string `json:"access_token"`
-	RefreshToken     string `json:"refresh_token"`
-	ExpiresIn        int    `json:"expires_in"`
-	RefreshExpiresIn int    `json:"refresh_token_expires_in"`
-	Scope            string `json:"scope"`
-	Error            string `json:"error"`
-}
-
-func (s *accessSession) setGitHub(exchange githubExchange, now time.Time) {
+func (s *accessSession) setGitHub(exchange gh.DeviceExchange, now time.Time) {
 	s.githubToken, s.githubRefresh = exchange.AccessToken, exchange.RefreshToken
 	s.githubExpires, s.refreshExpires = time.Time{}, time.Time{}
 	if exchange.ExpiresIn > 0 {
@@ -122,30 +112,52 @@ func (s accessSession) terminalGitHubExpiry(now time.Time) bool {
 // refreshSession runs under the session lock, so a rotating refresh token is
 // consumed once even when two reads arrive together. Save the replacement
 // before either read can reuse it. GitHub device grants need no client secret.
-func (h *Handler) refreshSession(r *http.Request, hash string, session *accessSession) error {
+func (h *Handler) refreshSession(ctx context.Context, hash string, session *accessSession) error {
 	now := h.now()
+	// Only one owner may spend a rotating refresh token. The originating
+	// session follows the durable grant even when a poll renewed it first.
+	if session.gitHubRefreshDue(now) && session.id != "" && session.githubClientID != "" && h.mode() == api.FactoryTeam && profileHandle(*session) == h.operatorLogin(nil) {
+		grant, err := gh.LoadReadGrant(gh.GrantPath(h.config.TokensPath))
+		if err != nil {
+			return err
+		}
+		if grant.SessionID == session.id {
+			grant, err = h.currentGrant(ctx)
+			if errors.Is(err, gh.ErrGrantExpired) {
+				return h.endGitHubLocked(hash)
+			}
+			if err != nil {
+				return err
+			}
+			if grant.SessionID == session.id {
+				session.githubToken, session.githubRefresh = grant.Token, grant.Refresh
+				session.githubExpires, session.refreshExpires = grant.Expires, grant.RefreshExpires
+				return h.saveRotation(hash, *session)
+			}
+		}
+	}
 	if session.terminalGitHubExpiry(now) {
 		return h.endGitHubLocked(hash)
 	}
 	if !session.gitHubRefreshDue(now) || session.githubRefresh == "" {
 		return nil
 	}
-	var exchange githubExchange
-	err := h.githubJSON(r, http.MethodPost, "https://github.com/login/oauth/access_token",
-		url.Values{"client_id": {h.config.GitHubClientID}, "grant_type": {"refresh_token"},
-			"refresh_token": {session.githubRefresh}}.Encode(), "", &exchange)
-	var status githubStatusError
-	if (errors.As(err, &status) && int(status) == http.StatusUnauthorized) || exchange.Error == "bad_refresh_token" || exchange.Error == "expired_token" || exchange.Error == "invalid_grant" {
+	exchange, err := gh.RefreshDevice(ctx, h.githubClient(), h.config.GitHubClientID, session.githubRefresh)
+	if errors.Is(err, gh.ErrGrantExpired) {
 		return h.endGitHubLocked(hash)
 	}
 	if err != nil {
 		return err
 	}
-	if exchange.Error != "" || exchange.AccessToken == "" {
-		return errors.New("GitHub refresh is unavailable")
-	}
 	session.setGitHub(exchange, h.now())
-	h.sessions.ids[hash] = *session
+	return h.saveRotation(hash, *session)
+}
+
+func (h *Handler) saveRotation(hash string, session accessSession) error {
+	h.sessions.ids[hash] = session
+	if session.profile != nil {
+		h.viewer.see(*session.profile, session.created, session.lastSeen, session.githubToken)
+	}
 	if err := h.saveSessions(); err != nil {
 		// GitHub has already rotated the token. Do not serve a replacement
 		// that cannot survive restart, or keep using the invalid old token.
