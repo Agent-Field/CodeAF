@@ -37,6 +37,11 @@ func factoryServerSeam(st *store.Store, tokensPath string, limit *githubLimit) f
 		if err != nil || token == "" {
 			return factory.GitHubLink{}, err
 		}
+		// An App installation is said as the account it is installed on.
+		if app := factorygithub.ServerApp(); via == factorygithub.ViaApp && app != nil {
+			info, err := app.Installation(ctx)
+			return factory.GitHubLink{Login: info.Account, Via: via}, err
+		}
 		login, err := forge.NewClient(token).Me(ctx)
 		limit.saw(err)
 		return factory.GitHubLink{Login: login, Via: via}, err

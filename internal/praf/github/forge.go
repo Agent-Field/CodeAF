@@ -21,9 +21,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -617,8 +619,11 @@ func (c *client) PermissionStrict(ctx context.Context, owner, repo, user string)
 }
 
 // Me is the login the token belongs to, or "" with no token.
+//
+// An installation token is a GitHub App's, not a person's: it has no login,
+// and GitHub refuses /user for it, so it answers "" without asking.
 func (c *client) Me(ctx context.Context) (string, error) {
-	if c.token == "" {
+	if c.token == "" || c.installation() {
 		return "", nil
 	}
 	url := c.baseURL + "/user"
@@ -641,19 +646,73 @@ func (c *client) Checks(ctx context.Context, owner, repo, sha string) (CheckStat
 	return state, err
 }
 
+// installationTokens are the GitHub App installation tokens this process
+// minted itself ([MarkInstallationToken]): the current one and a few before
+// it, so a read that started just before a rotation is still known. A token
+// that merely looks like one (a ghs_ token in GH_TOKEN) is never treated as
+// this process's installation.
+var installationTokens struct {
+	sync.Mutex
+	recent []string
+}
+
+// MarkInstallationToken records a GitHub App installation token this process
+// minted, so clients holding it list the installation's repositories and do
+// not ask GitHub for a login it does not have.
+func MarkInstallationToken(token string) {
+	if token == "" {
+		return
+	}
+	installationTokens.Lock()
+	defer installationTokens.Unlock()
+	if slices.Contains(installationTokens.recent, token) {
+		return
+	}
+	installationTokens.recent = append(installationTokens.recent, token)
+	if len(installationTokens.recent) > 4 {
+		installationTokens.recent = installationTokens.recent[len(installationTokens.recent)-4:]
+	}
+}
+
+// installation is whether this client holds an installation token this
+// process minted.
+func (c *client) installation() bool {
+	if c.token == "" {
+		return false
+	}
+	installationTokens.Lock()
+	defer installationTokens.Unlock()
+	return slices.Contains(installationTokens.recent, c.token)
+}
+
 // Repos is every repository the token can see as an owner, a collaborator or
-// an organisation member, most recently pushed first.
+// an organisation member, most recently pushed first. For a GitHub App
+// installation token it is exactly the repositories the installation was
+// given, all or the chosen few, whatever any person can see.
 func (c *client) Repos(ctx context.Context) ([]RepoInfo, error) {
 	q := url.Values{"affiliation": {"owner,collaborator,organization_member"}, "per_page": {"100"}, "sort": {"pushed"}}
+	path := "/user/repos?"
+	if c.installation() {
+		q, path = url.Values{"per_page": {"100"}}, "/installation/repositories?"
+	}
 	var out []RepoInfo
 	allUnchanged := true
 	for page := 1; page <= listPages; page++ {
 		q.Set("page", strconv.Itoa(page))
-		pageURL := c.baseURL + "/user/repos?" + q.Encode()
+		pageURL := c.baseURL + path + q.Encode()
 		body, _, changed, err := c.cachedReadChanged(pageURL, 0, func(etag string) ([]byte, string, error) { return c.readTagged(ctx, pageURL, etag) })
 		allUnchanged = allUnchanged && !changed
 		if err != nil {
 			return nil, err
+		}
+		if c.installation() {
+			var wrapped struct {
+				Repositories json.RawMessage `json:"repositories"`
+			}
+			if err := json.Unmarshal(body, &wrapped); err != nil {
+				return nil, err
+			}
+			body = wrapped.Repositories
 		}
 		var rows []struct {
 			FullName string    `json:"full_name"`

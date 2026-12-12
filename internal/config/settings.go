@@ -1389,6 +1389,14 @@ var OperatorEnvPins = []string{
 	// build-time identity the release normally bakes in, so it is not a
 	// setting a person keeps.
 	"CODEAF_GITHUB_CLIENT_ID",
+	// CODEAF_GITHUB_APP_ID, its private key (inline, or a file) and the account
+	// it is installed on name the GitHub App an organization server reads
+	// GitHub through (internal/factory/github's app.go). They are a host's
+	// deployment identity and secret, never a setting a person keeps.
+	"CODEAF_GITHUB_APP_ID",
+	"CODEAF_GITHUB_APP_PRIVATE_KEY",
+	"CODEAF_GITHUB_APP_PRIVATE_KEY_FILE",
+	"CODEAF_GITHUB_APP_OWNER",
 	// CODEAF_GITHUB_LOGIN_URL points that same sign-in at a stand-in GitHub for
 	// tests. It is test plumbing, never a preference.
 	"CODEAF_GITHUB_LOGIN_URL",

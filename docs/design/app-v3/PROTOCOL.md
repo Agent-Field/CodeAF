@@ -1220,6 +1220,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.repos` | `in.FactoryRef` | `FactoryRepos` |
 | `factory.repos_refresh` | `in.FactoryRef` | `FactoryRepos` |
 | `factory.revoke_sessions` | `in.FactoryAdminParams` | `FactoryAdminDone` |
+| `factory.github_status` | `in.FactoryRef` | `FactoryGitHubStatus`: the factory's `GET /v1/github` for the caller, with `app` (account, selection, manage_url, problem) when its server reads GitHub through a GitHub App (hello `factory.github_status`) |
 | `factory.rules` | `in.FactoryRef` | `FactoryRules` |
 | `factory.rules_set` | `in.FactoryRulesSetParams` | `FactoryRules` |
 | `factory.routes` | `in.FactoryRef` | `FactoryRoutes` |

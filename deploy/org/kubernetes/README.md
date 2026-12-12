@@ -68,6 +68,17 @@ refused, and for now so is a project inside a folder. Run every command from the
    terraform -chdir=deploy/org/kubernetes/terraform/environments/gke/app apply
    ```
 
+   - For GitHub, create your organization's GitHub App first ([GitHub App](../README.md#github-app)). Its App ID and
+     Client ID are not secret: put them in `overrides`. Its private key is, so it goes in the same map as the model key.
+
+   ```hcl
+   overrides = { codeaf = { env = { CODEAF_GITHUB_APP_ID = "1234567", CODEAF_GITHUB_CLIENT_ID = "Iv23li..." } } }
+   ```
+
+   ```sh
+   read -rs KEY && export TF_VAR_provider_keys="{OPENROUTER_API_KEY=\"$KEY\", CODEAF_GITHUB_APP_PRIVATE_KEY=\"$(awk '{printf "%s\\n", $0}' app.private-key.pem)\"}" && unset KEY
+   ```
+
 6. **Wait for HTTPS.** Google issues each certificate 15 to 60 minutes after its name points at its address.
 
    ```sh

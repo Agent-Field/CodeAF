@@ -96,8 +96,19 @@ func (h *Handler) saveSetup(out setupState) error {
 	}
 	return os.Rename(f.Name(), h.setupPath())
 }
+
+// setupReadsApp is whether setupToken answers with the organization's GitHub
+// App installation token rather than a person's or a grant's.
+func (h *Handler) setupReadsApp() bool {
+	return h.mode() == api.FactoryTeam && factorygithub.ServerApp() != nil
+}
+
 func (h *Handler) setupToken(ctx context.Context) (string, error) {
 	if h.mode() == api.FactoryTeam {
+		// The organization's GitHub App, when one is configured, before any grant.
+		if app := factorygithub.ServerApp(); app != nil {
+			return app.Token(ctx)
+		}
 		grant, err := factorygithub.LoadReadGrant(factorygithub.GrantPath(h.config.TokensPath))
 		return grant.Token, err
 	}
@@ -200,6 +211,11 @@ func clearSetupConnection(out *setupState) {
 // when one is refused.
 func (h *Handler) reconnectSetupIfNeeded(ctx context.Context, out *setupState) {
 	token, err := h.setupToken(ctx)
+	// An App GitHub did not answer is not an App GitHub refused: setup keeps
+	// its place, and only a refusal (a wrong key, an uninstalled App) reopens it.
+	if err != nil && h.setupReadsApp() && !factorygithub.AppRefused(err) {
+		return
+	}
 	if err == nil && token != "" && (out.View.State != "done" || !h.setupTokenRefused(ctx, token)) {
 		return
 	}
@@ -230,7 +246,16 @@ func (h *Handler) discoverSetup(ctx context.Context, out *setupState) error {
 		Name      string `json:"name"`
 		AvatarURL string `json:"avatar_url"`
 	}
-	if _, err = h.setupJSON(ctx, "/user", token, &user); err != nil {
+	// An App installation has no person behind it: it is said as the account it
+	// is installed on, and it lists the repositories that installation was given.
+	installation := h.setupReadsApp()
+	if app := factorygithub.ServerApp(); installation && app != nil {
+		info, err := app.Installation(ctx)
+		if err != nil {
+			return err
+		}
+		user.Login, user.Name = info.Account, info.Name
+	} else if _, err = h.setupJSON(ctx, "/user", token, &user); err != nil {
 		return err
 	}
 	out.View.GitHub.Connected = true
@@ -261,16 +286,18 @@ func (h *Handler) discoverSetup(ctx context.Context, out *setupState) error {
 	allUnchanged := true
 	var available []factory.RepoInfo
 	for page := 1; page <= 100; page++ {
-		var rows []struct {
-			FullName string    `json:"full_name"`
-			Private  bool      `json:"private"`
-			Pushed   time.Time `json:"pushed_at"`
-			Open     int       `json:"open_issues_count"`
-			Language string    `json:"language"`
-			Archived bool      `json:"archived"`
-			SizeKB   int       `json:"size"`
+		var rows []setupRepoRow
+		var changed bool
+		var readErr error
+		if installation {
+			var wrapped struct {
+				Repositories *[]setupRepoRow `json:"repositories"`
+			}
+			wrapped.Repositories = &rows
+			_, changed, readErr = h.setupJSONChanged(ctx, fmt.Sprintf("/installation/repositories?per_page=100&page=%d", page), token, &wrapped)
+		} else {
+			_, changed, readErr = h.setupJSONChanged(ctx, fmt.Sprintf("/user/repos?per_page=100&sort=pushed&page=%d", page), token, &rows)
 		}
-		_, changed, readErr := h.setupJSONChanged(ctx, fmt.Sprintf("/user/repos?per_page=100&sort=pushed&page=%d", page), token, &rows)
 		allUnchanged = allUnchanged && !changed
 		if readErr != nil {
 			return readErr
@@ -1092,4 +1119,16 @@ func (s *setupTiers) of(ctx context.Context, login string) factory.Tier {
 	}
 	s.seen[key] = t
 	return t
+}
+
+// setupRepoRow is one repository as GitHub lists it, for a person or for an
+// App installation.
+type setupRepoRow struct {
+	FullName string    `json:"full_name"`
+	Private  bool      `json:"private"`
+	Pushed   time.Time `json:"pushed_at"`
+	Open     int       `json:"open_issues_count"`
+	Language string    `json:"language"`
+	Archived bool      `json:"archived"`
+	SizeKB   int       `json:"size"`
 }

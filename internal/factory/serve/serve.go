@@ -37,6 +37,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 	"github.com/Agent-Field/codeaf/internal/githubcalls"
+	"github.com/Agent-Field/codeaf/internal/redact"
 )
 
 // JobFolders is a drop's reach into this machine: the job's local branch and
@@ -1281,6 +1282,23 @@ func (h *Handler) link(r *http.Request) (factory.GitHubLink, error) {
 
 func (h *Handler) github(w http.ResponseWriter, r *http.Request) {
 	link, err := h.link(r)
+	// A CONFIGURED GITHUB APP IS ANSWERED EVEN WHILE GITHUB REFUSES IT: what is
+	// wrong (not installed yet, a wrong key) is the answer's app.problem, so the
+	// owner reads it instead of a failed page. With an App the link is the App's
+	// own read ([factoryServerSeam]), so its error is the App's too; the
+	// connection is the App's account, never a grant the server no longer uses.
+	var app *githubAppView
+	if a := factorygithub.ServerApp(); a != nil {
+		info, appErr := a.Installation(r.Context())
+		if appErr == nil {
+			appErr = err
+		}
+		app = &githubAppView{AppInstallation: info}
+		if appErr != nil {
+			app.Problem = redact.Secrets(appErr.Error())
+		}
+		link, err = factory.GitHubLink{Login: info.Account, Via: factorygithub.ViaApp}, nil
+	}
 	if h.failed(w, err) {
 		return
 	}
@@ -1292,7 +1310,7 @@ func (h *Handler) github(w http.ResponseWriter, r *http.Request) {
 	if !grant.GrantedAt.IsZero() {
 		grantedAt = &grant.GrantedAt
 	}
-	if link.Login == "" && grant.Login != "" {
+	if app == nil && link.Login == "" && grant.Login != "" {
 		link.Login, link.Via = grant.Login, "grant"
 	}
 	var every string
@@ -1300,13 +1318,22 @@ func (h *Handler) github(w http.ResponseWriter, r *http.Request) {
 		every = h.config.PollingEvery.String()
 	}
 	h.write(w, http.StatusOK, struct {
-		Factory      api.Factory `json:"factory"`
-		Login        string      `json:"login"`
-		Via          string      `json:"via"`
-		PollingEvery string      `json:"polling_every,omitempty"`
-		GrantedBy    string      `json:"granted_by,omitempty"`
-		GrantedAt    *time.Time  `json:"granted_at,omitempty"`
-	}{h.factory, link.Login, link.Via, every, grant.Login, grantedAt})
+		Factory      api.Factory    `json:"factory"`
+		Login        string         `json:"login"`
+		Via          string         `json:"via"`
+		PollingEvery string         `json:"polling_every,omitempty"`
+		GrantedBy    string         `json:"granted_by,omitempty"`
+		GrantedAt    *time.Time     `json:"granted_at,omitempty"`
+		App          *githubAppView `json:"app,omitempty"`
+	}{h.factory, link.Login, link.Via, every, grant.Login, grantedAt, app})
+}
+
+// githubAppView is the organization's GitHub App as GET /v1/github says it:
+// the installation's account and reach, where to change it, and what is wrong
+// when GitHub refuses it.
+type githubAppView struct {
+	factorygithub.AppInstallation
+	Problem string `json:"problem,omitempty"`
 }
 
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
