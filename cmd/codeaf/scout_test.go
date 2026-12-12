@@ -276,3 +276,36 @@ func TestScoutStops(t *testing.T) {
 		})
 	}
 }
+
+func TestScoutAsksOnceForAnEmptyAnswer(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		bodies []string
+		code   int
+		stop   string
+	}{
+		{"answers after nudge", []string{"", "Lookup is in src/a.go:2."}, 0, "done"},
+		{"empty twice", []string{"", ""}, 2, "incomplete"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				body := tt.bodies[min(calls, len(tt.bodies)-1)]
+				calls++
+				fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":%q}}]}`, body)
+			}))
+			defer server.Close()
+			home := t.TempDir()
+			t.Setenv("CODEAF_HOME", home)
+			t.Setenv("CODEAF_PROFILE_DIR", home)
+			t.Setenv("OPENROUTER_API_KEY", "test-key")
+			t.Setenv("CODEAF_BASE_URL", server.URL)
+			var out bytes.Buffer
+			code := scoutMain([]string{"question", "--dir", t.TempDir(), "--model", "test/model", "--json", "--max-turns", "4", "--timeout", "10s"}, &out)
+			if code != tt.code || calls != 2 || !strings.Contains(out.String(), `"stop":"`+tt.stop+`"`) {
+				t.Fatalf("exit %d after %d calls: %s", code, calls, out.String())
+			}
+		})
+	}
+}

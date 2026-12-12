@@ -117,6 +117,7 @@ func runScout(ctx context.Context, dir, question, model string, turns int) runRe
 	tools := scoutTools(dir)
 	defs := scoutDefinitions(tools)
 	messages := []ai.Message{scoutMessage("system", scoutPrompt), scoutMessage("user", question)}
+	nudged := false
 	for result.Steps < turns {
 		result.Steps++
 		response, err := client.CompleteWithMessages(ctx, messages, ai.WithTools(defs))
@@ -144,6 +145,12 @@ func runScout(ctx context.Context, dir, question, model string, turns int) runRe
 		reply := choice.Message
 		if len(reply.ToolCalls) == 0 {
 			result.Answer = strings.TrimSpace(response.Text())
+			// Some models end a turn with only hidden reasoning. Ask once for the answer.
+			if result.Answer == "" && choice.FinishReason != "length" && !nudged && result.Steps < turns {
+				nudged = true
+				messages = append(messages, scoutMessage("user", "Write your answer now: at most 200 words, each claim cited with its full workspace-relative path:line."))
+				continue
+			}
 			switch {
 			case choice.FinishReason == "length":
 				result.Stop = stopBudget

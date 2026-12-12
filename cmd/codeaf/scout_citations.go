@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,7 @@ type scoutCitation struct {
 	Line          int    `json:"line"`
 	OK            bool   `json:"ok"`
 	CorrectedFrom int    `json:"corrected_from"`
+	ResolvedFrom  string `json:"resolved_from,omitempty"`
 }
 
 var (
@@ -30,6 +32,7 @@ func scoutCitations(ctx context.Context, dir, answer string) (string, []scoutCit
 	var out strings.Builder
 	last := 0
 	cites := []scoutCitation{}
+	var names map[string][]string
 	for _, m := range scoutLocation.FindAllStringSubmatchIndex(answer, -1) {
 		line, _ := strconv.Atoi(answer[m[2]:m[3]])
 		end := line
@@ -43,10 +46,16 @@ func scoutCitations(ctx context.Context, dir, answer string) (string, []scoutCit
 		} else if match := scoutAfter.FindStringSubmatch(answer[m[1]:]); match != nil {
 			id = match[1]
 		}
+		if names == nil && scoutBareMissing(dir, c.Path) {
+			names = scoutFileNames(ctx, dir)
+		}
+		if scoutBareMissing(dir, c.Path) && len(names[c.Path]) == 1 {
+			c.ResolvedFrom, c.Path = c.Path, names[c.Path][0]
+		}
 		c.check(ctx, dir, end, id)
-		if c.CorrectedFrom != 0 {
-			out.WriteString(answer[last:m[2]])
-			out.WriteString(strconv.Itoa(c.Line))
+		if c.CorrectedFrom != 0 || c.ResolvedFrom != "" {
+			out.WriteString(answer[last:m[0]])
+			fmt.Fprintf(&out, "%s:%d", c.Path, c.Line)
 			if m[4] >= 0 {
 				fmt.Fprintf(&out, "-%d", c.Line+end-line)
 			}
@@ -57,6 +66,47 @@ func scoutCitations(ctx context.Context, dir, answer string) (string, []scoutCit
 	out.WriteString(answer[last:])
 	return out.String(), cites
 }
+
+// Models often cite a bare file name (homes.rs:19). When exactly one file in
+// the workspace has that name, the citation takes its full path; with none or
+// several it stays unverified rather than guessed.
+func scoutBareMissing(dir, path string) bool {
+	if strings.ContainsAny(path, `/\:`) || !filepath.IsLocal(path) {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(dir, path))
+	return err != nil
+}
+
+// Walk once per answer, skipping dependency and build folders. WalkDir does not
+// follow links, and Windows junctions do not report as directories.
+func scoutFileNames(ctx context.Context, dir string) map[string][]string {
+	names := map[string][]string{}
+	seen := 0
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || ctx.Err() != nil {
+			return nil
+		}
+		if seen++; seen > 200000 {
+			return filepath.SkipAll
+		}
+		if d.IsDir() {
+			if path != dir && (strings.HasPrefix(d.Name(), ".") || scoutSkipDirs[d.Name()]) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() {
+			if rel, err := filepath.Rel(dir, path); err == nil {
+				names[d.Name()] = append(names[d.Name()], filepath.ToSlash(rel))
+			}
+		}
+		return nil
+	})
+	return names
+}
+
+var scoutSkipDirs = map[string]bool{"node_modules": true, "vendor": true, "target": true, "dist": true, "build": true, "__pycache__": true, "venv": true}
 
 // Both reading and verification use the same file boundary. A directory entry
 // such as a pipe must never hold a lookup open waiting for a writer.
