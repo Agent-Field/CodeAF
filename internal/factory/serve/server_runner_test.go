@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -195,5 +196,87 @@ func TestStoppingAJobThatWaitsOnGitHubAccess(t *testing.T) {
 	it, _ := rg.st.Get(job.ID)
 	if !factory.StoppedByPerson(it) {
 		t.Fatalf("after stop the job is %s %q", it.State, it.QKind)
+	}
+}
+
+func TestRunnerAdmissionConcurrentSessionPull(t *testing.T) {
+	o := newServerRunnerOrg(t)
+	o.h.workers.wait = 250 * time.Millisecond
+	org := o.attachServerRunner(t, testRunnerToken, 201)
+	personal := attachSessionRunner(t, o.h, o.tokens["abir"], "abir")
+	o.add(t, "abir")
+	entered, release := make(chan struct{}), make(chan struct{})
+	old := hostedKeyForHook
+	defer func() { hostedKeyForHook = old }()
+	once := sync.OnceFunc(func() { close(entered); <-release })
+	hostedKeyForHook = func(person, provider string) (string, bool, error) { once(); return "", false, nil }
+	pull := func(token string) <-chan int {
+		done := make(chan int, 1)
+		go func() { done <- identityRequest(o.h, "GET", "/v1/workers/pull", "", token, nil).Code }()
+		return done
+	}
+	a := pull(org.Credential)
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("no access lookup")
+	}
+	b := pull(personal.Credential)
+	select {
+	case code := <-b:
+		if code != 200 {
+			t.Error("personal pull", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("reservation blocked during lookup")
+	}
+	close(release)
+	select {
+	case code := <-a:
+		if code != 204 {
+			t.Error("stale reservation", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("stuck pull")
+	}
+}
+
+func TestHostedRunnerRefresh(t *testing.T) {
+	rg := newHostedRig(t)
+	rg.cfg.PullWait = time.Second
+	rg.cfg.FactoryMeter = &FactoryMeterConfig{UpstreamKey: testFactoryKey, Services: map[string]string{FactoryRunner: testRunnerToken}}
+	rg.withServerKey(t, rigServerKey)
+	t.Cleanup(rg.h.closeFactoryModels)
+	g := &fakeGitHub{t: t, refresh: `{"access_token":"github-new-secret","refresh_token":"github-new-refresh","expires_in":28800}`}
+	rg.h.config.GitHubClientID, rg.h.config.GitHubHTTPClient = "client", g.client()
+	hash := sessionHash(rg.tokens["abir"])
+	rg.h.sessions.mu.Lock()
+	s := rg.h.sessions.ids[hash]
+	s.githubRefresh, s.githubExpires = "github-refresh-secret", rg.now.Add(8*time.Hour)
+	rg.h.sessions.ids[hash] = s
+	rg.h.sessions.mu.Unlock()
+	srv := httptest.NewServer(rg.h)
+	id := rg.create(t, "abir")
+	dial(t, srv, rg.tokens["abir"], id).CloseNow()
+	srv.Close()
+	rg.now = rg.now.Add(9 * time.Hour)
+	attached := rg.attachServerRunner(t, testRunnerToken, 201)
+	job := rg.add(t, "abir")
+	rg.request(t, "GET", "/v1/workers/pull", attached.Credential, nil, 200, nil)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pass, _ := r.BasicAuth(); pass != "github-new-secret" {
+			t.Error("stale access")
+		}
+		io.WriteString(w, "0000")
+	}))
+	defer up.Close()
+	old := runnerGitHostsHook
+	runnerGitHostsHook = []string{up.URL}
+	defer func() { runnerGitHostsHook = old }()
+	path := api.FactoryGitPath + strconv.Itoa(job.ID) + "/" + strings.TrimPrefix(up.URL, "http://") + "/acme/api.git/info/refs?service=git-upload-pack"
+	w := rg.send("", "GET", path, nil, map[string]string{"Authorization": gitBasic(testRunnerToken)})
+	if w.Code != 200 || g.refreshes != 1 {
+		t.Fatal("runner did not renew", w.Code, g.refreshes)
 	}
 }

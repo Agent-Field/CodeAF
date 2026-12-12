@@ -68,6 +68,9 @@ func (h *Handler) keepReadGrant(r *http.Request, grant factorygithub.ReadGrant) 
 	if err := factorygithub.SaveReadGrant(factorygithub.GrantPath(h.config.TokensPath), grant); err != nil {
 		return err
 	}
+	return h.recordReadGrant(r)
+}
+func (h *Handler) recordReadGrant(r *http.Request) error {
 	if err := h.operatorEvent(r, record.GitHubGranted, "GitHub", "read issues and repositories"); err != nil {
 		return err
 	}

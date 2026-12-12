@@ -8,9 +8,12 @@ invalidates:
   - "An earlier OAuth sign-in could keep all-repository access after a switch to a GitHub App. People using the previous app now sign in again."
 ---
 
-Install the shared App, choose repositories and sign in as the organization owner.
+Install the shared App, choose repositories and claim the organization through
+the operator link with GitHub sign-in. Password operators can use their own App
+or an explicit grant. An expired sign-in can be renewed on the same connection
+with the same GitHub account, even after the operator link has been spent.
 Add repos and setup list the installations' repositories the owner can open.
 The server renews the grant after sign-out. Sources shows where to install the
 App or change the selection and when the owner needs to sign in again.
-Jobs renew their starter's access as they work. Organizations can still use
+Jobs and hosted chats use live sign-in access unless the person supplied a key. Organizations can still use
 their own App and private key.

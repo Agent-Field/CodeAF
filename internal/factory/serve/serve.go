@@ -1281,6 +1281,10 @@ func (h *Handler) link(r *http.Request) (factory.GitHubLink, error) {
 }
 
 func (h *Handler) github(w http.ResponseWriter, r *http.Request) {
+	if h.retryReader(r) != nil {
+		h.write(w, http.StatusOK, map[string]any{"factory": h.factory, "via": factorygithub.ViaSharedApp, "app": githubAppView{Problem: "The organization could not finish saving GitHub read access. Check server storage and open Sources again."}})
+		return
+	}
 	link, err := h.link(r)
 	// A CONFIGURED GITHUB APP IS ANSWERED EVEN WHILE GITHUB REFUSES IT: what is
 	// wrong (not installed yet, a wrong key) is the answer's app.problem, so the

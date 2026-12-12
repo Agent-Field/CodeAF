@@ -136,6 +136,9 @@ func TestFactoryReposSharedAppRotation(t *testing.T) {
 			t.Fatal("missing installation repository", w.Code)
 		}
 	}
+	if saved, err := factorygithub.LoadReadGrant(path); err != nil || saved.Refresh != "next" {
+		t.Fatal("picker did not rotate access")
+	}
 	if walks != 1 {
 		t.Fatal("rediscovered after rotation", walks)
 	}

@@ -573,6 +573,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 	defer leave()
 	blind, stop := h.blindLooks()
 	defer stop()
+	access := map[string]runnerAccess{}
 	for {
 		if ctx.Err() != nil {
 			return
@@ -580,7 +581,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		// The next request renews presence. Re-read a shortened policy on
 		// notification, but never extend the original request's heartbeat.
 		deadline := began.Add(min(h.workers.wait, h.runnerOfflineAfter()/2))
-		if !time.Now().Before(deadline) {
+		if len(access) == 0 && !time.Now().Before(deadline) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -625,7 +626,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		floor, idle := h.idleFloor()
 		worker.ModelQuote = r.Header.Get(api.WorkerModelQuoteHeader) == "1"
 		look := idleLook{floor: floor, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned), modelQuote: worker.ModelQuote, quotedRetry: worker.QuotedRetry}
-		if idle && h.workers.lookedIdle(worker.ID, look) {
+		if len(access) == 0 && idle && h.workers.lookedIdle(worker.ID, look) {
 			h.workers.mu.RUnlock()
 			wait.Reset(time.Until(deadline))
 			select {
@@ -644,33 +645,56 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		}
 		orgCapErr := h.checkOrgMonthlyCap(0)
 		githubAsks := map[int]bool{}
+		missing := map[string]bool{}
 		pullLooks.Add(1)
 		spendBlocked := false
 		var held lease.Lease
 		err = h.withWorkerSession(current, func() error {
-			return h.workers.st.WithSpendingPolicy(func(current factory.Spending, policyErr error) error {
-				// Pull asks only for a billable candidate, with the same lease
-				// lock held that settles runner reports. Read the ledger here
-				// so a charge recorded after the poll began still counts.
-				periodGate := sync.OnceValues(func() (func(string) error, error) {
-					return h.factoryPeriodGate(current)
+			return h.withRunnerAccess(access, func() error {
+				return h.workers.st.WithSpendingPolicy(func(current factory.Spending, policyErr error) error {
+					// Pull asks only for a billable candidate, with the same lease
+					// lock held that settles runner reports. Read the ledger here
+					// so a charge recorded after the poll began still counts.
+					periodGate := sync.OnceValues(func() (func(string) error, error) {
+						return h.factoryPeriodGate(current)
+					})
+					var err error
+					held, err = h.workers.desk.PullWithSpendAdmission(worker, orgCapErr == nil, func(it factory.Item) bool {
+						allowed := false
+						if policyErr == nil {
+							gate, err := periodGate()
+							allowed = err == nil && gate(factory.RepoOf(it)) == nil && h.checkJobProjectMonthlyCap(it.ID) == nil
+						}
+						spendBlocked = spendBlocked || !allowed
+						// The server runner's own rule comes after the spend gates,
+						// so a job held at a cap is never asked about GitHub.
+						if !allowed || !lease.ServerRunner(worker) {
+							return allowed
+						}
+						person := it.Person()
+						fact, known := access[person]
+						if !known {
+							missing[person] = true
+							return false
+						}
+						if !fact.available && !fact.unknown && it.State == factory.StateQueued {
+							githubAsks[it.ID] = true
+						}
+						return fact.available
+					})
+					return err
 				})
-				var err error
-				held, err = h.workers.desk.PullWithSpendAdmission(worker, orgCapErr == nil, func(it factory.Item) bool {
-					allowed := false
-					if policyErr == nil {
-						gate, err := periodGate()
-						allowed = err == nil && gate(factory.RepoOf(it)) == nil && h.checkJobProjectMonthlyCap(it.ID) == nil
-					}
-					spendBlocked = spendBlocked || !allowed
-					// The server runner's own rule comes after the spend gates,
-					// so a job held at a cap is never asked about GitHub.
-					return allowed && h.serverRunnerAdmits(worker, it, githubAsks)
-				})
-				return err
 			})
 		})
 		h.workers.mu.RUnlock()
+		if errors.Is(err, lease.ErrNoJob) && len(missing) > 0 {
+			for person := range missing {
+				key, session, e := h.memberAccess(person)
+				access[person] = runnerAccess{session: session, available: e == nil && key != "", unknown: e != nil}
+			}
+			continue
+		}
+		clear(access)
 		// A member's job the server runner left for want of its starter's
 		// GitHub access asks the starter, now the pull's locks are let go.
 		h.askGitHubAccess(githubAsks)

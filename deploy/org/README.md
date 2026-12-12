@@ -136,7 +136,8 @@ claimed, or the link is older than 24 hours, it says so and prints nothing. If n
 `docker compose restart codeaf` prints a fresh link and retires the older ones.
 
 1. Open that `codeaf://factory/join?operator=true...` link in the codeaf desktop app (or paste it into
-   **Join an organization...**). Choose a username and a password. Whoever uses the link first is the operator,
+   **Join an organization...**). For the shared GitHub App, **claim the organization by signing in with GitHub**.
+   For a password account, choose a username and a password. Whoever uses the link first is the operator,
    so keep it to yourself until you have. Without the desktop app, the same thing is one request to the server:
    see "From a terminal" in [docs/organizations.md](../../docs/organizations.md#from-a-terminal).
 2. From **People** (Settings, Organizations, your organization), the operator uses **Invite someone** for the
@@ -217,10 +218,14 @@ Use the shared Agent-Field GitHub App. There is no App to create or private key 
    `.env` to the published client ID, URL slug and display name. Leave the App ID, key and host token empty.
    Restart with `docker compose up -d codeaf`.
 2. A GitHub organization owner installs the App on GitHub and chooses repositories.
-3. The codeaf organization owner signs in with GitHub. In Sources, **Choose repos on GitHub** opens the
+3. The operator must claim the codeaf organization through the operator link with GitHub sign-in. In Sources, **Choose repos on GitHub** opens the
    installation settings, or the install page if the owner signed in before installation.
 
-**Add repos** lists repositories the owner can open across all visible installations. Check each account's
+An operator who claimed the organization with a password can use the organization's own GitHub App
+or an explicit read grant through `PUT /v1/github/grant`. A GitHub sign-in cannot link a password account
+to the shared App.
+
+**Add repos** lists repositories the owner can open across active installations. Check each account's
 selection, including personal installations. The server renews the owner's read access even after sign-out.
 If GitHub refuses renewal, the owner signs in again. Each job uses its starter's own access.
 People who used an earlier OAuth app sign in again after the switch.

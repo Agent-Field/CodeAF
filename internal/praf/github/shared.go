@@ -12,10 +12,11 @@ import (
 
 // UserInstallation is an installation visible to a GitHub App user.
 type UserInstallation struct {
-	ID      int64  `json:"id"`
-	Name    string `json:"app_name"`
-	Slug    string `json:"app_slug"`
-	Account struct {
+	SuspendedAt *time.Time `json:"suspended_at"`
+	ID          int64      `json:"id"`
+	Name        string     `json:"app_name"`
+	Slug        string     `json:"app_slug"`
+	Account     struct {
 		Login string `json:"login"`
 		Type  string `json:"type"`
 	} `json:"account"`
@@ -74,11 +75,31 @@ func (c *client) InstallationRepos(ctx context.Context) ([]InstallationRepo, err
 	if err != nil {
 		return nil, err
 	}
+	return c.installationRepos(ctx, installs, true)
+}
+
+func (c *client) installationRepos(ctx context.Context, installs []UserInstallation, recheck bool) ([]InstallationRepo, error) {
 	var out []InstallationRepo
 	for _, install := range installs {
+		if install.SuspendedAt != nil {
+			continue
+		}
 		rows, err := installationPages[InstallationRepo](ctx, c, fmt.Sprintf("/user/installations/%d/repositories", install.ID), "repositories")
 		if err != nil {
-			return nil, err
+			var status *APIError
+			if !errors.As(err, &status) || status.RateLimited || (status.StatusCode != 403 && status.StatusCode != 404) {
+				return nil, err
+			}
+			// Membership may have changed between listing the installations and
+			// opening one. Rebuild once, then skip any still inaccessible accounts.
+			if recheck {
+				current, e := c.UserInstallations(ctx)
+				if e != nil {
+					return nil, e
+				}
+				return c.installationRepos(ctx, current, false)
+			}
+			continue
 		}
 		out = append(out, rows...)
 	}

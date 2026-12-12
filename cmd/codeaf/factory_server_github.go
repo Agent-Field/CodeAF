@@ -24,7 +24,7 @@ func factoryServerSeam(st *store.Store, tokensPath string, limit *githubLimit) f
 	registerFactoryTierResolver(st, home.Dir(), grantPath)
 	seam := factory.LocalSeam(st, time.Now(), factoryRunnerDoors(st), factoryServerPipelineOption(st), factory.WithRepoDirs(st.CheckoutDir),
 		factory.WithRepoLister(func(ctx context.Context) ([]factory.RepoInfo, error) {
-			grant, via, err := factorygithub.ReadCredentialAt(ctx, home.Dir(), grantPath, http.Client{}, time.Now())
+			grant, via, err := factorygithub.ReadCredentialAt(ctx, home.Dir(), grantPath, http.Client{}, time.Now)
 			token := grant.Token
 			if err != nil || token == "" {
 				return nil, err

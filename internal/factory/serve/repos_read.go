@@ -49,7 +49,7 @@ func (h *Handler) reposCredential(ctx context.Context) (string, error) {
 	if h.config.GitHubToken != nil && h.mode() == api.FactorySolo {
 		token = h.config.GitHubToken(ctx)
 	} else if h.mode() == api.FactoryTeam {
-		credential, via, e := factorygithub.ReadCredentialAt(ctx, h.config.ProfileDir, factorygithub.GrantPath(h.config.TokensPath), h.githubClient(), h.now())
+		credential, via, e := factorygithub.ReadCredentialAt(ctx, h.config.ProfileDir, factorygithub.GrantPath(h.config.TokensPath), h.githubClient(), h.now)
 		if e != nil {
 			return "", e
 		}

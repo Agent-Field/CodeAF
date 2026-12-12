@@ -217,6 +217,9 @@ func (h *Handler) reconnectSetupIfNeeded(ctx context.Context, out *setupState) {
 	token, err := h.setupToken(ctx)
 	// An App GitHub did not answer is not an App GitHub refused: setup keeps
 	// its place, and only a refusal (a wrong key, an uninstalled App) reopens it.
+	if errors.Is(err, factorygithub.ErrRefreshUnavailable) || errors.Is(err, factorygithub.ErrGrantStorage) {
+		return
+	}
 	if err != nil && h.setupReadsApp() && !factorygithub.AppRefused(err) {
 		return
 	}

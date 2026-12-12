@@ -32,6 +32,8 @@ func sharedFixture(t *testing.T, installations string) (*peopleV2Fixture, *fakeG
 				return g.client().Transport.RoundTrip(r)
 			}
 			body = `{"login":"owner"}`
+		case "/apps/field":
+			body = `{"client_id":"client"}`
 		case "/user/installations":
 			if body == "" {
 				code = 403
@@ -130,6 +132,7 @@ func TestSharedAppAfterSignOut(t *testing.T) {
 	if tok, err := f.h.setupToken(context.Background()); err == nil || tok != "" {
 		t.Fatal("used expired access during outage")
 	}
+	f.now = f.now.Add(time.Minute)
 	g.refreshStatus = 400
 	g.refresh = `{"error":"bad_refresh_token","error_description":"secret"}`
 	if tok, err := f.h.setupToken(context.Background()); err == nil || tok != "" {
@@ -200,5 +203,247 @@ func TestSharedAppMemberJobRefresh(t *testing.T) {
 	f.now = f.now.Add(9 * time.Hour)
 	if tok, _, err := gh.Member(ctx); err != nil || tok != "github-new-secret" {
 		t.Fatal("stale job access", err)
+	}
+}
+
+func TestSharedRefreshStorage(t *testing.T) {
+	f, g := sharedFixture(t, `{"installations":[]}`)
+	signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+	f.now = f.now.Add(9 * time.Hour)
+	path := gh.GrantPath(f.cfg.TokensPath)
+	transport := f.h.config.GitHubHTTPClient.Transport
+	f.h.config.GitHubHTTPClient.Transport = githubTransport(func(r *http.Request) (*http.Response, error) {
+		if err := os.Rename(path, path+".old"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		return transport.RoundTrip(r)
+	})
+	if grant, err := f.h.currentGrant(t.Context()); err == nil || grant.Token != "" {
+		t.Fatal("served unsaved rotation")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".old", path); err != nil {
+		t.Fatal(err)
+	}
+	f.h.config.GitHubHTTPClient.Transport = transport
+	if grant, err := f.h.currentGrant(t.Context()); err != nil || grant.Token != "github-new-secret" || g.refreshes != 1 {
+		t.Fatal("rotation lost", err, g.refreshes)
+	}
+	if grant, err := gh.LoadReadGrant(path); err != nil || grant.Refresh != "github-new-refresh" {
+		t.Fatal("replacement missing")
+	}
+}
+func TestSharedRefreshOutage(t *testing.T) {
+	f, g := sharedFixture(t, `{"installations":[]}`)
+	signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+	f.now = f.now.Add(8*time.Hour - time.Second)
+	g.refreshStatus = 503
+	transport := f.h.config.GitHubHTTPClient.Transport
+	f.h.config.GitHubHTTPClient.Transport = githubTransport(func(r *http.Request) (*http.Response, error) {
+		f.now = f.now.Add(2 * time.Second)
+		resp, err := transport.RoundTrip(r)
+		resp.Header.Set("Retry-After", "90")
+		return resp, err
+	})
+	if grant, err := f.h.currentGrant(t.Context()); err == nil || grant.Token != "" {
+		t.Error("expired fallback")
+	}
+	f.h.config.GitHubHTTPClient.Transport = transport
+	f.now = f.now.Add(time.Minute)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if _, err := f.h.currentGrant(t.Context()); err == nil {
+				t.Error("missing outage")
+			}
+		})
+	}
+	wg.Wait()
+	var state setupState
+	state.View.State = "done"
+	f.h.reconnectSetupIfNeeded(t.Context(), &state)
+	if state.View.State != "done" || g.refreshes != 1 {
+		t.Error("outage reset setup or repeated exchange", state.View.State, g.refreshes)
+	}
+	f.now = f.now.Add(time.Minute)
+	g.refreshStatus = 400
+	g.refresh = `{"error":"invalid_grant"}`
+	f.h.reconnectSetupIfNeeded(t.Context(), &state)
+	if state.View.State != "github" || g.refreshes != 2 {
+		t.Error("refusal did not reopen setup")
+	}
+}
+func TestSharedRefreshPassive(t *testing.T) {
+	f, g := sharedFixture(t, `{"installations":[]}`)
+	owner := signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+	f.now = f.now.Add(9 * time.Hour)
+	if _, err := f.h.currentGrant(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.request(t, "GET", "/v1/setup/readiness", owner, nil, 200, nil)
+	if g.refreshes != 1 {
+		t.Fatal("passive request renewed access")
+	}
+}
+
+func TestSharedAppSuspension(t *testing.T) {
+	for _, more := range []string{"", `,{"id":8,"account":{"login":"healthy"}}`} {
+		f, g := sharedFixture(t, `{"installations":[{"id":7,"suspended_at":"2026-01-01T00:00:00Z","account":{"login":"paused"}}`+more+`]}`)
+		owner := signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+		raw := f.request(t, "GET", "/v1/github", owner, nil, 200, nil)
+		if more == "" && !strings.Contains(raw, "unsuspend") || more != "" && (!strings.Contains(raw, "healthy") || strings.Contains(raw, "paused")) {
+			t.Fatal("wrong suspension status")
+		}
+	}
+}
+
+func TestSharedReSignInRefusal(t *testing.T) {
+	f, g := sharedFixture(t, `{"installations":[]}`)
+	signed := signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+	f.now = f.now.Add(9 * time.Hour)
+	g.refreshStatus = 400
+	g.refresh = `{"error":"bad_refresh_token"}`
+	f.request(t, "GET", "/v1/me", signed, nil, 401, nil)
+	g.login = "other"
+	device := startIdentity(t, f.h, signed, nil)
+	f.now = f.now.Add(5 * time.Second)
+	if w := pollIdentity(f.h, device, signed, nil); w.Code != 403 {
+		t.Fatal("different account accepted", w.Code)
+	}
+	f.request(t, "GET", "/v1/me", signed, nil, 401, nil)
+	recovered := signInHandle(t, f.h, g, &f.now, "owner", signed)
+	var me api.Me
+	f.request(t, "GET", "/v1/me", recovered, nil, 200, &me)
+	if !me.Operator || !me.GitHubSignedIn {
+		t.Fatal("operator access lost")
+	}
+}
+
+func TestSharedAppMigrationOAuth(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		f, g := sharedFixture(t, `{"installations":[]}`)
+		t.Setenv("CODEAF_GITHUB_APP_SLUG", "")
+		g.exchange = ""
+		signed := signInHandle(t, f.h, g, &f.now, "member", f.cfg.AccessToken)
+		hash := sessionHash(signed)
+		s := f.h.sessions.ids[hash]
+		s.githubClientID = ""
+		f.h.sessions.ids[hash] = s
+		if err := f.h.saveSessions(); err != nil {
+			t.Fatal(err)
+		}
+		if mixed {
+			gh.UseApp(&gh.App{})
+			t.Cleanup(func() { gh.UseApp(nil) })
+		}
+		f.h = restartIdentity(t, f.h)
+		f.request(t, "GET", "/v1/me", signed, nil, 200, nil)
+	}
+}
+func TestSharedAppMigrationBeforeOperator(t *testing.T) {
+	f, g := sharedFixture(t, `{"installations":[]}`)
+	t.Setenv("CODEAF_GITHUB_APP_SLUG", "")
+	exchange := g.exchange
+	g.exchange = ""
+	signed := signInHandle(t, f.h, g, &f.now, "old", f.cfg.AccessToken)
+	hash := sessionHash(signed)
+	s := f.h.sessions.ids[hash]
+	s.githubClientID = ""
+	f.h.sessions.ids[hash] = s
+	if err := f.h.saveSessions(); err != nil {
+		t.Fatal(err)
+	}
+	g.exchange = exchange
+	signInHandle(t, f.h, g, &f.now, "member", f.cfg.AccessToken)
+	f.h = restartIdentity(t, f.h)
+	f.request(t, "GET", "/v1/me", signed, nil, 401, nil)
+}
+func TestSharedAppClaimRetry(t *testing.T) {
+	for _, event := range []bool{false, true} {
+		f, g := sharedFixture(t, `{"installations":[]}`)
+		if err := os.Remove(f.st.Root() + "/operator.json"); err != nil {
+			t.Fatal(err)
+		}
+		link, err := f.h.NewOperatorLink(t.Context(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := gh.GrantPath(f.cfg.TokensPath)
+		if event {
+			path = f.st.Root() + "/events.jsonl"
+		}
+		transport := f.h.config.GitHubHTTPClient.Transport
+		once := sync.OnceFunc(func() {
+			if event {
+				if err := os.Rename(path, path+".saved"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Mkdir(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+		})
+		f.h.config.GitHubHTTPClient.Transport = githubTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/user/installations" {
+				once()
+			}
+			return transport.RoundTrip(r)
+		})
+		signed := signInHandle(t, f.h, g, &f.now, "owner", operatorSecret(t, link))
+		var me api.Me
+		f.request(t, "GET", "/v1/me", signed, nil, 200, &me)
+		if !me.Operator {
+			t.Fatal("operator lost")
+		}
+		raw := f.request(t, "GET", "/v1/github", signed, nil, 200, nil)
+		if !strings.Contains(raw, "could not") || strings.Contains(raw, "secret") {
+			t.Fatal("missing reader warning")
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if event {
+			if err := os.Rename(path+".saved", path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.h = restartIdentity(t, f.h)
+		raw = f.request(t, "GET", "/v1/github", signed, nil, 200, nil)
+		if !strings.Contains(raw, `"granted_by":"owner"`) || strings.Contains(raw, "could not") {
+			t.Fatal("reader did not recover")
+		}
+		events, err := f.cfg.Record.Since(t.Context(), time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, e := range events {
+			if e.Kind == "github_granted" {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatal("grant events", count)
+		}
+	}
+}
+
+func TestSharedReSignInAfterPassiveRefusal(t *testing.T) {
+	f, g := sharedFixture(t, `{"installations":[]}`)
+	signed := signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+	f.now = f.now.Add(9 * time.Hour)
+	g.refreshStatus = 400
+	g.refresh = `{"error":"invalid_grant"}`
+	if _, err := f.h.currentGrant(t.Context()); err != gh.ErrGrantExpired {
+		t.Fatal("missing refusal")
+	}
+	f.request(t, "GET", "/v1/setup/readiness", signed, nil, 401, nil)
+	if recovered := signInHandle(t, f.h, g, &f.now, "owner", signed); recovered != signed {
+		t.Fatal("lost connection")
 	}
 }

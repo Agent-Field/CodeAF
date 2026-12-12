@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	gh "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/fsreplace"
@@ -30,6 +29,7 @@ type sessionRow struct {
 	Device        string       `json:"device"`
 	Profile       *api.Profile `json:"profile,omitempty"`
 	GitHub        []byte       `json:"github,omitempty"`
+	ReaderPending bool         `json:"reader_pending,omitempty"`
 	GitHubExpired bool         `json:"github_expired,omitempty"`
 	CredGen       int64        `json:"cred_gen,omitempty"`
 	Via           string       `json:"via,omitempty"`
@@ -45,8 +45,9 @@ type githubCredentials struct {
 }
 
 type sessionDocument struct {
-	Version  int                   `json:"version"`
-	Sessions map[string]sessionRow `json:"sessions"`
+	VerifiedApp string                `json:"verified_github_app,omitempty"`
+	Version     int                   `json:"version"`
+	Sessions    map[string]sessionRow `json:"sessions"`
 }
 
 func sessionHash(credential string) string {
@@ -100,7 +101,7 @@ func (h *Handler) loadSessions() error {
 			return errors.New("invalid factory session file")
 		}
 		s := accessSession{expires: row.Expires, created: row.Created, lastSeen: row.LastSeen,
-			tokenID: row.TokenID, id: row.ID, device: row.Device, profile: row.Profile, githubExpired: row.GitHubExpired, credGen: row.CredGen, via: row.Via, network: row.Network}
+			tokenID: row.TokenID, id: row.ID, device: row.Device, profile: row.Profile, readerPending: row.ReaderPending, githubExpired: row.GitHubExpired, credGen: row.CredGen, via: row.Via, network: row.Network}
 		// An account file that cannot be read now keeps the session: only
 		// an account really gone or moved on prunes it.
 		_, unknown := h.passwordSessionAlive(s)
@@ -131,8 +132,8 @@ func (h *Handler) loadSessions() error {
 		loaded[hash] = s
 	}
 	h.sessions.ids = loaded
-	grant, _ := gh.LoadReadGrant(gh.GrantPath(h.config.TokensPath))
-	if h.dropOldGitHub(gh.ServerApp() != nil || env.Value("CODEAF_GITHUB_APP_SLUG") != "" || grant.ClientID == h.config.GitHubClientID) {
+	h.sessions.verifiedApp = doc.VerifiedApp
+	if h.verifyMigration() && h.dropOldGitHub() {
 		pruned = true
 	}
 	for _, s := range loaded {
@@ -170,10 +171,10 @@ func (h *Handler) saveSessions() error {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return err
 	}
-	doc := sessionDocument{Version: 1, Sessions: make(map[string]sessionRow)}
+	doc := sessionDocument{VerifiedApp: h.sessions.verifiedApp, Version: 1, Sessions: make(map[string]sessionRow)}
 	for hash, s := range h.sessions.ids {
 		row := sessionRow{Expires: s.expires, Created: s.created, LastSeen: s.lastSeen,
-			TokenID: s.tokenID, ID: s.id, Device: s.device, Profile: s.profile, GitHubExpired: s.githubExpired, CredGen: s.credGen, Via: s.via, Network: s.network}
+			TokenID: s.tokenID, ID: s.id, Device: s.device, Profile: s.profile, ReaderPending: s.readerPending, GitHubExpired: s.githubExpired, CredGen: s.credGen, Via: s.via, Network: s.network}
 		if s.githubToken != "" || s.githubRefresh != "" {
 			aead, err := h.sessionCipher(true)
 			if err != nil {

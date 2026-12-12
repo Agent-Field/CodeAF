@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/fsreplace"
 )
 
 // ReadGrant is an app-provided credential kept separately from every write credential.
@@ -91,7 +92,11 @@ type sealedGrant struct {
 func SaveReadGrant(path string, grant ReadGrant) error {
 	grantMu.Lock()
 	defer grantMu.Unlock()
-	return saveReadGrant(path, grant)
+	if err := saveReadGrant(path, grant); err != nil {
+		return err
+	}
+	delete(renewals, path)
+	return nil
 }
 
 func saveReadGrant(path string, grant ReadGrant) error {
@@ -126,20 +131,26 @@ func saveReadGrant(path string, grant ReadGrant) error {
 	if _, err := f.Write(body); err != nil {
 		return err
 	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	if err := fsreplace.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	return fsreplace.SyncDir(filepath.Dir(path))
 }
 
 // ReadTokenAt preserves explicit host overrides; write callers still use TokenAt.
 func ReadTokenAt(ctx context.Context, profileDir, path string) (string, string, error) {
-	credential, via, err := ReadCredentialAt(ctx, profileDir, path, http.Client{}, time.Now())
+	credential, via, err := ReadCredentialAt(ctx, profileDir, path, http.Client{}, time.Now)
 	return credential.Token, via, err
 }
 
 // ReadCredentialAt resolves access and its cache identity from one snapshot.
-func ReadCredentialAt(ctx context.Context, profileDir, path string, client http.Client, now time.Time) (ReadGrant, string, error) {
+func ReadCredentialAt(ctx context.Context, profileDir, path string, client http.Client, now func() time.Time) (ReadGrant, string, error) {
 	// A CONFIGURED GITHUB APP IS THE ORGANIZATION'S GITHUB. Its installation
 	// decides what the organization reads, so a shell token or a person's grant
 	// never stands in for it, not even while GitHub refuses it.

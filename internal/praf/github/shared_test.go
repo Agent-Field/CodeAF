@@ -66,3 +66,29 @@ func TestSharedPollGetsCurrentAccess(t *testing.T) {
 		t.Fatal("missing poll")
 	}
 }
+
+func TestSharedReposSuspendedAndRemoved(t *testing.T) {
+	var lists atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/user/installations":
+			if lists.Add(1) == 1 {
+				fmt.Fprint(w, `{"installations":[{"id":1,"suspended_at":"2026-01-01T00:00:00Z"},{"id":2},{"id":3}]}`)
+			} else {
+				fmt.Fprint(w, `{"installations":[{"id":3}]}`)
+			}
+		case "/user/installations/2/repositories":
+			w.WriteHeader(404)
+		case "/user/installations/3/repositories":
+			fmt.Fprint(w, `{"repositories":[{"full_name":"a/b"}]}`)
+		default:
+			t.Error("unexpected request", r.URL.Path)
+			w.WriteHeader(403)
+		}
+	}))
+	defer srv.Close()
+	rows, err := NewClientAt("test", srv.URL).InstallationRepos(t.Context())
+	if err != nil || len(rows) != 1 || rows[0].FullName != "a/b" || lists.Load() != 2 {
+		t.Fatal("healthy installation lost", err)
+	}
+}

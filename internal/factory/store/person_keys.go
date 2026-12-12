@@ -341,6 +341,31 @@ func (pk *PersonKeys) Put(person, provider, secret, source string, at time.Time)
 	})
 }
 
+// RetireGitHubSignIns removes copies made by earlier hosted chats. Check the
+// source again under the writer lock so a newly supplied key survives.
+func (pk *PersonKeys) RetireGitHubSignIns() error {
+	doc, err := pk.snapshot()
+	if err != nil {
+		return err
+	}
+	for _, rec := range doc.People {
+		if rec.Keys["github"].Source == PersonKeySignIn {
+			return pk.change(func(current *personKeysDoc) error {
+				for person, row := range current.People {
+					if row.Keys["github"].Source == PersonKeySignIn {
+						delete(row.Keys, "github")
+						if len(row.Keys) == 0 {
+							delete(current.People, person)
+						}
+					}
+				}
+				return nil
+			})
+		}
+	}
+	return nil
+}
+
 // Delete forgets person's secret for provider and says whether there was one.
 // A person's last secret takes the person's data key with it.
 func (pk *PersonKeys) Delete(person, provider string) (bool, error) {

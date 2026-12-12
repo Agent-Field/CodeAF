@@ -14,6 +14,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	gh "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
@@ -39,6 +40,7 @@ type accessSession struct {
 	githubExpires  time.Time
 	refreshExpires time.Time
 	githubExpired  bool
+	readerPending  bool
 	profile        *api.Profile
 	// network is the coarse network of the newest request ([coarseNetwork]).
 	network string
@@ -57,12 +59,13 @@ type accessSession struct {
 
 // accessSessions indexes sign-ins by credential hash, never the credential.
 type accessSessions struct {
-	mu     sync.Mutex
-	ids    map[string]accessSession
-	now    func() time.Time
-	path   string
-	cipher cipher.AEAD
-	err    error
+	verifiedApp string
+	mu          sync.Mutex
+	ids         map[string]accessSession
+	now         func() time.Time
+	path        string
+	cipher      cipher.AEAD
+	err         error
 }
 
 func loopbackRequest(r *http.Request) bool {
@@ -173,7 +176,11 @@ func (h *Handler) readSessionHash(r *http.Request, key string, visit bool) (acce
 		return accessSession{}, false
 	}
 	session, ok := h.sessions.ids[key]
+	device := h.mode() == api.FactoryTeam && (r.URL.Path == "/v1/auth/device" || r.URL.Path == "/v1/auth/device/poll")
 	if ok && session.githubExpired && h.now().Before(session.expires) {
+		if device && session.canReSignIn(h) {
+			return session, true
+		}
 		h.setAuthError(r, errGitHubExpired)
 		return accessSession{}, false
 	}
@@ -198,11 +205,33 @@ func (h *Handler) readSessionHash(r *http.Request, key string, visit bool) (acce
 		return accessSession{}, false
 	}
 	if passive {
+		if session.gitHubRefreshDue(h.now()) && session.id != "" && h.mode() == api.FactoryTeam && profileHandle(session) == h.operatorLogin(nil) {
+			grant, err := gh.SavedGrant(gh.GrantPath(h.config.TokensPath))
+			if err != nil {
+				h.setAuthError(r, err)
+				return accessSession{}, false
+			}
+			if grant.SessionID == session.id {
+				if grant.Expired {
+					h.setAuthError(r, errGitHubExpired)
+					return accessSession{}, false
+				}
+				session.githubToken, session.githubRefresh = grant.Token, grant.Refresh
+				session.githubExpires, session.refreshExpires = grant.Expires, grant.RefreshExpires
+			}
+		}
 		if !session.githubExpires.IsZero() && !h.now().Before(session.githubExpires) {
 			h.setAuthError(r, errGitHubExpired)
 			return accessSession{}, false
 		}
 	} else if err := h.refreshSession(r.Context(), key, &session); err != nil {
+		// A passive read can report expiry before an active request has
+		// recorded the refusal. The first device request can do both.
+		if device && err == errGitHubExpired {
+			if ended := h.sessions.ids[key]; ended.canReSignIn(h) {
+				return ended, true
+			}
+		}
 		h.setAuthError(r, err)
 		return accessSession{}, false
 	}

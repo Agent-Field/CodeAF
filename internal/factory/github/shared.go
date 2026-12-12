@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,13 +27,41 @@ func (g ReadGrant) Identity() string {
 }
 
 var ErrGrantExpired = errors.New("GitHub read access expired")
-var errRefreshUnavailable = errors.New("GitHub renewal is temporarily unavailable")
+var ErrRefreshUnavailable = errors.New("GitHub renewal is temporarily unavailable")
+
+var ErrGrantStorage = errors.New("could not save GitHub renewal")
+
+type renewal struct {
+	pending *ReadGrant
+	retry   time.Time
+}
+
+var renewals = make(map[string]renewal)
+
+// SavedGrant reads only durable state. A failed directory sync may have
+// already made a replacement visible on disk.
+func SavedGrant(path string) (ReadGrant, error) {
+	grantMu.Lock()
+	defer grantMu.Unlock()
+	if renewals[path].pending != nil {
+		return ReadGrant{}, ErrGrantStorage
+	}
+	return LoadReadGrant(path)
+}
 
 // CurrentGrant is shared by the poller, setup and the originating session.
 // A refused grant remains as a receipt so no broader credential takes over.
-func CurrentGrant(ctx context.Context, path string, client http.Client, now time.Time) (ReadGrant, error) {
+func CurrentGrant(ctx context.Context, path string, client http.Client, clock func() time.Time) (ReadGrant, error) {
 	grantMu.Lock()
 	defer grantMu.Unlock()
+	state := renewals[path]
+	if state.pending != nil {
+		if saveReadGrant(path, *state.pending) != nil {
+			return ReadGrant{}, ErrGrantStorage
+		}
+		delete(renewals, path)
+	}
+	now := clock()
 	g, err := LoadReadGrant(path)
 	if err != nil || g.ClientID == "" {
 		return g, err
@@ -46,20 +75,34 @@ func CurrentGrant(ctx context.Context, path string, client http.Client, now time
 	if !g.RefreshExpires.IsZero() && !now.Before(g.RefreshExpires) {
 		err = ErrGrantExpired
 	} else {
-		err = g.renew(ctx, client, now)
+		if now.Before(state.retry) {
+			err = ErrRefreshUnavailable
+		} else {
+			err = g.renew(ctx, client, now)
+			if err != nil && !errors.Is(err, ErrGrantExpired) {
+				delay := 30 * time.Second
+				var later retryAfter
+				if errors.As(err, &later) {
+					delay = min(5*time.Minute, max(delay, time.Duration(later)))
+				}
+				renewals[path] = renewal{retry: clock().Add(delay)}
+			}
+		}
 	}
 	if errors.Is(err, ErrGrantExpired) {
 		g.Expired = true
 		g.Token, g.Refresh = "", ""
 	} else if err != nil {
-		if now.Before(g.Expires) {
+		if clock().Before(g.Expires) {
 			return g, nil
 		}
 		return ReadGrant{}, err
 	}
 	if saveErr := saveReadGrant(path, g); saveErr != nil {
-		return ReadGrant{}, saveErr
+		renewals[path] = renewal{pending: &g}
+		return ReadGrant{}, ErrGrantStorage
 	}
+	delete(renewals, path)
 	return g, err
 }
 
@@ -73,13 +116,18 @@ type DeviceExchange struct {
 	Error            string `json:"error"`
 }
 
+type retryAfter time.Duration
+
+func (retryAfter) Error() string { return ErrRefreshUnavailable.Error() }
+func (retryAfter) Unwrap() error { return ErrRefreshUnavailable }
+
 // RefreshDevice exchanges a rotating device credential with the public
 // client ID alone. GitHub's response body must never become an error.
 func RefreshDevice(ctx context.Context, client http.Client, id, refresh string) (DeviceExchange, error) {
 	form := url.Values{"client_id": {id}, "grant_type": {"refresh_token"}, "refresh_token": {refresh}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://github.com/login/oauth/access_token", strings.NewReader(form.Encode()))
 	if err != nil {
-		return DeviceExchange{}, errRefreshUnavailable
+		return DeviceExchange{}, ErrRefreshUnavailable
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
@@ -89,12 +137,22 @@ func RefreshDevice(ctx context.Context, client http.Client, id, refresh string) 
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return DeviceExchange{}, errRefreshUnavailable
+		return DeviceExchange{}, ErrRefreshUnavailable
 	}
 	defer resp.Body.Close()
 	var pair DeviceExchange
 	if resp.StatusCode >= 500 || resp.StatusCode == 429 || resp.StatusCode == 403 && (resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0") {
-		return DeviceExchange{}, errRefreshUnavailable
+		value := resp.Header.Get("Retry-After")
+		if seconds, e := strconv.Atoi(value); e == nil && seconds > 0 {
+			return DeviceExchange{}, retryAfter(time.Duration(min(seconds, 300)) * time.Second)
+		}
+		if date, e := http.ParseTime(value); e == nil {
+			return DeviceExchange{}, retryAfter(time.Until(date))
+		}
+		if reset, e := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); e == nil {
+			return DeviceExchange{}, retryAfter(time.Until(time.Unix(reset, 0)))
+		}
+		return DeviceExchange{}, ErrRefreshUnavailable
 	}
 	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&pair)
 	switch pair.Error {
@@ -105,7 +163,7 @@ func RefreshDevice(ctx context.Context, client http.Client, id, refresh string) 
 		return DeviceExchange{}, ErrGrantExpired
 	}
 	if err != nil || resp.StatusCode != 200 || pair.Error != "" || pair.AccessToken == "" {
-		return DeviceExchange{}, errRefreshUnavailable
+		return DeviceExchange{}, ErrRefreshUnavailable
 	}
 	return pair, nil
 }
@@ -116,7 +174,7 @@ func (g *ReadGrant) renew(ctx context.Context, client http.Client, now time.Time
 		return err
 	}
 	if pair.RefreshToken == "" || pair.ExpiresIn <= 0 {
-		return errRefreshUnavailable
+		return ErrRefreshUnavailable
 	}
 	g.Token, g.Refresh = pair.AccessToken, pair.RefreshToken
 	g.Expires = now.Add(time.Duration(pair.ExpiresIn) * time.Second)

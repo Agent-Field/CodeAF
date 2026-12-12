@@ -70,7 +70,7 @@ refused, and for now so is a project inside a folder. Run every command from the
 
    - For GitHub, use the [shared Agent-Field App](../README.md#github-app). Set its published values in
      `overrides` before applying. A GitHub organization owner installs it and chooses repositories, then the
-     codeaf organization owner signs in with GitHub. There is no App to create or private key to supply.
+     operator claims the codeaf organization with GitHub sign-in through the operator link. There is no App to create or private key to supply.
 
    ```hcl
    overrides = { codeaf = { env = {

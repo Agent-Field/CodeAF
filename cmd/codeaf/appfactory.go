@@ -511,6 +511,12 @@ func (h *appFactoryHub) hold(id, token string, lives time.Duration) { h.holdAt(i
 // holdAt is hold for a sign-in to a factory at url, which is also queued for
 // the app to keep (appfactory_sessions.go). With no url nothing is queued.
 func (h *appFactoryHub) holdAt(id, url, token string, lives time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.holdAtLocked(id, url, token, lives)
+}
+
+func (h *appFactoryHub) holdAtLocked(id, url, token string, lives time.Duration) {
 	if token == "" {
 		return
 	}
@@ -520,8 +526,6 @@ func (h *appFactoryHub) holdAt(id, url, token string, lives time.Duration) {
 	if lives > 0 {
 		s.expires = h.now().Add(lives)
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	if !h.closed {
 		h.sessions[id] = s
 		h.keepSessionLocked(id, url, s)
@@ -1777,6 +1781,10 @@ func (b *appBackend) FactorySignInPoll(ctx context.Context, caller, flow string)
 		h.forgetSignIn(flow)
 		return appwire.FactorySignInState{}, err
 	}
+	if err := h.staleCredential(factoryID, bearer); err != nil {
+		h.forgetSignIn(flow)
+		return appwire.FactorySignInState{}, err
+	}
 	r, err := h.send(ctx, row.URL, bearer, http.MethodPost, "/v1/auth/device/poll", api.DevicePoll{DeviceCode: code}, appFactorySmall, nil)
 	if err != nil {
 		unclaim()
@@ -1797,8 +1805,15 @@ func (b *appBackend) FactorySignInPoll(ctx context.Context, caller, flow string)
 			h.forgetSignIn(flow)
 			return appwire.FactorySignInState{}, appwire.Errorf(appwire.CodeEngine, "the factory sent an answer this app cannot read")
 		}
-		h.holdAt(factoryID, row.URL, signed.AccessToken, time.Duration(signed.ExpiresIn)*time.Second)
-		h.forgetSignIn(flow)
+		// A connection may have changed while GitHub was answering.
+		h.mu.Lock()
+		delete(h.signIns, flow)
+		if h.tokenLocked(factoryID) != bearer {
+			h.mu.Unlock()
+			return appwire.FactorySignInState{}, appwire.Errorf(appwire.CodeConflict, "the sign-in changed while this was loading; try again")
+		}
+		h.holdAtLocked(factoryID, row.URL, signed.AccessToken, time.Duration(signed.ExpiresIn)*time.Second)
+		h.mu.Unlock()
 		me := signed.Me
 		me.SessionID = ""
 		return appwire.FactorySignInState{State: appwire.SignInSignedIn, Me: &me}, nil

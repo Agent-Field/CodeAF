@@ -920,3 +920,101 @@ func TestAppFactoryMeSignedInFollowsTheSessionNotTheHandle(t *testing.T) {
 		})
 	}
 }
+
+func TestAppFactorySharedReSignIn(t *testing.T) {
+	clock := &factoryClock{at: time.Now()}
+	hub := testFactoryHub(t)
+	hub.now = clock.now
+	w := newFactoryWire(t, hub)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := newFakeGitHub()
+	var active atomic.Pointer[serve.Handler]
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { active.Load().ServeHTTP(w, r) }))
+	defer srv.Close()
+	cfg := serve.Config{Mode: api.FactoryTeam, Address: srv.URL, Name: "Team", ServedBy: "factory", Store: st, TokensPath: filepath.Join(st.Root(), "tokens.json"), Now: clock.now, GitHubClientID: "old", GitHubHTTPClient: g.client()}
+	seam := factory.Seam{Load: func() (factory.Snapshot, error) { return factory.Snapshot{}, nil }}
+	active.Store(serve.New(seam, cfg))
+	defer func() { active.Load().Close() }()
+	link, err := active.Load().NewOperatorLink(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := map[string]any{"caller": "desk", "link": link.URL}
+	var joined appwire.FactoryAccess
+	w.must("factory.access_sign_in", ask, &joined)
+	if joined.State != "waiting" {
+		t.Fatal("start", joined.State)
+	}
+	g.grant("github-device-secret-1")
+	clock.advance(6 * time.Second)
+	w.must("factory.access_check", ask, &joined)
+	if joined.State != "joined" {
+		t.Fatal("claim", joined.State)
+	}
+	id := joined.Factory.ID
+	active.Load().Close()
+	t.Setenv("CODEAF_GITHUB_APP_SLUG", "field")
+	cfg.GitHubClientID = "client"
+	g.mu.Lock()
+	g.rest = func(r *http.Request) (int, string, bool) {
+		switch r.URL.Path {
+		case "/apps/field":
+			return 200, `{"client_id":"client"}`, true
+		case "/login/oauth/access_token":
+			return 200, `{"access_token":"new-github-test","refresh_token":"renew-github-test","expires_in":28800}`, true
+		case "/user":
+			return 200, `{"login":"alice"}`, true
+		case "/user/installations":
+			return 200, `{"installations":[]}`, true
+		}
+		return 0, "", false
+	}
+	g.mu.Unlock()
+	active.Store(serve.New(seam, cfg))
+	if next, err := active.Load().NewOperatorLink(t.Context(), false); err != nil || next.URL != "" {
+		t.Fatal("unexpected replacement link")
+	}
+	var list appwire.FactoryList
+	w.must("factory.list", struct{}{}, &list)
+	if len(list.Factories) != 1 || list.Factories[0].State != appwire.FactoryGitHubExpired {
+		t.Fatal("expected GitHub expiry")
+	}
+	var flow appwire.FactorySignIn
+	w.must("factory.sign_in_start", map[string]any{"caller": "desk", "factory": id}, &flow)
+	clock.advance(6 * time.Second)
+	var result appwire.FactorySignInState
+	w.must("factory.sign_in_poll", map[string]any{"caller": "desk", "flow": flow.Flow}, &result)
+	if result.State != appwire.SignInSignedIn || result.Me == nil || !result.Me.Operator || result.Me.Handle != "alice" {
+		t.Fatal("operator lost")
+	}
+	var status struct {
+		Via       string
+		GrantedBy string `json:"granted_by"`
+	}
+	w.must("factory.github_status", map[string]any{"factory": id}, &status)
+	if status.Via != "shared_app" || status.GrantedBy != "alice" {
+		t.Fatal("reader missing", status.Via)
+	}
+	w.neverSaid("new-github-test", "renew-github-test")
+}
+
+func TestAppFactoryReSignInKeepsNewerConnection(t *testing.T) {
+	f := startRealFactory(t)
+	hub := testFactoryHub(t)
+	hub.now = f.clock.now
+	w := newFactoryWire(t, hub)
+	var conn appwire.FactoryConnection
+	w.must("factory.attach", map[string]any{"url": f.URL, "token": testHostToken}, &conn)
+	var flow appwire.FactorySignIn
+	w.must("factory.sign_in_start", map[string]any{"factory": conn.ID, "caller": "desk"}, &flow)
+	f.github.grant("github-device-secret-1")
+	f.clock.advance(6 * time.Second)
+	hub.hold(conn.ID, "newer-connection", 0)
+	w.mustFail("factory.sign_in_poll", map[string]any{"flow": flow.Flow, "caller": "desk"}, appwire.CodeConflict)
+	if hub.tokenFor(conn.ID) != "newer-connection" {
+		t.Fatal("replaced newer session")
+	}
+}

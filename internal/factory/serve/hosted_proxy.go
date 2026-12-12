@@ -983,12 +983,6 @@ func (h *Handler) hostedPush(w http.ResponseWriter, r *http.Request, hs *hostedS
 		ModelBearer string `json:"model_bearer"`
 	}
 	_ = json.Unmarshal(data, &row)
-	// Only the owner's request can supply a sign-in credential for this chat.
-	if hs.keys != nil {
-		if requester, err := h.callerHandle(r); err == nil && factory.NormalizeHandle(requester) == person {
-			h.keepSignInGitHub(r, person)
-		}
-	}
 	token, minted, err := hs.bearers.ensureCurrent(id, person, h.clock(), row.ModelBearer)
 	if err != nil {
 		log.Printf("hosted chats: a chat could not be given model access: %v", err)

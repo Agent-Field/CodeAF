@@ -42,6 +42,7 @@ type deviceFlow struct {
 	interval int
 	tokenID  string
 	consumed bool
+	renewID  string
 }
 
 func decodeGitHub(body io.Reader, out any) error {
@@ -97,9 +98,13 @@ func (h *Handler) startDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session, _ := h.credential(r)
+	renewID := ""
+	if session.githubExpired {
+		renewID = session.id
+	}
 	h.auth.pending[key] = &deviceFlow{code: gh.DeviceCode, caller: flowCaller(r),
 		expires: now.Add(time.Duration(gh.ExpiresIn) * time.Second), next: now.Add(time.Duration(gh.Interval) * time.Second),
-		interval: gh.Interval, tokenID: session.tokenID}
+		interval: gh.Interval, tokenID: session.tokenID, renewID: renewID}
 	h.write(w, http.StatusOK, api.Device{Factory: h.factory, DeviceCode: key, UserCode: gh.UserCode,
 		VerificationURI: gh.VerificationURI, Interval: gh.Interval, ExpiresIn: gh.ExpiresIn})
 }
@@ -202,6 +207,10 @@ func (h *Handler) pollDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	profile := api.Profile{Handle: handle, Name: user.Name, AvatarURL: user.AvatarURL,
 		Scopes: strings.FieldsFunc(exchange.Scope, func(r rune) bool { return r == ',' || r == ' ' })}
+	if flow.renewID != "" {
+		h.renewDevice(w, r, flow, profile, exchange)
+		return
+	}
 	credential, err := secret()
 	if h.failed(w, err) {
 		return
@@ -325,7 +334,9 @@ func (h *Handler) pollDevice(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, githubNameHeldWords)
 		return
 	}
+	verified := h.verifiedSignIn(r, session)
 	h.sessions.mu.Lock()
+	h.prepareReader(&session, verified)
 	for key, old := range h.sessions.ids {
 		if !now.Before(old.expires) {
 			delete(h.sessions.ids, key)
@@ -355,14 +366,8 @@ func (h *Handler) pollDevice(w http.ResponseWriter, r *http.Request) {
 		h.failed(w, err)
 		return
 	}
-	if err := h.keepSharedApp(r, session); err != nil {
-		// Do not leave an inaccessible signed-in session when storing the grant fails.
-		h.sessions.mu.Lock()
-		delete(h.sessions.ids, sessionHash(credential))
-		saveErr := h.saveSessions()
-		h.sessions.mu.Unlock()
-		h.failed(w, errors.Join(err, saveErr))
-		return
+	if session.readerPending {
+		_ = h.finishReader(r, sessionHash(credential), false)
 	}
 	h.viewer.see(profile, now, now, exchange.AccessToken)
 	h.setSessionCookie(w, r, credential, session)
@@ -375,6 +380,78 @@ func (h *Handler) pollDevice(w http.ResponseWriter, r *http.Request) {
 	me.SignInKind = signInGitHub
 	h.write(w, http.StatusOK, api.SignedIn{Factory: h.factory, AccessToken: credential, TokenType: "bearer",
 		ExpiresIn: int(accessSessionTTL.Seconds()), Me: me})
+}
+
+func sessionCredential(r *http.Request) string {
+	if token := bearer(r); token != "" {
+		return token
+	}
+	if cookie, err := r.Cookie(accessCookieName); err == nil {
+		return cookie.Value
+	}
+	return ""
+}
+
+func (s accessSession) canReSignIn(h *Handler) bool {
+	if !s.githubExpired || s.credGen != 0 || profileHandle(s) == "" || s.id == "" {
+		return false
+	}
+	s.githubExpired = false
+	return h.sessionUsable(s)
+}
+
+// renewDevice updates only the session that started the flow. Recheck
+// membership after GitHub answers, without spending another invitation.
+func (h *Handler) renewDevice(w http.ResponseWriter, r *http.Request, flow *deviceFlow, profile api.Profile, exchange gh.DeviceExchange) {
+	credential := sessionCredential(r)
+	hash := sessionHash(credential)
+	h.joinMu.Lock()
+	defer h.joinMu.Unlock()
+	h.sessions.mu.Lock()
+	s := h.sessions.ids[hash]
+	h.sessions.mu.Unlock()
+	if s.id != flow.renewID || profileHandle(s) != profile.Handle || !s.canReSignIn(h) {
+		h.fail(w, http.StatusForbidden, "Sign in with the same GitHub account.")
+		return
+	}
+	// Give the replacement pair its own grant identity, even if the old
+	// reader is still on disk. The factory credential stays the same.
+	id, err := secret()
+	if h.failed(w, err) {
+		return
+	}
+	s.id = "session_" + id
+	s.githubExpired = false
+	s.githubClientID = h.config.GitHubClientID
+	s.profile = &profile
+	s.setGitHub(exchange, h.now())
+	verified := h.verifiedSignIn(r, s)
+	h.sessions.mu.Lock()
+	old := h.sessions.ids[hash]
+	if old.id != flow.renewID || !old.canReSignIn(h) {
+		h.sessions.mu.Unlock()
+		h.fail(w, http.StatusUnauthorized, "The session has ended.")
+		return
+	}
+	h.prepareReader(&s, verified)
+	h.sessions.ids[hash] = s
+	err = h.saveSessions()
+	if err != nil {
+		h.sessions.ids[hash] = old
+	}
+	h.sessions.mu.Unlock()
+	if h.failed(w, err) {
+		return
+	}
+	if s.readerPending {
+		_ = h.finishReader(r, hash, false)
+	}
+	h.viewer.see(profile, s.created, h.now(), s.githubToken)
+	me := h.meBody(profile, s.id)
+	me.Operator = profile.Handle == h.operatorLogin(r)
+	me.GitHubSignedIn = true
+	me.SignInKind = signInGitHub
+	h.write(w, http.StatusOK, api.SignedIn{Factory: h.factory, AccessToken: credential, TokenType: "bearer", ExpiresIn: int(s.expires.Sub(h.now()).Seconds()), Me: me})
 }
 
 func (h *Handler) forgetDevice(key string, flow *deviceFlow) {

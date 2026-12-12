@@ -197,6 +197,9 @@ func (h *Handler) hostedOpenKeys(hs *hostedState, serverKey string) {
 	if keys != nil && keys.Locked() && hs.keysErr == nil {
 		hs.keysErr = errNoServerKey
 	}
+	if keys != nil && !keys.Locked() && hs.keysErr == nil {
+		hs.keysErr = keys.RetireGitHubSignIns()
+	}
 	hs.keys = keys
 }
 
@@ -218,6 +221,13 @@ func (h *Handler) hostedKeyFor(person, provider string) (key string, own bool, e
 		return "", false, hs.keysErr
 	}
 	person = factory.NormalizeHandle(person)
+	if provider == "github" {
+		for _, row := range hs.keys.List(person) {
+			if row.Provider == provider && row.Source != store.PersonKeyOwn {
+				return "", false, nil
+			}
+		}
+	}
 	has, err := hs.keys.Has(person, provider)
 	if err != nil {
 		return "", false, err
@@ -236,30 +246,6 @@ func (h *Handler) hostedKeyFor(person, provider string) (key string, own bool, e
 		return "", false, nil
 	}
 	return secret, true, nil
-}
-
-// keepSignInGitHub keeps the GitHub credential a person's sign-in carries, so a
-// chat of theirs can reach their repositories without them storing anything. It
-// never replaces a key the person stored themselves, never logs the value, and
-// ignores a failure to store: the wire opens either way.
-func (h *Handler) keepSignInGitHub(r *http.Request, person string) {
-	hs := h.config.Hosted.state
-	if hs.keys == nil || hs.keys.Locked() || hs.keysErr != nil {
-		return
-	}
-	token, viaSignIn := h.personGitHubToken(r)
-	if !viaSignIn || len(token) < 8 || len(token) > 512 || strings.IndexFunc(token, func(c rune) bool { return c < 0x21 || c > 0x7e }) >= 0 {
-		return
-	}
-	for _, row := range hs.keys.List(person) {
-		if row.Provider == "github" && row.Source == store.PersonKeyOwn {
-			return
-		}
-	}
-	if held, ok, err := hs.keys.Get(person, "github"); err == nil && ok && held == token {
-		return
-	}
-	_ = hs.keys.Put(person, "github", token, store.PersonKeySignIn, h.clock())
 }
 
 // hostedKeyRow is one stored key as the person's screen may see it.
