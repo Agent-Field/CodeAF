@@ -213,7 +213,10 @@ func (a *Agent) controlPlaneFor() *controlPlane {
 	// It is registered LAST and its position carries no argument, because
 	// episode-init is the one hook whose order cannot matter: every citizen there
 	// writes its own field on a struct nobody else has read yet.
-	plane.register(fixMemory{agent: a})
+	// A BLINDERS RUN NEITHER READS NOR WRITES THE ERROR-TO-FIX SHELF (minimal.go).
+	if !a.config.minimalContext() {
+		plane.register(fixMemory{agent: a})
+	}
 	// AND THE PROCESS RULES THE LOOP ITSELF ENFORCES (processrule.go), whose
 	// episode-init is one field for the same reason: the count of submissions a
 	// rule has held is a fact about ONE turn, and a rule remembering yesterday's

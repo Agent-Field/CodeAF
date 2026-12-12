@@ -660,7 +660,7 @@ type judgeRace struct {
 // NOTHING UNDER HERE HAS AN EFFECT. What comes back is a [judgeRuling], and the
 // turn is what spends it ([Agent.applyRouteJudge]).
 func (a *Agent) judgeAhead(ctx context.Context, user userMessage, usedTools bool, answer string) *judgeRace {
-	if usedTools || !a.config.AskConsent || a.config.InTask {
+	if usedTools || !a.config.AskConsent || a.config.InTask || a.config.minimalContext() {
 		return nil
 	}
 	return &judgeRace{reading: readBeside(ctx, func(judgeCtx context.Context) judgeRuling {
@@ -913,6 +913,10 @@ func (r *routeRace) end() {
 // the same counter in front of it, so a conversation cannot be charged twice for
 // one turn's worth of judgement.
 func (a *Agent) routeAhead(ctx context.Context, user userMessage) *routeRace {
+	// A BLINDERS RUN IS NOT ROUTED ANYWHERE (minimal.go): the turn is the work.
+	if a.config.minimalContext() {
+		return nil
+	}
 	// THE TURN COUNTER MOVES HERE, AND HERE ONLY. It counts turns of
 	// conversation, so it belongs at the FRONT of one — where every turn passes,
 	// including the ones that end interrupted or in an error and never reach the

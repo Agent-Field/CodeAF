@@ -128,8 +128,19 @@ func openChatV3(name string, args []string, pickSession bool) error {
 	onceEvents := flags.String("events", "", "with --once: copy every line of this conversation's record to this file as it is written")
 	onceSteer := flags.String("steer", "", "with --once: read each line appended to this file as a note into the running turn")
 	onceJSON := flags.Bool("json", false, "with --once: print one machine-readable object {ok, stop, answer, model, error} instead of the reply")
+	// --blinders IS `codeaf chat`'S ALONE: `resume` opens what was already there,
+	// and a conversation reopened without the flag behaves as it always does.
+	blinders := new(bool)
+	if name == "chat" {
+		flags.BoolVar(blinders, "blinders", false, minimalFlagHelp)
+	}
 	if err := parseCommandFlags(flags, reorder(flags, args)); err != nil {
 		return err
+	}
+	if *blinders {
+		if err := checkBlindersLaunch(strings.TrimSpace(*host), strings.TrimSpace(*at), strings.TrimSpace(*org), chatBudget(*maxHours, *maxCost).Set()); err != nil {
+			return err
+		}
 	}
 	if (*onceEvents != "" || *onceSteer != "" || *onceJSON) && strings.TrimSpace(*once) == "" {
 		return fmt.Errorf("--events, --steer and --json go with --once")
@@ -155,7 +166,7 @@ func openChatV3(name string, args []string, pickSession bool) error {
 		if pickSession {
 			return fmt.Errorf(`usage: codeaf resume [--model slug] [--reasoning level] [--host host[:path]] [--at name[:path]] [--org https://host] [--no-host] [--no-compact] [--yolo [--max-hours n] [--max-cost n]] [--one-model] [--debug]`)
 		}
-		return fmt.Errorf(`usage: codeaf chat [--model slug] [--reasoning level] [--session path] [--host host[:path]] [--at name[:path]] [--org https://host] [--no-host] [--once "text"] [--no-compact] [--yolo [--max-hours n] [--max-cost n]] [--one-model] [--debug]`)
+		return fmt.Errorf(`usage: codeaf chat [--model slug] [--reasoning level] [--session path] [--host host[:path]] [--at name[:path]] [--org https://host] [--no-host] [--once "text"] [--no-compact] [--yolo [--max-hours n] [--max-cost n]] [--one-model] [--blinders] [--debug]`)
 	}
 	// --one-model is about THIS machine's settings rows, and over --host the
 	// rows that answer are the far machine's (chatv3_host.go). A flag that
@@ -337,6 +348,7 @@ func openChatV3(name string, args []string, pickSession bool) error {
 	entryNotice := ""
 	hostWorkspace, take := v3HostRoad(v3HostChoice{
 		noHost: *noHost,
+		blinders: *blinders,
 		once:   strings.TrimSpace(*once) != "",
 		// THE SWITCH AND NOT THE FLAG. --debug has already turned the record on
 		// above, and so has CODEAF_DEBUG in the shell that started this process
@@ -390,12 +402,16 @@ func openChatV3(name string, args []string, pickSession bool) error {
 	// the far machine's key is the far machine's business.
 	interactive := stdinIsTerminal(os.Stdin) && strings.TrimSpace(*once) == ""
 	setup := interactive && strings.TrimSpace(*file) == "" && !pickSession
-	proc, err := openV3ProcessWith("chat", interactive)
+	proc, err := openV3ProcessMode("chat", interactive, *blinders)
 	if err != nil {
 		return err
 	}
 	seed := v3Options{
-		Model: *model,
+		// A BLINDERS RUN IS THE PROCESS'S POSTURE, and the seed is what every
+		// conversation this process opens is built from, so /new and /resume
+		// from inside it are blinders runs too (blinders.go).
+		Blinders: *blinders,
+		Model:  *model,
 		// Anchor the in-process launch (--no-host, --debug, CODEAF_DEBUG=1, or a
 		// fallback from the host road) to the same resolved workspace the hosted
 		// door hands the engine, so both doors open the folder with the same
@@ -852,6 +868,10 @@ type v3Options struct {
 	// from one process started wherever the desktop app was, so it names the
 	// workspace the person asked for instead.
 	LaunchDir string
+	// Blinders is `codeaf chat --blinders`: the conversation is built with minimal
+	// context and scoped tools (blinders.go, internal/session's minimal.go). It is
+	// the seed's, so every conversation this process opens carries it.
+	Blinders bool
 }
 
 // joinV3Notices puts the launch's dim lines on one row, in the order they were
@@ -960,7 +980,7 @@ func openV3Launch(proc *v3Process, opts v3Options) (*v3Launch, error) {
 	}
 
 	project, owned := v3Workspace(launchDir, opts.Workspace)
-	found, err := v3ResolveSession(strings.TrimSpace(opts.Session), project,
+	found, err := opts.resolveSession(project,
 		v3StampLaunchDir(launchDir, project), owned)
 	if err != nil {
 		return nil, err
@@ -994,7 +1014,8 @@ func openV3Launch(proc *v3Process, opts v3Options) (*v3Launch, error) {
 	// saved one-model setting can change while this process runs, so the hook
 	// and the sweep read it themselves at the moment they would ask
 	// ([poolJudgeStandsDown]).
-	if !opts.OneModel && !v3HasDefaultModelPin(settings.ProfileDir) {
+	// AND A BLINDERS RUN ASKS NO MODEL TO JUDGE ITS LANDINGS (blinders.go).
+	if !opts.OneModel && !opts.Blinders && !v3HasDefaultModelPin(settings.ProfileDir) {
 		if config.ModelPoolAt(settings.ProfileDir).CanRead() {
 			held := proc.poolErrands
 			hook := poolJudgeHookContext(held.ctx, settings, settings.ProfileDir,
@@ -1362,6 +1383,11 @@ func v3ConfigFor(proc *v3Process, opts v3Options, workspace string, place sessio
 	// (chatv3_subharness.go's UsePages). It is wired here because the runner it
 	// needs is the line above.
 	subharnesses.UsePages(harnesses, cfg.RunHarness)
+	// A BLINDERS RUN IS BUILT LIKE ANY OTHER CONVERSATION AND THEN NARROWED, in the
+	// one place that knows what it leaves out (internal/session's minimal.go).
+	// Nothing above is skipped for it: the keys, the models, the approval
+	// policy, the spending limits and the fence are all what they would be.
+	cfg.MinimalContext = opts.Blinders
 	return cfg, activeModels, subharnesses, nil
 }
 

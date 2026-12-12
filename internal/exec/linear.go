@@ -481,6 +481,14 @@ useful partial you have so the same request can continue as a normal job. A
 correct promotion is better than stretching a reflex until its budget cuts it
 off.`
 
+// MinimalContextNote is the whole of the working guidance a minimal-context run
+// reads where the project's own guidance would otherwise be. It is one source
+// for every surface that offers the mode, so the sentence a person reads in the
+// manual and the sentence the model is given cannot drift apart.
+const MinimalContextNote = "This is a small, self-contained task. Do what was asked. " +
+	"Read only the files the task names or plainly needs; don't survey the project or look for " +
+	"background. If you decide not to do something, say so in one sentence and stop."
+
 // Linear is a single agent working in order: think, call tools, look, repeat.
 type Linear struct {
 	client    Completer
@@ -507,6 +515,37 @@ type Linear struct {
 	// the verb, which is this codebase's rule for a capability with no path
 	// behind it: absent, never present and refused.
 	swarm bool
+	// minimal runs the leaf on the task and its tools alone: see
+	// [Linear.WithMinimalContext].
+	minimal bool
+}
+
+// WithMinimalContext runs this loop on the task it was handed and nothing else.
+//
+// What a minimal-context leaf reads is the standing prompt, the attribution law,
+// [MinimalContextNote] and the task. What it is not given is everything the
+// loop would otherwise gather about the project around it: the orientation
+// digest of the tree, the project's own verification readings taken before and
+// after the work, the leaf's closing pass over those readings, the notebook
+// recall tool, the optional media and document families and their discovery
+// tool, the one-line channel to sibling workers, and the splitting and
+// promotion verbs. Its web tool fetches the pages it is given and does not
+// search. The per-tool deterministic checks (write validation, the fence,
+// result caps) are the tools' own and are untouched, and so are the spending
+// limits, the turn cap and the deadline.
+//
+// A leaf's contract text, when a caller hands one in, is appended to the
+// system message right after the note rather than put ahead of the task, so
+// the note always comes first.
+func (l *Linear) WithMinimalContext(on bool) *Linear {
+	l.minimal = on
+	if on {
+		// No store to journal into, no media client to arm: whichever order the
+		// setters are called in, a minimal-context leaf ends up holding neither.
+		l.history = nil
+		l.media = nil
+	}
+	return l
 }
 
 // WithStore enables the optional persistent-memory pull tool, and it is also
@@ -515,6 +554,9 @@ type Linear struct {
 // in retain the base-tool completion floor, and their readings are still taken
 // and still weighed, with nowhere to write the row down.
 func (l *Linear) WithStore(history *store.Store) *Linear {
+	if l.minimal {
+		return l
+	}
 	l.history = history
 	return l
 }
@@ -522,6 +564,9 @@ func (l *Linear) WithStore(history *store.Store) *Linear {
 // WithMedia installs graph-level image, music, video, speech, and image-inspection tools.
 // It is executor configuration, so reflex micro-leaves inherit it unchanged.
 func (l *Linear) WithMedia(media *MediaTools) *Linear {
+	if l.minimal {
+		return l
+	}
 	l.media = media
 	return l
 }
@@ -834,6 +879,14 @@ func (l *Linear) system(task Task, guidelines []string) string {
 	if task.Reflex {
 		system += reflexSystemPrompt
 	}
+	if l.minimal {
+		// The note stands where the project's guidance would, and a caller's own
+		// working method follows it, so the note is always read first.
+		system += "\n\n" + MinimalContextNote
+		if contract := strings.TrimSpace(task.Contract); contract != "" {
+			system += "\n\n" + contract
+		}
+	}
 	if len(guidelines) > 0 {
 		system += "\n\nYour tools, in the words of the tools themselves:\n\n" +
 			strings.Join(guidelines, "\n\n")
@@ -859,6 +912,8 @@ const lengthStopBatchFailure = "This tool call was NOT executed. The reply carry
 // Run executes one task.
 func (l *Linear) Run(ctx context.Context, task Task) (returned *Outcome, runErr error) {
 	started := time.Now()
+	// The splitting verb is one of the things a minimal-context leaf is not given.
+	swarm := l.swarm && !l.minimal
 	// One leaf is one routing lineage. The run key inherited from above already
 	// says "keep this run together"; this narrows it to "keep THIS leaf's turns
 	// together", which is the grain an automatic prefix cache can actually hit
@@ -880,7 +935,13 @@ func (l *Linear) Run(ctx context.Context, task Task) (returned *Outcome, runErr 
 	// and a reading taken after WatchTree would file every one of them as
 	// something this leaf produced. Taken first, they belong to the world the
 	// leaf arrived in, which is what they are.
-	opening := PhotographBefore(ctx, l.workspace, l.history, l.deadline, task)
+	//
+	// A minimal-context leaf takes no reading: running the project's own checks
+	// is knowledge of the project, and the leaf was handed a task that needs none.
+	var opening Opening
+	if !l.minimal {
+		opening = PhotographBefore(ctx, l.workspace, l.history, l.deadline, task)
+	}
 	// The world's own account of what this leaf leaves behind starts here: the
 	// tree as it stands before a single turn has run. Everything the leaf writes
 	// with a shell command, a script or a build is invisible to the write tools
@@ -921,8 +982,18 @@ func (l *Linear) Run(ctx context.Context, task Task) (returned *Outcome, runErr 
 		}
 	}()
 
-	tools := newToolbox(l.workspace, task.leafKey(), l.web, l.history, l.media, l.contextTokens)
-	tools.share = task.Share
+	var tools *Toolbox
+	if l.minimal {
+		// A minimal-context leaf holds no notebook, no media or document family
+		// and no channel to its siblings. Those are never handed to its toolbox,
+		// so no later change to the optional families can reach a leaf that
+		// asked for none of them.
+		tools = newToolbox(l.workspace, task.leafKey(), l.web, nil, nil, l.contextTokens)
+		tools.minimal = true
+	} else {
+		tools = newToolbox(l.workspace, task.leafKey(), l.web, l.history, l.media, l.contextTokens)
+		tools.share = task.Share
+	}
 	task.control.attach(tools)
 	defer func() {
 		if returned != nil && runErr == nil {
@@ -979,7 +1050,7 @@ func (l *Linear) Run(ctx context.Context, task Task) (returned *Outcome, runErr 
 		// "this is bigger than it looked": promote. Offering it a second way to
 		// say so would be two answers to one question, and the first thing to
 		// go wrong with a second answer is that it disagrees.
-		if l.swarm && !task.Reflex {
+		if swarm && !task.Reflex {
 			current = append(current, requestSplitDefinition())
 		}
 		return current
@@ -1060,7 +1131,12 @@ func (l *Linear) Run(ctx context.Context, task Task) (returned *Outcome, runErr 
 	// after-photograph raises against this leaf's own work is put to it once
 	// per kind, and the gate is the floor under whatever is still red the
 	// second time. See selfclose.go.
-	closer := NewSelfCloser(l.history, task)
+	// A minimal-context leaf takes no readings of the project, so it has nothing to
+	// close; the nil closer answers "nothing to say" by contract.
+	var closer *SelfCloser
+	if !l.minimal {
+		closer = NewSelfCloser(l.history, task)
+	}
 	// startDeadlineLanding grants the protected reserve exactly once, whether it
 	// was ordered between turns or after the lease arrived inside a model call.
 	// Switching the turn context on the same line as the landing state is what
@@ -1238,7 +1314,7 @@ func (l *Linear) Run(ctx context.Context, task Task) (returned *Outcome, runErr 
 		// asks to stop and to run a command in one breath has said two things;
 		// the stop is the one that was checked, and executing the rest would be
 		// spending a budget the leaf has already handed back.
-		if l.swarm && !task.Reflex {
+		if swarm && !task.Reflex {
 			if request, asked := requestedSplit(calls); asked {
 				outcome.Stop = StopSplit
 				outcome.SplitRequest = request
@@ -1719,8 +1795,10 @@ func (l *Linear) land(
 	// reading — and journals the sentence saying why, which is the whole point:
 	// a reason in the record, never an absence. The alternative, a fresh clock,
 	// would let a measurement push Run past the deadline its caller leased it.
-	PhotographAfter(ctx, l.workspace, l.history, l.deadline, task, opening,
-		leafMovedTheTree(l.workspace, task.leafKey()), outcome)
+	if !l.minimal {
+		PhotographAfter(ctx, l.workspace, l.history, l.deadline, task, opening,
+			leafMovedTheTree(l.workspace, task.leafKey()), outcome)
+	}
 	// A closing photograph's finding used to reach nobody when a leaf had
 	// already been told to land: the record held `"red":1`, but only a leaf
 	// with room for a close was ever told. Assignment rather than append makes a
@@ -1920,7 +1998,9 @@ func backoffWait(ctx context.Context, delay time.Duration) error {
 // still reaches the model ahead of the assignment it governs. See system.
 func (l *Linear) brief(task Task) string {
 	var block strings.Builder
-	if contract := strings.TrimSpace(task.Contract); contract != "" {
+	// A minimal-context leaf carries the contract in its system message, after the
+	// note, so it is not repeated here.
+	if contract := strings.TrimSpace(task.Contract); contract != "" && !l.minimal {
 		fmt.Fprintf(&block, "How this particular kind of job is done well:\n%s\n\n", contract)
 	}
 	// The shelf's own recipes for this leaf, attached by the plan, rendered
@@ -1983,7 +2063,8 @@ func (l *Linear) brief(task Task) string {
 	// listing files and reading headers. It is assembled once (cached per
 	// workspace) and omitted when the brief already says the directory holds
 	// nothing to discover — see briefIsWhole — so the two never contradict.
-	if l.workspace != nil && !l.briefIsWhole(task) {
+	// A minimal-context leaf is not handed the digest: the task names what it needs.
+	if l.workspace != nil && !l.minimal && !l.briefIsWhole(task) {
 		if digest := strings.TrimSpace(orientation.BuildDigest(l.workspace.Root(), nil)); digest != "" {
 			block.WriteString(digest)
 			block.WriteString("\n\n")

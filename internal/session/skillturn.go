@@ -60,6 +60,10 @@ const turnSkillsLead = "\n\nSkills suited to this message:\n"
 // references; the words of a picture message still reach the catalog and
 // `use_skill`, so nothing is lost by waiting for the next text one.
 func (a *Agent) attachTurnSkillsLocked(user *userMessage) {
+	// A BLINDERS RUN'S MESSAGE IS ITS OWN WORDS AND NOTHING ELSE (minimal.go).
+	if a.config.minimalContext() {
+		return
+	}
 	a.applySkillDefaultsLocked()
 	if user.empty() || user.refs != nil {
 		return

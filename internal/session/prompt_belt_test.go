@@ -186,6 +186,15 @@ var beltShapes = []beltShape{{
 		config.Automations = nil
 		config.AutomationRun = &AutomationRun{}
 	},
+}, {
+	// A BLINDERS RUN (minimal.go): the shipping conversation's config narrowed to the
+	// file tools, bash, jobs and, where a fetcher is wired, web_fetch. Its page is
+	// its own ([blindersPage]), so it is a shape the two laws below must hold on.
+	name: "a blinders run",
+	build: func(t *testing.T, config *Config) {
+		buildShippedConversation(t, config)
+		config.MinimalContext = true
+	},
 }}
 
 // systemTextOf is what an agent's message[0] is rebuilt from

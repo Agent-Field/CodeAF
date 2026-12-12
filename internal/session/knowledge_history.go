@@ -42,7 +42,8 @@ type knowledgeHistoryRecord struct {
 	Cwd       string `json:"cwd"`
 	Workspace string `json:"workspace"`
 	// Workstream is the conversation's workstream mark (workstream_mark.go).
-	Workstream string `json:"workstream"`
+	Workstream     string `json:"workstream"`
+	MinimalContext bool   `json:"minimal_context"`
 }
 
 // KnowledgeHistory reads every saved conversation under the named places root,
@@ -242,8 +243,13 @@ func (h knowledgeHistory) Inventory(ctx context.Context) ([]knowledge.Journal, e
 				continue
 			}
 			path := filepath.Join(dir, entry.Name())
-			owners[strings.TrimSuffix(entry.Name(), ".jsonl")] = path
-			if err = add(path, strings.TrimSuffix(entry.Name(), ".jsonl"), "", false); err != nil {
+			id := strings.TrimSuffix(entry.Name(), ".jsonl")
+			if flatMinimalContext(path) {
+				deletedOwners[id] = true
+				continue
+			}
+			owners[id] = path
+			if err = add(path, id, "", false); err != nil {
 				return nil, err
 			}
 		}
@@ -272,13 +278,8 @@ func (h knowledgeHistory) Inventory(ctx context.Context) ([]knowledge.Journal, e
 				journals = append(journals, knowledge.Journal{ID: place.Transcript(), Session: place.ID(), Error: metaErr.Error()})
 				continue
 			}
-			// A CONVERSATION IN A WORKSTREAM IS NEVER READ INTO THE LIBRARY,
-			// by the build any more than by the turn (workstream_mark.go). Its
-			// words and its tasks' reports belong to the workstream's Files,
-			// and a suggestion a person dropped there must never come back as
-			// something the Library learned (E3 F4). Like a deleted
-			// conversation, its tasks in the sibling roots are passed over too.
-			if strings.TrimSpace(meta.Workstream) != "" {
+			// The exclusion covers both the chat and its tasks in sibling roots.
+			if meta.MinimalContext || strings.TrimSpace(meta.Workstream) != "" {
 				deletedOwners[place.ID()] = true
 				continue
 			}
@@ -497,6 +498,14 @@ func (h knowledgeHistory) Read(ctx context.Context, journal knowledge.Journal, c
 			}
 			source := knowledge.Source{ID: fmt.Sprintf("%s:journal:%d", sessionID, offset), Session: sessionID, Project: result.Cursor.Scope, Role: entry.Role, TS: entry.Timestamp, Text: entry.Content}
 			result.Sources = append(result.Sources, source)
+		}
+	}
+	// A build may have inventoried this journal before a blinders launch.
+	// Live scans check the agent's own place before capture instead.
+	if h.root != "" && !task && len(result.Sources) > 0 {
+		dir, _ := FolderOf(journal.ID)
+		if libraryCaptureExcludedAt(dir, journal.ID) {
+			result.Sources = nil
 		}
 	}
 	result.Cursor.PrefixHash, err = prefixHash(result.Cursor.Offset)

@@ -3674,7 +3674,7 @@ func (a *Agent) runToolsWarm(ctx context.Context, ep *episode, calls []ai.ToolCa
 	// dwell skips instant batches; anything that runs longer gets a cheap line
 	// while it is still live. The child context is cancelled on return so a late
 	// answer cannot rewrite a settled caption.
-	if len(calls) > 0 {
+	if len(calls) > 0 && !a.config.minimalContext() {
 		captionCtx, disarmCaption := context.WithCancel(ctx)
 		defer disarmCaption()
 		go func() {
@@ -6251,10 +6251,10 @@ func (a *Agent) addUsageAs(response *ai.Response, model string, calls int, role 
 	if emptyReflex {
 		aux.EmptyReflex = calls
 	}
-	// AN ERRAND'S ROW CARRIES NO LANE. Nothing timed this call — the witness
+	// A BLINDERS RUN'S ROW CARRIES NO LANE. Nothing timed this call — the witness
 	// watches the turn's own stream — and the turn's figures on this row would be
 	// a measurement of one request filed against another.
-	// AN ERRAND'S ROAD WAS NOTED BY ITS OWN LADDER beside the answer it
+	// A BLINDERS RUN'S ROAD WAS NOTED BY ITS OWN LADDER beside the answer it
 	// returned ([noteAnswerBilling]); an answer nobody noted is banked with no
 	// billing and no price word, which is "nobody said".
 	billing, noted := takeAnswerBilling(response)

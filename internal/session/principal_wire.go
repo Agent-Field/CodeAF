@@ -60,7 +60,7 @@ func newPrincipalFor(a *Agent) Principal {
 	// and a third written next year will too. The guard belongs here, once,
 	// where the answer is decided, rather than as a line every copier has to
 	// remember.
-	if a.config.InTask || a.config.Errand {
+	if a.config.InTask || a.config.Errand || a.config.minimalContext() {
 		return NewPerson()
 	}
 	// AND A FACTORY STAGE OR MANAGER HAS ONE OWNER ALREADY, ITS RUNNER.

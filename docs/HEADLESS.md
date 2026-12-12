@@ -434,7 +434,7 @@ harness passes anything with newlines in it.
 | --- | --- | --- |
 | `--dir dir` | `.` | The worker uses this directory and creates it if it is missing (`-w` is the shorthand and keeps working forever). Scratch is written here under `.codeaf/` and `.obs/`, and `exec` adds exclude rules when it can write the Git repository's `info/exclude`. |
 | `--system text` | empty | The working method, passed as the task's contract. |
-| `--max-turns N` | `200` | Runaway backstop on agent iterations. Hitting it exits `3`. |
+| `--max-turns N` | `200` (`40` with `--blinders`) | Runaway backstop on agent iterations. Hitting it exits `3`. |
 | `--token-budget N` | `220000` | Token budget for the whole run. Crossing it buys a bounded landing rather than a kill, so the effective ceiling is the budget, plus a fifth of it for the landing, plus the overshoot of the turn crossing the budget and of the final landing turn. Hitting it exits `3`. |
 | `--timeout D` | scaled from `--token-budget` | Hard wall, as a duration: `15m`, `2h`, `90s`. A bare number is read as seconds, so `--timeout 900` keeps working. Unset, it is 15 minutes, or one minute per 50k tokens of budget when that is longer. Hitting it exits `3`. |
 | `--model slug` | the ladder in section 1 | The work model. `exec` opens with the same `models:` line on stderr, naming its one seat and the rung that chose it. |
@@ -442,6 +442,7 @@ harness passes anything with newlines in it.
 | `--completion-reserve N` | `65536` | Tokens kept free for the answer and its reasoning. |
 | `--json` | off | Print the envelope below instead of the plain text. |
 | `--out file` | — | Also write the envelope to this file. Independent of `--json`: the file is always the JSON. `-o` is the shorthand. |
+| `--blinders` | off | Run a small, self-contained task with minimal context and scoped tools. See [`--blinders`](#--blinders--a-small-task-with-nothing-else-loaded). |
 
 Flags may appear after the prompt text; `exec` reorders its own arguments.
 
@@ -646,13 +647,13 @@ esac
 
 | Command | What it is for |
 | --- | --- |
-| `codeaf chat --once "<text>" [--model slug] [--yolo] [--max-hours n] [--max-cost n] [--one-model] [--reasoning level] [--no-compact]` | One conversational turn, non-interactively: the chat surface's brain with the surface removed. With `--yolo` and a ceiling it carries the ask on beyond that first turn. See below — it is a different shape from `do`. |
+| `codeaf chat --once "<text>" [--model slug] [--yolo] [--max-hours n] [--max-cost n] [--one-model] [--reasoning level] [--no-compact] [--blinders]` | One conversational turn, non-interactively: the chat surface's brain with the surface removed. With `--yolo` and a ceiling it carries the ask on beyond that first turn. See below — it is a different shape from `do`. |
 | `codeaf plan new "<goal>" [--out plan.json] [--json] [--instructions] [--passes auto\|off\|N]` | Compile a goal to a plan file. For reading and editing a plan by hand. Exits `2` when the plan it wrote still carries a node the ruler measured past one worker and the passes then left whole — see below. |
 | `codeaf plan run <plan.json> [--dir dir] [--parallel 8] [--out done.json] [--yes-spend]` | Execute exactly what the file says. Byte-stable, no mid-flight thinking. |
 | `codeaf plan revise <plan.json> "<what happened>" [--done 1,2,3]` | Re-plan from what actually happened. |
 | `codeaf plan show <plan.json>` | Print a plan. |
 | `codeaf run <program> --input <file.json\|->` | Run one saved program on typed input. Section 1's exit ladder and envelope. This was `codeaf run subharness <name>`. The program is a **bare word**; an argument spelled as a path — a separator in it, a leading `./`, `../` or `~`, or a file extension — is read as a plan file and takes the retired `codeaf run <plan.json>` road. It is the shape of the argument and never what is in the working directory. |
-| `codeaf exec ["<prompt>"] [--dir dir] [--max-turns N] [--token-budget N] [--timeout D] [--json] [--out file]` | One linear worker with no plan behind it — section 2 above. The bottom of the product, for a caller that has already decided what the work is. |
+| `codeaf exec ["<prompt>"] [--dir dir] [--max-turns N] [--token-budget N] [--timeout D] [--json] [--out file] [--blinders]` | One linear worker with no plan behind it — section 2 above. The bottom of the product, for a caller that has already decided what the work is. |
 | `codeaf version` | The build this binary was cut from. `--version` and `-v` say the same thing. Answers with no API key set, because probing for the binary must not be a configuration problem. |
 | `codeaf wake [--timeout 2m]` | One full background pass — evaluate sentinels, fire what is due, journal it, exit. What the five-minute timer runs. |
 | `codeaf doctor` | Labelled rows: `store` and its size, who is resident, the `background timer` and when it last woke, today's spend against the limit, active goals and pending questions. |
@@ -723,6 +724,42 @@ the ceiling is spent, moves a long reply's work onto a task at the same points a
 the conversation door, and has each ending read by the same goal owner. Those
 endings are the ones described in the chat manual's *What changes when you give
 it a budget* section; without a screen their lines are kept in the transcript.
+
+### `--blinders` — a small task with nothing else loaded
+
+`codeaf chat --blinders` (interactive, or with `--once`) and `codeaf exec --blinders`
+run a small, self-contained task with minimal context and scoped tools. It is for
+a task that needs no knowledge of the project: a conversion, a summary of a file
+the task names, a one-off edit. It is off by default and is not on `do`, `run` or
+`resume`.
+
+Without `--session`, `codeaf chat --blinders` starts a new conversation. With
+`--session`, it continues the named conversation, including earlier turns.
+A long chat may still be compacted. Compaction summarizes only that conversation's
+own turns, with no outside context. The Library skips the conversation from then
+on, even if you reopen it without `--blinders`.
+
+The run is given codeaf's own identity and tool lines and a fixed note in place of
+the project's guidance (*This is a small, self-contained task. Do what
+was asked. Read only the files the task names or plainly needs; don't survey the
+project or look for background. If you decide not to do something, say so in one
+sentence and stop.*); `exec`'s `--system` text follows the note. It reads no
+`AGENTS.md`, `CLAUDE.md` or other instruction file, takes in and writes no memory
+or knowledge, is told nothing about other conversations, and builds no
+repository map. No model is asked for a second pass: no planner or splitter, no
+model-run check of the answer, no discovery of the project's own checks. The
+tools are the ones that act on what the task names: `chat` carries `read`,
+`write`, `edit`, `bash`, `jobs` and `web_fetch`; `exec` carries `sh`, `job`,
+`write`, `edit` and a `web` that fetches the pages it is given and does not
+search. There is no grep, find, ls, search, recall or delegation tool.
+
+Nothing else loosens. Spending limits, the secret-file protections and approval
+behavior are the ordinary ones, `--blinders` never implies `--yolo`, and a model
+that decides not to do something says so and the run ends; it is not asked
+again. `exec --blinders` defaults `--max-turns` to 40 (`--max-turns` and
+`CODEAF_EXEC_TURNS` still win). `chat --blinders` is built in its own process, so
+it cannot be combined with `--host`, `--at`, `--org`, `--max-hours` or
+`--max-cost`; every conversation that process opens is a blinders run.
 
 ### `--one-model` — the measurement posture
 

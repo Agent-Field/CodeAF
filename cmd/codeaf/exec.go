@@ -44,8 +44,9 @@ func runExec(args []string) error {
 	// and nothing to do next. The hidden old spellings write through to these,
 	// so `--turns` and `--budget` are refused in the same words.
 	maxTurns := newCountFlag(flags, "max-turns", 200, "turns to allow",
-		"runaway backstop on agent iterations (env CODEAF_EXEC_TURNS)")
+		"runaway backstop on agent iterations (env CODEAF_EXEC_TURNS; "+strconv.Itoa(blindersExecTurns)+" with --blinders)")
 	renamedFlag(flags, "turns", "max-turns")
+	blinders := flags.Bool("blinders", false, minimalFlagHelp)
 	// THE DEFAULT IS THE EXECUTOR'S OWN GRANT, not a number restated at this
 	// door. It was spelled here, in run.go and in the chat surface, so four
 	// places had to be recalibrated together and the help text could tell a
@@ -100,6 +101,9 @@ func runExec(args []string) error {
 	defer trace.Announce(traced, os.Stderr)
 	if err := applyExecEnv(flags, env.Value, maxTurns, maxTokens, &wall); err != nil {
 		return err
+	}
+	if *blinders {
+		applyBlindersTurns(flags, env.Value, maxTurns)
 	}
 	if *maxTurns <= 0 || *maxTokens <= 0 {
 		return fmt.Errorf("--max-turns and --token-budget must be positive")
@@ -187,7 +191,8 @@ func runExec(args []string) error {
 	linear := exec.NewLinear(client, space, web, *maxTurns, *maxTokens, deadline).
 		WithAttribution(config.AttributionAt(settings.ProfileDir)).
 		WithAssistedBy(config.AssistedByModelAt(settings.ProfileDir, settings.Model)).
-		WithContextLength(modelCatalog.ContextLength(settings.Model))
+		WithContextLength(modelCatalog.ContextLength(settings.Model)).
+		WithMinimalContext(*blinders)
 	// NO OUTCOME IS CARRIED AS NO OUTCOME, all the way to the ladder. This used
 	// to substitute an `exec.Outcome{Stop: exec.StopError}` here, which threw
 	// away the one fact exit 1 is about — whether anything ran at all — and
@@ -218,7 +223,12 @@ func runExec(args []string) error {
 	// reading is asked for nothing, and a run that never ran — or broke with
 	// nothing to show — leaves no record, because a landing with no report is a
 	// question with nothing to score.
-	if outcome != nil && (runErr == nil || strings.TrimSpace(outcome.Text) != "" || len(outcome.Artifacts) > 0) &&
+	//
+	// A MINIMAL-CONTEXT RUN LEAVES NO RECORD FOR THAT SWEEP. The record carries
+	// the task and the answer to a later, model-run scoring pass, which is a
+	// second pass over the run that was not asked for and a copy of its words
+	// kept beside the profile.
+	if !*blinders && outcome != nil && (runErr == nil || strings.TrimSpace(outcome.Text) != "" || len(outcome.Artifacts) > 0) &&
 		config.ModelPoolAt(settings.ProfileDir).CanRead() {
 		landing := session.TaskLanding{
 			// The restart sweep dedups on the id (pool/judged/<id>-<attempt>), so
@@ -332,6 +342,27 @@ func recordExecUsage(model string, outcome *exec.Outcome, root, workspace string
 	}
 	session.RecordUsage(session.UsageLedgerPath(), session.TagUsage(line, roles.RoleWorker, session.SeatWorker))
 	session.CloseUsage()
+}
+
+// blindersExecTurns is the turn cap `codeaf exec --blinders` runs under when nobody
+// named one: a small, self-contained task does not need the 200 a whole job gets.
+const blindersExecTurns = 40
+
+// minimalFlagHelp is the one description of --blinders, shared by the doors that
+// carry it so the two cannot say different things.
+const minimalFlagHelp = "run a small, self-contained task with nothing else loaded: no project " +
+	"instructions, no memory, only the tools the task needs. For tasks that " +
+	"need no knowledge of the project."
+
+// applyBlindersTurns lowers the turn cap to [blindersExecTurns] unless the caller
+// chose one. Typed means typed, exactly as in [applyExecEnv]: an explicit
+// --max-turns, even one that spells the usual 200, and a CODEAF_EXEC_TURNS in
+// the environment both stand.
+func applyBlindersTurns(flags *flag.FlagSet, getenv func(string) string, maxTurns *int) {
+	if typedFlags(flags)["max-turns"] || strings.TrimSpace(getenv("CODEAF_EXEC_TURNS")) != "" {
+		return
+	}
+	*maxTurns = blindersExecTurns
 }
 
 // execEnvFallbacks are the three exec walls a wrapper can set once, in the

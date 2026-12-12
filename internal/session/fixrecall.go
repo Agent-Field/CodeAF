@@ -171,7 +171,7 @@ func (a *Agent) fixShelfFor() *fixShelf {
 // success that answers no earlier failure, and a failure whose text normalizes
 // to nothing worth keying on.
 func (ep *episode) noteToolOutcome(call ai.ToolCall, result toolResult) toolResult {
-	if ep == nil || ep.agent == nil || ep.fixes == nil {
+	if ep == nil || ep.agent == nil || ep.fixes == nil || ep.agent.config.minimalContext() {
 		return result
 	}
 	// Rejected arguments ran no command, so they can neither teach nor recall a fix.

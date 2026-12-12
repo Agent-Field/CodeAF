@@ -611,6 +611,10 @@ type v3HostChoice struct {
 	// nobody can ask for is a fallback nobody can use on the day the host is the
 	// thing that is wrong.
 	noHost bool
+	// blinders is --blinders: the conversation is built in this process with nothing
+	// else loaded, so it never takes the host road, and --once never joins a
+	// conversation a host already holds.
+	blinders bool
 	// once is --once: one message, printed, and the process is done. It never
 	// STARTS a host — a resident process left behind by a headless command is a
 	// surprise — but it joins one that is already there, so a scripted message
@@ -665,7 +669,7 @@ func v3HostRoad(choice v3HostChoice) (string, bool) {
 // once per process ([v3LaunchDir] is a sync.Once) and the rule is a question
 // about any directory.
 func v3TakeHostRoad(workspace string, choice v3HostChoice) bool {
-	if strings.TrimSpace(workspace) == "" || choice.noHost || choice.debug || choice.setup {
+	if strings.TrimSpace(workspace) == "" || choice.noHost || choice.blinders || choice.debug || choice.setup {
 		return false
 	}
 	if choice.once {

@@ -731,7 +731,7 @@ func (a *Agent) oweToldStampLocked(dir string, at time.Time) {
 // A conversation with no folder is not, either: no folder is no stamp to
 // advance, and no bucket to read the other windows out of.
 func (a *Agent) tellsElsewhere() bool {
-	if a.config.InTask || a.config.taskID != 0 {
+	if a.config.InTask || a.config.taskID != 0 || a.config.minimalContext() {
 		return false
 	}
 	return strings.TrimSpace(a.config.Place.Dir) != ""

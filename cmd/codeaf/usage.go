@@ -345,6 +345,15 @@ func breakLong(word string, width int) []string {
 // destructive command's line under the harmless one's name.
 var longerCommands = []string{"cache clean"}
 
+// pageOnlyRows is the synopsis slots of flags that appear on a command's own
+// help page and not in the front page's table: where the row to extend ends,
+// and the same row with the flag in it. `--blinders` is the one today, on the two
+// commands that take it (blinders.go).
+var pageOnlyRows = map[string][2]string{
+	"chat": {"[--debug] [--max-cost dollars]", "[--blinders] [--debug] [--max-cost dollars]"},
+	"exec": {"[--out file] [--debug]", "[--out file] [--blinders] [--debug]"},
+}
+
 // usageForCommand lifts one command's lines out of [usageText].
 //
 // ONE SOURCE OF TRUTH: the shape of a command — what it is called, what it
@@ -399,6 +408,14 @@ func usageForCommand(name string) string {
 				own := append([]string{shape}, block[1:]...)
 				blocks = append(blocks, strings.Join(own, "\n"))
 			}
+		}
+	}
+	// A FLAG THAT BELONGS ON ONE COMMAND'S OWN PAGE AND NOT ON THE FRONT ONE gets
+	// its synopsis slot here, in the reading of the table rather than in the
+	// table: the front page is the short list of what most people reach for.
+	if swap, ok := pageOnlyRows[name]; ok {
+		for at := range blocks {
+			blocks[at] = strings.Replace(blocks[at], swap[0], swap[1], 1)
 		}
 	}
 	// AND WHAT THE GROUP SAYS ONCE, EACH OF ITS PAGES SAYS TOO. The exit ladder

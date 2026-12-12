@@ -56,7 +56,7 @@ const helpersNoteBody = "If the work here has grown long, with parts that could 
 // and a workstream's Afi that offered one sent the person looking for a
 // control that does not exist (live2 E5 F4).
 func (c Config) mayOfferHelpers() bool {
-	return c.Interactive && !c.InTask && c.taskID == 0 && c.AutomationRun == nil && !c.Errand && c.ClientTools == nil && c.teamProfile() != ""
+	return c.Interactive && !c.InTask && c.taskID == 0 && c.AutomationRun == nil && !c.Errand && !c.minimalContext() && c.ClientTools == nil && c.teamProfile() != ""
 }
 
 // landHelpersNoteLocked lands the note when this conversation has earned it
