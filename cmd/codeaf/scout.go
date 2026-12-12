@@ -27,7 +27,7 @@ func scoutMain(args []string, out io.Writer) int {
 	started := time.Now()
 	flags := commandFlags("scout")
 	dir := flags.String("dir", ".", "directory to inspect")
-	model := flags.String("model", "", modelFlagHelp)
+	model := flags.String("model", "", "model slug on a connected provider (defaults to CODEAF_MODEL, then the profile default)")
 	turns := newCountFlag(flags, "max-turns", 12, "turns", "maximum model calls")
 	wall := wallFlag{wall: 5 * time.Minute}
 	flags.Var(&wall, "timeout", "maximum lookup duration")
