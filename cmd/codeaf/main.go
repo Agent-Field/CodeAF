@@ -50,6 +50,9 @@ func main() {
 		switch os.Args[1] {
 		case "usage":
 			os.Exit(planUsageMain(os.Args[2:], os.Stdout, os.Stderr))
+		case "scout":
+			// A lookup needs no session, startup maintenance or cell recorder.
+			os.Exit(scoutMain(os.Args[2:], os.Stdout))
 		case "git-credential":
 			runHostedGitCredential(os.Args[2:], os.Stdin, os.Stdout)
 			return
@@ -617,6 +620,9 @@ Hand it work — nobody is watching, the answer is on stdout
               [--context-fill N] [--completion-reserve N] [--json]
               [--out file] [--debug]
       run one worker for one pass, with no planning at all
+  codeaf scout "<question>" [--dir dir] [--model slug] [--max-turns N]
+               [--timeout 5m] [--json]
+      answer a read-only code question with checked path:line citations
   codeaf run  <program> --input <file.json|-> [--dir dir] [--model slug]
               [--journal path] [--json]
       run a saved program: typed input and output; unanswered questions stop it
