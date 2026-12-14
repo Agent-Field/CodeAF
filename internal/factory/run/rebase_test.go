@@ -100,6 +100,9 @@ func TestARebaseAnswerRebasesTheJobBranchOntoTheRemoteDefault(t *testing.T) {
 	if _, err := gitIn(dir, "merge-base", "--is-ancestor", merged, "HEAD"); err != nil {
 		t.Errorf("origin/main's head %s is not an ancestor of the job's branch", merged)
 	}
+	if got := mustGit(t, dir, "show", "-s", "--format=%cn <%ce>"); got != "codeaf <codeaf@users.noreply.github.com>" {
+		t.Fatalf("rebase committer = %q", got)
+	}
 	if own := mustGit(t, dir, "log", "--format=%s", merged+"..HEAD"); own != "M2 plan" {
 		t.Errorf("the branch's own commits over origin/main are %q, want only the step's M2 plan", own)
 	}
