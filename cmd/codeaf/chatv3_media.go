@@ -179,7 +179,7 @@ func v3AutomaticMediaModel(models *catalog.Catalog, profileDir string, source ro
 				return ""
 			}
 			if !v3MediaCapable(available, modality, id) {
-				log.Printf("media: the %s %s names %s, which cannot %s — passing over it",
+				logMediaOnce("media: the %s %s names %s, which cannot %s — passing over it",
 					modality, rung, id, v3MediaVerb[modality])
 				return ""
 			}

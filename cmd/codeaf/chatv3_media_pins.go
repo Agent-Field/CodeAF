@@ -1,7 +1,6 @@
 package main
 
 import (
-	"log"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/catalog"
@@ -22,7 +21,7 @@ func v3MediaModel(models *catalog.Catalog, profileDir string, source roles.Sourc
 		modality = strings.ToLower(strings.TrimSpace(modality))
 		if pinned := v3ExplicitMediaPin(profileDir, source, modality); pinned != "" {
 			if models == nil || !v3MediaCapable(models.SnapshotNow(), modality, pinned) {
-				log.Printf("media: %s is unavailable: the explicit %s pin cannot %s", modality, pinned, v3MediaVerb[modality])
+				logMediaOnce("media: %s is unavailable: the explicit %s pin cannot %s", modality, pinned, v3MediaVerb[modality])
 				return ""
 			}
 			return pinned
