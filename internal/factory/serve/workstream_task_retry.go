@@ -20,6 +20,7 @@ type taskRetryQuote struct {
 	rev              int
 	wsRev            int
 	input            api.TaskRetry
+	rates            *factory.JobQuoteRates
 	fileRevs         []int
 	packet           taskRunPacket
 	sourceScopeKey   string

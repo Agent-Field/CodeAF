@@ -335,7 +335,7 @@ func ProofSendBackBudget(it factory.Item) (float64, error) {
 		if q.Hold != "" {
 			return 0, StepControlRefusal("the current proof quote is held")
 		}
-		left = min(left, q.USD-max(q.ChargedUSD, spent-q.BeforeUSD))
+		left = min(left, q.USD-q.Spent(it))
 	}
 	if !(left > 0) {
 		return 0, StepControlRefusal("the proof has no remaining approved spend")

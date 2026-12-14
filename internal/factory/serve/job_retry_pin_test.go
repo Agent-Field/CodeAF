@@ -65,8 +65,8 @@ func TestAPinnedJobRetryPricesNamesAndQueuesOneModel(t *testing.T) {
 	}
 }
 
-func TestHostedRunnerRetryModel(t *testing.T) {
-	const pin = "deepseek/deepseek-v4-flash-0731"
+func hostedRetryFactory(t *testing.T, pin string) (*v2Jobs, func(string, string)) {
+	t.Helper()
 	const token = "cfs_runner-test-token-000000000000"
 	f := newV2Jobs(t)
 	f.h.Close()
@@ -87,6 +87,41 @@ func TestHostedRunnerRetryModel(t *testing.T) {
 		f.h.ServeHTTP(w, req)
 		checkJSON(t, w, 201)
 	}
+	return f, attach
+}
+
+func TestRetryModelsIntersectServerAndRunnerPins(t *testing.T) {
+	const pin = "vendor/first"
+	f, attach := hostedRetryFactory(t, pin)
+	f.h.Close()
+	f.cfg.TextModel = func(string) string { return pin }
+	f.h = serve.New(f.seam, f.cfg)
+	attach("first", pin)
+	attach("second", "vendor/second")
+	it := f.create(t, factory.Item{State: factory.StateLanded, Assignee: "sam", Cap: 4, Stream: &factory.Stream{
+		Phases: []factory.Phase{{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone}},
+	}})
+	job := f.read(t, it)
+	if len(job.RetryModels) != 1 || job.RetryModels[0] != pin {
+		t.Errorf("offered %v, want only %s", job.RetryModels, pin)
+	}
+	estimate := func(model string, status int) {
+		t.Helper()
+		f.post(t, it, "proof/send-back/estimate", fmt.Sprintf(`{"rev":%d,"model":%q,"cap_usd":0.2,"words":"show the test"}`, job.Version, model), status)
+	}
+	estimate(pin, 200)
+	estimate("vendor/second", 409)
+	attach("first", "vendor/second")
+	job = f.read(t, it)
+	if job.RetryModels == nil || len(job.RetryModels) != 0 {
+		t.Errorf("disjoint pins must give an explicit empty menu, got %#v", job.RetryModels)
+	}
+	estimate(pin, 409)
+}
+
+func TestHostedRunnerRetryModel(t *testing.T) {
+	const pin = "deepseek/deepseek-v4-flash-0731"
+	f, attach := hostedRetryFactory(t, pin)
 	attach("retired", "old/model")
 	f.clock.Add(int64(24 * time.Hour))
 	attach("hosted", pin)

@@ -186,9 +186,8 @@ func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, re
 	}
 	request.MaxTokens = &maxOutput
 	if c.config.BaseURL != catalog.DefaultBaseURL {
-		// The rates response attested to this door's quoted route. Carry
-		// only the balance for this send, never the original job allowance.
-		ctx = context.WithValue(ctx, factoryQuoteBalanceKey{}, dispatchCeiling-q.spent)
+		// The door looks up the approval and remaining balance by job and ID.
+		ctx = context.WithValue(ctx, factoryQuoteIDKey{}, q.ID)
 	}
 	// Quoted calls do not request affinity or a cache key. The published
 	// input bound covers providers that cache automatically.

@@ -125,6 +125,18 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 				h.fail(w, http.StatusUnprocessableEntity, "the retry estimate exceeds the approved cap")
 				return
 			}
+			if fc := h.config.FactoryMeter; fc != nil && h.factoryQuotes(FactoryRunner) {
+				if fc.ModelPrice != nil {
+					in, out, known := fc.ModelPrice(model)
+					if known && in >= 0 && out >= 0 && !math.IsInf((in+out)*1e6, 0) {
+						q.rates = &factory.JobQuoteRates{Prompt: in * 1e6, Completion: out * 1e6}
+					}
+				}
+				if q.rates == nil {
+					h.fail(w, http.StatusUnprocessableEntity, "the model door has no price for this model")
+					return
+				}
+			}
 			h.issueTaskRetryQuote(w, q, price)
 			return
 		}
@@ -141,10 +153,11 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			return nil
 		}
 		doors := lease.NewDoors(h.workers.desk)
+		quote := factory.JobModelQuote{ID: body.QuoteID, Model: approved.input.Model, USD: approved.input.CapUSD, Rates: approved.rates}
 		if proof {
-			err = doors.SendBackProof(it.ID, *body.Rev, q.input.Model, words, body.CapUSD, body.QuoteID, check)
+			err = doors.SendBackProof(it.ID, *body.Rev, words, quote, check)
 		} else {
-			err = doors.RetryFailedStep(it.ID, *body.Rev, q.input.Model, body.CapUSD, body.QuoteID, check)
+			err = doors.RetryFailedStep(it.ID, *body.Rev, quote, check)
 		}
 		committed := err == nil
 		if proof && !committed && found && q.matches(approved) {

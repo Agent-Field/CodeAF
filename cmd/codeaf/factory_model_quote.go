@@ -48,7 +48,7 @@ func modelQuoteForJob(st *store.Store, it factory.Item) *provider.QuoteBudget {
 			if q.Hold != "" {
 				return 0, provider.ErrQuoteUnconfirmed
 			}
-			return max(q.ChargedUSD, factory.JobLifetimeSpent(current)-q.BeforeUSD), nil
+			return q.Spent(current), nil
 		},
 		SaveSpend: func(spent float64, hold error) error {
 			err := st.Annotate(it.ID, func(current *factory.Item) error {

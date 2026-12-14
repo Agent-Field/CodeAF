@@ -193,7 +193,7 @@ func stopRelease(doc *document, held Lease) {
 
 // RetryFailedStep admits a quoted retry under the exact job revision and
 // worker lease lock. An uncommitted or stale approval cannot queue work.
-func (d *Doors) RetryFailedStep(id, revision int, model string, capUSD float64, quoteID string, approve func(time.Time) error) error {
+func (d *Doors) RetryFailedStep(id, revision int, quote factory.JobModelQuote, approve func(time.Time) error) error {
 	return d.updateAt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
 		if held != nil {
 			return false, run.StepControlRefusal("retry needs a settled failed step")
@@ -204,11 +204,11 @@ func (d *Doors) RetryFailedStep(id, revision int, model string, capUSD float64, 
 		if err := approve(now); err != nil {
 			return false, err
 		}
-		before := factory.JobLifetimeSpent(*it)
-		if err := run.RetryFailedStep(it, model, capUSD, now); err != nil {
+		quote.BeforeUSD = factory.JobLifetimeSpent(*it)
+		if err := run.RetryFailedStep(it, quote.Model, quote.USD, now); err != nil {
 			return false, err
 		}
-		it.ModelQuote = &factory.JobModelQuote{ID: quoteID, Model: model, USD: capUSD, BeforeUSD: before}
+		it.ModelQuote = &quote
 		delete(doc.Signals, id)
 		return true, nil
 	})
@@ -216,7 +216,7 @@ func (d *Doors) RetryFailedStep(id, revision int, model string, capUSD float64, 
 
 // SendBackProof commits the quoted prove round under the same lease and
 // document locks used for a quoted retry.
-func (d *Doors) SendBackProof(id, revision int, model, words string, capUSD float64, quoteID string, approve func(time.Time) error) error {
+func (d *Doors) SendBackProof(id, revision int, words string, quote factory.JobModelQuote, approve func(time.Time) error) error {
 	return d.updateAt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
 		if held != nil {
 			return false, run.StepControlRefusal("wait for the proof worker to release the job")
@@ -227,10 +227,11 @@ func (d *Doors) SendBackProof(id, revision int, model, words string, capUSD floa
 		if err := approve(now); err != nil {
 			return false, err
 		}
-		if err := run.QuotedProofSendBack(it, model, words, capUSD, now); err != nil {
+		if err := run.QuotedProofSendBack(it, quote.Model, words, quote.USD, now); err != nil {
 			return false, err
 		}
-		it.ModelQuote = &factory.JobModelQuote{ID: quoteID, Model: model, USD: capUSD, BeforeUSD: factory.JobLifetimeSpent(*it)}
+		quote.BeforeUSD = factory.JobLifetimeSpent(*it)
+		it.ModelQuote = &quote
 		delete(doc.Signals, id)
 		return true, nil
 	})

@@ -594,15 +594,18 @@ blindly replayed: their recorded outcomes and commit authority must be reconcile
 
 ## Try again and Send back on a one-model runner
 
-When you approve a quote to retry a failed step or send a proof back, use the
-model the runner requires. If the runner changes models before approval,
-get a new quote. A runner using a different model cannot take the quoted job.
+Try again and Send back offer models that both the server and an eligible
+runner allow. If their pinned models differ and no runner matches, change
+the model setting or connect a matching runner. Local and remote runners
+refresh their model before the next poll for work. If the model changes
+before approval, refresh the job and get a new quote.
 
 On an organization runner, the Factory model door must support quoted calls
-through OpenRouter. The approved cap and the organization's spending limits
-both apply. If the door cannot enforce the quote, the call stops before it
-reaches the model. If the provider does not confirm the charge, further calls
-on that quote stop.
+through OpenRouter. The door checks the job's approved model, prices and
+remaining cap alongside the organization's spending limits. It refuses
+ordinary calls for the quoted job, including streams. Calls share one
+balance. A server restart preserves the amount spent and any hold for an
+unconfirmed charge.
 
 ## Auto exceptions and critical approvals
 

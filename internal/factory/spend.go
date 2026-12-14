@@ -52,6 +52,12 @@ func JobLifetimeSpent(it Item) float64 {
 	return it.SpentBefore + JobSpent(it) + it.NodeSpent
 }
 
+// Spent takes the most complete of the door, runner and job receipts.
+// They describe the same spending and can arrive in any order.
+func (q JobModelQuote) Spent(it Item) float64 {
+	return max(q.DoorSpentUSD, q.ChargedUSD, JobLifetimeSpent(it)-q.BeforeUSD)
+}
+
 // ClearJobRun keeps the money before clearing the run and its pre-run chat.
 // Calling it again cannot book the same money twice.
 func ClearJobRun(it *Item) {

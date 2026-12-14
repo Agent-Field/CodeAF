@@ -71,13 +71,13 @@ func openFactoryJob(request *http.Request) error {
 // on the actual endpoint listing used to size the call. A separate POST path
 // keeps an older replica from accepting a quoted call as an ordinary one.
 const (
-	FactoryQuoteHeader        = "X-Codeaf-Factory-Quote"
-	FactoryQuoteVersion       = "openrouter-v1"
-	FactoryQuotePath          = "/quoted/chat/completions"
-	FactoryQuoteBalanceHeader = "X-Codeaf-Factory-Quote-USD"
+	FactoryQuoteHeader   = "X-Codeaf-Factory-Quote"
+	FactoryQuoteVersion  = "openrouter-v2"
+	FactoryQuotePath     = "/quoted/chat/completions"
+	FactoryQuoteIDHeader = "X-Codeaf-Factory-Quote-ID"
 )
 
-type factoryQuoteBalanceKey struct{}
+type factoryQuoteIDKey struct{}
 
 func (c *Client) factoryQuoteDoor(ctx context.Context) bool {
 	u, err := url.Parse(c.config.BaseURL)

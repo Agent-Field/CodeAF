@@ -707,14 +707,25 @@ const (
 	QuoteHoldUnconfirmed = "quote_unconfirmed"
 )
 
+// JobQuoteRates records the door's approved USD prices per million tokens.
+// A nil rate card is distinct from a published price of zero.
+type JobQuoteRates struct {
+	Prompt     float64 `json:"prompt_per_million"`
+	Completion float64 `json:"completion_per_million"`
+}
+
 // JobModelQuote keeps the approved retry or handoff allowance with its job.
 type JobModelQuote struct {
-	ID         string  `json:"id"`
-	Model      string  `json:"model,omitempty"`
-	USD        float64 `json:"approved_usd"`
-	BeforeUSD  float64 `json:"before_usd"`
-	ChargedUSD float64 `json:"charged_usd,omitempty"`
-	Hold       string  `json:"hold,omitempty"`
+	ID        string         `json:"id"`
+	Model     string         `json:"model,omitempty"`
+	USD       float64        `json:"approved_usd"`
+	BeforeUSD float64        `json:"before_usd"`
+	Rates     *JobQuoteRates `json:"rates,omitempty"`
+	// The door settles before the worker reports. Keep its figure separate
+	// so a manager's cumulative report can still book its delta exactly once.
+	DoorSpentUSD float64 `json:"door_spent_usd,omitempty"`
+	ChargedUSD   float64 `json:"charged_usd,omitempty"`
+	Hold         string  `json:"hold,omitempty"`
 }
 
 type Item struct {

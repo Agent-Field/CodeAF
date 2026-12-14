@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/pipeline"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -244,4 +247,64 @@ func TestAppFactoryRunnerInjectedProviderNeverNeedsProfileKey(t *testing.T) {
 		}
 		return job.Runner == runner.ID && job.State != api.StateQueued
 	})
+}
+
+func TestLiveRunnerRefreshesModelBeforeNextPull(t *testing.T) {
+	t.Setenv(factoryBenchesEnv, "1")
+	for _, mode := range []string{api.FactorySolo, api.FactoryTeam} {
+		t.Run(mode, func(t *testing.T) {
+			floor, err := store.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var pin atomic.Value
+			pin.Store("vendor/first")
+			host := &appFactoryHost{floor: floor, profile: t.TempDir(), parent: func() session.Config {
+				return session.Config{OneModel: true, Model: pin.Load().(string), APIKey: "fixture"}
+			}}
+			var registered atomic.Value
+			pulls := make(chan string, 2)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/me":
+					json.NewEncoder(w).Encode(map[string]string{"mode": mode, "handle": "owner"})
+				case "/v1/workers/attach":
+					var a api.WorkerAttach
+					if err := json.NewDecoder(r.Body).Decode(&a); err != nil || a.Needs != "" {
+						t.Errorf("attachment = %+v, %v", a, err)
+					}
+					registered.Store(a.Model)
+					w.WriteHeader(201)
+					json.NewEncoder(w).Encode(api.WorkerAttached{Credential: "worker"})
+				case "/v1/workers/pull":
+					pin.Store("vendor/second")
+					select {
+					case pulls <- registered.Load().(string):
+					case <-r.Context().Done():
+					}
+					w.WriteHeader(204)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			if mode == api.FactorySolo {
+				host.address = srv.URL
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			done := make(chan struct{})
+			go func() { defer close(done); host.runWorker(ctx, factoryTarget{srv.URL, "fixture"}, nil) }()
+			defer func() { cancel(); <-done }()
+			for _, want := range []string{"vendor/first", "vendor/second"} {
+				select {
+				case got := <-pulls:
+					if got != want {
+						t.Fatalf("pull registered on %q, want %q", got, want)
+					}
+				case <-ctx.Done():
+					t.Fatalf("no pull for %q", want)
+				}
+			}
+		})
+	}
 }

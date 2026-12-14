@@ -25,7 +25,7 @@ func (c *Client) CompleteQuoted(ctx context.Context, messages []ai.Message, toke
 }
 
 func (c *Client) completeQuotedRequest(ctx context.Context, request *ai.Request, prompt, completion float64, attempted *bool) (*ai.Response, error) {
-	_, throughDoor := ctx.Value(factoryQuoteBalanceKey{}).(float64)
+	_, throughDoor := ctx.Value(factoryQuoteIDKey{}).(string)
 	if c.config.Direct || (c.config.BaseURL != catalog.DefaultBaseURL && !throughDoor) ||
 		request.MaxTokens == nil || *request.MaxTokens <= 0 ||
 		!(prompt >= 0 && completion >= 0) || math.IsInf(prompt, 0) || math.IsInf(completion, 0) {

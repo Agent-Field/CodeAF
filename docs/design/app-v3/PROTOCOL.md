@@ -8202,7 +8202,9 @@ a codeaf project, page or result; the engine does not bind meetings to work.
   join-link secret is returned by the command read.
 - Before Try again or Send back, read `factory.job {factory, job}`
   (`GET /v1/jobs/{job}`). When `retry_models` is present, offer only those
-  model IDs. Select a sole ID even if the desktop catalog lacks it. When
+  model IDs. The list includes only models allowed by both the server and
+  an eligible runner. An empty list means no runner matches the server pin.
+  Select a sole ID even if the desktop catalog lacks it. When the field is
   absent, use the usual model picker. Send the selected ID as `model` to
   `factory.job_retry_estimate` or `factory.proof_send_back_estimate`.
   Show the model the estimate returns and use it for approval. If the runner

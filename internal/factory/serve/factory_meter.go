@@ -469,14 +469,6 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 		writeHostedModelError(w, http.StatusRequestEntityTooLarge, factoryTooLarge)
 		return
 	}
-	if quoted {
-		budget, err := factoryRequestQuote(r, body)
-		if err != nil {
-			writeHostedModelError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		r = r.WithContext(provider.WithQuoteBudget(r.Context(), budget))
-	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	quote, _ := modelapi.Quote(body, fc.ModelPrice)
 	now := h.clock()
@@ -484,6 +476,26 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 	if capped != "" {
 		writeHostedModelError(w, http.StatusPaymentRequired, capped)
 		return
+	}
+	for _, g := range candidates {
+		it, _, err := h.config.Store.GetReadOnly(g.Job)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			writeHostedModelError(w, http.StatusServiceUnavailable, factoryLimitCheck)
+			return
+		}
+		if !quoted {
+			if it.ModelQuote != nil {
+				writeHostedModelError(w, http.StatusForbidden, "This job requires its approved model quote.")
+				return
+			}
+			continue
+		}
+		ctx, err := h.factoryRequestQuote(r, body, it)
+		if err != nil {
+			writeHostedModelError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		r = r.WithContext(ctx)
 	}
 	limit, release, err := h.factoryHold(candidates, quote)
 	if err != nil {
@@ -813,28 +825,57 @@ func (h *Handler) factoryQuotes(service string) bool {
 	return service == FactoryRunner && fc.Upstream == catalog.DefaultBaseURL && fc.CompleterFor != nil
 }
 
-// The model API rebuilds the request. Reapply the runner's rates and remaining
-// allowance to the rebuilt prompt so the upstream client can only tighten the
-// token limit. Its quote path also refuses answers with no confirmed cost.
-func factoryRequestQuote(r *http.Request, body []byte) (*provider.QuoteBudget, error) {
+// The runner identifies an approval. Only the saved job sets the model,
+// prices and balance used to size the rebuilt upstream request.
+func (h *Handler) factoryRequestQuote(r *http.Request, body []byte, it factory.Item) (context.Context, error) {
 	var req struct {
 		Model     string
 		MaxTokens int `json:"max_tokens"`
 		Stream    bool
-		Provider  struct {
-			MaxPrice struct{ Prompt, Completion, Request *float64 } `json:"max_price"`
-		}
 	}
-	balance, err := strconv.ParseFloat(r.Header.Get(provider.FactoryQuoteBalanceHeader), 64)
-	if err != nil || !(balance >= 0) || json.Unmarshal(body, &req) != nil || req.Stream || req.MaxTokens < 1 || req.Model == "" {
+	q := it.ModelQuote
+	if q == nil || q.Rates == nil || q.ID == "" || q.ID != r.Header.Get(provider.FactoryQuoteIDHeader) ||
+		json.Unmarshal(body, &req) != nil || req.Stream || req.MaxTokens < 1 || req.Model == "" || req.Model != q.Model {
 		return nil, provider.ErrQuoteUnsupported
 	}
-	rates := req.Provider.MaxPrice
-	if rates.Prompt == nil || rates.Completion == nil || rates.Request == nil || *rates.Request != 0 {
-		return nil, provider.ErrQuoteUnsupported
+	if q.Hold != "" {
+		return nil, provider.ErrQuoteUnconfirmed
 	}
-	return &provider.QuoteBudget{ID: "factory-" + r.Header.Get(provider.FactoryJobHeader), Model: req.Model,
-		USD: balance, StrictLimit: true, PromptPerMillion: *rates.Prompt, CompletionPerMillion: *rates.Completion}, nil
+	spent := q.Spent(it)
+	budget := &provider.QuoteBudget{
+		ID: q.ID, Model: q.Model, USD: q.USD, StrictLimit: true,
+		PromptPerMillion: q.Rates.Prompt, CompletionPerMillion: q.Rates.Completion,
+		LoadSpend: func() (float64, error) { return spent, nil },
+		SaveSpend: func(total float64, hold error) error {
+			return h.config.Store.Annotate(it.ID, func(current *factory.Item) error {
+				saved := current.ModelQuote
+				if saved == nil || saved.ID != q.ID || saved.Hold != factory.QuoteHoldUnconfirmed {
+					return provider.ErrQuoteUnsupported
+				}
+				saved.DoorSpentUSD = total
+				switch {
+				case hold == nil:
+					saved.Hold = ""
+				case errors.Is(hold, provider.ErrQuoteOverrun):
+					saved.Hold = factory.QuoteHoldOverrun
+				}
+				return nil
+			})
+		},
+	}
+	// Reserve the whole remaining balance under the job lock immediately
+	// before sending. A crash or a missing receipt leaves the hold in place.
+	ctx := provider.WithQuoteBudget(r.Context(), budget)
+	return provider.WithRequestAttemptCheck(ctx, func(context.Context) error {
+		return h.config.Store.Annotate(it.ID, func(current *factory.Item) error {
+			saved := current.ModelQuote
+			if saved == nil || saved.ID != q.ID || saved.Hold != "" || saved.Spent(*current) != spent {
+				return provider.ErrQuoteUnconfirmed
+			}
+			saved.Hold = factory.QuoteHoldUnconfirmed
+			return nil
+		})
+	}), nil
 }
 
 // factoryModels lists the upstream's models for a service that asks.

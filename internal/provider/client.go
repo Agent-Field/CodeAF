@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -2672,7 +2671,7 @@ func (c *Client) newHTTPRequestAt(ctx context.Context, request *ai.Request, body
 		body = rewriteDataCollection(body, false)
 	}
 	endpoint := strings.TrimSuffix(strings.TrimSpace(baseURL), "/") + "/chat/completions"
-	balance, quotedDoor := ctx.Value(factoryQuoteBalanceKey{}).(float64)
+	quoteID, quotedDoor := ctx.Value(factoryQuoteIDKey{}).(string)
 	if quotedDoor {
 		if baseURL != c.config.BaseURL || !c.factoryQuoteDoor(ctx) {
 			return nil, ErrQuoteUnsupported
@@ -2694,7 +2693,7 @@ func (c *Client) newHTTPRequestAt(ctx context.Context, request *ai.Request, body
 	httpRequest.Header.Set("Content-Type", "application/json")
 	c.applyRequestIdentity(httpRequest)
 	if quotedDoor {
-		httpRequest.Header.Set(FactoryQuoteBalanceHeader, strconv.FormatFloat(balance, 'g', -1, 64))
+		httpRequest.Header.Set(FactoryQuoteIDHeader, quoteID)
 	}
 	if err := openFactoryJob(httpRequest); err != nil {
 		return nil, err

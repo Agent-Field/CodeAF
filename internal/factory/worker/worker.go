@@ -41,6 +41,8 @@ type Options struct {
 	// word refreshes the attachment between jobs, leaving a running lease alone.
 	// Nil keeps Attach.Needs for the life of the worker.
 	Needs func() string
+	// Model reads the active pin between jobs. An empty pin restores routing.
+	Model func() string
 	// Runner runs the jobs over Mirror.
 	Runner *run.Runner
 	Mirror *store.Store
@@ -220,7 +222,8 @@ func Run(ctx context.Context, opts Options) {
 // slot pulls and runs one job at a time. Failures back off and dial again.
 func (o Options) slot(ctx context.Context, slot int) {
 	wait := time.Duration(0)
-	attachedNeeds, needsKnown := o.Attach.Needs, o.Needs == nil
+	attachedNeeds, attachedModel := o.Attach.Needs, o.Attach.Model
+	known := o.Needs == nil && o.Model == nil
 	for pause(ctx, wait) {
 		if o.cap.retire(slot) {
 			return
@@ -235,13 +238,16 @@ func (o Options) slot(ctx context.Context, slot int) {
 		if o.Needs != nil {
 			attach.Needs = o.Needs()
 		}
-		if w.Credential() == "" || !needsKnown || attach.Needs != attachedNeeds {
+		if o.Model != nil {
+			attach.Model = o.Model()
+		}
+		if w.Credential() == "" || !known || attach.Needs != attachedNeeds || attach.Model != attachedModel {
 			attached, err := w.Attach(ctx, attach)
 			if err != nil {
 				wait = backoff(wait)
 				continue
 			}
-			attachedNeeds, needsKnown = attach.Needs, true
+			attachedNeeds, attachedModel, known = attach.Needs, attach.Model, true
 			// THE OWNER'S SAVED NUMBER WINS over this process's own default
 			// or environment pin, so a restart resumes at what was chosen.
 			// Only an elastic worker listens; an older factory says nothing.
