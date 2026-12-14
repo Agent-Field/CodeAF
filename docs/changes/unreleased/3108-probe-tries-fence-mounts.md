@@ -1,7 +1,7 @@
 ---
 kind: fixed
 title: The Linux fence probe checks mounts before reporting full isolation
-pr: 9999
+pr: 3108
 surface: [factory, engine, docs]
 invalidates:
   - "Was true: Landlock and namespace creation alone gave a runner a full fence reading even when AppArmor denied mounts. Is true: full also requires the fence's mounts to succeed in a throwaway namespace."
