@@ -60,9 +60,35 @@ def test():
     gke = render('-f', str(ROOT / 'chart/values-gke.yaml'))
     health = {d['metadata']['name']: d['spec']['healthCheck']['requestPath'] for d in gke if d and d['kind'] == 'BackendConfig'}
     assert health == {'codeaf': '/v1/about', 'relay': '/p/health'}
+    # Runners: a factory step needs user namespaces, so only the runner's seccomp profile may change, and
+    # any service may be placed on a pool (a runner on nodes whose kernel has Landlock).
+    def pods(*args):
+        return {d['metadata']['name']: d['spec']['template']['spec'] for d in render(*args)
+                if d and d['kind'] in ('StatefulSet', 'Deployment')}
+    placed = pods('--set', 'runner.seccompProfile.type=Unconfined,runner.nodeSelector.pool=runner',
+                  '--set-json', 'runner.tolerations=[{"key":"pool","operator":"Equal","value":"runner","effect":"NoSchedule"}]')
+    assert placed['runner']['containers'][0]['securityContext']['seccompProfile'] == {'type': 'Unconfined'}
+    assert placed['runner']['nodeSelector'] == {'pool': 'runner'}
+    assert placed['runner']['tolerations'][0]['key'] == 'pool'
+    for name, pod in placed.items():
+        if name != 'runner':
+            assert pod['containers'][0]['securityContext']['seccompProfile'] == {'type': 'RuntimeDefault'}, name
+            assert 'nodeSelector' not in pod and 'tolerations' not in pod, name
+    local = pods('--set', 'runner.seccompProfile.type=Localhost,runner.seccompProfile.localhostProfile=profiles/runner.json')
+    assert local['runner']['containers'][0]['securityContext']['seccompProfile'] == {
+        'type': 'Localhost', 'localhostProfile': 'profiles/runner.json'}
+    for bad in (('--set', 'runner.seccompProfile.type=Localhost'),
+                ('--set', 'runner.seccompProfile.type=Privileged'),
+                ('--set', 'runner.seccompProfile.type=Unconfined,runner.seccompProfile.localhostProfile=x.json')):
+        out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), *bad], capture_output=True, text=True)
+        assert out.returncode and 'seccompProfile' in out.stderr, (bad, out.stderr)
+    for key in ('codeaf', 'sessionhost', 'sweAf', 'prAf', 'relay', 'agentfield', 'stub'):
+        out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), '--set',
+                              f'{key}.seccompProfile.type=Unconfined'], capture_output=True, text=True)
+        assert out.returncode and 'only the runner' in out.stderr, (key, out.stderr)
     for mode in ('none', 'nodePort', 'loadBalancer', 'ingress'):
         render('--set', f'expose.type={mode}')
-    print('PASS chart: compose environment parity, secrets, storage, identities, fencing, policies, refusals and all values')
+    print('PASS chart: compose environment parity, secrets, storage, identities, fencing, runner placement, policies, refusals and all values')
 
 def refused(*args):
     out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), *args], capture_output=True, text=True)

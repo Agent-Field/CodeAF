@@ -101,3 +101,13 @@ variable "manage_node_iam" {
   type        = bool
   default     = true
 }
+variable "runner_pool" {
+  description = "Ubuntu node pool for factory runners (Landlock). See the module's variable."
+  type = object({
+    enabled      = bool
+    machine_type = optional(string, "e2-standard-4")
+    min_nodes    = optional(number, 1)
+    max_nodes    = optional(number, 2)
+  })
+  default = { enabled = false }
+}

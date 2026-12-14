@@ -29,6 +29,12 @@ relay:
 runner:
   replicas: 1
   env: {}
+  # A factory step runs only under the whole fence: Landlock AND user namespaces (README "Runners
+  # and the fence"). RuntimeDefault refuses user namespaces, so every step is refused until the
+  # runner's nodes have Landlock and this profile allows user namespaces (Unconfined, or a
+  # Localhost profile that adds them to the runtime default).
+  seccompProfile: {type: RuntimeDefault}
+# Every service also takes nodeSelector and tolerations, e.g. to keep runners on a pool whose kernel has Landlock.
 sweAf:
   replicas: 1
   multiInstance: false # Requires AgentField node-instance support; see README.

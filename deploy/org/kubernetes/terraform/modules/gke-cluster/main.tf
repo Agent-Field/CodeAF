@@ -1,7 +1,8 @@
 data "google_project" "target" { project_id = var.project_id }
 locals {
-  region = join("-", slice(split("-", var.zone), 0, length(split("-", var.zone)) - 1))
-  labels = { app = "codeaf-org", env = var.env, owner = var.owner }
+  region       = join("-", slice(split("-", var.zone), 0, length(split("-", var.zone)) - 1))
+  labels       = { app = "codeaf-org", env = var.env, owner = var.owner }
+  runner_label = { "codeaf.dev/pool" = "runner" }
 }
 resource "google_compute_network" "org" {
   project                 = var.project_id
@@ -109,6 +110,54 @@ resource "google_container_node_pool" "org" {
     service_account = google_service_account.nodes.email
     oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
     labels          = local.labels
+    kubelet_config { pod_pids_limit = var.pod_pids_limit }
+    workload_metadata_config { mode = "GKE_METADATA" }
+  }
+  depends_on = [google_project_iam_member.nodes]
+}
+# Factory runners: a factory step runs only under the whole fence (Landlock and user namespaces; README "Runners
+# and the fence"). COS has no Landlock, so runners get their own Ubuntu pool. The taint keeps every other pod off it,
+# and the label is what the chart's runner.nodeSelector names (output runner_placement).
+resource "google_container_node_pool" "runner" {
+  count      = var.runner_pool.enabled ? 1 : 0
+  project    = var.project_id
+  name       = "runner"
+  location   = var.zone
+  cluster    = google_container_cluster.org.name
+  node_count = var.runner_pool.min_nodes
+  autoscaling {
+    min_node_count = var.runner_pool.min_nodes
+    max_node_count = var.runner_pool.max_nodes
+  }
+  lifecycle {
+    ignore_changes = [node_count]
+    precondition {
+      condition     = var.allow_unlisted_machine_type || contains(["e2-standard-2", "e2-standard-4", "e2-standard-8"], var.runner_pool.machine_type)
+      error_message = "The runner pool's machine type is outside the cost allowlist. An owner must explicitly set allow_unlisted_machine_type to proceed."
+    }
+    precondition {
+      condition     = var.max_nodes + var.runner_pool.max_nodes <= var.max_nodes_cap
+      error_message = "The org pool's and the runner pool's max_nodes together must stay within max_nodes_cap (at most six)."
+    }
+  }
+  management {
+    auto_repair  = true
+    auto_upgrade = true
+  }
+  node_config {
+    image_type      = "UBUNTU_CONTAINERD"
+    machine_type    = var.runner_pool.machine_type
+    spot            = var.spot
+    disk_size_gb    = 50
+    disk_type       = "pd-balanced"
+    service_account = google_service_account.nodes.email
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+    labels          = merge(local.labels, local.runner_label)
+    taint {
+      key    = "codeaf.dev/pool"
+      value  = "runner"
+      effect = "NO_SCHEDULE"
+    }
     kubelet_config { pod_pids_limit = var.pod_pids_limit }
     workload_metadata_config { mode = "GKE_METADATA" }
   }

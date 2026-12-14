@@ -108,3 +108,17 @@ variable "manage_node_iam" {
   type        = bool
   default     = true
 }
+variable "runner_pool" {
+  description = "A node pool only factory runners use, on Ubuntu, whose kernel has Landlock. GKE's default image (COS) has none, and a runner there refuses every factory step. Off: no pool; runners share the org pool."
+  type = object({
+    enabled      = bool
+    machine_type = optional(string, "e2-standard-4")
+    min_nodes    = optional(number, 1)
+    max_nodes    = optional(number, 2)
+  })
+  default = { enabled = false }
+  validation {
+    condition     = !var.runner_pool.enabled || (var.runner_pool.min_nodes >= 1 && var.runner_pool.min_nodes <= var.runner_pool.max_nodes && floor(var.runner_pool.min_nodes) == var.runner_pool.min_nodes && floor(var.runner_pool.max_nodes) == var.runner_pool.max_nodes)
+    error_message = "runner_pool needs whole numbers with 1 <= min_nodes <= max_nodes."
+  }
+}
