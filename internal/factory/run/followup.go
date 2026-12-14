@@ -263,11 +263,7 @@ func (lp *floorLoop) reconcilePR(it factory.Item, dir string) error {
 	if _, err := git.Run(dir, "merge-base", "--is-ancestor", it.FollowUp.HeadSHA, "HEAD"); err == nil {
 		return nil
 	}
-	who := factory.NormalizeHandle(it.Person())
-	if who == "" {
-		who = "codeaf"
-	}
-	_, err := git.Run(dir, "-c", "user.name="+who, "-c", "user.email="+who+"@users.noreply.github.com", "merge", "--no-edit", it.FollowUp.HeadSHA)
+	_, err := git.Run(dir, gitIdentityArgs(factory.NormalizeHandle(it.Person()), "merge", "--no-edit", it.FollowUp.HeadSHA)...)
 	if err != nil {
 		conflicts, e := git.Run(dir, "diff", "--name-only", "--diff-filter=U")
 		if e == nil && strings.TrimSpace(conflicts) != "" {

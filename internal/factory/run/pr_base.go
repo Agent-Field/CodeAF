@@ -167,11 +167,7 @@ func (lp *floorLoop) syncPRBaseLive(ctx context.Context, id int, dir string) (ba
 		current.Stream.Phases[current.Stream.Cur].Round != it.Stream.Phases[it.Stream.Cur].Round {
 		return "", "", "", errors.New("the PR maintenance round changed while fetching the base")
 	}
-	who := factory.NormalizeHandle(current.Person())
-	if who == "" {
-		who = "codeaf"
-	}
-	if _, err := git.Run(dir, "-c", "user.name="+who, "-c", "user.email="+who+"@users.noreply.github.com", "merge", "--ff", "--no-edit", "--no-autostash", "--no-overwrite-ignore", base); err != nil {
+	if _, err := git.Run(dir, gitIdentityArgs(factory.NormalizeHandle(current.Person()), "merge", "--ff", "--no-edit", "--no-autostash", "--no-overwrite-ignore", base)...); err != nil {
 		if pending, e := git.Run(dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); e == nil && strings.TrimSpace(pending) == base {
 			return base, inProgress, fallback, nil
 		}

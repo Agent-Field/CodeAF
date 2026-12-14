@@ -520,6 +520,10 @@ The factory checks this itself, not the manager's instructions. On a turn you di
 
 The refusals begin "Nothing changed: merging is the person's alone, in Manual and in Auto" and "Nothing changed: this job is not in Auto, so approving publication is the person's" (or "marking the pull request ready", "approving public acts", "going past an approve step").
 
+## Who is the Git author and committer for a factory step?
+
+On this computer and on hosted runners, a step’s shell sets both Git identities to the job person’s handle and `<handle>@users.noreply.github.com`. The factory uses the assignee, then the person who took the job, then the person who started it. With no handle it uses `codeaf <codeaf@users.noreply.github.com>`. These values override Git’s local and global user settings for the step without changing your configuration.
+
 ## public acts from the manager — factory_act, reply to a review comment, push, change the base, "Posted by a WorkAF factory agent"
 
 The manager proposes public acts on the job's pull request with `factory_act`: one call carries every act of a round and one line of why. The kinds:

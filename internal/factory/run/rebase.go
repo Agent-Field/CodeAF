@@ -92,10 +92,7 @@ func RebaseOntoDefault(git Git, dir, target, handle string) (base, said string, 
 	if status, err := git.Run(dir, "status", "--porcelain"); err != nil || strings.TrimSpace(status) != "" {
 		return "", "", fmt.Errorf("the folder has uncommitted changes, so the factory did not rebase onto origin/%s; commit them and ask again", name)
 	}
-	if handle == "" {
-		handle = "codeaf"
-	}
-	if _, err := git.Run(dir, "-c", "user.name="+handle, "-c", "user.email="+handle+"@users.noreply.github.com", "rebase", "--quiet", head); err != nil {
+	if _, err := git.Run(dir, gitIdentityArgs(handle, "rebase", "--quiet", head)...); err != nil {
 		conflicted, _ := git.Run(dir, "diff", "--name-only", "--diff-filter=U")
 		_, _ = git.Run(dir, "rebase", "--abort")
 		files := strings.Join(strings.Fields(conflicted), ", ")

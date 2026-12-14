@@ -81,12 +81,31 @@ func prBaseFixtureCommit(t *testing.T, dir, name, contents string) {
 	mustGit(t, dir, "commit", "-qm", "change "+name)
 }
 
+func TestFollowPRReconcileMergeIdentity(t *testing.T) {
+	f := newPRBaseFixture(t, false)
+	it, err := f.rig.st.Get(f.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it.Assignee = "@OctoCat"
+	it.FollowUp.HeadSHA = f.base
+	if err := f.rig.r.loop().reconcilePR(it, f.dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustGit(t, f.dir, "show", "-s", "--format=%cn <%ce>"); got != "octocat <octocat@users.noreply.github.com>" {
+		t.Fatalf("follow-up merge committer = %q", got)
+	}
+}
+
 func TestFollowPRSyncBaseUpdatesOwnedWorktreeAndLeavesRemoteUntouched(t *testing.T) {
 	f := newPRBaseFixture(t, false)
 	lp := f.rig.r.loop()
 	base, words, err := lp.syncPRBase(context.Background(), f.id, f.dir)
 	if err != nil || base != f.base || !strings.Contains(words, "merged locally") {
 		t.Fatalf("sync base = %q, %q, %v", base, words, err)
+	}
+	if got := mustGit(t, f.dir, "show", "-s", "--format=%cn <%ce>"); got != "codeaf <codeaf@users.noreply.github.com>" {
+		t.Fatalf("base merge committer = %q", got)
 	}
 	parents := strings.Fields(mustGit(t, f.dir, "show", "-s", "--format=%P", "HEAD"))
 	if len(parents) != 2 || parents[0] != f.head || parents[1] != f.base {

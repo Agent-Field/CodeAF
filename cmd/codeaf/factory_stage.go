@@ -172,20 +172,7 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	// its commands carry the step's marker, which a dev server keeps however
 	// it detaches (`npm run dev &`, nohup, setsid).
 	marker := processgroup.NewMarker()
-	seat := cfg.Seat
-	if seat == nil {
-		seat = executor.Host
-	}
-	env := []string{processgroup.StepMarkerEnv + "=" + marker}
-	if spec.ProcessMarker != "" {
-		env = append(env, processgroup.JobMarkerEnv+"="+spec.ProcessMarker)
-	}
-	// THE STEP'S OWN codeaf, for `"$CODEAF_CLI" browser` (browser.go): a
-	// desktop install keeps codeaf off the PATH.
-	if self, err := os.Executable(); err == nil {
-		env = append(env, stepCLIEnv+"="+self)
-	}
-	cfg.Seat = executor.WithEnvironment(seat, env)
+	cfg.Seat = factoryStepSeat(cfg.Seat, spec, marker)
 	cfg.AutomaticModels = spec.AutomaticModels
 	var retryModel string
 	if spec.Item.Stream != nil {
@@ -323,6 +310,23 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	c.followers.Add(1)
 	guard.Go("factory/stage-conversation", func() { defer c.followers.Done(); c.follow(events, done) })
 	return c, nil
+}
+
+func factoryStepSeat(seat executor.Seat, spec factoryrun.ConversationSpec, marker string) executor.Seat {
+	if seat == nil {
+		seat = executor.Host
+	}
+	env := factoryrun.StepGitEnvironment(spec.Item)
+	env = append(env, processgroup.StepMarkerEnv+"="+marker)
+	if spec.ProcessMarker != "" {
+		env = append(env, processgroup.JobMarkerEnv+"="+spec.ProcessMarker)
+	}
+	// THE STEP'S OWN codeaf, for `"$CODEAF_CLI" browser` (browser.go): a
+	// desktop install keeps codeaf off the PATH.
+	if self, err := os.Executable(); err == nil {
+		env = append(env, stepCLIEnv+"="+self)
+	}
+	return executor.WithEnvironment(seat, env)
 }
 
 // stageConfig aims the launch's config at the stage's conversation: the

@@ -590,10 +590,7 @@ func commitApproved(git Git, dir string, it factory.Item, trailer string) error 
 	if handle == "" {
 		handle = factory.NormalizeHandle(it.Person())
 	}
-	if handle == "" {
-		handle = "codeaf"
-	}
-	args := []string{"-c", "user.name=" + handle, "-c", "user.email=" + handle + "@users.noreply.github.com"}
+	args := gitIdentityArgs(handle)
 	// The commit is pushed publicly: its message crosses the same boundary as the PR text.
 	message := factory.PublicText(title + "\n\n" + trailer)
 	if !exec.RepositoryRefusesTrailers(dir) {
