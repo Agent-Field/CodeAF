@@ -1254,7 +1254,11 @@ func (h *Handler) commitWorker(w http.ResponseWriter, r *http.Request, complete,
 	// correct its report without mistaking disk failure for bad input.
 	var invalid error
 	err := h.workers.desk.Apply(r.PathValue("lease"), requestWorker(r).ID, complete, capWait, func(it *factory.Item) error {
+		before := factory.JobLifetimeSpent(*it)
 		invalid = apply(it)
+		if invalid == nil && !lease.ServerRunner(requestWorker(r)) {
+			it.LedgerOffset += max(0, factory.JobLifetimeSpent(*it)-before)
+		}
 		return invalid
 	})
 	if errors.Is(invalid, store.ErrOrgTeamResourceDenied) {

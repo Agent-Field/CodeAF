@@ -103,16 +103,20 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		if h.teamResourceRefused(w, h.config.Store.CheckJobTeamExecution(it, "")) {
 			return
 		}
-		budget := lease.RetryBudget{USD: body.CapUSD, QuoteID: body.QuoteID}
-		spent := factory.JobLifetimeSpent(it)
-		if hosted {
-			ledger, err := h.config.Store.FactoryJobSpend(it.ID)
-			if h.failed(w, err) {
-				return
-			}
-			spent = factory.JobMeteredSpent(it, ledger.USD)
-			budget.Door = &factory.JobDoorRetry{BeforeUSD: spent, LedgerUSD: ledger.USD}
+		// Serialize approval with door settlement on both routes. A waiting
+		// runner can pull as soon as the job is saved.
+		var meter *factoryMeterState
+		if !estimate && h.config.FactoryMeter != nil {
+			meter = h.config.FactoryMeter.state
+			meter.mu.Lock()
+			defer meter.mu.Unlock()
 		}
+		ledger, err := h.config.Store.FactoryJobSpend(it.ID)
+		if h.failed(w, err) {
+			return
+		}
+		spent := factory.JobMeteredSpent(it, ledger.USD)
+		budget := lease.RetryBudget{USD: body.CapUSD, QuoteID: body.QuoteID, Hosted: hosted, LedgerUSD: ledger.USD}
 		if it.Cap > 0 && spent+body.CapUSD > it.Cap {
 			h.fail(w, http.StatusUnprocessableEntity, "the retry cap exceeds the remaining job budget")
 			return
@@ -155,13 +159,6 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			return nil
 		}
 		doors := lease.NewDoors(h.workers.desk)
-		// A waiting runner can pull as soon as the job is saved. Its first
-		// call must see the refreshed grant, even if it beats this response.
-		var meter *factoryMeterState
-		if hosted {
-			meter = h.config.FactoryMeter.state
-			meter.mu.Lock()
-		}
 		var committed bool
 		if proof {
 			committed, err = doors.SendBackProof(it.ID, *body.Rev, body.Model, words, budget, check)
@@ -179,9 +176,6 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 					slog.Error("factory retry committed but grant update failed", "job", it.ID, "error", err)
 				}
 			}
-		}
-		if hosted {
-			meter.mu.Unlock()
 		}
 		quotes.Unlock()
 		if proof && err == nil && h.config.Record != nil {

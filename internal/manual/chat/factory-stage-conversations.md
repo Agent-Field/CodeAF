@@ -603,16 +603,25 @@ the runner that holds the job's working folder, check its model settings and
 get a new estimate.
 
 Review the estimate and approve how much more the job may spend. The allowance
-must fit the remaining budget. On an organization runner the job's new cap is
+must fit the remaining budget. Both the estimate and approval count earlier
+spending on either route, including charges the organization recorded before
+its runner reported them. On an organization runner the job's new cap is
 what it already spent plus that allowance. For example, if it spent $2 calling
 a provider directly and you approve another $1, the cap becomes $3 and only $1
-remains. A new approval can reopen a job that reached its old cap. The
-organization's spending limits still apply.
+remains. A late charge from the earlier runner reduces what's left. A new
+approval can reopen a job that reached its old cap. The organization's
+spending limits still apply.
 
 Approval fixes how the retry reaches the model. If the organization's server
 runner can run the chosen model, the retry uses the organization's model door.
 Otherwise a runner calling OpenRouter directly enforces the approved quote.
-If that route goes offline, the retry waits for a runner on the same route.
+Editing a later step keeps the approved model and route. If that route goes
+offline, the retry waits for a runner on the same route.
+
+To change routes before a runner takes a **Send back** request, use **Stop
+step** on the queued `prove` step. The original proof returns for review and
+the job notes keep your request. Choose **Send back** again, enter the request
+and approve a fresh estimate for an available runner.
 
 ## Auto exceptions and critical approvals
 

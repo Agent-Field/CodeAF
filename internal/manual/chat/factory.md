@@ -1344,7 +1344,7 @@ A dropped job cannot be changed: opening its chat, and `factory_item` or `factor
 
 ## bring back a dropped job — Bring back, undo a drop, restart a dropped job, fresh start, old conversation still there
 
-**Bring back** is the one way out of a drop. Only a dropped job offers it, and only to the person who may act on the job. The job returns to Backlog as a fresh job, as if it had never been worked on: no steps run, no failure, no pull request, and no conversation; its lifetime spending stays, because the drop deleted them. Nothing starts; your start runs it from the first step on a new branch, and opening its chat starts a new conversation. A pull request it had opened stays on GitHub, no longer linked to the job. Starting a dropped job is refused with `#12 was dropped · Bring back returns it to Backlog`, and a job that was not dropped with `only a dropped job can be brought back`.
+**Bring back** is the one way out of a drop. Only a dropped job offers it, and only to the person who may act on the job. The job returns to Backlog with no steps run, no failure, no linked pull request and no conversation. Its spending starts at $0 with the full job budget available. When you start it, it runs from the first step on a new branch. Opening its chat starts a new conversation. A pull request it had opened stays on GitHub, no longer linked to the job. Starting a dropped job is refused with `#12 was dropped · Bring back returns it to Backlog`, and a job that was not dropped with `only a dropped job can be brought back`.
 
 **Fresh means nothing said earlier comes back.** Your notes for its steps are cleared, and its steps are the repository's recipe again, with any change you or its agent made to them undone. What stays is what the job is: its issue, assignee, priority, budget, the model you chose for it, and its activity.
 
@@ -1892,20 +1892,22 @@ The line under it splits today into factory jobs, `Factory AI` and your chats. `
 
 ## Job lifetime spending after Start, Run again and Bring back
 
-A job keeps the money spent on its earlier runs when Start or Run again begins
-fresh work, and when Bring back clears its earlier work. Run as new creates a
-separate job with zero spending. Undo Stop keeps money reported after Stop too.
-Late cumulative usage adds only its growth to the earlier run's lifetime, even
-after Drop and Bring back or a restart on another machine. It does not charge
-the new run. Archived receipts must retain the original lease, machine and
-person; older receipts without those identities cannot accept late usage.
+**Start** and **Run again** keep earlier spending on the job. **Undo Stop**
+keeps money reported after Stop too. **Run as new** creates a separate job
+with zero spending.
 
-The job wire keeps `cost` as the current run's cost and adds optional
-`lifetime_cost` for all known spending on the job. Queue jobs carry the same
-field. The job budget compares `lifetime_cost` with the cap, including earlier
-runs. For example, $5.25 on the first run plus $1 on a rerun reaches $6.25 of
-a $6 budget. Start, Carry on, Rerun, Start over and Bring back cannot reset
-this limit: work waits for you to raise the budget above the job total.
+**Bring back** clears the dropped job's spending, including charges through
+the organization's model door. The job has its full budget again. Earlier
+charges still count toward factory totals and organization limits. If an old
+runner reports more usage later, only the increase counts. It stays with
+the cleared run. Archived receipts must match the original lease, machine
+and person.
+
+The job and queue show `cost` for the current run and `lifetime_cost` for all
+reported spending since the last Bring back. For example, $5.25 on the first
+run plus $1 on a rerun reaches $6.25 of a $6 budget. Start, Carry on, Rerun
+and Start over keep that limit. Work waits for you to raise the budget above
+the job total.
 A job already at its cap asks before its first step spends anything.
 Step costs and attempt limits stay unchanged. A pipeline's `default_budget`
 supplies this same job budget; `start.max_cost` still governs intake.

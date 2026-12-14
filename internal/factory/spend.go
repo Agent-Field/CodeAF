@@ -52,13 +52,10 @@ func JobLifetimeSpent(it Item) float64 {
 	return it.SpentBefore + JobSpent(it) + it.NodeSpent
 }
 
-// JobMeteredSpent counts both sources without charging reported door calls
-// twice. The ledger can lag the job by spending on a direct provider.
+// JobMeteredSpent counts direct charges alongside door calls even before
+// the hosted worker reports them. Older jobs may only have a reported total.
 func JobMeteredSpent(it Item, ledger float64) float64 {
-	if r := it.DoorRetry; r != nil {
-		ledger += r.BeforeUSD - r.LedgerUSD
-	}
-	return max(ledger, JobLifetimeSpent(it))
+	return max(ledger+it.LedgerOffset, JobLifetimeSpent(it))
 }
 
 // ClearJobRun keeps the money before clearing the run and its pre-run chat.
@@ -83,9 +80,10 @@ func ClearJobRun(it *Item) {
 // totals read ([SpentIn]). The receipts of the old run's reports are marked
 // Cleared, so usage that settles late for one of them follows the money there
 // and is never booked on the fresh job.
-func ForgetJobSpend(it *Item) {
+func ForgetJobSpend(it *Item, ledger float64) {
 	ClearJobRun(it)
-	it.DoorRetry = nil
+	it.LedgerOffset = -ledger
+	it.ModelQuote = nil
 	it.SpentCleared += it.SpentBefore
 	it.SpentBefore, it.MemorySpent = 0, 0
 	for i := range it.ReportReceipts {

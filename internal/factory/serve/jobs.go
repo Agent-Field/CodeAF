@@ -607,7 +607,11 @@ func (h *Handler) restoreJob(w http.ResponseWriter, r *http.Request, it factory.
 	h.throwAway(it, "brought back")
 	h.finish(w, h.recordAction(r, it, record.Restored, detail, func() error {
 		return h.config.Store.Update(it.ID, func(cur *factory.Item) error {
-			forgetRun(cur, recipe)
+			ledger, err := h.config.Store.FactoryJobSpend(cur.ID)
+			if err != nil {
+				return err
+			}
+			forgetRun(cur, recipe, ledger.USD)
 			cur.Note(h.clock(), "Brought back to Backlog; earlier run cleared")
 			return nil
 		})
@@ -649,11 +653,11 @@ func (h *Handler) closedSince(w http.ResponseWriter, r *http.Request, it factory
 // for its steps, and the changes made to its steps, which are the recipe's for
 // its kind again, with the pipeline file it was decided on. Everything else on
 // the job is the job's own and stays.
-func forgetRun(it *factory.Item, recipe factory.Recipe) {
+func forgetRun(it *factory.Item, recipe factory.Recipe, ledger float64) {
 	forgetChats(it)
 	it.State = factory.StateNew
 	it.DoneHow, it.DoneAt = "", time.Time{}
-	factory.ForgetJobSpend(it)
+	factory.ForgetJobSpend(it, ledger)
 	factory.ClearPersonStop(it)
 	it.Failure, it.Recovery, it.LastRecoveryResume = nil, nil, ""
 	it.Approval, it.StopUndo, it.PublishAnyway = nil, nil, nil

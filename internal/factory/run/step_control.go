@@ -1,6 +1,7 @@
 package run
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -187,13 +188,13 @@ func RelayTail(it *factory.Item) {
 	it.Stream.Cur = 0
 }
 
-// lastBegun is the index of the last phase of it's run that is not pending,
-// -1 when none is (or it has no run).
+// An approved retry is pending but already bound to its model and route.
+// Rebuilding it from the stage would lose that approval and round history.
 func lastBegun(it *factory.Item) int {
 	last := -1
 	if it.Stream != nil {
 		for i, p := range it.Stream.Phases {
-			if p.State != factory.PhasePending {
+			if p.State != factory.PhasePending || p.RetryModel != "" {
 				last = i
 			}
 		}
@@ -317,6 +318,29 @@ func QuotedProofSendBack(it *factory.Item, model, words string, capUSD float64, 
 	}
 	it.Stream.Phases[it.Stream.Cur].RetryModel = model
 	return nil
+}
+
+// CancelQueuedProof returns an unleased Send back to its original proof.
+// A synthetic prove has no pipeline stage to retry after an ordinary Stop.
+func CancelQueuedProof(it *factory.Item, name string, now time.Time) bool {
+	s := it.Stream
+	if it.State != factory.StateQueued || s == nil || len(s.Phases) < 2 || s.Cur < 0 || s.Cur >= len(s.Phases) {
+		return false
+	}
+	p := s.Phases[s.Cur]
+	if p.Name != name || p.State != factory.PhasePending || p.Round != 0 || p.RetryModel == "" ||
+		!sentBackPhase(p) || factory.StageIndex(it.Stages, name) >= 0 {
+		return false
+	}
+	s.Phases = slices.Delete(s.Phases, s.Cur, s.Cur+1)
+	s.Cur, s.Ended = len(s.Phases)-1, now
+	if gate := factory.LandingGate(*it); gate >= 0 {
+		s.Phases[gate].State = factory.PhaseWaiting
+	}
+	it.State, it.ModelQuote = factory.StateLanded, nil
+	it.Notes = append(it.Notes, p.Note)
+	loopSay(it, now, "said", "Stopped step "+name)
+	return true
 }
 
 // ProofSendBackBudget is the remaining job and quote budget available for a

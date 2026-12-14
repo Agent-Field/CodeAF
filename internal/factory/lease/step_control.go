@@ -20,7 +20,7 @@ func (d *Doors) StepControl(id int, name string, rerun bool, words string) error
 // followed by a later write must not rewind a step that has already moved on.
 // Brief-writing and Changed-only bookkeeping do not change that decision.
 func (d *Doors) StepControlExpected(id int, name string, rerun bool, words string, revision *int) error {
-	return d.rewind(id, revision, rerun, func(it *factory.Item, now time.Time) error {
+	return d.rewind(id, name, revision, rerun, func(it *factory.Item, now time.Time) error {
 		if rerun {
 			factory.ClearPersonStop(it)
 		}
@@ -32,7 +32,7 @@ func (d *Doors) StepControlExpected(id int, name string, rerun bool, words strin
 // the model the step runs on ([run.StepRerun]): run again from here, with
 // another model.
 func (d *Doors) StepRerunExpected(id int, name, words, model, from string, revision *int) error {
-	return d.rewind(id, revision, true, func(it *factory.Item, now time.Time) error {
+	return d.rewind(id, name, revision, true, func(it *factory.Item, now time.Time) error {
 		factory.ClearPersonStop(it)
 		return run.StepRerunFrom(it, name, words, model, from, now)
 	})
@@ -40,12 +40,16 @@ func (d *Doors) StepRerunExpected(id int, name, words, model, from string, revis
 
 // rewind applies one step control under the item lock and revokes the old
 // lease with it.
-func (d *Doors) rewind(id int, revision *int, rerun bool, control func(it *factory.Item, now time.Time) error) error {
+func (d *Doors) rewind(id int, name string, revision *int, rerun bool, control func(it *factory.Item, now time.Time) error) error {
 	return d.updateAt(id, revision, true, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
 		if rerun {
 			if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
 				return false, err
 			}
+		}
+		if !rerun && held == nil && run.CancelQueuedProof(it, name, now) {
+			delete(doc.Signals, id)
+			return true, nil
 		}
 		if err := control(it, now); err != nil {
 			return false, err
@@ -193,9 +197,10 @@ func stopRelease(doc *document, held Lease) {
 
 // RetryBudget carries one of the two approved routes into the job write.
 type RetryBudget struct {
-	USD     float64
-	QuoteID string
-	Door    *factory.JobDoorRetry
+	USD       float64
+	QuoteID   string
+	Hosted    bool
+	LedgerUSD float64
 }
 
 // RetryFailedStep admits a quoted retry under the exact job revision and
@@ -211,11 +216,10 @@ func (d *Doors) RetryFailedStep(id, revision int, model string, budget RetryBudg
 		if err := approve(now); err != nil {
 			return false, err
 		}
-		before := factory.JobLifetimeSpent(*it)
 		if err := run.RetryFailedStep(it, model, budget.USD, now); err != nil {
 			return false, err
 		}
-		budget.apply(it, model, before)
+		budget.apply(it, model, false)
 		delete(doc.Signals, id)
 		return true, nil
 	})
@@ -237,18 +241,23 @@ func (d *Doors) SendBackProof(id, revision int, model, words string, budget Retr
 		if err := run.QuotedProofSendBack(it, model, words, budget.USD, now); err != nil {
 			return false, err
 		}
-		budget.apply(it, model, factory.JobLifetimeSpent(*it))
+		budget.apply(it, model, true)
 		delete(doc.Signals, id)
 		return true, nil
 	})
 }
 
-func (b RetryBudget) apply(it *factory.Item, model string, spent float64) {
-	it.DoorRetry = b.Door
-	if b.Door != nil {
-		it.Cap, it.CapChosen = b.Door.BeforeUSD+b.USD, true
+func (b RetryBudget) apply(it *factory.Item, model string, proof bool) {
+	// Carry forward any earlier direct spending known only from the job.
+	reported := factory.JobLifetimeSpent(*it)
+	it.LedgerOffset = max(it.LedgerOffset, reported-b.LedgerUSD)
+	if b.Hosted || !proof {
+		it.Cap, it.CapChosen = factory.JobMeteredSpent(*it, b.LedgerUSD)+b.USD, true
+	}
+	if b.Hosted {
 		it.ModelQuote = nil
 		return
 	}
-	it.ModelQuote = &factory.JobModelQuote{ID: b.QuoteID, Model: model, USD: b.USD, BeforeUSD: spent}
+	// The direct worker measures quote usage against its reported total.
+	it.ModelQuote = &factory.JobModelQuote{ID: b.QuoteID, Model: model, USD: b.USD, BeforeUSD: reported}
 }

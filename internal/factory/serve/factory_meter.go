@@ -704,6 +704,9 @@ func (h *Handler) bookFactoryCall(attr factoryAttribution, charge modelapi.Charg
 		TokensIn: charge.TokensIn, TokensOut: charge.TokensOut, Cached: charge.Cached,
 		QuoteUSD: charge.Quote, CostUSD: charge.CostUSD, GenerationID: charge.GenerationID,
 		Key: firstNonEmpty(charge.GenerationID, fmt.Sprintf("%d:%x", now.UnixNano(), suffix))}
+	st := h.config.FactoryMeter.state
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	if err := h.config.Store.AddFactoryCall(call); err != nil {
 		log.Print("factory model: could not book a charge")
 		return
@@ -711,9 +714,12 @@ func (h *Handler) bookFactoryCall(attr factoryAttribution, charge modelapi.Charg
 	if call.OverQuote() {
 		log.Printf("factory model: job %d was billed $%.6f for a call quoted at $%.6f", g.Job, call.CostUSD, call.QuoteUSD)
 	}
-	if g.Job > 0 {
-		if limit, err := h.factoryRoom([]api.FactoryModelGrant{g}, nil, true); err == nil && limit.set && limit.room <= factoryDust {
-			h.factoryCapped([]api.FactoryModelGrant{g}, limit, 0)
+	// The call keeps its original attribution, but approval may have
+	// refreshed the grant while the provider was answering.
+	if current := st.grants[g.Job]; current != nil && current.capped == "" {
+		grants := []api.FactoryModelGrant{current.FactoryModelGrant}
+		if limit, err := h.factoryRoom(grants, nil, true); err == nil && limit.set && limit.room <= factoryDust {
+			st.capLocked(grants, limit, 0)
 		}
 	}
 }
@@ -724,6 +730,10 @@ func (h *Handler) factoryCapped(grants []api.FactoryModelGrant, limit factoryLim
 	st := h.config.FactoryMeter.state
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	st.capLocked(grants, limit, quote)
+}
+
+func (st *factoryMeterState) capLocked(grants []api.FactoryModelGrant, limit factoryLimit, quote float64) {
 	for _, g := range grants {
 		if row := st.grants[g.Job]; row != nil {
 			row.quote = quote
