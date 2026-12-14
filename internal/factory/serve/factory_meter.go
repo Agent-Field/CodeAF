@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
@@ -245,9 +246,11 @@ func (h *Handler) factoryMeter(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.Method == http.MethodPost && "/"+rest == hostedCompletionPath:
-		h.factoryCompletion(w, r, service, job)
+		h.factoryCompletion(w, r, service, job, false)
+	case r.Method == http.MethodPost && "/"+rest == provider.FactoryQuotePath && job > 0 && h.factoryQuotes(service):
+		h.factoryCompletion(w, r, service, job, true)
 	case r.Method == http.MethodGet && (rest == "models" || strings.HasPrefix(rest, "models/")):
-		h.factoryModels(w, r, rest)
+		h.factoryModels(w, r, rest, service)
 	default:
 		modelRefuse(w, http.StatusNotFound, modelNoSuchPlace)
 	}
@@ -454,7 +457,7 @@ func factoryJobSentence(g api.FactoryModelGrant, budget float64) string {
 // factoryCompletion meters one Factory call. EVERY REFUSAL COMES BEFORE THE
 // CALL: a limit already reached, or a quote that would pass what is left, is
 // answered 402 with the limit's sentence and never reaches the provider.
-func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, service string, job int) {
+func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, service string, job int, quoted bool) {
 	fc := h.config.FactoryMeter
 	st := fc.state
 	if h.config.Store == nil {
@@ -465,6 +468,14 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 	if err != nil {
 		writeHostedModelError(w, http.StatusRequestEntityTooLarge, factoryTooLarge)
 		return
+	}
+	if quoted {
+		budget, err := factoryRequestQuote(r, body)
+		if err != nil {
+			writeHostedModelError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		r = r.WithContext(provider.WithQuoteBudget(r.Context(), budget))
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	quote, _ := modelapi.Quote(body, fc.ModelPrice)
@@ -497,7 +508,7 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 	if upstreamKey == "" {
 		upstreamKey = h.orgModelKey()
 	}
-	if upstreamKey == "" && fc.Upstream != "" {
+	if upstreamKey == "" && fc.Upstream != "" && fc.Upstream != catalog.DefaultBaseURL {
 		upstreamKey = "keyless"
 	}
 	call := &factoryModelCall{key: upstreamKey}
@@ -797,8 +808,37 @@ func (w *factoryModelWriter) Write(p []byte) (int, error) {
 
 func (w *factoryModelWriter) Flush() { _ = http.NewResponseController(w.ResponseWriter).Flush() }
 
+func (h *Handler) factoryQuotes(service string) bool {
+	fc := h.config.FactoryMeter
+	return service == FactoryRunner && fc.Upstream == catalog.DefaultBaseURL && fc.CompleterFor != nil
+}
+
+// The model API rebuilds the request. Reapply the runner's rates and remaining
+// allowance to the rebuilt prompt so the upstream client can only tighten the
+// token limit. Its quote path also refuses answers with no confirmed cost.
+func factoryRequestQuote(r *http.Request, body []byte) (*provider.QuoteBudget, error) {
+	var req struct {
+		Model     string
+		MaxTokens int `json:"max_tokens"`
+		Stream    bool
+		Provider  struct {
+			MaxPrice struct{ Prompt, Completion, Request *float64 } `json:"max_price"`
+		}
+	}
+	balance, err := strconv.ParseFloat(r.Header.Get(provider.FactoryQuoteBalanceHeader), 64)
+	if err != nil || !(balance >= 0) || json.Unmarshal(body, &req) != nil || req.Stream || req.MaxTokens < 1 || req.Model == "" {
+		return nil, provider.ErrQuoteUnsupported
+	}
+	rates := req.Provider.MaxPrice
+	if rates.Prompt == nil || rates.Completion == nil || rates.Request == nil || *rates.Request != 0 {
+		return nil, provider.ErrQuoteUnsupported
+	}
+	return &provider.QuoteBudget{ID: "factory-" + r.Header.Get(provider.FactoryJobHeader), Model: req.Model,
+		USD: balance, StrictLimit: true, PromptPerMillion: *rates.Prompt, CompletionPerMillion: *rates.Completion}, nil
+}
+
 // factoryModels lists the upstream's models for a service that asks.
-func (h *Handler) factoryModels(w http.ResponseWriter, r *http.Request, rest string) {
+func (h *Handler) factoryModels(w http.ResponseWriter, r *http.Request, rest, service string) {
 	fc := h.config.FactoryMeter
 	if fc.state.upstream == nil {
 		modelRefuse(w, http.StatusBadGateway, modelNotAnswer)
@@ -817,6 +857,13 @@ func (h *Handler) factoryModels(w http.ResponseWriter, r *http.Request, rest str
 			if key != "" {
 				pr.Out.Header.Set("Authorization", "Bearer "+key)
 			}
+		},
+		ModifyResponse: func(res *http.Response) error {
+			res.Header.Del(provider.FactoryQuoteHeader)
+			if h.factoryQuotes(service) && strings.HasSuffix(rest, "/endpoints") {
+				res.Header.Set(provider.FactoryQuoteHeader, provider.FactoryQuoteVersion)
+			}
+			return nil
 		},
 		Transport: fc.state.proxy,
 		ErrorLog:  log.New(io.Discard, "", 0),

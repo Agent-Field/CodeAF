@@ -48,6 +48,10 @@ func factoryMeterSettings(get func(string) string, providerKey, profileDir strin
 		ModelURL:    strings.TrimSpace(get("CODEAF_FACTORY_MODEL_URL")),
 		Services:    services,
 	}
+	// The model listing and the completer must use the same resolved base.
+	if cfg.Upstream == "" {
+		cfg.Upstream = factoryWorkstreamAgentBaseURL()
+	}
 	if cfg.UpstreamKey == "" {
 		cfg.UpstreamKey = strings.TrimSpace(providerKey)
 	}
@@ -63,9 +67,6 @@ func factoryMeterSettings(get func(string) string, providerKey, profileDir strin
 // it does not price is quoted as unknown, which the door holds to half of what is left.
 func factoryMeterPrices(base, key, profileDir string) func(string) (float64, float64, bool) {
 	models := sync.OnceValue(func() *catalog.Catalog {
-		if base == "" {
-			base = factoryWorkstreamAgentBaseURL()
-		}
 		return catalog.Load(context.Background(), catalog.Options{BaseURL: base, APIKey: key, Dir: profileDir, NoDedicatedMedia: true})
 	})
 	// Warm it now, so the first Factory call does not wait on the fetch.

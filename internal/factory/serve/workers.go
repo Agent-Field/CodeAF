@@ -674,18 +674,22 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		spendBlocked := false
 		var held lease.Lease
 		err = h.withWorkerSession(current, func() error {
-			return h.workers.st.WithSpendingPolicy(func(current factory.Spending, policyErr error) error {
+			return h.workers.st.WithSpendingPolicy(func(spending factory.Spending, policyErr error) error {
 				// Pull asks only for a billable candidate, with the same lease
 				// lock held that settles runner reports. Read the ledger here
 				// so a charge recorded after the poll began still counts.
 				periodGate := sync.OnceValues(func() (func(string) error, error) {
-					return h.factoryPeriodGate(current)
+					return h.factoryPeriodGate(spending)
 				})
 				var err error
 				if !time.Now().Before(deadline) || ctx.Err() != nil {
 					return lease.ErrNoJob
 				}
 				held, err = h.workers.desk.PullWithSpendAdmission(worker, orgCapErr == nil, func(it factory.Item) bool {
+					// A runner can reattach with a different model after approval.
+					if q := it.ModelQuote; q != nil && q.Model != "" && current.Model != "" && q.Model != current.Model {
+						return false
+					}
 					if run.TierBlocksExecution(it) {
 						tierBlocked = true
 						return false

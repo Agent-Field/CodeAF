@@ -685,3 +685,28 @@ func TestRunnerGitDuringRefreshOutage(t *testing.T) {
 		t.Errorf("after expiry: git %d, refreshes %d", code, g.refreshes)
 	}
 }
+
+func TestServerRunnerSkipsIncompatibleRetryQuote(t *testing.T) {
+	rg := newServerRunnerOrg(t)
+	memberGitHub(t, map[string]string{"abir": "gh-abir"}, rg.h.workers)
+	job := rg.add(t, "abir")
+	if err := rg.st.Update(job.ID, func(it *factory.Item) error {
+		it.ModelQuote = &factory.JobModelQuote{ID: "retry", Model: "pin/approved", USD: 1}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range []string{"pin/moved", "pin/approved"} {
+		var attached api.WorkerAttached
+		rg.request(t, "POST", "/v1/workers/attach", testRunnerToken, api.WorkerAttach{Name: "org runner", Machine: "org-runner", Model: model}, 201, &attached)
+		r := httptest.NewRequest("GET", "/v1/workers/pull", nil)
+		r.Header.Set("Authorization", "Bearer "+attached.Credential)
+		r.Header.Set(api.WorkerModelQuoteHeader, "1")
+		r.Header.Set(api.QuotedRetryHeader, "1")
+		w := httptest.NewRecorder()
+		rg.h.ServeHTTP(w, r)
+		if model == "pin/moved" && w.Code != 204 || model == "pin/approved" && w.Code != 200 {
+			t.Fatalf("pull on %s = %d", model, w.Code)
+		}
+	}
+}

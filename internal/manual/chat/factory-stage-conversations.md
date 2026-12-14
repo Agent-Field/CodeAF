@@ -592,6 +592,18 @@ Message retry and step retry are different actions. Unknown failures, authentica
 and permission denials require attention. Interrupted publication and merge are not
 blindly replayed: their recorded outcomes and commit authority must be reconciled.
 
+## Try again and Send back on a one-model runner
+
+When you approve a quote to retry a failed step or send a proof back, use the
+model the runner requires. If the runner changes models before approval,
+get a new quote. A runner using a different model cannot take the quoted job.
+
+On an organization runner, the Factory model door must support quoted calls
+through OpenRouter. The approved cap and the organization's spending limits
+both apply. If the door cannot enforce the quote, the call stops before it
+reaches the model. If the provider does not confirm the charge, further calls
+on that quote stop.
+
 ## Auto exceptions and critical approvals
 
 The conversation shows the engine's concrete Auto exception immediately, including

@@ -99,7 +99,7 @@ func (c *Client) CompleteWithinQuote(ctx context.Context, q *QuoteBudget, messag
 
 func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, request *ai.Request) (*ai.Response, error) {
 	model := c.modelFor(request)
-	if c.config.Direct || c.config.BaseURL != "https://openrouter.ai/api/v1" || q == nil || q.ID == "" || model == "" ||
+	if c.config.Direct || (c.config.BaseURL != catalog.DefaultBaseURL && !c.factoryQuoteDoor(ctx)) || q == nil || q.ID == "" || model == "" ||
 		(q.Model != model && (!q.UseClientRates || q.Model != "")) ||
 		!finiteNonnegative(q.USD) || !finiteNonnegative(q.USD*(1+QuoteOverrunMargin)) {
 		return nil, ErrQuoteUnsupported
@@ -185,6 +185,11 @@ func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, re
 		return nil, ErrQuotePrompt
 	}
 	request.MaxTokens = &maxOutput
+	if c.config.BaseURL != catalog.DefaultBaseURL {
+		// The rates response attested to this door's quoted route. Carry
+		// only the balance for this send, never the original job allowance.
+		ctx = context.WithValue(ctx, factoryQuoteBalanceKey{}, dispatchCeiling-q.spent)
+	}
 	// Quoted calls do not request affinity or a cache key. The published
 	// input bound covers providers that cache automatically.
 	ctx = context.WithValue(WithQuoteBudget(ctx, q), cacheKeyContextKey{}, "")
@@ -223,7 +228,13 @@ func (c *Client) quotedEndpointRates(ctx context.Context, request *ai.Request, m
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return catalog.TextEndpointRates(ctx, catalog.Options{BaseURL: c.config.BaseURL, APIKey: key, HTTPClient: c.http}, c.config.PricedModel(model))
+	client := c.http
+	if c.config.BaseURL != catalog.DefaultBaseURL {
+		checked := *client
+		checked.Transport = factoryQuoteTransport{client.Transport}
+		client = &checked
+	}
+	return catalog.TextEndpointRates(ctx, catalog.Options{BaseURL: c.config.BaseURL, APIKey: key, HTTPClient: client}, c.config.PricedModel(model))
 }
 
 func confirmedQuotedUsage(usage *ai.Usage) bool {

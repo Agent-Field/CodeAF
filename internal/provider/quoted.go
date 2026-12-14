@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/catalog"
 )
 
 // CompleteQuoted sends one OpenRouter text completion at caller-approved
@@ -24,7 +25,8 @@ func (c *Client) CompleteQuoted(ctx context.Context, messages []ai.Message, toke
 }
 
 func (c *Client) completeQuotedRequest(ctx context.Context, request *ai.Request, prompt, completion float64, attempted *bool) (*ai.Response, error) {
-	if c.config.Direct || c.config.BaseURL != "https://openrouter.ai/api/v1" ||
+	_, throughDoor := ctx.Value(factoryQuoteBalanceKey{}).(float64)
+	if c.config.Direct || (c.config.BaseURL != catalog.DefaultBaseURL && !throughDoor) ||
 		request.MaxTokens == nil || *request.MaxTokens <= 0 ||
 		!(prompt >= 0 && completion >= 0) || math.IsInf(prompt, 0) || math.IsInf(completion, 0) {
 		return nil, errors.New("quoted completion needs an OpenRouter model and finite price and token limits")

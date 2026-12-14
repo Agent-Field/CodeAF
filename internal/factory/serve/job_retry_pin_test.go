@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -59,5 +62,73 @@ func TestAPinnedJobRetryPricesNamesAndQueuesOneModel(t *testing.T) {
 	}
 	if got.Stages[1].Model != "pin/second" || got.ModelQuote == nil || got.ModelQuote.Model != "pin/second" {
 		t.Fatalf("queued step model %q with quote %+v; want both the pin", got.Stages[1].Model, got.ModelQuote)
+	}
+}
+
+func TestHostedRunnerRetryModel(t *testing.T) {
+	const pin = "deepseek/deepseek-v4-flash-0731"
+	const token = "cfs_runner-test-token-000000000000"
+	f := newV2Jobs(t)
+	f.h.Close()
+	f.cfg.FactoryMeter = &serve.FactoryMeterConfig{Services: map[string]string{serve.FactoryRunner: token}}
+	f.cfg.TaskCommentEstimate = func(_ context.Context, _, model, _ string) (float64, error) {
+		if model != pin {
+			t.Errorf("priced %s instead of %s", model, pin)
+		}
+		return .05, nil
+	}
+	f.h = serve.New(f.seam, f.cfg)
+	attach := func(machine, model string) {
+		t.Helper()
+		f.clock.Add(1)
+		req := httptest.NewRequest("POST", "/v1/workers/attach", strings.NewReader(fmt.Sprintf(`{"name":%q,"machine":%q,"model":%q}`, machine, machine, model)))
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		f.h.ServeHTTP(w, req)
+		checkJSON(t, w, 201)
+	}
+	attach("retired", "old/model")
+	f.clock.Add(int64(24 * time.Hour))
+	attach("hosted", pin)
+	for _, action := range []string{"retry", "proof/send-back"} {
+		t.Run(action, func(t *testing.T) {
+			failure := &factory.Failure{Step: "write", Code: factory.CodeToolError, Detail: "provider failed"}
+			item := factory.Item{State: factory.StateNew, Assignee: "sam", Cap: 4, Stream: recordedRun(), Failure: failure,
+				Stages: []factory.Stage{{Name: "plan", Kind: factory.StageChat, On: true}, {Name: "write", Kind: factory.StageChat, On: true}}}
+			item.Stream.Phases[1].State, item.Stream.Phases[1].Failure = factory.PhaseFailed, failure
+			note := ""
+			if action != "retry" {
+				item = factory.Item{State: factory.StateLanded, Assignee: "sam", Cap: 4, Stream: &factory.Stream{Phases: []factory.Phase{{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone}}}}
+				note = `,"words":"show the test"`
+				attach("elsewhere", "other/pick")
+				item.WorktreeMachine = "hosted"
+			}
+			it := f.create(t, item)
+			job := f.read(t, it)
+			if len(job.RetryModels) != 1 || job.RetryModels[0] != pin {
+				t.Errorf("retry menu = %v, want only %s", job.RetryModels, pin)
+			}
+			params := func(model, id string) string {
+				return fmt.Sprintf(`{"rev":%d,"model":%q,"cap_usd":0.2,"quote_id":%q%s}`, job.Version, model, id, note)
+			}
+			var q api.TaskRetryEstimate
+			if err := json.Unmarshal(f.post(t, it, action+"/estimate", params(pin, ""), 200).Body.Bytes(), &q); err != nil || q.Model != pin || q.QuoteID == "" {
+				t.Fatalf("estimate = %+v, %v", q, err)
+			}
+			for _, suffix := range []string{"/estimate", ""} {
+				refused := f.post(t, it, action+suffix, params("other/pick", q.QuoteID), 409)
+				if !strings.Contains(refused.Body.String(), pin) {
+					t.Errorf("refusal omitted runner model: %s", refused.Body)
+				}
+			}
+			attach("hosted", "moved/model")
+			f.post(t, it, action, params(pin, q.QuoteID), 409)
+			attach("hosted", pin)
+			f.post(t, it, action, params(pin, q.QuoteID), 200)
+			got, err := f.st.Get(it.ID)
+			if err != nil || got.ModelQuote == nil || got.ModelQuote.Model != pin || got.Stream.Phases[got.Stream.Cur].RetryModel != pin {
+				t.Fatalf("queued quote = %+v, %v", got.ModelQuote, err)
+			}
+		})
 	}
 }

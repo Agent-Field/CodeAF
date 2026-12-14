@@ -53,3 +53,17 @@ func TestFactoryMeterSettingsFromTheRealEnvironment(t *testing.T) {
 		t.Fatalf("settings = %+v, %v", cfg, err)
 	}
 }
+
+func TestFactoryMeterUsesCompletionBaseForQuoteRates(t *testing.T) {
+	t.Setenv("CODEAF_BASE_URL", "")
+	get := func(name string) string {
+		if name == "CODEAF_FACTORY_RUNNER_MODEL_TOKEN" {
+			return "cfs_" + strings.Repeat("r", 40)
+		}
+		return ""
+	}
+	cfg, err := factoryMeterSettings(get, "fixture", "")
+	if err != nil || cfg == nil || cfg.Upstream != config.DefaultBaseURL {
+		t.Fatalf("default model listing upstream = %+v, %v", cfg, err)
+	}
+}

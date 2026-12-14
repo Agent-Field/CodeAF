@@ -8200,6 +8200,13 @@ a codeaf project, page or result; the engine does not bind meetings to work.
   session at the zero-based slot `session_arg`, or run
   `codeaf runner join '<join-link>'` when `join_link` is offered. No session or
   join-link secret is returned by the command read.
+- Before Try again or Send back, read `factory.job {factory, job}`
+  (`GET /v1/jobs/{job}`). When `retry_models` is present, offer only those
+  model IDs. Select a sole ID even if the desktop catalog lacks it. When
+  absent, use the usual model picker. Send the selected ID as `model` to
+  `factory.job_retry_estimate` or `factory.proof_send_back_estimate`.
+  Show the model the estimate returns and use it for approval. If the runner
+  model changes, refresh the job and request a new estimate.
 - Request changes and Ask for more use the quoted native proof flow. If
   `can.proof_send_back` is true on a landed job, call
   `factory.proof_send_back_estimate {connection, job, rev, model, cap_usd, words}`.

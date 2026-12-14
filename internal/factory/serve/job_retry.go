@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -74,6 +75,11 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			h.fail(w, http.StatusConflict, "retry needs a settled failed step")
 			return
 		}
+		model := h.textModel(body.Model)
+		if pins := h.retryModels(it); len(pins) > 0 && (model != body.Model || !slices.Contains(pins, model)) {
+			h.fail(w, http.StatusConflict, "Choose a runner model for this job ("+strings.Join(pins, ", ")+") and get a new quote.")
+			return
+		}
 		if err := h.checkOrgMonthlyCap(body.CapUSD); err != nil {
 			status, words := orgMonthlyCapRefused(err)
 			h.fail(w, status, words)
@@ -85,7 +91,7 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		// One binding: the estimate prices, names and queues the model the
 		// server runs ([Handler.textModel]); a moved pin needs a new quote.
 		q := taskRetryQuote{task: factory.JobTaskID(it.ID), person: factory.NormalizeHandle(who), rev: *body.Rev,
-			input: api.TaskRetry{Model: h.textModel(body.Model), CapUSD: body.CapUSD}}
+			input: api.TaskRetry{Model: model, CapUSD: body.CapUSD}}
 		if proof {
 			q.input.Scope = "proof"
 			q.sourceScopeKey = words
@@ -203,4 +209,57 @@ func (h *Handler) offersProofSendBack(r *http.Request, it factory.Item, caller s
 	}
 	_, err := run.ProofSendBackBudget(it)
 	return err == nil
+}
+
+// retryModels follows the worktree when it is tied to a machine. Otherwise
+// any server runner or the job owner's own runner can take the job. A new
+// attachment supersedes the same machine's earlier model policy.
+func (h *Handler) retryModels(it factory.Item) []string {
+	if h.config.RunnerModels != nil {
+		if local := h.config.RunnerModels(); local.OneModel && local.Launch != "" {
+			return []string{local.Launch}
+		}
+	}
+	if h.workers == nil {
+		return nil
+	}
+	owner, solo := it.Person(), h.mode() == api.FactorySolo
+	newest := map[[2]string]registeredWorker{}
+	h.workers.mu.RLock()
+	for _, row := range h.workers.credentials {
+		worker := row.Worker
+		if it.WorktreeMachine != "" && worker.Machine != it.WorktreeMachine {
+			continue
+		}
+		if !solo && (owner == "" || !lease.ServerRunner(worker) && worker.Handle != owner) {
+			continue
+		}
+		key := [2]string{worker.Handle, worker.Machine}
+		if prev, ok := newest[key]; !ok || row.Attached.After(prev.Attached) {
+			newest[key] = row
+		}
+	}
+	h.workers.mu.RUnlock()
+	// Retired pods can remain in the registry. Prefer machines still
+	// taking work, retaining the last known policy while all are offline.
+	if len(newest) == 0 {
+		return nil
+	}
+	cutoff := h.clock().Add(-h.runnerOfflineAfter())
+	var pins, offline []string
+	for _, row := range newest {
+		if row.Asleep || row.Needs != "" || !row.Last.After(cutoff) {
+			offline = append(offline, row.Model)
+		} else {
+			pins = append(pins, row.Model)
+		}
+	}
+	if len(pins) == 0 {
+		pins = offline
+	}
+	if slices.Contains(pins, "") {
+		return nil
+	}
+	slices.Sort(pins)
+	return slices.Compact(pins)
 }

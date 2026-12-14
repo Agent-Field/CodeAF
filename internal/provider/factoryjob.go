@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -64,4 +65,36 @@ func openFactoryJob(request *http.Request) error {
 		return fmt.Errorf("open factory job %d at the model door: %w", job, err)
 	}
 	return nil
+}
+
+// Only the Factory runner can ask for this contract. The door advertises it
+// on the actual endpoint listing used to size the call. A separate POST path
+// keeps an older replica from accepting a quoted call as an ordinary one.
+const (
+	FactoryQuoteHeader        = "X-Codeaf-Factory-Quote"
+	FactoryQuoteVersion       = "openrouter-v1"
+	FactoryQuotePath          = "/quoted/chat/completions"
+	FactoryQuoteBalanceHeader = "X-Codeaf-Factory-Quote-USD"
+)
+
+type factoryQuoteBalanceKey struct{}
+
+func (c *Client) factoryQuoteDoor(ctx context.Context) bool {
+	u, err := url.Parse(c.config.BaseURL)
+	return err == nil && jobctx.Of(ctx) > 0 && strings.TrimSuffix(u.Path, "/") == FactoryModelDoorPath && u.RawQuery == "" && u.Fragment == ""
+}
+
+type factoryQuoteTransport struct{ http.RoundTripper }
+
+func (t factoryQuoteTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	transport := t.RoundTripper
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	res, err := transport.RoundTrip(r)
+	if err == nil && res != nil && (res.StatusCode != http.StatusOK || res.Header.Get(FactoryQuoteHeader) != FactoryQuoteVersion) {
+		res.Body.Close()
+		return nil, ErrQuoteUnsupported
+	}
+	return res, err
 }
