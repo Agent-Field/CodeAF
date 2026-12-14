@@ -8204,6 +8204,10 @@ a codeaf project, page or result; the engine does not bind meetings to work.
   (`GET /v1/jobs/{job}`) can include `retry_models`. Use these model IDs for
   Try again and proof Send back. An absent field allows the usual model picker.
   An empty array means no eligible runner can use a model the server allows.
+  Only live, ready registrations whose latest pull advertised
+  `X-Codeaf-Quoted-Retry: 1` count. Direct runners also need quote support.
+  Approval binds the retry to the organization's model door when its server
+  runner qualifies for the model, or to a direct provider otherwise.
   Both estimate and approval return 409 for a model outside the list. Refresh
   the job and request a new estimate if the choices change.
 - Request changes and Ask for more use the quoted native proof flow. If

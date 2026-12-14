@@ -707,6 +707,13 @@ const (
 	QuoteHoldUnconfirmed = "quote_unconfirmed"
 )
 
+// JobDoorRetry binds a retry to the server runner. The two totals at
+// approval let the door count subsequent calls before a runner reports them.
+type JobDoorRetry struct {
+	BeforeUSD float64
+	LedgerUSD float64
+}
+
 // JobModelQuote keeps the approved retry or handoff allowance with its job.
 type JobModelQuote struct {
 	ID         string  `json:"id"`
@@ -915,6 +922,7 @@ type Item struct {
 	// be kept when the job's rules are read after the clone (run.settledCap).
 	CapChosen  bool           `json:",omitempty"`
 	ModelQuote *JobModelQuote `json:",omitempty"`
+	DoorRetry  *JobDoorRetry  `json:",omitempty"`
 	// RunnerTime is the wall time runners held the job, per machine
 	// ([AddRunnerTime]); absent for a job no hold of has ended since the
 	// factory began recording it.

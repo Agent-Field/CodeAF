@@ -393,19 +393,19 @@ func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[strin
 	}
 	// The runner reuses its open grant across conversation steps. A retry
 	// can lower the job cap while that grant still has the old budget.
-	var jobCap float64
-	if jobs && len(candidates) == 1 && slices.Contains(candidates[0].Services, FactoryRunner) {
+	var job factory.Item
+	if jobs && len(candidates) == 1 {
 		it, _, err := h.config.Store.GetReadOnly(candidates[0].Job)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return factoryLimit{}, err
 		}
-		jobCap = it.Cap
+		job = it
 	}
 	var jobSpends map[int]float64
 	if jobs {
 		ids := make([]int, 0, len(candidates))
 		for _, g := range candidates {
-			if jobCap > 0 || g.BudgetUSD > 0 || limits.JobBudgetUSD > 0 {
+			if job.Cap > 0 || g.BudgetUSD > 0 || limits.JobBudgetUSD > 0 {
 				ids = append(ids, g.Job)
 			}
 		}
@@ -418,11 +418,12 @@ func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[strin
 		if budget <= 0 {
 			budget = limits.JobBudgetUSD
 		}
-		if jobCap > 0 && (budget <= 0 || jobCap < budget) {
-			budget = jobCap
+		if job.Cap > 0 && (budget <= 0 || job.Cap < budget) {
+			budget = job.Cap
 		}
 		if budget > 0 && jobs {
-			consider(api.FactoryLimitJob, "job:"+strconv.Itoa(g.Job), factoryJobSentence(g, budget), budget, jobSpends[g.Job])
+			spent := factory.JobMeteredSpent(job, jobSpends[g.Job])
+			consider(api.FactoryLimitJob, "job:"+strconv.Itoa(g.Job), factoryJobSentence(g, budget), budget, spent)
 		}
 		if capUSD := limits.RepoCap(g.Repo); capUSD > 0 {
 			spent, err := monthly(store.FactoryByRepo, g.Repo)
@@ -962,6 +963,30 @@ func validFactoryGrant(g *api.FactoryModelGrant) bool {
 		!(g.BudgetUSD < 0 || g.BudgetUSD > 1_000_000 || g.BudgetUSD != g.BudgetUSD)
 }
 
+// approveRetryLocked updates a reused runner grant without replacing the step's
+// access or lifting a repository, team or organization stop. The next call
+// checks the new job budget and all monthly limits in factoryRoom.
+func (st *factoryMeterState) approveRetryLocked(job int, budget float64) error {
+	g := st.grants[job]
+	if g == nil || g.limit != "" && g.limit != api.FactoryLimitJob {
+		return nil
+	}
+	g.BudgetUSD = budget
+	g.capped, g.limit, g.quote = "", "", 0
+	return st.saveGrant(g.FactoryModelGrant, g.expires)
+}
+
+func (st *factoryMeterState) saveGrant(g api.FactoryModelGrant, expires time.Time, hashes ...string) error {
+	if st.keep == nil {
+		return nil
+	}
+	body, err := json.Marshal(g)
+	if err != nil {
+		return err
+	}
+	return st.keep.SaveFactoryGrant(store.FactoryGrantRow{Job: g.Job, Grant: string(body), Expires: expires.UTC().Format(time.RFC3339Nano)}, hashes...)
+}
+
 // register opens, or registers again, a job's grant and mints a job access
 // for it. Registering again replaces what the grant says (a new step, a raised
 // budget), opens a capped grant, and keeps earlier accesses of the job working
@@ -981,16 +1006,12 @@ func (st *factoryMeterState) register(g api.FactoryModelGrant, now time.Time) (a
 	defer st.mu.Unlock()
 	// The runner opening a job for its own calls alone never narrows or
 	// reopens access the door holds: a step's stays its node's, and a capped
-	// job stays paused until a step registers it again.
+	// job stays paused until a step registers it again or a retry is approved.
 	if held := st.grants[g.Job]; held != nil && now.Before(held.expires) && slices.Equal(g.Services, []string{FactoryRunner}) {
 		return api.FactoryModelAccess{Job: g.Job, ExpiresAt: held.expires.UTC().Format(time.RFC3339), BudgetUSD: held.BudgetUSD}, nil
 	}
-	if st.keep != nil {
-		body, _ := json.Marshal(g)
-		if err := st.keep.SaveFactoryGrant(store.FactoryGrantRow{Job: g.Job, Grant: string(body),
-			Expires: expires.UTC().Format(time.RFC3339Nano)}, bearerHash(token), factoryGitHashMark+bearerHash(gitToken)); err != nil {
-			return api.FactoryModelAccess{}, err
-		}
+	if err := st.saveGrant(g, expires, bearerHash(token), factoryGitHashMark+bearerHash(gitToken)); err != nil {
+		return api.FactoryModelAccess{}, err
 	}
 	st.grants[g.Job] = &factoryGrant{FactoryModelGrant: g, expires: expires}
 	st.tokens[bearerHash(token)] = g.Job

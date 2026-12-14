@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -21,6 +22,7 @@ func TestJobRetryQuotesExactRevisionAndRetainsEarlierRounds(t *testing.T) {
 	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) {
 		return 0.05, nil
 	}
+	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
 	attachRetryRunner(t, f, "")
 	stream := recordedRun()
@@ -70,6 +72,7 @@ func TestJobRetryEstimateRefusesAStepThatCannotUseTheApprovedModel(t *testing.T)
 		t.Error("priced a step that does not run a conversation")
 		return .05, nil
 	}
+	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
 	attachRetryRunner(t, f, "")
 	failure := &factory.Failure{Step: "verify", Code: factory.CodeToolError, Detail: "command failed"}
@@ -87,6 +90,7 @@ func TestProofSendBackRequiresQuoteForExactReviewNote(t *testing.T) {
 	f := newV2Jobs(t)
 	f.h.Close()
 	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
+	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
 	attachRetryRunner(t, f, "")
 	it := f.create(t, factory.Item{State: factory.StateLanded, Assignee: "sam", Cap: 3, Stream: &factory.Stream{
@@ -118,6 +122,7 @@ func TestProofQuoteReturnsCommittedWhenAuditAppendFails(t *testing.T) {
 	f := newV2Jobs(t)
 	f.h.Close()
 	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
+	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
 	attachRetryRunner(t, f, "")
 	it := f.create(t, factory.Item{State: factory.StateLanded, Assignee: "sam", Cap: 3, Stream: &factory.Stream{
@@ -157,6 +162,7 @@ func TestNativeProofCapabilityRequiresPricingAndAnEnforceableRoute(t *testing.T)
 	}
 	f.h.Close()
 	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
+	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
 	attachRetryRunner(t, f, "")
 	if got := f.read(t, f.create(t, job)); !got.Can.ProofSendBack || got.Can.RequestChanges {

@@ -133,6 +133,7 @@ var Lost = map[string]string{
 	"Item.SourceClosed":           "service-owned automatic close provenance; RunReport has no such field; starting work clears it through TouchIssue",
 	"Item.PersonTouched":          "service-owned reconciliation exclusion; RunReport cannot replace it; store.RecordIssueTouch preserves ownership",
 
+	"Item.DoorRetry":               "the service owns the retry route and ledger totals at approval; the worker receives the job cap",
 	"Item.MemorySpent":             "runner-local provenance already included in total cost; completed-round checks compare only charges since local admission, so readers and a newly admitted worker need no historical split",
 	"Item.SpentCleared":            "the service's own record of what a Bring back cleared from the job; only the factory's spending totals read it, and a job never carries it, so a fresh job reads $0",
 	"Snapshot.People":              "the queue projects identities onto mentioned handles only; unrelated cached profiles do not cross",

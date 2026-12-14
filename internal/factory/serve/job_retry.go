@@ -103,11 +103,21 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		if h.teamResourceRefused(w, h.config.Store.CheckJobTeamExecution(it, "")) {
 			return
 		}
-		if estimate {
-			if it.Cap > 0 && factory.JobLifetimeSpent(it)+body.CapUSD > it.Cap {
-				h.fail(w, http.StatusUnprocessableEntity, "the retry cap exceeds the remaining job budget")
+		budget := lease.RetryBudget{USD: body.CapUSD, QuoteID: body.QuoteID}
+		spent := factory.JobLifetimeSpent(it)
+		if hosted {
+			ledger, err := h.config.Store.FactoryJobSpend(it.ID)
+			if h.failed(w, err) {
 				return
 			}
+			spent = factory.JobMeteredSpent(it, ledger.USD)
+			budget.Door = &factory.JobDoorRetry{BeforeUSD: spent, LedgerUSD: ledger.USD}
+		}
+		if it.Cap > 0 && spent+body.CapUSD > it.Cap {
+			h.fail(w, http.StatusUnprocessableEntity, "the retry cap exceeds the remaining job budget")
+			return
+		}
+		if estimate {
 			text := it.Title + "\n" + it.Body
 			if proof {
 				text += "\n" + words
@@ -145,17 +155,18 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			return nil
 		}
 		doors := lease.NewDoors(h.workers.desk)
-		quoteID := body.QuoteID
+		// A waiting runner can pull as soon as the job is saved. Its first
+		// call must see the refreshed grant, even if it beats this response.
+		var meter *factoryMeterState
 		if hosted {
-			// The model door enforces the job cap. Only a direct OpenRouter
-			// request can also enforce a per-request quote.
-			quoteID = ""
+			meter = h.config.FactoryMeter.state
+			meter.mu.Lock()
 		}
 		var committed bool
 		if proof {
-			committed, err = doors.SendBackProof(it.ID, *body.Rev, body.Model, words, body.CapUSD, quoteID, check)
+			committed, err = doors.SendBackProof(it.ID, *body.Rev, body.Model, words, budget, check)
 		} else {
-			committed, err = doors.RetryFailedStep(it.ID, *body.Rev, body.Model, body.CapUSD, quoteID, check)
+			committed, err = doors.RetryFailedStep(it.ID, *body.Rev, body.Model, budget, check)
 		}
 		if committed && err != nil {
 			slog.Error("factory retry committed but lease bookkeeping failed", "job", it.ID, "error", err)
@@ -163,6 +174,14 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		}
 		if committed {
 			delete(quotes.items, body.QuoteID)
+			if hosted {
+				if err := meter.approveRetryLocked(it.ID, spent+budget.USD); err != nil {
+					slog.Error("factory retry committed but grant update failed", "job", it.ID, "error", err)
+				}
+			}
+		}
+		if hosted {
+			meter.mu.Unlock()
 		}
 		quotes.Unlock()
 		if proof && err == nil && h.config.Record != nil {
@@ -223,7 +242,9 @@ func (h *Handler) retryModels(it factory.Item, requested string) ([]string, bool
 		return []string{}, false
 	}
 	owner, solo := it.Person(), h.mode() == api.FactorySolo
-	// A new attachment supersedes the machine's previous model policy.
+	// Among slots that can actually pull, the newest attachment sets
+	// the machine's model policy.
+	cutoff := h.clock().Add(-h.runnerOfflineAfter())
 	newest := map[[2]string]registeredWorker{}
 	h.workers.mu.RLock()
 	for _, row := range h.workers.credentials {
@@ -232,6 +253,13 @@ func (h *Handler) retryModels(it factory.Item, requested string) ([]string, bool
 			continue
 		}
 		if !solo && (owner == "" || w.Handle != owner && !lease.ServerRunner(w)) {
+			continue
+		}
+		if lease.ServerRunner(w) && h.config.FactoryMeter == nil {
+			continue
+		}
+		if !row.RetryReady || row.Asleep || row.Needs != "" || !row.Last.After(cutoff) ||
+			!factory.ModelID(row.Model) || !h.workerSessionLive(row) {
 			continue
 		}
 		key := [2]string{w.Handle, w.Machine}
@@ -250,13 +278,12 @@ func (h *Handler) retryModels(it factory.Item, requested string) ([]string, bool
 			pin = local.Launch
 		}
 	}
-	cutoff := h.clock().Add(-h.runnerOfflineAfter())
+	if !factory.ModelID(pin) {
+		return []string{}, false
+	}
 	models := []string{}
 	hosted := false
 	for _, row := range newest {
-		if row.Asleep || row.Needs != "" || !row.Last.After(cutoff) || !h.workerSessionLive(row) {
-			continue
-		}
 		model := row.Model
 		if pin != "" {
 			if model != "" && model != pin {

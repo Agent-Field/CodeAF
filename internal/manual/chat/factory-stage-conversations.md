@@ -597,16 +597,22 @@ blindly replayed: their recorded outcomes and commit authority must be reconcile
 
 When you choose **Try again** on a failed conversation step or **Send back** on
 a finished proof, choose a model the server allows and a runner for this job can
-use. A runner set to one model offers only that model. If no eligible runner can
-use an allowed model, reconnect the runner that holds the job's working folder
-or check its model settings, then get a new estimate.
+use. A runner counts once it checks for work and supports retries. A runner set
+to one model offers only that model. If there are no choices, update or reconnect
+the runner that holds the job's working folder, check its model settings and
+get a new estimate.
 
 Review the estimate and approve how much more the job may spend. The allowance
 must fit the remaining budget. On an organization runner the job's new cap is
-what it already spent plus that allowance. For example, if it spent $2 and you
-approve another $1, the cap becomes $3. The organization's spending limits still
-apply. A runner that calls OpenRouter directly also enforces the approved quote
-on model requests.
+what it already spent plus that allowance. For example, if it spent $2 calling
+a provider directly and you approve another $1, the cap becomes $3 and only $1
+remains. A new approval can reopen a job that reached its old cap. The
+organization's spending limits still apply.
+
+Approval fixes how the retry reaches the model. If the organization's server
+runner can run the chosen model, the retry uses the organization's model door.
+Otherwise a runner calling OpenRouter directly enforces the approved quote.
+If that route goes offline, the retry waits for a runner on the same route.
 
 ## Auto exceptions and critical approvals
 

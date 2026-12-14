@@ -685,7 +685,7 @@ func eligible(it factory.Item, worker Worker) bool {
 	if factory.JobState(it) == "done" {
 		return false
 	}
-	if !owesStop(it) && !worker.QuotedRetry && it.Stream != nil {
+	if !owesStop(it) && it.Stream != nil && (!worker.QuotedRetry || ServerRunner(worker) != (it.DoorRetry != nil)) {
 		for _, ph := range it.Stream.Phases {
 			if ph.RetryModel != "" && (ph.State == factory.PhasePending || ph.State == factory.PhaseRunning || ph.State == factory.PhaseWaiting) {
 				return false

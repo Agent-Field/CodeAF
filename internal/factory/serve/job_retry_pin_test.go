@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ func TestAPinnedJobRetryPricesNamesAndQueuesOneModel(t *testing.T) {
 		}
 		return 0.05, nil
 	}
+	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
 	attachRetryRunner(t, f, "")
 	stream := recordedRun()
@@ -68,9 +70,34 @@ func TestAPinnedJobRetryPricesNamesAndQueuesOneModel(t *testing.T) {
 
 func attachRetryRunner(t *testing.T, f *v2Jobs, model string) {
 	t.Helper()
+	attachAndPoll(t, f, api.WorkerAttach{Model: model}, true)
+}
+
+func attachAndPoll(t *testing.T, f *v2Jobs, worker api.WorkerAttach, modern bool) {
+	t.Helper()
 	f.clock.Add(int64(time.Second))
-	body := fmt.Sprintf(`{"name":"laptop","handle":"sam","model":%q}`, model)
-	checkJSON(t, verbRequest(f.h, "POST", "/v1/workers/attach", body), 201)
+	worker.Name, worker.Handle = "laptop", "sam"
+	body, err := json.Marshal(worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := verbRequest(f.h, "POST", "/v1/workers/attach", string(body))
+	checkJSON(t, w, 201)
+	var attached api.WorkerAttached
+	if err := json.Unmarshal(w.Body.Bytes(), &attached); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "/v1/workers/pull", nil)
+	r.Header.Set("Authorization", "Bearer "+attached.Credential)
+	if modern {
+		r.Header.Set(api.QuotedRetryHeader, "1")
+		r.Header.Set(api.WorkerModelQuoteHeader, "1")
+	}
+	w = httptest.NewRecorder()
+	f.h.ServeHTTP(w, r)
+	if w.Code != 204 {
+		t.Fatalf("idle pull = %d %s", w.Code, w.Body)
+	}
 }
 
 func TestJobRetryModelsAndAdmissionFollowEligibleRunners(t *testing.T) {
@@ -79,6 +106,7 @@ func TestJobRetryModelsAndAdmissionFollowEligibleRunners(t *testing.T) {
 	pin := ""
 	f.cfg.TextModel = func(string) string { return pin }
 	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
+	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
 	failure := &factory.Failure{Step: "write", Code: factory.CodeToolError}
 	it := f.create(t, factory.Item{State: factory.StateNew, Assignee: "sam", WorktreeMachine: "laptop", Cap: 4, Failure: failure,
@@ -127,4 +155,42 @@ func TestJobRetryModelsAndAdmissionFollowEligibleRunners(t *testing.T) {
 	models(`["test/only"]`)
 	f.clock.Add(int64(time.Hour))
 	models("[]")
+}
+
+func TestRetryModelsRequireReadyCapableRegistrations(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, want string
+		legacy, needs     bool
+	}{
+		{"legacy pull", "", "[]", true, false},
+		{"newer slot needs model", "test/ready", `["test/ready"]`, false, true},
+		{"invalid model ID", "test model", "[]", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newV2Jobs(t)
+			f.h.Close()
+			f.cfg.PullWait = time.Millisecond
+			f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .01, nil }
+			f.h = serve.New(f.seam, f.cfg)
+			failure := &factory.Failure{Step: "write", Code: factory.CodeToolError}
+			it := f.create(t, factory.Item{State: factory.StateNew, Assignee: "sam", WorktreeMachine: "laptop", Cap: 4, Failure: failure,
+				Stages: []factory.Stage{{Name: "write", Kind: factory.StageChat, On: true}},
+				Stream: &factory.Stream{Phases: []factory.Phase{{Name: "write", Kind: factory.StageChat, State: factory.PhaseFailed, Failure: failure}}}})
+			attachAndPoll(t, f, api.WorkerAttach{Model: tc.model}, !tc.legacy)
+			if tc.needs {
+				attachAndPoll(t, f, api.WorkerAttach{Needs: "model"}, true)
+			}
+			detail := f.read(t, it)
+			if got, _ := json.Marshal(detail.RetryModels); string(got) != tc.want {
+				t.Errorf("retry_models = %s, want %s", got, tc.want)
+			}
+			body := fmt.Sprintf(`{"rev":%d,"model":"test/ready","cap_usd":0.2}`, detail.Version)
+			if tc.want == "[]" {
+				f.post(t, it, "retry/estimate", body, 409)
+				f.post(t, it, "retry", body, 409)
+			} else {
+				f.post(t, it, "retry/estimate", body, 200)
+			}
+		})
+	}
 }
