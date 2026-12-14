@@ -27,6 +27,7 @@ type Report struct {
 	UserNS      bool           `json:"userns"`
 	PtraceScope string         `json:"ptrace_scope"`
 	FenceMode   string         `json:"fence_mode"`
+	MountError  string         `json:"mount_error,omitempty"`
 	Require     string         `json:"require"`
 }
 
@@ -40,12 +41,15 @@ type LandlockReport struct {
 	ABI       int  `json:"abi"`
 }
 
-func (r Report) decide() Report {
-	r.FenceMode = "none"
+func (r Report) decide(mount func() string) Report {
+	r.FenceMode, r.MountError = "none", ""
 	if r.Landlock.Available {
 		r.FenceMode = "landlock"
 		if r.UserNS {
-			r.FenceMode = "full"
+			r.MountError = mount()
+			if r.MountError == "" {
+				r.FenceMode = "full"
+			}
 		}
 	}
 	r.OK, r.Mode = false, modeRefused

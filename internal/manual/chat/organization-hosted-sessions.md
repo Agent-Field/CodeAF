@@ -289,6 +289,10 @@ On the organization's server set `CODEAF_HOSTED_URL` to the chats' machine, `COD
 
 `codeaf sessionhost probe` prints what the machine can do and exits non-zero when it cannot keep chats apart. The machine runs as root inside its container and keeps only the capabilities it needs to switch users; it holds no organization secret except the shared one and no model key. The key stays on the organization's server, which adds it to each model request.
 
+## check the factory runner with codeaf sessionhost probe — fence_mode and mount_error
+
+Run `codeaf sessionhost probe` in the Linux runner with a temporary `CODEAF_SESSIONHOST_SECRET`. Factory steps need `"fence_mode": "full"`. The probe checks Landlock and user namespaces and tries private, bind, tmpfs and read-only mounts in a throwaway namespace. If a mount fails, `mount_error` names the operation and errno. Check the runner's AppArmor and seccomp profiles. The runner refuses the step before any command runs. Hosted chats can still pass with `"fence_mode": "landlock"`.
+
 ## what does a hosted chat cost and who pays — the organization's key, the spending limit and the monthly limit, and why my chat says it is already making as many requests as it may at once
 
 A hosted chat calls its model through the organization's server with the organization's key unless you stored your own. Calls are counted to the cent in your My space, and the operator sees only totals. At the chat's spending limit (five dollars by default), you read `This chat has reached its spending limit of $5.00, so it is paused. Start a new chat to carry on.` At your monthly limit (twenty dollars by default), you read `You have reached your monthly limit of $20.00, so this chat is paused. The organization's operator can raise it in Settings.`

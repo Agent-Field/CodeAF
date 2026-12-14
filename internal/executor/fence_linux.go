@@ -28,6 +28,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/Agent-Field/codeaf/internal/stated"
 	"golang.org/x/sys/unix"
 )
 
@@ -62,17 +63,25 @@ var fenceModeInTests func() fenceMode
 
 // thisFenceMode is what this kernel supports.
 func thisFenceMode() fenceMode {
+	mode, _ := fenceSupport()
+	return mode
+}
+
+func fenceSupport() (fenceMode, string) {
 	if fenceModeInTests != nil {
-		return fenceModeInTests()
+		return fenceModeInTests(), ""
 	}
 	c := Probe()
-	switch {
-	case c.UserNS && c.Landlock:
-		return fenceFull
-	case c.Landlock:
-		return fenceLandlock
+	if !c.Landlock {
+		return fenceNone, ""
 	}
-	return fenceNone
+	if !c.UserNS {
+		return fenceLandlock, ""
+	}
+	if reason := ProbeFenceMounts(); reason != "" {
+		return fenceLandlock, reason
+	}
+	return fenceFull, ""
 }
 
 // confineFence rewrites cmd to run under the helper. With neither user
@@ -84,12 +93,12 @@ func confineFence(cmd *exec.Cmd, f *Fence) error {
 	if cmd.Err != nil {
 		return cmd.Err
 	}
-	mode := thisFenceMode()
+	mode, reason := fenceSupport()
 	if mode == fenceNone {
 		return f.mustConfine()
 	}
 	if len(f.Closed) > 0 && mode != fenceFull {
-		return ErrStoreNeedsFullFence
+		return partialStoreRefusal(reason)
 	}
 	if _, ok := fenceScope(f, landlockABI()); !ok {
 		// A required fence that cannot keep this chat's local sockets apart from
@@ -117,13 +126,21 @@ func confineFence(cmd *exec.Cmd, f *Fence) error {
 // storeFenceHere is [StoreFenceEnforceable] on Linux: only the full fence
 // (user namespaces and Landlock) holds a closed store.
 func storeFenceHere() error {
-	switch thisFenceMode() {
+	mode, reason := fenceSupport()
+	switch mode {
 	case fenceFull:
 		return nil
 	case fenceLandlock:
-		return ErrStoreNeedsFullFence
+		return partialStoreRefusal(reason)
 	}
 	return ErrStoreUnfenced
+}
+
+func partialStoreRefusal(reason string) error {
+	if reason == "" {
+		return ErrStoreNeedsFullFence
+	}
+	return stated.Wrap("The factory step was not run because its fence could not mount the job folders: "+reason+".", ErrStoreNeedsFullFence)
 }
 
 // writeFenceSpec keeps the helper's spec in a file beside the job's folders and
@@ -196,7 +213,7 @@ func runFenceHelper(specPath, path string, argv []string) int {
 		return 126
 	}
 	steps := []func() error{
-		func() error { return unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, "") },
+		privateMounts,
 		func() error { return fenceTmp(&f) },
 		func() error { return fenceHide(&f) },
 		func() error { return fenceReadOnly(&f) },
@@ -226,6 +243,14 @@ func fenceSharesTmp(f *Fence) bool {
 	return false
 }
 
+func privateMounts() error {
+	return unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, "")
+}
+
+func bindFolder(source, target string) error {
+	return unix.Mount(source, target, "", unix.MS_BIND|unix.MS_REC, "")
+}
+
 // fenceTmp gives the command the job's own temp folder at /tmp, so a tool that
 // writes /tmp by name writes beside the job and finds there what it wrote on
 // the last call.
@@ -233,7 +258,7 @@ func fenceTmp(f *Fence) error {
 	if fenceSharesTmp(f) {
 		return nil
 	}
-	return unix.Mount(f.Tmp, tmpHome, "", unix.MS_BIND|unix.MS_REC, "")
+	return bindFolder(f.Tmp, tmpHome)
 }
 
 // fenceHide covers each hidden path that exists: a folder with an empty
@@ -298,7 +323,7 @@ func fenceClose(f *Fence, dir string) error {
 		open = append(open, held{r, fd, info.IsDir()})
 	}
 	if err := mountTmpfs(dir, "mode=755"); err != nil {
-		return err
+		return os.NewSyscallError("tmpfs mount", err)
 	}
 	sort.Slice(open, func(i, j int) bool { return len(open[i].path) < len(open[j].path) })
 	for _, h := range open {
@@ -314,11 +339,12 @@ func fenceClose(f *Fence, dir string) error {
 		} else {
 			file.Close()
 		}
-		if err := unix.Mount("/proc/self/fd/"+strconv.Itoa(h.fd), h.path, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
-			return err
+		if err := bindFolder("/proc/self/fd/"+strconv.Itoa(h.fd), h.path); err != nil {
+			return os.NewSyscallError("reopen store bind mount", err)
 		}
 	}
-	return unix.Mount("", dir, "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV, "")
+	err := unix.Mount("", dir, "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV, "")
+	return os.NewSyscallError("read-only store remount", err)
 }
 
 // lockedFlags are the mount flags a user namespace may not drop on a remount,
@@ -331,19 +357,23 @@ func fenceReadOnly(f *Fence) error {
 		if _, err := os.Stat(p); err != nil {
 			continue
 		}
-		if err := unix.Mount(p, p, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+		if err := bindFolder(p, p); err != nil {
 			return errors.New("read-only " + p + ": " + err.Error())
 		}
-		var st unix.Statfs_t
-		if err := unix.Statfs(p, &st); err != nil {
-			return err
-		}
-		flags := uintptr(unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY) | (uintptr(st.Flags) & lockedFlags)
-		if err := unix.Mount("", p, "", flags, ""); err != nil {
+		if err := remountReadOnly(p); err != nil {
 			return errors.New("read-only " + p + ": " + err.Error())
 		}
 	}
 	return nil
+}
+
+func remountReadOnly(p string) error {
+	var st unix.Statfs_t
+	if err := unix.Statfs(p, &st); err != nil {
+		return err
+	}
+	flags := uintptr(unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY) | (uintptr(st.Flags) & lockedFlags)
+	return unix.Mount("", p, "", flags, "")
 }
 
 // abstractScopeABI is the first Landlock ABI that can scope abstract Unix sockets

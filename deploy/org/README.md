@@ -313,6 +313,33 @@ has to pair it. When it registers it also starts its AgentField node.
 
 Set `CODEAF_ORG_RUNNER_URL=` (empty) in `.env` to keep the runner on its own local queue instead.
 
+#### Check the runner fence on Linux Docker hosts
+
+Factory steps need Landlock, user namespaces and mounts. Docker's default seccomp profile can block namespaces
+and `docker-default` AppArmor can deny mounts. On a Linux host with those defaults, put this in
+`compose.override.yaml` beside `compose.yaml` and recreate the runner.
+
+```yaml
+services:
+  runner:
+    security_opt: [seccomp=unconfined, apparmor=unconfined]
+```
+
+Unconfined seccomp and AppArmor widen what a step's commands can ask of the host's kernel. Keep runners on
+hosts of their own so a kernel escape from a step cannot reach the organization server and its keys.
+Where available, use narrower profiles that allow the required namespace and mount operations.
+
+```sh
+docker compose exec -T runner sh -c \
+  'CODEAF_SESSIONHOST_SECRET=$(head -c 24 /dev/urandom | base64) codeaf sessionhost probe' | grep -E 'fence_mode|mount_error'
+```
+
+Look for `"fence_mode": "full"`. The throwaway secret lets the probe start. Its exit status and `ok` concern
+hosted chats. The probe makes `/` recursively private in a throwaway namespace and tries bind, tmpfs and
+read-only mounts on temporary folders. A denial leaves `"fence_mode": "landlock"` with a reason such as
+`"mount_error": "mount / rprivate failed (EACCES): check AppArmor and seccomp profiles"`.
+The runner refuses the step before any command runs.
+
 ### Factory spend
 
 The organization server is the only service that holds the provider key. The runner, SWE-AF and PR-AF each hold a
@@ -756,6 +783,11 @@ On Railway the sessionhost is a service of its own from the same Dockerfile; its
 sessionhost takes five of them, and the kernel has Landlock but not the namespace fence, so the mode there is the user switch plus
 Landlock (`"mode": "uid+fence"`, `"fence_mode": "landlock"`).
 
+When Landlock and user namespaces are available, the probe also tries the fence's mounts in a throwaway
+namespace. A denied mount leaves `fence_mode` at `landlock` and `mount_error` names the operation and errno.
+Hosted chats can still pass. Check the [runner fence](#check-the-runner-fence-on-linux-docker-hosts) in
+the runner service itself before relying on it for factory steps.
+
 ## State, backups and upgrades
 
 State lives in seven named volumes (`docker volume ls`; each name is the Compose project's name, `codeaf-org` unless you set `-p` or
@@ -1178,8 +1210,9 @@ What it leaves for you:
 - **The container runtime supplies the seccomp profile.** The sessionhost relies on the runtime's default profile to
   block user namespaces and calls such as `mount` and `chroot`. It sets no filter of its own for those calls. It sets
   no-new-privileges, drops every capability from the chat's processes and uses a separate Linux user for each chat.
-  Never use `seccomp=unconfined` or a profile looser than Docker's default. Docker applies its default unless Compose or the
-  platform specifies another profile. Check that your platform's profile applies equivalent restrictions. In testing
+  Never use `seccomp=unconfined` or a profile looser than Docker's default on the sessionhost. The override above
+  applies only to the runner. Docker applies its default unless Compose or the platform specifies another profile.
+  Check that your platform's profile applies equivalent restrictions. In testing
   with a profile that allowed everything but Landlock, `unshare` worked and chat commands could write a user ID map.
   That exposes more of the kernel to a chat's unprivileged user, increasing the risk of an escape. By design, Landlock and
   the chat's Linux user still apply inside those namespaces. That behavior was not tested.

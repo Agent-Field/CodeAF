@@ -30,14 +30,14 @@ func Probe(cfg Config) Report {
 	}
 	if cfg.ForceProbe == "fail" {
 		report.UIDSwitch.Error = "forced to fail by CODEAF_SESSIONHOST_FORCE_PROBE"
-		return report.decide()
+		return report.decide(executor.ProbeFenceMounts)
 	}
 
 	report.UIDSwitch = probeSwitch(cfg)
 	caps := executor.Probe()
 	report.Landlock = LandlockReport{Available: caps.Landlock, ABI: caps.LandlockABI}
 	report.UserNS = caps.UserNS
-	return report.decide()
+	return report.decide(executor.ProbeFenceMounts)
 }
 
 func probeSwitch(cfg Config) SwitchReport {
