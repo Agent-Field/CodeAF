@@ -41,6 +41,7 @@ const PipelineFresh = 15 * time.Second
 // only used when the forge is offline. mu guards the maps and is never held
 // while the forge is asked; at most one ask per repository is out at a time.
 type PipelineLoader struct {
+	member bool
 	mu     sync.Mutex
 	api    func(context.Context) PipelineAPI
 	repos  map[string]pipelineRead
@@ -52,6 +53,13 @@ type PipelineLoader struct {
 
 func NewPipelineLoader(api func(context.Context) PipelineAPI) *PipelineLoader {
 	return &PipelineLoader{api: api, repos: map[string]pipelineRead{}, blobs: map[string]pipelineRead{}, now: time.Now}
+}
+
+// NewMemberPipelineLoader reads through a member's GitHub sign-in to the organization.
+func NewMemberPipelineLoader(api func(context.Context) PipelineAPI) *PipelineLoader {
+	l := NewPipelineLoader(api)
+	l.member = true
+	return l
 }
 
 // WithClock is the loader telling time by now, for a test of [PipelineFresh].
@@ -272,18 +280,25 @@ func (l *PipelineLoader) failure(dir string, err error) pipelineRead {
 	if forge.IsTransportError(err) {
 		return l.local(dir, err)
 	}
-	return l.problem(refusal(err))
+	return l.problem(l.refusal(err))
 }
 
 // refusal gives a forge's HTTP answer the words a person sees.
-func refusal(err error) error {
+func (l *PipelineLoader) refusal(err error) error {
 	var apiErr *forge.APIError
 	if !errors.As(err, &apiErr) {
 		return err
 	}
-	why := fmt.Sprintf("GitHub answered %d when asked for it; check this computer's GitHub connection", apiErr.StatusCode)
-	if apiErr.StatusCode == http.StatusNotFound {
+	var why string
+	switch {
+	case l.member && apiErr.StatusCode == http.StatusNotFound:
+		why = "GitHub can't show this repository with your GitHub sign-in to this organization"
+	case l.member:
+		why = fmt.Sprintf("GitHub answered %d. Check your GitHub sign-in to this organization", apiErr.StatusCode)
+	case apiErr.StatusCode == http.StatusNotFound:
 		why = "GitHub can't show this repository with this computer's connection"
+	default:
+		why = fmt.Sprintf("GitHub answered %d when asked for it; check this computer's GitHub connection", apiErr.StatusCode)
 	}
 	return &pipeline.ReadRefusal{Why: why, Err: err}
 }
