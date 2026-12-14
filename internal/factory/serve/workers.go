@@ -84,6 +84,9 @@ type registeredWorker struct {
 	LiveCapacity bool
 	// RetryReady records the capabilities on this registration's last pull.
 	RetryReady bool
+	// ModelRefreshed distinguishes a pull's explicit policy (including Auto)
+	// from an older worker's potentially stale attachment.
+	ModelRefreshed bool
 	// Attached is when this credential was issued. Unlike Last it is never
 	// moved by presence or heartbeat, so it alone says which attach is the
 	// newest for a machine (see newestAttestationLocked). Zero on a row saved
@@ -197,24 +200,25 @@ func (h *Handler) authorizeWorker(w http.ResponseWriter, r *http.Request) (*http
 	if strings.HasSuffix(r.URL.Path, "/pull") {
 		// Include pre-handler settlement in the heartbeat budget.
 		worker.Worker.PullDeadline = time.Now().Add(h.workers.wait)
-		worker.Worker.Model = worker.Model
+		worker.ModelRefreshed = false
 		if pins := r.Header.Values(api.RetryModelHeader); len(pins) > 0 {
 			if len(pins) != 1 || len(pins[0]) > api.MaxRunnerModel || !factory.ModelID(pins[0]) {
 				h.fail(w, http.StatusUnprocessableEntity, factory.ErrModelID.Error())
 				return r, false
 			}
-			worker.Worker.Model = pins[0]
+			worker.Model, worker.ModelRefreshed = pins[0], true
 		}
 		worker.Worker.QuotedRetry = r.Header.Get(api.QuotedRetryHeader) == "1"
 		worker.Worker.ModelQuote = r.Header.Get(api.WorkerModelQuoteHeader) == "1"
 	}
-	h.workers.heard(worker.Worker, h.workers.now())
+	h.workers.heard(worker, h.workers.now())
 	return r.WithContext(context.WithValue(r.Context(), workerKey{}, worker.Worker)), true
 }
 
 // heard moves a worker's last heartbeat forward. A clock that went backwards
 // does not erase a newer beat.
-func (s *workerService) heard(worker lease.Worker, at time.Time) {
+func (s *workerService) heard(registration registeredWorker, at time.Time) {
+	worker := registration.Worker
 	if s == nil || worker.ID == "" {
 		return
 	}
@@ -225,7 +229,7 @@ func (s *workerService) heard(worker lease.Worker, at time.Time) {
 			continue
 		}
 		if !worker.PullDeadline.IsZero() {
-			row.Model = worker.Model
+			row.Model, row.ModelRefreshed = registration.Model, registration.ModelRefreshed
 			row.RetryReady = worker.QuotedRetry && (lease.ServerRunner(worker) || worker.ModelQuote)
 		}
 		if !at.After(row.Last) {
@@ -627,6 +631,10 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		var access map[string]bool
 		var accessErr error
 		needSnapshot := lease.ServerRunner(worker)
+		var local factory.RunnerModels
+		if worker.QuotedRetry && !needSnapshot && h.config.RunnerModels != nil {
+			local = h.config.RunnerModels()
+		}
 	recheck:
 		if !time.Now().Before(deadline) || ctx.Err() != nil {
 			w.WriteHeader(http.StatusNoContent)
@@ -651,7 +659,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		worker.Slots = h.workers.machineSlotsLocked(h.mode(), worker)
-		worker.Model = current.Model
+		worker.Model = current.retryModel(local)
 		worker.Owners = h.workers.machinePoolLocked(h.mode(), worker)
 		// A worker that cannot run a step yet is answered as an asleep one is:
 		// nothing to do, so the job stays queued for a runner that can.
@@ -660,7 +668,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if worker.QuotedRetry && !h.retryPinsAgreeLocked(current, worker.Solo, h.clock().Add(-offline)) {
+		if worker.QuotedRetry && !h.retryPinsAgreeLocked(current, local, worker.Solo, h.clock().Add(-offline)) {
 			worker.QuotedRetry = false
 		}
 		floor, idle := h.idleFloor()

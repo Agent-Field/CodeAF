@@ -613,7 +613,7 @@ func (h *Handler) restoreJob(w http.ResponseWriter, r *http.Request, it factory.
 		}
 		err := h.config.Store.Update(it.ID, func(cur *factory.Item) error {
 			forgetRun(cur, recipe)
-			cur.Note(h.clock(), "Brought back to Backlog; earlier run cleared")
+			cur.Note(h.clock(), factory.EventBroughtBack)
 			return nil
 		})
 		if fc := h.config.FactoryMeter; err == nil && fc != nil {
@@ -894,6 +894,27 @@ func (h *Handler) setPriority(w http.ResponseWriter, r *http.Request, it factory
 	}))
 }
 
+// Publish a budget change to the model door before the runner can resume.
+func (h *Handler) updateJobBudget(id int, revision *int, change func(*factory.Item) error) error {
+	fc := h.config.FactoryMeter
+	if fc == nil {
+		return h.config.Store.UpdateBudgetExpected(id, revision, change)
+	}
+	fc.state.mu.Lock()
+	defer fc.state.mu.Unlock()
+	var before, after float64
+	err := h.config.Store.UpdateBudgetExpected(id, revision, func(cur *factory.Item) error {
+		before = cur.Cap
+		err := change(cur)
+		after = cur.Cap
+		return err
+	})
+	if err != nil || before == after {
+		return err
+	}
+	return fc.state.budgetLocked(id, after)
+}
+
 func (h *Handler) raiseBudget(w http.ResponseWriter, r *http.Request, it factory.Item) {
 	var body struct {
 		Budget float64     `json:"budget"`
@@ -917,13 +938,7 @@ func (h *Handler) raiseBudget(w http.ResponseWriter, r *http.Request, it factory
 	var budgetRefused error
 	var atCap *factory.Item // the job as its cap question stood, when the raise resumes it
 	err := h.recordAction(r, it, record.BudgetChanged, fmt.Sprintf("$%.2f", body.Budget), func() error {
-		// Make the budget and its grant visible together before waking the runner.
-		fc := h.config.FactoryMeter
-		if fc != nil {
-			fc.state.mu.Lock()
-			defer fc.state.mu.Unlock()
-		}
-		err := h.config.Store.UpdateBudgetExpected(it.ID, revision, func(cur *factory.Item) error {
+		return h.updateJobBudget(it.ID, revision, func(cur *factory.Item) error {
 			if factory.JobState(*cur) == api.StateDone || cur.State == factory.StateDismissed {
 				return factory.EditRefusal{Cause: errors.New("finished or dropped jobs cannot change budget")}
 			}
@@ -944,10 +959,6 @@ func (h *Handler) raiseBudget(w http.ResponseWriter, r *http.Request, it factory
 			}
 			return nil
 		})
-		if err == nil && fc != nil {
-			err = fc.state.budgetLocked(it.ID, body.Budget)
-		}
-		return err
 	})
 	if budgetRefused != nil {
 		h.fail(w, 422, budgetRefused.Error())

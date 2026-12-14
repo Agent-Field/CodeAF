@@ -775,6 +775,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, request *call) {
 
 	ctx, stop := s.callContext(r.Context())
 	defer stop()
+	if ceiling > 0 {
+		// The reservation covers the entire reply, including reasoning.
+		if request.outputCap <= 0 {
+			request.options = append(request.options, ai.WithMaxTokens(defaultOutputCap))
+		}
+		ctx = provider.WithFixedOutputLimit(ctx)
+	}
 	out := &reply{w: w, stream: request.stream, id: "gen-" + mustMint(12), created: time.Now().Unix()}
 	bill := &tally{quote: request.quote}
 	catch := &catcher{}

@@ -272,6 +272,9 @@ func (c *Client) ceilingFor(request *ai.Request, knobs callKnobs) (int, bool) {
 	if request.MaxTokens == nil || knobs.relaxed.has(relaxMaxTokens) {
 		return 0, false
 	}
+	if knobs.fixedOutput {
+		return *request.MaxTokens, true
+	}
 	model := c.modelFor(request)
 	sent, budget := EffortNone, 0
 	if !knobs.relaxed.has(relaxReasoning) {

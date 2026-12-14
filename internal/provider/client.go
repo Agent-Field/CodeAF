@@ -382,7 +382,21 @@ func (c *Client) ExecuteToolCallLoop(
 // full before anyone looks at it.
 const maxResponseBytes = 64 << 20
 
+type fixedOutputLimitKey struct{}
+
+// WithFixedOutputLimit makes max_tokens include reasoning. A metered call
+// cannot enlarge or drop the limit, or buy another reply after hitting it.
+func WithFixedOutputLimit(ctx context.Context) context.Context {
+	return context.WithValue(ctx, fixedOutputLimitKey{}, true)
+}
+
+func fixedOutputLimit(ctx context.Context) bool {
+	fixed, _ := ctx.Value(fixedOutputLimitKey{}).(bool)
+	return fixed
+}
+
 type callKnobs struct {
+	fixedOutput   bool
 	quotedPrice   *maxPrice
 	quotedAttempt *bool
 	cacheKey      string
@@ -502,6 +516,7 @@ func (k callKnobs) carriesTheDemand() bool {
 
 func knobsFrom(ctx context.Context) callKnobs {
 	knobs := callKnobs{
+		fixedOutput:   fixedOutputLimit(ctx),
 		cacheKey:      CacheKeyFrom(ctx),
 		transient:     transientMessages(ctx),
 		effort:        effortFrom(ctx),
@@ -1119,7 +1134,7 @@ func (c *Client) CompleteWithMessages(ctx context.Context, messages []ai.Message
 	// the answer taught; the decision to do it twice is made here.
 	// A quoted call already spent its only admitted request. Preserve the
 	// response and its usage so the caller can settle that paid receipt.
-	if relearned && c.config.quotedTokens == 0 {
+	if relearned && c.config.quotedTokens == 0 && !fixedOutputLimit(ctx) {
 		// Bank the superseded answer before another request can fail or be cut.
 		// Its usage must not be folded into the final answer's context size.
 		noteDiscardedUsage(ctx, response)

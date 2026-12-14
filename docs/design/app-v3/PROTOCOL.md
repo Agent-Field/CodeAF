@@ -8208,7 +8208,8 @@ a codeaf project, page or result; the engine does not bind meetings to work.
   differs from the previous approval. Live registrations on a machine must
   agree on the model pin. Workers refresh the pin on each pull with
   `X-Codeaf-Retry-Model`. Empty means Auto. Older workers omit the header
-  and keep their attachment pin. The estimate binds the route and approval keeps it
+  and keep their attachment pin unless the app knows the direct runner's
+  current Task models policy. The estimate binds the route and approval keeps it
   for subsequent leases. Hosted approval returns 409 while a model call for
   this run is outstanding. Retry after it finishes if the estimate is still valid.
   The hosted job cap becomes prior spending plus the approved allowance.
@@ -8221,7 +8222,8 @@ a codeaf project, page or result; the engine does not bind meetings to work.
   an enforcing runner can take the queued prove round. The job retains
   its existing spend and budget. Refresh `factory.job` after the receipt.
   Hosted Send back is unavailable. The server leaves `can.proof_send_back`
-  false and returns 409 for both estimate and approval.
+  false and returns 409 for estimate, approval and the legacy native
+  `request_changes` action. AgentField pauses keep their own approval flow.
 - The Factory spending read and set support optional
   `repo_daily_caps_usd` (lowercase owner/repo to USD) and `weekly_limit_usd`
   (USD). The first replaces the cap map. Null clears either setting. Zero

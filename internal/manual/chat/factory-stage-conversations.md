@@ -598,7 +598,8 @@ blindly replayed: their recorded outcomes and commit authority must be reconcile
 Choose a model the server and a ready runner for this job allow. A runner must
 check for work and support retries. A server runner also needs your GitHub
 access. After you change Task models, the runner updates its model choice
-when it next checks for work. If no models are available, check the runner with the
+when it next checks for work. For older local runners, the app uses the current
+Task models setting. If no models are available, check the runner with the
 working folder, its model settings and your organization sign-in.
 “Runners on the same machine use different models” means live registrations
 disagree. Set them to the same model or wait for the old runner to go offline.
@@ -613,16 +614,23 @@ runner. A change of route invalidates an estimate.
 If an organization step failed with “this provider request has no enforceable
 quote ceiling” before the upgrade, choose **Try again** and approve a new
 estimate. When the job's receipts confirm the organization runner, approval
-clears its unused quote.
+clears its unused quote. This also works for a chat handed off with **Start now**.
+
+## Try again spending limits, Continue and Bring back on hosted runners
 
 Approve only the additional amount you want to spend. It must fit the remaining
 budget. On an organization runner, $2 spent plus a $1 allowance sets a $3 job
 cap. If a model call is still running, wait for it to finish and approve
 again. Get a fresh estimate if yours expires. Approval gives the runner fresh
 model access under current limits. Charges count even if the runner disconnected
-before reporting them. Raising an exhausted job budget restores model access
-up to the new cap. Organization limits still apply.
-A runner calling OpenRouter directly enforces the approved quote.
+before reporting them. When a request omits its output limit, the server
+reserves and enforces a limit of 4,096 tokens, including reasoning.
+
+Choosing **Continue** at the spending limit raises the job budget and restores
+model access up to the new cap. Organization limits still apply. Bills cleared
+by **Bring back** count toward organization spending only, even if you brought
+the job back before upgrading. A runner calling OpenRouter directly enforces
+the approved quote.
 
 ## Send back a proof on a hosted or local runner
 

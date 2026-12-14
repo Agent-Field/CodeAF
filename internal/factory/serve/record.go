@@ -159,11 +159,12 @@ func (h *Handler) recordedID(door func(int) error, kind string) jobAction {
 	}
 }
 
-func (h *Handler) recordedWords(door func(int, string) error, kind string) jobAction {
-	return func(w http.ResponseWriter, r *http.Request, it factory.Item) {
-		if words, ok := h.words(w, r, it, "request_changes"); ok {
-			h.finish(w, h.recordAction(r, it, kind, words, func() error { return door(it.ID, words) }))
-		}
+func (h *Handler) requestChanges(w http.ResponseWriter, r *http.Request, it factory.Item) {
+	if h.refuseHostedProof(w, it) {
+		return
+	}
+	if words, ok := h.words(w, r, it, "request_changes"); ok {
+		h.finish(w, h.recordAction(r, it, record.RequestChanges, words, func() error { return h.seam.SendBack(it.ID, words) }))
 	}
 }
 

@@ -984,10 +984,10 @@ spend place. What the whole run came to is on its row, its landed card once open
 and the chat's `tasks` tool (`#3 · … · done · ran 22m 51s · $2.30 · via senior-dev`).
 Before forwarding a call, codeaf reserves the larger estimate from the requested model
 and its possible fallback seat when both have known prices, using the request's input size
-and output cap (4,096 output tokens when none is named); if either price is unknown, it
-uses the unpriced bound. It refuses a call whose estimate would cross the run's dollar
-ceiling. In-flight calls can
-finish above their estimates, so the final spend can exceed the ceiling by a call's cost.
+and output cap. With a dollar ceiling, codeaf sets a limit of 4,096 output tokens
+when the request omits one. If either price is unknown, it uses the unpriced bound.
+It refuses a call whose estimate would cross the run's dollar ceiling. In-flight calls
+can finish above their estimates, so the final spend can exceed the ceiling by a call's cost.
 The refusal says `the run's dollar ceiling of $5.00 is reached ($5.04 spent), so codeaf made no call`;
 the shown spend is the money already charged, not the reserved estimate. A refused call ends senior-dev's turn; it runs the project's build and tests on
 the tree it has, and ends there, and the task says

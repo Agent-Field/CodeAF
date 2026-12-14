@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
@@ -160,26 +161,59 @@ func TestRetryFirstApprovalCountsPreUpgradeSpending(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		db, err := sql.Open("sqlite", filepath.Join(st.Root(), WorkstreamsDB))
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = db.Exec(factoryLedgerSchema+`
-			ALTER TABLE factory_spend DROP COLUMN run;
-			ALTER TABLE factory_spend DROP COLUMN job_only;
-			INSERT INTO factory_spend(at, job, service, usd) VALUES ('2026-12-01', ?, 'runner', .3)`, it.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := db.Close(); err != nil {
-			t.Fatal(err)
-		}
+		legacyFactoryLedger(t, st, `INSERT INTO factory_spend(at, job, service, usd) VALUES ('2026-12-01', ?, 'runner', .3)`, it.ID)
 		billed, jobOnly, err := st.FactoryRunSpend(it.ID, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if spent := factory.HostedSpent(it, billed, jobOnly); math.Abs(spent-.9) > 1e-9 || spent+.4 <= it.Cap {
 			t.Errorf("reported $%.2f: first approval sees $%.2f spent, want $0.90", reported, spent)
+		}
+	}
+}
+
+func legacyFactoryLedger(t *testing.T, st *Store, insert string, args ...any) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(st.Root(), WorkstreamsDB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(factoryLedgerSchema+`
+		ALTER TABLE factory_spend DROP COLUMN run;
+		ALTER TABLE factory_spend DROP COLUMN job_only;
+		`+insert, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRetryUpgradeKeepsBringBackBoundary(t *testing.T) {
+	for _, keepActivity := range []bool{true, false} {
+		st, err := Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		restored := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+		job := factory.Item{Title: "restored", Repo: "acme/api", Cap: 1, SpentCleared: .8,
+			ReportReceipts: []factory.WorkerReportReceipt{{Handle: factory.ServerRunnerHandle, Cleared: true,
+				Archived: true, At: restored.Add(-time.Minute), AdditionalCost: .8}}}
+		if keepActivity {
+			// This bill arrived after the final worker report.
+			job.ReportReceipts[0].At = restored.Add(-3 * time.Minute)
+			job.Note(restored, "Brought back to Backlog; earlier run cleared")
+		}
+		it, err := st.Create(job)
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacyFactoryLedger(t, st, `INSERT INTO factory_spend(at, job, service, usd) VALUES
+			('2026-12-01T11:58:00Z', ?, 'runner', .8), ('2026-12-01T12:00:00.1Z', ?, 'runner', .1)`, it.ID, it.ID)
+		billed, jobOnly, err := st.FactoryRunSpend(it.ID, it.MeterRun)
+		if err != nil || factory.HostedSpent(it, billed, jobOnly) != .1 {
+			t.Errorf("activity=%t: restored bills = %g, job only = %g, %v", keepActivity, billed, jobOnly, err)
+		}
+		if total, err := st.FactoryJobSpend(it.ID); err != nil || total.USD != .9 {
+			t.Errorf("whole ledger = %+v, %v", total, err)
 		}
 	}
 }

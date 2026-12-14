@@ -583,7 +583,7 @@ func (c *Client) relaxationPlan(request *ai.Request, knobs callKnobs, model stri
 	if c.resolveEffort(model, knobs.effort) != EffortNone {
 		plan = append(plan, rung(relaxReasoning))
 	}
-	if request.MaxTokens != nil {
+	if request.MaxTokens != nil && !knobs.fixedOutput {
 		plan = append(plan, rung(relaxMaxTokens))
 	}
 	if request.ResponseFormat != nil {

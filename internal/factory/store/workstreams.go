@@ -173,15 +173,9 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
-	for _, col := range []struct{ name, kind string }{{"run", "INTEGER"}, {"job_only", "REAL"}} {
-		var exists bool
-		if err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('factory_spend') WHERE name=?)`, col.name).Scan(&exists); err == nil && !exists {
-			_, err = db.Exec(`ALTER TABLE factory_spend ADD COLUMN ` + col.name + " " + col.kind + ` NOT NULL DEFAULT 0`)
-		}
-		if err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("the factory ledger cannot be opened: %w", err)
-		}
+	if err := workstreamTx(db, st.migrateFactoryLedger); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("the factory ledger cannot be opened: %w", err)
 	}
 	if err := addPageVersionsBasedOn(db); err != nil {
 		_ = db.Close()

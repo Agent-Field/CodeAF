@@ -63,7 +63,7 @@ func TestAnIdlePullForgetsARestartedRunnersOldRows(t *testing.T) {
 	}
 	// The live process keeps pulling; the old one is never heard again.
 	now = now.Add(lease.OfflineAfter + heardSaveEvery + time.Second)
-	s.heard(lease.Worker{ID: "w-fresh"}, now)
+	s.heard(registeredWorker{Worker: lease.Worker{ID: "w-fresh"}}, now)
 	h.sweepQuietRunners(lease.Worker{ID: "w-fresh", Handle: "sam", Machine: "studio"})
 	if _, ok := s.credentials[old]; ok {
 		t.Fatal("the restarted runner's old row was kept")

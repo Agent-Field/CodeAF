@@ -17,10 +17,11 @@ const DefaultReadCost = 0.0005
 
 // The activity words, spelled once so a writer and a test cannot drift.
 const (
-	EventArrived = "arrived from github"
-	EventChanged = "changed on github"
-	EventRead    = "read"
-	EventTalked  = "talked"
+	EventBroughtBack = "Brought back to Backlog; earlier run cleared"
+	EventArrived     = "arrived from github"
+	EventChanged     = "changed on github"
+	EventRead        = "read"
+	EventTalked      = "talked"
 )
 
 // Note appends one event to the item's activity and keeps at most

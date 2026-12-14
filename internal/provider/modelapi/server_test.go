@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -353,6 +354,37 @@ func TestConcurrentCallsReserveTheCeilingBeforeForwarding(t *testing.T) {
 	}
 	if refused == 0 {
 		t.Fatal("all eight calls were forwarded")
+	}
+}
+
+func TestCeilingForwardsQuotedDefaultOutputLimit(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var req struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.MaxTokens != 4096 {
+			t.Errorf("upstream max_tokens = %d, want the quoted 4096 including reasoning, %v", req.MaxTokens, err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"model":"priced/model","choices":[{"finish_reason":"length","message":{"role":"assistant","content":""}}],"usage":{"prompt_tokens":10,"completion_tokens":4096,"cost":0.4096}}`)
+	}))
+	defer upstream.Close()
+	client, err := provider.NewClient(provider.Config{Model: "priced/model", BaseURL: upstream.URL, APIKey: "test",
+		ReasoningProfile: func(string) (provider.ReasoningProfile, bool) {
+			return provider.ReasoningProfile{Mandatory: true, Default: "high"}, true
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, api := open(t, modelapi.Config{
+		CompleterFor: func(string) modelapi.Completer { return client }, Ceiling: .50,
+		ModelPrice: func(string) (float64, float64, bool) { return 0, .0001, true },
+	})
+	body := `{"model":"priced/model","messages":[{"role":"user","content":"hi"}]}`
+	if status, payload := post(t, api, api.Token, body); status != http.StatusOK || calls.Load() != 1 {
+		t.Fatalf("completion = %d: %s, upstream calls = %d", status, payload, calls.Load())
 	}
 }
 

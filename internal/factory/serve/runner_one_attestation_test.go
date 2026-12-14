@@ -54,7 +54,7 @@ func TestARunnerWithMixedRegistrationsReadsOneAttestation(t *testing.T) {
 	register(true)
 	f.now = f.now.Add(time.Minute)
 	// The older registration is heard from last.
-	f.h.workers.heard(lease.Worker{ID: old.WorkerID}, f.now)
+	f.h.workers.heard(registeredWorker{Worker: lease.Worker{ID: old.WorkerID}}, f.now)
 
 	var list api.Runners
 	if w := call("GET", "/v1/runners", "", ""); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Runners) != 1 {

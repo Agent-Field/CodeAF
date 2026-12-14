@@ -2,9 +2,13 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
 // ── THE FACTORY LEDGER ─────────────────────────────────────────────────────
@@ -80,6 +84,68 @@ CREATE INDEX IF NOT EXISTS factory_spend_at ON factory_spend (at);
 CREATE INDEX IF NOT EXISTS factory_spend_job ON factory_spend (job);
 CREATE UNIQUE INDEX IF NOT EXISTS factory_spend_key ON factory_spend (key) WHERE key <> '';
 `
+
+// Add the run column and separate cleared bills in the same transaction.
+// Existing job documents start at run zero. Negative runs count only in totals.
+func (st *Store) migrateFactoryLedger(tx *sql.Tx) error {
+	var legacy bool
+	for _, col := range []struct{ name, kind string }{{"run", "INTEGER"}, {"job_only", "REAL"}} {
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('factory_spend') WHERE name=?)`, col.name).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			if _, err := tx.Exec(`ALTER TABLE factory_spend ADD COLUMN ` + col.name + " " + col.kind + ` NOT NULL DEFAULT 0`); err != nil {
+				return err
+			}
+			legacy = legacy || col.name == "run"
+		}
+	}
+	if !legacy {
+		return nil
+	}
+	rows, err := tx.Query(`SELECT DISTINCT job FROM factory_spend WHERE job > 0`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	cleared := map[int]time.Time{}
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		doc, err := st.read(st.ItemPath(id))
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, event := range doc.Item.Activity {
+			if event.What == factory.EventBroughtBack && event.At.After(cleared[id]) {
+				cleared[id] = event.At
+			}
+		}
+		// Activity rolls off. A cleared receipt still proves a lower bound.
+		for _, receipt := range doc.Item.ReportReceipts {
+			if receipt.Cleared && receipt.At.After(cleared[id]) {
+				cleared[id] = receipt.At
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for id, at := range cleared {
+		// Strip the UTC suffix so a fractional second sorts after its whole second.
+		cutoff := strings.TrimSuffix(at.UTC().Format(time.RFC3339Nano), "Z")
+		if _, err := tx.Exec(`UPDATE factory_spend SET run = -1 WHERE job = ? AND rtrim(at, 'Z') <= ?`, id, cutoff); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // AddFactoryCall keeps one Factory call, once per key.
 func (st *Store) AddFactoryCall(c FactoryCall) error {

@@ -17,6 +17,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	factoryclient "github.com/Agent-Field/codeaf/internal/factory/client"
 	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
+	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/provider/modelapi"
@@ -34,6 +35,8 @@ type retryJob struct {
 func newRetryJob(t *testing.T, job factory.Item, hosted bool) retryJob {
 	t.Helper()
 	rg := newFactoryRig(t)
+	doors := lease.NewDoors(rg.h.workers.desk)
+	rg.seam.Answer, rg.seam.SendBack = doors.Answer, doors.SendBack
 	rg.seam.Edit = factory.LocalSeam(rg.st, rg.now).Edit
 	rg.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .01, nil }
 	rg.cfg.GitHubClientID, rg.cfg.GitHubHTTPClient = "client", (&fakeGitHub{t: t}).client()
@@ -174,14 +177,18 @@ func TestJobRetryUsesTheRunnersBudget(t *testing.T) {
 		hosted bool
 		cap    float64
 	}{
-		{"legacy hosted quote", true, .21}, {"hosted", true, 3}, {"hosted capped grant", true, .015},
+		{"legacy hosted quote", true, .21}, {"hosted chat handoff", true, .21},
+		{"hosted", true, 3}, {"hosted capped grant", true, .015},
 		{"hosted organization limit", true, .015},
 		{"local OpenRouter", false, 3}, {"no GitHub access", false, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			job := factory.Item{Cap: tc.cap, SpentBefore: .01}
-			if tc.name == "legacy hosted quote" {
+			if tc.name == "legacy hosted quote" || tc.name == "hosted chat handoff" {
 				job.ModelQuote = &factory.JobModelQuote{ID: "old", Model: retryTestModel, BeforeUSD: .01, USD: .2}
+				if tc.name == "hosted chat handoff" {
+					job.ModelQuote.Model = ""
+				}
 				job.Failure = &factory.Failure{Step: "write", Code: factory.CodeToolError, Detail: provider.ErrQuoteUnsupported.Error()}
 				job.ReportReceipts = []factory.WorkerReportReceipt{{Machine: "host", Handle: factory.ServerRunnerHandle}}
 			}
@@ -236,6 +243,19 @@ func TestJobRetryUsesTheRunnersBudget(t *testing.T) {
 				t.Errorf("past cap = %d, upstream calls = %d", w.Code, j.upstreamCalls())
 			}
 		})
+	}
+}
+
+func TestHostedHandoffNeedsUnusedQuoteAndRunnerReceipt(t *testing.T) {
+	j := newRetryJob(t, factory.Item{Cap: 1}, true)
+	for _, q := range []factory.JobModelQuote{{Hold: "pending"}, {ChargedUSD: .01}, {}} {
+		it := factory.Item{Assignee: "abir", WorktreeMachine: "host", ModelQuote: &q}
+		if q.Hold != "" || q.ChargedUSD != 0 {
+			it.ReportReceipts = []factory.WorkerReportReceipt{{Handle: factory.ServerRunnerHandle}}
+		}
+		if _, _, refusal := j.h.retryModels(it); refusal != previousRoute {
+			t.Errorf("handoff %+v: refusal = %q", q, refusal)
+		}
 	}
 }
 
@@ -476,6 +496,15 @@ func TestRetryFirstApprovalCountsJobOnlyAndDoorCharges(t *testing.T) {
 }
 
 func TestRetryRaiseBudgetRestoresAccess(t *testing.T) {
+	checkRetryBudgetAccess(t, "/raise_budget", map[string]float64{"budget": 2})
+}
+
+func TestRetryContinueRestoresAccess(t *testing.T) {
+	checkRetryBudgetAccess(t, "/answer", map[string]string{"choice": "continue"})
+}
+
+func checkRetryBudgetAccess(t *testing.T, path string, body any) {
+	t.Helper()
 	j := newRetryJob(t, factory.Item{Cap: 1}, true)
 	j.approve(t, 1)
 	j.reopenGrant(t)
@@ -486,8 +515,13 @@ func TestRetryRaiseBudgetRestoresAccess(t *testing.T) {
 	if err := j.worker.Report(t.Context(), pull.Lease.ID, api.WorkerReport{Cost: 1, Question: &api.Question{Kind: "cap", Text: "Raise the budget?"}}); err != nil {
 		t.Fatal(err)
 	}
-	j.do(t, "abir", "POST", j.path+"/raise_budget", -1, map[string]float64{"budget": 2}, 200, nil)
-	j.checkCall(t, 10000, 200)
+	j.do(t, "abir", "POST", j.path+path, -1, body, 200, nil)
+	it, err := j.st.Get(j.id)
+	if err != nil || it.Cap <= 1 {
+		t.Fatalf("raised budget = %g, %v", it.Cap, err)
+	}
+	j.cost = it.Cap - 1
+	j.checkCall(t, int(j.cost*10000), 200)
 	j.checkCall(t, 1, 402)
 }
 
@@ -542,10 +576,13 @@ func TestHostedProofSendBackUnavailable(t *testing.T) {
 		t.Error("offered hosted Send back")
 	}
 	body := map[string]any{"rev": job.Version, "model": retryTestModel, "cap_usd": .2, "words": "Show the tests"}
-	for _, suffix := range []string{"/estimate", ""} {
-		w := j.send(j.tokens["abir"], "POST", j.path+"/proof/send-back"+suffix, body)
+	for suffix, input := range map[string]any{
+		"/proof/send-back/estimate": body, "/proof/send-back": body,
+		"/request_changes": map[string]string{"words": "Show the tests"},
+	} {
+		w := j.send(j.tokens["abir"], "POST", j.path+suffix, input)
 		if w.Code != 409 || !strings.Contains(w.Body.String(), "Sending a proof back isn't available on the organization's runners yet. Try again works.") {
-			t.Errorf("send-back%s = %d %s", suffix, w.Code, w.Body)
+			t.Errorf("%s = %d %s", suffix, w.Code, w.Body)
 		}
 	}
 	if it, rev, err := j.st.GetWithRevision(j.id); err != nil || rev != job.Version || it.State != factory.StateLanded {
@@ -658,4 +695,34 @@ func TestLocalProofKeepsDirectQuoteAfterHostedRunnerSleeps(t *testing.T) {
 		t.Fatalf("local proof = %v, cap %g, %v", it.ModelQuote, it.Cap, err)
 	}
 	j.pull(t)
+}
+
+func TestOlderDirectRunnerUsesLiveTaskModel(t *testing.T) {
+	for _, action := range []string{"/retry", "/proof/send-back"} {
+		t.Run(strings.TrimPrefix(action, "/"), func(t *testing.T) {
+			job := factory.Item{Cap: 1}
+			if action == "/proof/send-back" {
+				job.State = factory.StateLanded
+			}
+			j := newRetryJob(t, job, false)
+			// The worker attached on the old model and sends no refresh header.
+			const next = "test/next"
+			j.h.config.RunnerModels = func() factory.RunnerModels { return factory.RunnerModels{OneModel: true, Launch: next} }
+			var view api.Job
+			j.do(t, "abir", "GET", j.path, -1, nil, 200, &view)
+			body := map[string]any{"rev": view.Version, "model": next, "cap_usd": .1}
+			if action == "/proof/send-back" {
+				body["words"] = "Show the tests"
+			} else if !slices.Equal(view.RetryModels, []string{next}) {
+				t.Errorf("retry models = %v, want %s", view.RetryModels, next)
+			}
+			var q api.TaskRetryEstimate
+			j.do(t, "abir", "POST", j.path+action+"/estimate", -1, body, 200, &q)
+			body["quote_id"] = q.QuoteID
+			j.do(t, "abir", "POST", j.path+action, -1, body, 200, nil)
+			if quote := api.ToItem(j.pull(t).Job).ModelQuote; quote == nil || quote.ID != q.QuoteID || quote.Model != next {
+				t.Fatalf("direct quote = %+v", quote)
+			}
+		})
+	}
 }

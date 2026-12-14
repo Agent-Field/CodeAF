@@ -78,8 +78,7 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		}
 		model, hosted := body.Model, false
 		if proof {
-			if h.hostedProof(it) {
-				h.fail(w, http.StatusConflict, "Sending a proof back isn't available on the organization's runners yet. Try again works.")
+			if h.refuseHostedProof(w, it) {
 				return
 			}
 			model = h.textModel(model)
@@ -245,6 +244,14 @@ func quoteCapableJob(it factory.Item) bool {
 	return true
 }
 
+func (h *Handler) refuseHostedProof(w http.ResponseWriter, it factory.Item) bool {
+	if !h.hostedProof(it) {
+		return false
+	}
+	h.fail(w, http.StatusConflict, "Sending a proof back isn't available on the organization's runners yet. Try again works.")
+	return true
+}
+
 // A direct proof can be quoted before its worker connects. Refuse a hosted
 // job even when the original runner has since gone offline.
 func (h *Handler) hostedProof(it factory.Item) bool {
@@ -306,10 +313,22 @@ func (h *Handler) liveRetrySlot(row registeredWorker, cutoff time.Time) bool {
 	return !row.Asleep && row.Needs == "" && row.Last.After(cutoff) && h.workerSessionLive(row)
 }
 
+// Older direct workers reload Task models when opening a conversation.
+func (row *registeredWorker) retryModel(local factory.RunnerModels) string {
+	if !row.ModelRefreshed && !lease.ServerRunner(row.Worker) && local.Launch != "" {
+		if local.OneModel {
+			return local.Launch
+		}
+		return ""
+	}
+	return row.Model
+}
+
 // A conflicting registration can arrive after approval, even during a long poll.
-func (h *Handler) retryPinsAgreeLocked(current registeredWorker, solo bool, cutoff time.Time) bool {
+func (h *Handler) retryPinsAgreeLocked(current registeredWorker, local factory.RunnerModels, solo bool, cutoff time.Time) bool {
+	model := current.retryModel(local)
 	for _, row := range h.workers.credentials {
-		if row.Model != current.Model && row.retryMachine(solo) == current.retryMachine(solo) && h.liveRetrySlot(row, cutoff) {
+		if row.retryModel(local) != model && row.retryMachine(solo) == current.retryMachine(solo) && h.liveRetrySlot(row, cutoff) {
 			return false
 		}
 	}
@@ -332,6 +351,10 @@ func (h *Handler) retryModels(it factory.Item) ([]string, bool, string) {
 		model                   string
 		server, ready, conflict bool
 	}
+	var local factory.RunnerModels
+	if h.config.RunnerModels != nil {
+		local = h.config.RunnerModels()
+	}
 	machines := map[[2]string]machine{}
 	h.workers.mu.RLock()
 	for _, row := range h.workers.credentials {
@@ -342,21 +365,20 @@ func (h *Handler) retryModels(it factory.Item) ([]string, bool, string) {
 		}
 		key := row.retryMachine(solo)
 		m, seen := machines[key]
-		m.conflict = m.conflict || seen && m.model != row.Model
+		model := row.retryModel(local)
+		m.conflict = m.conflict || seen && m.model != model
 		m.ready = m.ready || row.RetryReady
-		m.server, m.model = lease.ServerRunner(w), row.Model
+		m.server, m.model = lease.ServerRunner(w), model
 		machines[key] = m
 	}
 	h.workers.mu.RUnlock()
 
 	pin := h.textModel("")
-	if h.config.RunnerModels != nil {
-		if local := h.config.RunnerModels(); local.OneModel && local.Launch != "" {
-			if pin != "" && pin != local.Launch {
-				return []string{}, false, unavailable
-			}
-			pin = local.Launch
+	if local.OneModel && local.Launch != "" {
+		if pin != "" && pin != local.Launch {
+			return []string{}, false, unavailable
 		}
+		pin = local.Launch
 	}
 	if !factory.ModelID(pin) {
 		return []string{}, false, unavailable
@@ -397,11 +419,11 @@ func (h *Handler) retryModels(it factory.Item) ([]string, bool, string) {
 			return []string{}, false, previousRoute
 		}
 	}
-	// Older approvals attached a direct quote even to a server runner.
+	// Older retries and chat handoffs gave server runners a direct quote.
 	// Its pre-call receipt identifies that route. Only a new approval
 	// can discard the unused quote, never a pull of the old job.
 	if q := it.ModelQuote; hosted && q != nil {
-		if !serverReceipt || q.Model == "" || q.Hold != "" || q.ChargedUSD != 0 {
+		if !serverReceipt || q.Hold != "" || q.ChargedUSD != 0 {
 			return []string{}, false, previousRoute
 		}
 	} else if prior, approved := it.RetryRoute(); approved && hosted != prior {
