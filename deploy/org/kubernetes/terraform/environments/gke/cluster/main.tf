@@ -22,6 +22,7 @@ module "cluster" {
   backup_enabled              = var.backup_enabled
   backup_retain_days          = var.backup_retain_days
   manage_node_iam             = var.manage_node_iam
+  runner_pool                 = var.runner_pool
 }
 output "cluster_name" { value = module.cluster.cluster_name }
 output "zone" { value = module.cluster.zone }
@@ -29,3 +30,4 @@ output "project_id" { value = module.cluster.project_id }
 output "ingress_ips" { value = module.cluster.ingress_ips }
 output "ingress_ip_names" { value = module.cluster.ingress_ip_names }
 output "node_iam_grant_command" { value = module.cluster.node_iam_grant_command }
+output "runner_placement" { value = module.cluster.runner_placement }

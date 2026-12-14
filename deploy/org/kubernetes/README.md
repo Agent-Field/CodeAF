@@ -273,6 +273,8 @@ a pinned image tag, per-image references and service resources.
 | `sweAf.multiInstance` | False; multiple replicas require explicit true **and** an AgentField control plane with node instances. Today's second swe-planner replaces the first node link. |
 | `sweAf.gomaxprocs`, `maxConcurrent` | 2 and 2; `GOMAXPROCS` and `AFORGE_MAX_CONCURRENT` bound runtime work. <!-- legacy-name: upstream runtime identifier. --> The former doubled builds per container in the design study's stress test. |
 | `sessionhost.enabled` | False; explicitly opt in only on a cluster that passes its fencing probe. |
+| `runner.seccompProfile` | `RuntimeDefault`. A runner refuses every factory step until its nodes have Landlock and this profile allows user namespaces: `Unconfined`, or `Localhost` with `localhostProfile`. Only the runner's may change; see "Runners and the fence". |
+| `<service>.nodeSelector`, `tolerations` | Empty. Place a service on a node pool, e.g. runners on a pool whose kernel has Landlock. `stub` places both stubs. |
 | `stub.enabled`, `stub.git.enabled` | False/false. Local model stub on; optional git host is a separate switch requiring `GITSTUB_TOKEN` in the Secret. Stub endpoints/models override the production settings, spending nothing. |
 | `networkPolicy.enabled`, `extraPrivateCidrs` | True, empty list. Add non-RFC1918 Pod/Service/private CIDRs to internet-rule exclusions. |
 | `expose.type` | `none`, `nodePort`, `loadBalancer` or `ingress`. No public exposure by default. |
@@ -301,7 +303,7 @@ also use StatefulSets, so every ordinal has a private home/workspace claim. Runn
 Published entrypoints briefly run as root to own fresh volumes, then become uid
 10001 (codeaf roles), 65532 (AgentField), 10002 (SWE) or 10003 (PR). This preserves
 the images' startup contract; a Restricted Pod Security namespace will reject these
-root-starting images. Containers use RuntimeDefault seccomp and disallow privilege escalation. No pod
+root-starting images. Containers use RuntimeDefault seccomp (a runner may set its own; see "Runners and the fence") and disallow privilege escalation. No pod
 gets a Kubernetes service-account token. Sessionhost
 stays root with **only SETUID, SETGID, CHOWN, KILL, SETPCAP**, `cap_drop=ALL`, and
 `CODEAF_SESSIONHOST_REQUIRE=uid+fence`. There is no privileged pod, host networking,
@@ -332,6 +334,42 @@ pod_uid=$(kubectl -n codeaf-org get pod swe-af-0 -o jsonpath='{.metadata.uid}')
 docker exec k3d-codeaf-org-server-0 cat "/sys/fs/cgroup/kubepods/burstable/pod${pod_uid}/pids.max"
 ```
 
+## Runners and the fence
+
+A factory step's commands run under codeaf's whole fence: **Landlock and user namespaces**. The fence keeps a
+step's commands out of the factory's own records on the runner, beside the job's worktree. Where a runner can
+apply only part of it, or none, it refuses the step with the reason, and no command runs. Two things stand in the
+way on a default cluster:
+
+- **The node's kernel needs Landlock.** GKE's default node image (Container-Optimized OS) has none. GKE's Ubuntu
+  image has it (Landlock ABI 4 on 6.8 kernels is enough for a runner; hosted chats need more). Docker Desktop's
+  LinuxKit kernels have none either, so local k3d runners refuse steps.
+- **The container needs user namespaces.** RuntimeDefault seccomp refuses them. Set `runner.seccompProfile` to
+  `Unconfined`, or to a `Localhost` profile that is the runtime default plus `unshare` and `clone` with namespace
+  flags. Only the runner's profile may change; the chart refuses any other service's.
+
+`Unconfined` widens what a step's commands can ask of the node's kernel. Keep runners on nodes of their own, so a
+kernel escape from a step reaches runners and not the organization server and its keys. The GKE cluster root's
+`runner_pool` creates that pool (Ubuntu, labelled and tainted `codeaf.dev/pool=runner`); its output
+`runner_placement` is the app root's `overrides.runner`:
+
+```hcl
+overrides = { runner = {
+  nodeSelector   = { "codeaf.dev/pool" = "runner" }
+  tolerations    = [{ key = "codeaf.dev/pool", operator = "Equal", value = "runner", effect = "NoSchedule" }]
+  seccompProfile = { type = "Unconfined" }
+} }
+```
+
+Check a runner after it starts. The sessionhost's probe reports the fence this kernel and container allow; a
+runner needs `"fence_mode": "full"` (the probe's other fields are about hosted chats, and it needs a throwaway
+secret to start):
+
+```sh
+kubectl -n codeaf-org exec runner-0 -- sh -c \
+  'CODEAF_SESSIONHOST_SECRET=$(head -c 24 /dev/urandom | base64) codeaf sessionhost probe' | grep fence_mode
+```
+
 ## GCP costs and guardrails
 
 Defaults create a **zonal Standard** cluster, a VPC-native subnet, no default node
@@ -354,6 +392,8 @@ nodes' image pulls/internet access. It leaves the API endpoint public for access
 from your workstation; production API access restrictions need your network plan.
 
 The max-node cap is six; max_nodes cannot exceed it, and min must not exceed max.
+`runner_pool` (off by default) adds a second autoscaling pool, e2-standard-4 **min 1 / max 2**, billed like the
+first; the two pools' max_nodes together must stay within the cap.
 Only e2-standard-2/4/8 are accepted unless
 `allow_unlisted_machine_type=true` is explicitly set. `app=codeaf-org`, `env` and
 `owner` label the cluster and nodes; GCP networks, subnets, routers and service

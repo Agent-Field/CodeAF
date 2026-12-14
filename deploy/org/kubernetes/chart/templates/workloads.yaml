@@ -13,6 +13,9 @@
 {{- if and (eq $name "swe-af") (gt $replicas 1) (not $v.multiInstance) -}}
 {{- fail "sweAf.multiInstance must be true for multiple replicas: AgentField must support node instances or a second swe-planner replaces the first link" -}}
 {{- end -}}
+{{- if and (ne $name "runner") (hasKey $v "seccompProfile") -}}
+{{- fail (printf "%s.seccompProfile is not a setting: only the runner's profile may allow user namespaces, which its factory-step fence needs; every other service keeps RuntimeDefault" $def.valueKey) -}}
+{{- end -}}
 {{- if $enabled }}
 {{- $env := deepCopy $def.env -}}
 {{- if $v.env -}}
@@ -75,6 +78,12 @@ spec:
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
+      {{- with $v.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: {{ $name }}
           image: {{ include "org.image" (dict "root" $root "name" $def.image) | quote }}
@@ -95,7 +104,11 @@ spec:
             runAsGroup: 0
             {{- end }}
             allowPrivilegeEscalation: false
+            {{- if eq $name "runner" }}
+            seccompProfile: {{ toJson (default (dict "type" "RuntimeDefault") $v.seccompProfile) }}
+            {{- else }}
             seccompProfile: {type: RuntimeDefault}
+            {{- end }}
           resources:
             {{- toYaml (default $root.Values.resources $v.resources) | nindent 12 }}
           env:
