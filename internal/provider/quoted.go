@@ -49,6 +49,11 @@ func (c *Client) completeQuotedRequest(ctx context.Context, request *ai.Request,
 	if response.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorPeek))
 		refusal := apiError(response.StatusCode, body)
+		// Only the Factory door signs local refusals. An upstream 402
+		// without a receipt still leaves the charge unresolved.
+		if e, ok := RefusalFrom(refusal); throughDoor && ok && e.OrgDoor && attempted != nil {
+			*attempted = false
+		}
 		var decoded servedResponse
 		var paid *ai.Response
 		if json.Unmarshal(body, &decoded) == nil {

@@ -25,6 +25,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 const workerPollLimit = 30 * time.Second
@@ -641,7 +642,12 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		}
 		floor, idle := h.idleFloor()
 		worker.ModelQuote = r.Header.Get(api.WorkerModelQuoteHeader) == "1"
-		look := idleLook{floor: floor, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned), modelQuote: worker.ModelQuote, quotedRetry: worker.QuotedRetry}
+		worker.QuotedDoor = r.Header.Get(provider.FactoryQuoteHeader) == provider.FactoryQuoteVersion
+		look := idleLook{
+			floor: floor, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned),
+			modelQuote: worker.ModelQuote, quotedRetry: worker.QuotedRetry,
+			quotedDoor: worker.QuotedDoor,
+		}
 		if idle && h.workers.lookedIdle(worker.ID, look) {
 			h.workers.mu.RUnlock()
 			wait.Reset(time.Until(deadline))
@@ -773,9 +779,9 @@ var pullLooks atomic.Int64
 // idleLook is what a look that found nothing read: the floor's files, the
 // worker's slots, consent to unassigned work and quote enforcement capabilities.
 type idleLook struct {
-	floor, takes            string
-	slots                   int
-	modelQuote, quotedRetry bool
+	floor, takes                        string
+	slots                               int
+	modelQuote, quotedRetry, quotedDoor bool
 }
 
 // idleFloor is the floor a look reads, as one directory read and one stat of

@@ -76,6 +76,10 @@ func TestFixtureReadsOverHTTP(t *testing.T) {
 		getJSON(t, s.URL+"/v1/jobs/"+strconv.Itoa(job.ID), &got)
 		// These fields are derived across the queue and do not appear in detail.
 		job.QueuePosition, job.UnassignedIntake, job.RouteRefusal = 0, false, ""
+		// Only detail carries retry choices. This fixture has no runners.
+		if job.Failure != nil {
+			job.RetryModels = []string{}
+		}
 		if got.Factory != q.Factory || !reflect.DeepEqual(got.Job, job) {
 			t.Fatalf("job %d differs from its queue row: %+v", job.ID, got)
 		}

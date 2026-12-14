@@ -35,8 +35,17 @@ func acceptModelQuote(it *factory.Item, settled *factory.JobModelQuote) (float64
 	}
 	updated := *q
 	updated.ChargedUSD = max(q.ChargedUSD, settled.ChargedUSD)
-	if q.Hold == "" || settled.Hold == factory.QuoteHoldOverrun {
+	switch {
+	case settled.Hold == factory.QuoteHoldOverrun:
 		updated.Hold = settled.Hold
+	case q.Hold == "" && settled.Hold == factory.QuoteHoldUnconfirmed:
+		// A delayed worker report can predate the door's confirmed receipt.
+		if q.DoorSpentUSD <= max(settled.DoorSpentUSD, settled.ChargedUSD) {
+			updated.Hold = settled.Hold
+		}
+	case q.Rates == nil && q.Hold == factory.QuoteHoldUnconfirmed && settled.Hold == "" && settled.ChargedUSD > q.ChargedUSD:
+		// Only a direct runner can settle its own hold. Hosted holds belong to the door.
+		updated.Hold = ""
 	}
 	it.ModelQuote = &updated
 	return updated.ChargedUSD - q.ChargedUSD, nil

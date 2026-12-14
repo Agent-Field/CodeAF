@@ -20,6 +20,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/worker"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 // memberGitHub stands in for the members' GitHub access: abir has some,
@@ -709,4 +710,36 @@ func TestServerRunnerSkipsIncompatibleRetryQuote(t *testing.T) {
 			t.Fatalf("pull on %s = %d", model, w.Code)
 		}
 	}
+}
+
+func TestHostedQuoteRequiresCurrentDoorOnPull(t *testing.T) {
+	rg := newServerRunnerOrg(t)
+	memberGitHub(t, map[string]string{"abir": "gh-abir"}, rg.h.workers)
+	attached := rg.attachServerRunner(t, testRunnerToken, 201)
+	job := rg.add(t, "abir")
+	if err := rg.st.Update(job.ID, func(it *factory.Item) error {
+		it.ModelQuote = &factory.JobModelQuote{ID: "retry", Model: "pin/approved", USD: 1, Rates: &factory.JobQuoteRates{Prompt: 10, Completion: 100}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pull := func(version string, want int) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/v1/workers/pull", nil)
+		r.Header.Set("Authorization", "Bearer "+attached.Credential)
+		r.Header.Set(api.WorkerModelQuoteHeader, "1")
+		r.Header.Set(api.QuotedRetryHeader, "1")
+		r.Header.Set(provider.FactoryQuoteHeader, version)
+		w := httptest.NewRecorder()
+		rg.h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("pull %q = %d, want %d", version, w.Code, want)
+		}
+	}
+	pull("", 204)
+	pull("openrouter-v1", 204)
+	pull(provider.FactoryQuoteVersion, 200)
+	rg.request(t, "POST", "/v1/workers/attach", testRunnerToken, api.WorkerAttach{Name: "old runner", Machine: "legacy"}, 201, &attached)
+	rg.add(t, "abir")
+	pull("", 200)
 }

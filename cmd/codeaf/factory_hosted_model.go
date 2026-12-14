@@ -32,7 +32,7 @@ type hostedAdapter struct {
 	completer modelapi.Completer
 }
 
-func hostedCompleterFor(profileDir string) func(base, key string) func(model string) modelapi.Completer {
+func hostedCompleterFor(profileDir string, pricedID func(string) string) func(base, key string) func(model string) modelapi.Completer {
 	type profile struct {
 		dir string
 		err error
@@ -77,6 +77,9 @@ func hostedCompleterFor(profileDir string) func(base, key string) func(model str
 
 			settings := config.Config{APIKey: key, BaseURL: base, ProfileDir: profile.dir, DropRefusedEffort: true}
 			configured := settings.ClientConfig(model)
+			if pricedID != nil {
+				configured.PricedID = pricedID
+			}
 			// The key belongs to this adapter alone. Construct it without
 			// handing that key to the process-wide model catalog.
 			callKey := configured.APIKey
@@ -129,6 +132,6 @@ func hostedP1Settings(hosted *serve.HostedConfig, st *store.Store, get func(stri
 			hosted.GitHosts = append(hosted.GitHosts, word)
 		}
 	}
-	hosted.CompleterFor = hostedCompleterFor(home.Dir())
+	hosted.CompleterFor = hostedCompleterFor(home.Dir(), nil)
 	return hosted.Check(st)
 }

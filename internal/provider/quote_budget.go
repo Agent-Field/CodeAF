@@ -204,9 +204,21 @@ func (c *Client) completeBudgetedRequest(ctx context.Context, q *QuoteBudget, re
 			}
 		})
 	}
+	reserved := false
+	if reserve := QuoteReservationFrom(ctx); reserve != nil {
+		amount := input + float64(maxOutput)*completionRate/1e6
+		ctx = WithRequestAttemptCheck(ctx, func(ctx context.Context) error {
+			err := reserve(ctx, amount)
+			reserved = err == nil
+			return err
+		})
+	}
 	attempted := false
 	reply, err := c.completeQuotedRequest(ctx, request, promptRate, completionRate, &attempted)
 	if !attempted {
+		if reserved && q.SaveSpend != nil {
+			err = errors.Join(err, q.SaveSpend(q.spent, nil))
+		}
 		return reply, err
 	}
 	var usage *ai.Usage
@@ -283,10 +295,24 @@ func (q *QuoteBudget) reconcileCharge(ctx context.Context, model string, usd flo
 	if !errors.Is(q.held, ErrQuoteUnconfirmed) {
 		return
 	}
+	q.held = nil
 	err := q.settle(ctx, model, &ai.Usage{Cost: &usd}, nil)
 	if err != nil && !errors.Is(err, ErrQuoteOverrun) {
 		slog.ErrorContext(ctx, "could not settle quoted provider receipt", "quote_id", q.ID, "actual_usd", usd, "error", err)
 	}
+}
+
+type quoteReservationKey struct{}
+
+// WithQuoteReservation checks the bounded request against shared limits just
+// before transport. SaveSpend releases the reservation even if nothing is sent.
+func WithQuoteReservation(ctx context.Context, reserve func(context.Context, float64) error) context.Context {
+	return context.WithValue(ctx, quoteReservationKey{}, reserve)
+}
+
+func QuoteReservationFrom(ctx context.Context) func(context.Context, float64) error {
+	reserve, _ := ctx.Value(quoteReservationKey{}).(func(context.Context, float64) error)
+	return reserve
 }
 
 type quoteBudgetContextKey struct{}

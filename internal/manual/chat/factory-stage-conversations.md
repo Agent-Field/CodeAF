@@ -594,18 +594,25 @@ blindly replayed: their recorded outcomes and commit authority must be reconcile
 
 ## Try again and Send back on a one-model runner
 
-Try again and Send back offer models that both the server and an eligible
-runner allow. If their pinned models differ and no runner matches, change
-the model setting or connect a matching runner. Local and remote runners
-refresh their model before the next poll for work. If the model changes
-before approval, refresh the job and get a new quote.
+Try again and Send back offer models allowed by both the server and a
+runner that can take the job. If the list is empty, connect a matching
+runner or change the model setting. A job tied to a working folder needs
+a runner on that machine. Refresh the job and get a new quote if the model
+changes before approval. A runner checks its model when it accepts work.
+If the pin has moved, the job goes back into the queue before any step starts.
 
-On an organization runner, the Factory model door must support quoted calls
-through OpenRouter. The door checks the job's approved model, prices and
-remaining cap alongside the organization's spending limits. It refuses
-ordinary calls for the quoted job, including streams. Calls share one
-balance. A server restart preserves the amount spent and any hold for an
-unconfirmed charge.
+Hosted retries and proof revisions wait for a runner that supports the
+OpenRouter quoted model door (openrouter-v2). Older runners can still take
+ordinary jobs. The door checks the bounded prompt and output against the
+job budget, the approved prices and the organization's limits. A floating
+model uses its target's price listing. Ordinary calls and streams cannot
+spend a quoted job's balance.
+
+A refusal before dispatch or a cancelled request that never went out
+leaves the balance available. If a call went out without a confirmed
+charge, the balance stays on hold until the receipt arrives. A receipt
+within the ceiling releases the hold. Overruns stay on hold. A restart
+preserves the spending and any remaining hold.
 
 ## Auto exceptions and critical approvals
 

@@ -8203,12 +8203,28 @@ a codeaf project, page or result; the engine does not bind meetings to work.
 - Before Try again or Send back, read `factory.job {factory, job}`
   (`GET /v1/jobs/{job}`). When `retry_models` is present, offer only those
   model IDs. The list includes only models allowed by both the server and
-  an eligible runner. An empty list means no runner matches the server pin.
+  an eligible runner. An empty list means no eligible runner or no shared
+  model, including when the job requires another machine. Estimate and
+  approval both return 409 until there is a match.
   Select a sole ID even if the desktop catalog lacks it. When the field is
   absent, use the usual model picker. Send the selected ID as `model` to
   `factory.job_retry_estimate` or `factory.proof_send_back_estimate`.
   Show the model the estimate returns and use it for approval. If the runner
   model changes, refresh the job and request a new estimate.
+- On `GET /v1/workers/pull`, hosted quotes require
+  `X-Codeaf-Factory-Quote: openrouter-v2` alongside the retry and model
+  quote capabilities. Older workers remain eligible for ordinary work.
+  On receipt of a lease, recheck the approved model against the live pin.
+  Return incompatible work through `POST /v1/workers/leases/{lease}/handback`
+  before starting a step.
+- The quoted Factory model door prices the bounded upstream request once
+  for the grant, organization limits and approval. The saved rates govern
+  dispatch. Floating aliases use the catalog target for endpoint pricing.
+  A pre-dispatch refusal carries `error.door = "organization"`. A status
+  code alone cannot establish whether the request went upstream. Unsent
+  requests release their reservation. A missing charge holds the quote
+  until a confirmed receipt settles it within the ceiling. Spending and
+  unresolved or overrun holds survive restart.
 - Request changes and Ask for more use the quoted native proof flow. If
   `can.proof_send_back` is true on a landed job, call
   `factory.proof_send_back_estimate {connection, job, rev, model, cap_usd, words}`.

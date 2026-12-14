@@ -29,6 +29,7 @@ func TestAPinnedJobRetryPricesNamesAndQueuesOneModel(t *testing.T) {
 		return 0.05, nil
 	}
 	f.h = serve.New(f.seam, f.cfg)
+	attachRetryRunner(t, f)
 	stream := recordedRun()
 	failure := &factory.Failure{Step: "write", Code: factory.CodeToolError, Detail: "provider failed"}
 	stream.Phases[1].State = factory.PhaseFailed
@@ -165,5 +166,41 @@ func TestHostedRunnerRetryModel(t *testing.T) {
 				t.Fatalf("queued quote = %+v, %v", got.ModelQuote, err)
 			}
 		})
+	}
+}
+
+func TestRetryModelsRequireAnEligibleMachine(t *testing.T) {
+	const model = "vendor/first"
+	f, attach := hostedRetryFactory(t, model)
+	attach("other", "")
+	it := f.create(t, factory.Item{State: factory.StateLanded, Assignee: "sam", Cap: 4, WorktreeMachine: "home", Stream: &factory.Stream{
+		Phases: []factory.Phase{{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone}},
+	}})
+	for _, pin := range []string{"", model} {
+		f.h.Close()
+		f.cfg.TextModel = func(requested string) string {
+			if pin != "" {
+				return pin
+			}
+			return requested
+		}
+		f.h = serve.New(f.seam, f.cfg)
+		job := f.read(t, it)
+		if job.RetryModels == nil || len(job.RetryModels) != 0 {
+			t.Errorf("server pin %q, choices %#v", pin, job.RetryModels)
+		}
+		for _, suffix := range []string{"", "/estimate"} {
+			refused := f.post(t, it, "proof/send-back"+suffix, fmt.Sprintf(`{"rev":%d,"model":%q,"cap_usd":0.2,"words":"show the test"}`, job.Version, model), 409)
+			if !strings.Contains(refused.Body.String(), "runner") {
+				t.Errorf("missing runner refusal: %s", refused.Body)
+			}
+		}
+	}
+	f.h.Close()
+	f.cfg.TextModel = nil
+	f.h = serve.New(f.seam, f.cfg)
+	attach("home", "")
+	if job := f.read(t, it); job.RetryModels != nil {
+		t.Errorf("unrestricted choices %#v", job.RetryModels)
 	}
 }

@@ -470,7 +470,7 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	quote, _ := modelapi.Quote(body, fc.ModelPrice)
+	call := &factoryModelCall{quoted: quoted}
 	now := h.clock()
 	attr, candidates, capped := st.attribution(service, job, now)
 	if capped != "" {
@@ -490,24 +490,30 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 			}
 			continue
 		}
-		ctx, err := h.factoryRequestQuote(r, body, it)
+		ctx, err := h.factoryRequestQuote(r, body, it, candidates, call)
 		if err != nil {
 			writeHostedModelError(w, http.StatusForbidden, err.Error())
 			return
 		}
 		r = r.WithContext(ctx)
 	}
-	limit, release, err := h.factoryHold(candidates, quote)
-	if err != nil {
-		writeHostedModelError(w, http.StatusServiceUnavailable, factoryLimitCheck)
-		return
+	var limit factoryLimit
+	var quote float64
+	if !quoted {
+		quote, _ = modelapi.Quote(body, fc.ModelPrice)
+		var release func()
+		limit, release, err = h.factoryHold(candidates, quote)
+		if err != nil {
+			writeHostedModelError(w, http.StatusServiceUnavailable, factoryLimitCheck)
+			return
+		}
+		if release == nil {
+			h.factoryCapped(candidates, limit, quote)
+			writeHostedModelError(w, http.StatusPaymentRequired, limit.words)
+			return
+		}
+		defer release()
 	}
-	if release == nil {
-		h.factoryCapped(candidates, limit, quote)
-		writeHostedModelError(w, http.StatusPaymentRequired, limit.words)
-		return
-	}
-	defer release()
 	key := attr.key()
 	entry, status, words := h.factoryAdmit(key, attr, limit, factoryPlaces(candidates))
 	if entry == nil {
@@ -523,7 +529,7 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 	if upstreamKey == "" && fc.Upstream != "" && fc.Upstream != catalog.DefaultBaseURL {
 		upstreamKey = "keyless"
 	}
-	call := &factoryModelCall{key: upstreamKey}
+	call.key = upstreamKey
 	request := r.Clone(context.WithValue(r.Context(), factoryModelCallKey{}, call))
 	request.URL.Path = modelapi.ChatURL("/v1")
 	request.URL.RawPath = ""
@@ -569,6 +575,8 @@ type factoryModelCallKey struct{}
 type factoryModelCall struct {
 	key    string
 	called bool
+	quoted bool
+	capped string
 }
 
 // factoryPlaces is how many calls one attribution may have in flight at once:
@@ -678,7 +686,9 @@ func (h *Handler) openFactoryModel(ceiling float64) (*factoryModel, error) {
 				if completer == nil {
 					return nil, errors.New(modelNotAnswer)
 				}
-				call.called = true
+				if !call.quoted {
+					call.called = true
+				}
 				return completer.CompleteWithMessages(ctx, messages, opts...)
 			})
 		},
@@ -790,6 +800,13 @@ type factoryModelWriter struct {
 
 func (w *factoryModelWriter) WriteHeader(status int) {
 	switch {
+	case status >= 400 && w.call.quoted && !w.call.called:
+		w.replaced = true
+		if w.call.capped != "" {
+			writeHostedModelError(w.ResponseWriter, http.StatusPaymentRequired, w.call.capped)
+		} else {
+			writeHostedModelError(w.ResponseWriter, status, provider.ErrQuoteUnsupported.Error())
+		}
 	case status == http.StatusPaymentRequired && !w.call.called:
 		w.replaced = true
 		writeHostedModelError(w.ResponseWriter, status, w.refused())
@@ -827,7 +844,7 @@ func (h *Handler) factoryQuotes(service string) bool {
 
 // The runner identifies an approval. Only the saved job sets the model,
 // prices and balance used to size the rebuilt upstream request.
-func (h *Handler) factoryRequestQuote(r *http.Request, body []byte, it factory.Item) (context.Context, error) {
+func (h *Handler) factoryRequestQuote(r *http.Request, body []byte, it factory.Item, candidates []api.FactoryModelGrant, call *factoryModelCall) (context.Context, error) {
 	var req struct {
 		Model     string
 		MaxTokens int `json:"max_tokens"`
@@ -842,11 +859,19 @@ func (h *Handler) factoryRequestQuote(r *http.Request, body []byte, it factory.I
 		return nil, provider.ErrQuoteUnconfirmed
 	}
 	spent := q.Spent(it)
+	var release func()
 	budget := &provider.QuoteBudget{
 		ID: q.ID, Model: q.Model, USD: q.USD, StrictLimit: true,
 		PromptPerMillion: q.Rates.Prompt, CompletionPerMillion: q.Rates.Completion,
 		LoadSpend: func() (float64, error) { return spent, nil },
 		SaveSpend: func(total float64, hold error) error {
+			if !errors.Is(hold, provider.ErrQuoteUnconfirmed) {
+				defer release()
+			}
+			// An unsent attempt gives back the reservation without a charge.
+			if !call.called && (hold != nil || total > spent) {
+				call.called = true
+			}
 			return h.config.Store.Annotate(it.ID, func(current *factory.Item) error {
 				saved := current.ModelQuote
 				if saved == nil || saved.ID != q.ID || saved.Hold != factory.QuoteHoldUnconfirmed {
@@ -866,8 +891,20 @@ func (h *Handler) factoryRequestQuote(r *http.Request, body []byte, it factory.I
 	// Reserve the whole remaining balance under the job lock immediately
 	// before sending. A crash or a missing receipt leaves the hold in place.
 	ctx := provider.WithQuoteBudget(r.Context(), budget)
-	return provider.WithRequestAttemptCheck(ctx, func(context.Context) error {
-		return h.config.Store.Annotate(it.ID, func(current *factory.Item) error {
+	return provider.WithQuoteReservation(ctx, func(ctx context.Context, amount float64) error {
+		limit, giveBack, err := h.factoryHold(candidates, amount)
+		if err != nil {
+			return errors.New(factoryLimitCheck)
+		}
+		if giveBack == nil {
+			h.factoryCapped(candidates, limit, amount)
+			call.capped = limit.words
+			return errors.New(limit.words)
+		}
+		err = h.config.Store.Annotate(it.ID, func(current *factory.Item) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			saved := current.ModelQuote
 			if saved == nil || saved.ID != q.ID || saved.Hold != "" || saved.Spent(*current) != spent {
 				return provider.ErrQuoteUnconfirmed
@@ -875,6 +912,12 @@ func (h *Handler) factoryRequestQuote(r *http.Request, body []byte, it factory.I
 			saved.Hold = factory.QuoteHoldUnconfirmed
 			return nil
 		})
+		if err != nil {
+			giveBack()
+			return err
+		}
+		release = giveBack
+		return nil
 	}), nil
 }
 

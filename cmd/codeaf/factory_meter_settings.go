@@ -56,23 +56,22 @@ func factoryMeterSettings(get func(string) string, providerKey, profileDir strin
 		cfg.UpstreamKey = strings.TrimSpace(providerKey)
 	}
 	if profileDir != "" {
-		cfg.CompleterFor = hostedCompleterFor(profileDir)
-		cfg.ModelPrice = factoryMeterPrices(cfg.Upstream, cfg.UpstreamKey, profileDir)
+		models := factoryMeterCatalog(cfg.Upstream, cfg.UpstreamKey, profileDir)
+		cfg.CompleterFor = hostedCompleterFor(profileDir, func(id string) string { return models().PricedID(id) })
+		cfg.ModelPrice = func(model string) (float64, float64, bool) {
+			model = strings.TrimPrefix(strings.TrimSpace(model), "openrouter/")
+			return models().PriceNow(model)
+		}
 	}
 	return cfg, nil
 }
 
-// factoryMeterPrices is the catalog's published price per token, for the
-// door's quotes. The catalog loads once, warmed when the server starts; a model
-// it does not price is quoted as unknown, which the door holds to half of what is left.
-func factoryMeterPrices(base, key, profileDir string) func(string) (float64, float64, bool) {
+// Estimation and endpoint lookups share the same catalog snapshot.
+func factoryMeterCatalog(base, key, profileDir string) func() *catalog.Catalog {
 	models := sync.OnceValue(func() *catalog.Catalog {
 		return catalog.Load(context.Background(), catalog.Options{BaseURL: base, APIKey: key, Dir: profileDir, NoDedicatedMedia: true})
 	})
 	// Warm it now, so the first Factory call does not wait on the fetch.
 	guard.Go("app/factory-meter-prices", func() { models() })
-	return func(model string) (float64, float64, bool) {
-		model = strings.TrimPrefix(strings.TrimSpace(model), "openrouter/")
-		return models().PriceNow(model)
-	}
+	return models
 }

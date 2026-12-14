@@ -562,12 +562,16 @@ const (
 // neither the log nor its thread's memory of what was last sent may count it:
 // a thread that remembered a held request would record nothing new when the
 // same request came back and was made.
-func (s *Server) open(request *call, thread, served, model string) (*record, float64, float64, float64, admission) {
+func (s *Server) open(request *call, thread, served, model string, external bool) (*record, float64, float64, float64, admission) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ceiling := s.config.Ceiling
 	reserve := 0.0
-	if quote, known := s.estimate(request, model); known {
+	// A hosted quote reserves the rebuilt request at its enforceable
+	// prices. Repricing its wire envelope here can refuse an affordable call.
+	if external {
+		ceiling = 0
+	} else if quote, known := s.estimate(request, model); known {
 		request.quote = quote
 	}
 	if ceiling > 0 {
@@ -744,7 +748,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, request *call) {
 	if thread == "" {
 		thread = delegate.MainThread
 	}
-	entry, spent, reserved, ceiling, verdict := s.open(request, thread, served, model)
+	reserve := provider.QuoteReservationFrom(r.Context())
+	entry, spent, reserved, ceiling, verdict := s.open(request, thread, served, model, reserve != nil)
 
 	if verdict == held {
 		// 429 AND A TIME TO ASK AGAIN: what is left of the ceiling is held by
@@ -777,6 +782,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, request *call) {
 	defer stop()
 	out := &reply{w: w, stream: request.stream, id: "gen-" + mustMint(12), created: time.Now().Unix()}
 	bill := &tally{quote: request.quote}
+	if reserve != nil {
+		ctx = provider.WithQuoteReservation(ctx, func(ctx context.Context, amount float64) error {
+			bill.quote = amount
+			return reserve(ctx, amount)
+		})
+	}
 	catch := &catcher{}
 	slot := &provider.ServedEndpoint{}
 	response, err := s.complete(ctx, out, request, model, bill, catch, slot, entry, hold)

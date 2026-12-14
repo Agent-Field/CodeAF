@@ -68,3 +68,31 @@ func TestQuotedFactoryJobRestoresOverrunHoldOnAnotherStage(t *testing.T) {
 		t.Fatalf("worker settlement: job=%+v ok=%v err=%v", job, ok, err)
 	}
 }
+
+func TestFactoryRunnerReconciledQuoteCanBeUsedAgain(t *testing.T) {
+	st, _ := chatSpendFloor(t)
+	job, err := st.Create(factory.Item{Repo: "acme/api", ModelQuote: &factory.JobModelQuote{ID: "late", Model: "test/quoted", USD: .01}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := modelQuoteForJob(st, job)
+	for _, step := range []struct {
+		spent float64
+		hold  error
+		want  string
+	}{{0, provider.ErrQuoteUnconfirmed, factory.QuoteHoldUnconfirmed}, {.001, nil, ""}} {
+		if err := quote.SaveSpend(step.spent, step.hold); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := st.Get(job.ID)
+		if err != nil || saved.ModelQuote.Hold != step.want {
+			t.Fatalf("runner quote %+v, %v", saved.ModelQuote, err)
+		}
+		if err := factoryrun.ApplyThreadModelQuote(&job, saved.ModelQuote); err != nil || job.ModelQuote.Hold != step.want {
+			t.Fatalf("server quote %+v, %v", job.ModelQuote, err)
+		}
+	}
+	if spent, err := modelQuoteForJob(st, job).LoadSpend(); err != nil || spent != .001 {
+		t.Fatalf("next stage spent %v, err %v", spent, err)
+	}
+}

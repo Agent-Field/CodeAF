@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
+	"github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/provider/modelapi"
 )
@@ -41,6 +43,8 @@ type quoteRig struct {
 	*factoryRig
 	upstream http.RoundTripper
 	sends    atomic.Int32
+	late     chan struct{}
+	unsent   bool
 }
 
 func newQuoteRig(t *testing.T, post func(*http.Request)) *quoteRig {
@@ -52,14 +56,24 @@ func newQuoteRig(t *testing.T, post func(*http.Request)) *quoteRig {
 		}
 		body := retryRates
 		if r.Method == http.MethodPost {
+			if qr.unsent {
+				return nil, context.Canceled
+			}
 			n := qr.sends.Add(1)
 			if post != nil {
 				post(r)
 			}
 			body = `{"id":"gen-quote","model":"vendor/quoted","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":14,"completion_tokens":1,"cost":0.0075}}`
-			if n > 1 {
+			if qr.late != nil && n == 1 {
+				body = strings.Split(body, `,"usage"`)[0] + "}"
+			} else if qr.late != nil {
+				body = strings.Replace(body, "0.0075", "0.002", 1)
+			} else if n > 1 {
 				body = strings.Replace(body, `,"cost":0.0075`, "", 1)
 			}
+		} else if r.URL.Path == "/api/v1/generation" && qr.late != nil {
+			<-qr.late
+			body = `{"data":{"model":"vendor/quoted","tokens_prompt":14,"tokens_completion":1,"total_cost":0.001}}`
 		} else if r.URL.Path != "/api/v1/models/vendor/quoted/endpoints" {
 			t.Errorf("unexpected lookup %s", r.URL.Path)
 		}
@@ -82,6 +96,7 @@ func newQuoteRig(t *testing.T, post func(*http.Request)) *quoteRig {
 	rg.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .005, nil }
 	qr.factoryRig, qr.upstream = rg, upstream
 	qr.restart(t)
+	rg.attachServerRunner(t, testRunnerToken, 201)
 	return qr
 }
 
@@ -118,13 +133,21 @@ func (rg *quoteRig) approve(t *testing.T, action string) (int, string) {
 	rg.do(t, "abir", "POST", path+"/estimate", -1, input, 200, &q)
 	input["quote_id"] = q.QuoteID
 	rg.do(t, "abir", "POST", path, -1, input, 200, nil)
-	rg.grant(t, api.FactoryModelGrant{Job: job.ID, Step: "proof", Repo: job.Repo, StartedBy: "abir", Services: []string{FactoryRunner}, BudgetUSD: 4})
+	saved, err := rg.st.Get(job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rg.grant(t, api.FactoryModelGrant{Job: job.ID, Step: "proof", Repo: job.Repo, StartedBy: "abir", Services: []string{FactoryRunner}, BudgetUSD: saved.Cap})
 	return job.ID, q.QuoteID
 }
 
 // Send an oversized request directly, without any runner-side checks.
 func (rg *quoteRig) raw(job int, id, model, path string, stream bool) *httptest.ResponseRecorder {
-	body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"fixture"}],"max_tokens":512,"stream":%t,"provider":{"max_price":{"prompt":1,"completion":2,"request":0}}}`, model, stream)
+	return rg.rawTokens(job, id, model, path, stream, 512)
+}
+
+func (rg *quoteRig) rawTokens(job int, id, model, path string, stream bool, tokens int) *httptest.ResponseRecorder {
+	body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"fixture"}],"max_tokens":%d,"stream":%t,"provider":{"max_price":{"prompt":1,"completion":2,"request":0}}}`, model, tokens, stream)
 	r := httptest.NewRequest("POST", api.FactoryModelPath+path, strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer "+testRunnerToken)
 	r.Header.Set(provider.FactoryJobHeader, strconv.Itoa(job))
@@ -242,7 +265,7 @@ func TestFactoryDoorQuotedCompletion(t *testing.T) {
 		t.Fatalf("second call = %v, sends = %d", err, rg.sends.Load())
 	}
 	calls, err := rg.st.FactoryJobCalls(job)
-	if err != nil || len(calls) != 1 || calls[0].CostUSD != .0075 {
+	if err != nil || len(calls) != 1 || calls[0].CostUSD != .0075 || math.Abs(calls[0].QuoteUSD-.00797) > factoryDust {
 		t.Fatalf("ledger = %+v, %v", calls, err)
 	}
 	job, id = rg.approve(t, "proof/send-back")
@@ -291,5 +314,125 @@ func TestFactoryDoorDoesNotRelayUpstreamQuoteCapability(t *testing.T) {
 	res := rg.send(testRunnerToken, "GET", api.FactoryModelPath+"/models/vendor/quoted/endpoints", nil)
 	if res.Code != 200 || res.Header().Get(provider.FactoryQuoteHeader) != "" {
 		t.Fatalf("custom upstream capability: %d %v", res.Code, res.Header())
+	}
+}
+
+func TestFactoryDoorReservesApprovedPricesAfterCatalogChange(t *testing.T) {
+	rg := newQuoteRig(t, nil)
+	job, id := rg.approve(t, "retry")
+	rg.cfg.FactoryMeter.ModelPrice = func(string) (float64, float64, bool) { return .000001, .000002, true }
+	rg.restart(t)
+	policy, _ := rg.st.OrgPolicy()
+	policy.Factory.MonthlyCapUSD = .002
+	if _, err := rg.st.SavePolicy(policy, policy.Rev); err != nil {
+		t.Fatal(err)
+	}
+	if w := rg.raw(job, id, doorModel, provider.FactoryQuotePath, false); w.Code != 402 || rg.sends.Load() != 0 {
+		t.Fatalf("organization limit: %d %s, sends=%d", w.Code, w.Body, rg.sends.Load())
+	}
+}
+
+func TestFactoryDoorPreDispatchRefusalDoesNotHoldRunner(t *testing.T) {
+	rg := newQuoteRig(t, nil)
+	job, id := rg.approve(t, "retry")
+	policy, _ := rg.st.OrgPolicy()
+	policy.Factory.MonthlyCapUSD = .002
+	if _, err := rg.st.SavePolicy(policy, policy.Rev); err != nil {
+		t.Fatal(err)
+	}
+	door := httptest.NewServer(rg.h)
+	defer door.Close()
+	runner, err := provider.NewClient(provider.Config{APIKey: testRunnerToken, BaseURL: door.URL + api.FactoryModelPath, Model: doorModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held error
+	q := &provider.QuoteBudget{ID: id, Model: doorModel, USD: .008, StrictLimit: true, UseClientRates: true,
+		SaveSpend: func(_ float64, hold error) error { held = hold; return nil }}
+	_, err = runner.CompleteWithinQuote(jobctx.With(t.Context(), job), q, []ai.Message{{Role: "user"}}, 512)
+	saved, readErr := rg.st.Get(job)
+	if status, _ := provider.StatusOf(err); status != 402 || errors.Is(err, provider.ErrQuoteUnconfirmed) || held != nil || readErr != nil || saved.ModelQuote.Hold != "" || rg.sends.Load() != 0 {
+		t.Fatalf("refusal=%v, runner hold=%v, server quote=%+v (%v), sends=%d", err, held, saved.ModelQuote, readErr, rg.sends.Load())
+	}
+}
+
+func TestFactoryDoorLateReceiptSurvivesRestart(t *testing.T) {
+	rg := newQuoteRig(t, nil)
+	rg.late = make(chan struct{})
+	job, id := rg.approve(t, "retry")
+	w := rg.rawTokens(job, id, doorModel, provider.FactoryQuotePath, false, 30)
+	saved, err := rg.st.Get(job)
+	close(rg.late)
+	if w.Code < 400 || err != nil || saved.ModelQuote.Hold != factory.QuoteHoldUnconfirmed {
+		t.Fatalf("missing receipt: %d %+v %v", w.Code, saved.ModelQuote, err)
+	}
+	pending := *saved.ModelQuote
+	waitFor(t, func() bool {
+		saved, err = rg.st.Get(job)
+		return err != nil || saved.ModelQuote.DoorSpentUSD != 0
+	})
+	if err != nil || saved.ModelQuote.DoorSpentUSD != .001 || saved.ModelQuote.Hold != "" {
+		t.Fatalf("late settlement: %+v %v", saved.ModelQuote, err)
+	}
+	// The runner may report the earlier missing receipt after the door settled it.
+	if err := rg.st.Update(job, func(it *factory.Item) error {
+		return run.ApplyThreadModelQuote(it, &pending)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rg.restart(t)
+	if w := rg.raw(job, id, doorModel, provider.FactoryQuotePath, false); w.Code != 200 || rg.sends.Load() != 2 {
+		t.Fatalf("after restart: %d %s, sends=%d", w.Code, w.Body, rg.sends.Load())
+	}
+}
+
+func TestFactoryDoorUnsentCancellationReleasesHold(t *testing.T) {
+	rg := newQuoteRig(t, nil)
+	rg.unsent = true
+	job, id := rg.approve(t, "retry")
+	w := rg.rawTokens(job, id, doorModel, provider.FactoryQuotePath, false, 30)
+	saved, err := rg.st.Get(job)
+	if w.Code < 400 || err != nil || saved.ModelQuote.Hold != "" || rg.sends.Load() != 0 {
+		t.Fatalf("unsent: %d %+v %v", w.Code, saved.ModelQuote, err)
+	}
+}
+
+func TestFactoryDoorCancellationWhileWaitingForJobLock(t *testing.T) {
+	rg := newQuoteRig(t, nil)
+	job, id := rg.approve(t, "retry")
+	it, rev, err := rg.st.GetWithRevision(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meter := rg.h.config.FactoryMeter.state
+	_, grants, _ := meter.attribution(FactoryRunner, job, rg.now)
+	req := httptest.NewRequest("POST", api.FactoryModelPath+provider.FactoryQuotePath, nil)
+	req.Header.Set(provider.FactoryQuoteIDHeader, id)
+	ctx, err := rg.h.factoryRequestQuote(req, []byte(`{"model":"vendor/quoted","max_tokens":30}`), it, grants, &factoryModelCall{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	result := make(chan error, 1)
+	err = rg.st.UpdatePersonal(job, func(*factory.Item) bool {
+		go func() { result <- provider.QuoteReservationFrom(ctx)(ctx, .004) }()
+		waitFor(t, func() bool {
+			meter.mu.Lock()
+			defer meter.mu.Unlock()
+			return len(meter.held) > 0
+		})
+		cancel()
+		return false
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("reservation: %v", err)
+	}
+	saved, after, err := rg.st.GetWithRevision(job)
+	if err != nil || after != rev || saved.ModelQuote.Hold != "" || len(meter.held) != 0 {
+		t.Fatalf("cancelled reservation: rev %d -> %d, quote %+v, pools %v, error %v", rev, after, saved.ModelQuote, meter.held, err)
 	}
 }

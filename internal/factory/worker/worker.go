@@ -388,6 +388,19 @@ func (o Options) work(ctx context.Context, w *client.WorkerClient, pulled api.Wo
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	j := &job{threadOnly: pulled.Lease.ThreadOnly, admits: pulled.Job.ReportAdmits(), o: o, w: w, lease: pulled.Lease.ID, id: it.ID, expiresAt: pulled.Lease.ExpiresAt, accepted: map[string]bool{}, acknowledged: map[string]bool{}}
+	// The pin can change while the pull is waiting on the server.
+	if q := it.ModelQuote; q != nil && q.Model != "" && !pulled.Lease.StopOnly {
+		pin := o.Attach.Model
+		if o.Model != nil {
+			pin = o.Model()
+		}
+		if pin != "" && pin != q.Model {
+			if !j.handBack() {
+				o.keepHandBack(j.lease)
+			}
+			return
+		}
+	}
 	defer j.clearMirror()
 	defer j.keepLocal(api.WorkerLease{Job: it.ID})
 	pulledTalk, pulledNotes := it.Talk, it.Notes

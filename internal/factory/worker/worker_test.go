@@ -683,3 +683,62 @@ func TestLostAndWithdrawnLeaseStopLocalStepPromptlyWithoutPersonStop(t *testing.
 		})
 	}
 }
+
+func TestPinChangesDuringOutstandingPull(t *testing.T) {
+	mirror, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pin atomic.Value
+	pin.Store("vendor/first")
+	events := make(chan string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/workers/attach":
+			var a api.WorkerAttach
+			if err := json.NewDecoder(r.Body).Decode(&a); err != nil {
+				t.Error(err)
+			}
+			events <- a.Model
+			w.WriteHeader(201)
+			json.NewEncoder(w).Encode(api.WorkerAttached{Credential: "worker"})
+		case "/v1/workers/pull":
+			if pin.Swap("vendor/second") != "vendor/first" {
+				w.WriteHeader(204)
+				return
+			}
+			it := factory.Item{ID: 1, Title: "job", Repo: "owner/repo", State: factory.StateRunning, ModelQuote: &factory.JobModelQuote{ID: "approved", Model: "vendor/first", USD: 1}}
+			json.NewEncoder(w).Encode(api.WorkerPull{Job: api.WorkerJob(it), Lease: api.WorkerLease{ID: "held", Job: 1, ExpiresAt: time.Now().Add(time.Minute)}})
+		case "/v1/workers/leases/held/handback":
+			events <- "handback"
+			w.WriteHeader(204)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		worker.Run(ctx, worker.Options{Slots: 1, Dial: func(int) *client.WorkerClient { return client.Open(server.URL, "").Worker("") },
+			Model: func() string { return pin.Load().(string) }, Mirror: mirror, Runner: run.New(run.Options{Store: mirror}),
+			LocalLease: func(_ string, l api.WorkerLease) {
+				if l.ID != "" {
+					events <- "started"
+				}
+			},
+		})
+	}()
+	defer func() { cancel(); <-done }()
+	for _, want := range []string{"vendor/first", "handback", "vendor/second"} {
+		select {
+		case got := <-events:
+			if got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("waiting for %q", want)
+		}
+	}
+}

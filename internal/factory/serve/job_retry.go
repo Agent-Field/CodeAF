@@ -76,7 +76,12 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			return
 		}
 		model := h.textModel(body.Model)
-		if pins := h.retryModels(it); len(pins) > 0 && (model != body.Model || !slices.Contains(pins, model)) {
+		pins := h.retryModels(it)
+		if pins != nil && len(pins) == 0 {
+			h.fail(w, http.StatusConflict, "Connect an eligible runner for this job and get a new quote.")
+			return
+		}
+		if pins != nil && (model != body.Model || !slices.Contains(pins, model)) {
 			h.fail(w, http.StatusConflict, "Choose a runner model for this job ("+strings.Join(pins, ", ")+") and get a new quote.")
 			return
 		}
@@ -228,13 +233,8 @@ func (h *Handler) offersProofSendBack(r *http.Request, it factory.Item, caller s
 // any server runner or the job owner's own runner can take the job. A new
 // attachment supersedes the same machine's earlier model policy.
 func (h *Handler) retryModels(it factory.Item) []string {
-	if h.config.RunnerModels != nil {
-		if local := h.config.RunnerModels(); local.OneModel && local.Launch != "" {
-			return []string{local.Launch}
-		}
-	}
 	if h.workers == nil {
-		return nil
+		return []string{}
 	}
 	owner, solo := it.Person(), h.mode() == api.FactorySolo
 	newest := map[[2]string]registeredWorker{}
@@ -253,11 +253,17 @@ func (h *Handler) retryModels(it factory.Item) []string {
 		}
 	}
 	h.workers.mu.RUnlock()
+	// Only an eligible runner without a pin makes the choice unrestricted.
+	if len(newest) == 0 {
+		return []string{}
+	}
+	if h.config.RunnerModels != nil {
+		if local := h.config.RunnerModels(); local.OneModel && local.Launch != "" {
+			return []string{local.Launch}
+		}
+	}
 	// Retired pods can remain in the registry. Prefer machines still
 	// taking work, retaining the last known policy while all are offline.
-	if len(newest) == 0 {
-		return nil
-	}
 	cutoff := h.clock().Add(-h.runnerOfflineAfter())
 	var pins, offline []string
 	for _, row := range newest {

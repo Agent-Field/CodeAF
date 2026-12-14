@@ -16,6 +16,8 @@ import (
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/calllog"
+	"github.com/Agent-Field/codeaf/internal/catalog"
+	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/provider/modelapi"
@@ -50,7 +52,7 @@ func TestHostedCompleterKeepsEachCallsKeyAndUsesTheDefaultBase(t *testing.T) {
 
 	profile := t.TempDir()
 	t.Cleanup(func() { calllog.Open("") })
-	factory := hostedCompleterFor(profile)
+	factory := hostedCompleterFor(profile, nil)
 	const orgKey, ownKey = "sk-test-org-0001", "sk-test-own-0001"
 	const model = "openrouter/stub/scripted"
 	org := factory("", orgKey)(model)
@@ -156,5 +158,46 @@ func TestP2_HostedHeartbeatSetting(t *testing.T) {
 				t.Fatalf("heartbeat = %v, %v, want %v", hosted.Heartbeat, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestHostedCompleterPricesFloatingAlias(t *testing.T) {
+	const alias, target = "~vendor/quoted-latest", "vendor/quoted-0731"
+	door := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case provider.FactoryModelDoorPath + "/models/" + target + "/endpoints":
+			w.Header().Set(provider.FactoryQuoteHeader, provider.FactoryQuoteVersion)
+			fmt.Fprint(w, `{"data":{"endpoints":[{"pricing":{"prompt":"0.00001","completion":"0.0001"}}]}}`)
+		case provider.FactoryModelDoorPath + provider.FactoryQuotePath:
+			var req struct{ Model string }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != alias {
+				t.Errorf("completion model %q, %v", req.Model, err)
+			}
+			fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"cost":0.001}}`)
+		default:
+			t.Errorf("unexpected lookup %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer door.Close()
+	base, dir := door.URL+provider.FactoryModelDoorPath, t.TempDir()
+	t.Cleanup(func() { calllog.Open("") })
+	if err := catalog.Remember(catalog.Options{BaseURL: base, Dir: dir, NoDedicatedMedia: true}, []catalog.Model{{ID: alias, AliasTarget: target, PromptPrice: .00001, CompletionPrice: .0001}}); err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{"CODEAF_FACTORY_RUNNER_MODEL_TOKEN": strings.Repeat("x", 32), "CODEAF_FACTORY_MODEL_UPSTREAM": base}
+	cfg, err := factoryMeterSettings(func(k string) string { return values[k] }, "fixture", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, out, ok := cfg.ModelPrice(alias)
+	if !ok {
+		t.Fatal("alias unavailable for estimation")
+	}
+	q := &provider.QuoteBudget{ID: "quote", Model: alias, USD: .008, PromptPerMillion: in * 1e6, CompletionPerMillion: out * 1e6, StrictLimit: true}
+	ctx := provider.WithQuoteBudget(jobctx.With(t.Context(), 1), q)
+	reply, err := cfg.CompleterFor(base, "fixture")(alias).CompleteWithMessages(ctx, []ai.Message{judgeMessage("user", "fixture")}, ai.WithMaxTokens(512))
+	if err != nil || reply == nil || reply.Text() != "ok" {
+		t.Fatalf("reply=%v, err=%v", reply, err)
 	}
 }

@@ -60,6 +60,8 @@ func modelQuoteForJob(st *store.Store, it factory.Item) *provider.QuoteBudget {
 				switch {
 				case errors.Is(hold, provider.ErrQuoteOverrun):
 					q.Hold = factory.QuoteHoldOverrun
+				case hold == nil && q.Hold == factory.QuoteHoldUnconfirmed:
+					q.Hold = ""
 				case hold != nil && q.Hold == "":
 					q.Hold = factory.QuoteHoldUnconfirmed
 				}

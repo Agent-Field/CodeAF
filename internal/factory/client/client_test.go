@@ -20,6 +20,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/client"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 var floorNow = time.Date(2026, 10, 11, 15, 4, 0, 0, time.UTC)
@@ -441,13 +442,13 @@ func TestOnlyQuoteEnforcingWorkerPullAdvertisesQuoteSupport(t *testing.T) {
 	if _, _, err := worker.Pull(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := <-headers; got.Get(api.WorkerModelQuoteHeader) != "" || got.Get(api.QuotedRetryHeader) != "" {
+	if got := <-headers; got.Get(api.WorkerModelQuoteHeader) != "" || got.Get(api.QuotedRetryHeader) != "" || got.Get(provider.FactoryQuoteHeader) != "" {
 		t.Fatal("legacy pull advertised quote support")
 	}
 	if _, _, err := worker.PullQuotedRetry(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := <-headers; got.Get(api.WorkerModelQuoteHeader) != "1" || got.Get(api.QuotedRetryHeader) != "1" {
+	if got := <-headers; got.Get(api.WorkerModelQuoteHeader) != "1" || got.Get(api.QuotedRetryHeader) != "1" || got.Get(provider.FactoryQuoteHeader) != provider.FactoryQuoteVersion {
 		t.Fatal("modern pull did not advertise both capabilities")
 	}
 }

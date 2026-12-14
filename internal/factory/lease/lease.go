@@ -106,6 +106,7 @@ type Worker struct {
 	// PullDeadline bounds this request even when policy or item locks contend.
 	PullDeadline    time.Time `json:"-"`
 	ModelQuote      bool      `json:"-"`
+	QuotedDoor      bool      `json:"-"`
 	ID              string
 	Machine         string
 	Handle          string
@@ -676,8 +677,13 @@ func (d *Desk) HandBack(id, worker string) error {
 }
 
 func eligible(it factory.Item, worker Worker) bool {
-	if !owesStop(it) && it.ModelQuote != nil && (!worker.ModelQuote || it.ModelQuote.Hold != "" && !approvedWriteOnly(it)) {
-		return false
+	if q := it.ModelQuote; !owesStop(it) && q != nil {
+		if !worker.ModelQuote || q.Rates != nil && !worker.QuotedDoor {
+			return false
+		}
+		if q.Hold != "" && !approvedWriteOnly(it) {
+			return false
+		}
 	}
 	if factory.StoppedByPerson(it) && !pendingReply(it) && !owesStop(it) {
 		return false

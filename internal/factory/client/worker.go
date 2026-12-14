@@ -14,6 +14,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 // ErrNotAttached is a worker credential the factory does not know (it was
@@ -144,7 +145,11 @@ func (w *WorkerClient) Pull(ctx context.Context) (api.WorkerPull, bool, error) {
 
 // PullQuotedRetry advertises support for the modern worker's model and budget guards.
 func (w *WorkerClient) PullQuotedRetry(ctx context.Context) (api.WorkerPull, bool, error) {
-	return w.pull(ctx, http.Header{api.QuotedRetryHeader: {"1"}, api.WorkerModelQuoteHeader: {"1"}})
+	return w.pull(ctx, http.Header{
+		api.QuotedRetryHeader:       {"1"},
+		api.WorkerModelQuoteHeader:  {"1"},
+		provider.FactoryQuoteHeader: {provider.FactoryQuoteVersion},
+	})
 }
 
 func (w *WorkerClient) pull(ctx context.Context, extra http.Header) (api.WorkerPull, bool, error) {
