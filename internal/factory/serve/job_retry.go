@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -74,6 +75,15 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			h.fail(w, http.StatusConflict, "retry needs a settled failed step")
 			return
 		}
+		models, hosted := h.retryModels(it, body.Model)
+		if models != nil && len(models) == 0 {
+			h.fail(w, http.StatusConflict, "No eligible runner can run this job with the allowed models. Check the runners and get a new estimate.")
+			return
+		}
+		if models != nil && !slices.Contains(models, body.Model) {
+			h.fail(w, http.StatusConflict, "Choose a runner model for this job ("+strings.Join(models, ", ")+") and get a new estimate.")
+			return
+		}
 		if err := h.checkOrgMonthlyCap(body.CapUSD); err != nil {
 			status, words := orgMonthlyCapRefused(err)
 			h.fail(w, status, words)
@@ -85,7 +95,7 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		// One binding: the estimate prices, names and queues the model the
 		// server runs ([Handler.textModel]); a moved pin needs a new quote.
 		q := taskRetryQuote{task: factory.JobTaskID(it.ID), person: factory.NormalizeHandle(who), rev: *body.Rev,
-			input: api.TaskRetry{Model: h.textModel(body.Model), CapUSD: body.CapUSD}}
+			input: api.TaskRetry{Model: body.Model, CapUSD: body.CapUSD}}
 		if proof {
 			q.input.Scope = "proof"
 			q.sourceScopeKey = words
@@ -135,29 +145,28 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			return nil
 		}
 		doors := lease.NewDoors(h.workers.desk)
-		if proof {
-			err = doors.SendBackProof(it.ID, *body.Rev, q.input.Model, words, body.CapUSD, body.QuoteID, check)
-		} else {
-			err = doors.RetryFailedStep(it.ID, *body.Rev, q.input.Model, body.CapUSD, body.QuoteID, check)
+		quoteID := body.QuoteID
+		if hosted {
+			// The model door enforces the job cap. Only a direct OpenRouter
+			// request can also enforce a per-request quote.
+			quoteID = ""
 		}
-		committed := err == nil
-		if proof && !committed && found && q.matches(approved) {
-			// A secondary lease-file write may fail after the job saved.
-			// The durable quote identity, rather than the secondary error,
-			// decides whether the caller's paid round was accepted.
-			saved, _, readErr := h.config.Store.GetReadOnly(it.ID)
-			committed = readErr == nil && saved.ModelQuote != nil && saved.ModelQuote.ID == body.QuoteID
-			if committed {
-				slog.Error("factory proof committed but lease bookkeeping failed", "job", it.ID, "error", err)
-				err = nil
-			}
+		var committed bool
+		if proof {
+			committed, err = doors.SendBackProof(it.ID, *body.Rev, body.Model, words, body.CapUSD, quoteID, check)
+		} else {
+			committed, err = doors.RetryFailedStep(it.ID, *body.Rev, body.Model, body.CapUSD, quoteID, check)
+		}
+		if committed && err != nil {
+			slog.Error("factory retry committed but lease bookkeeping failed", "job", it.ID, "error", err)
+			err = nil
 		}
 		if committed {
 			delete(quotes.items, body.QuoteID)
 		}
 		quotes.Unlock()
 		if proof && err == nil && h.config.Record != nil {
-			// The note and quote are already durable on the job. Failure of
+			// The note and approval are already durable on the job. Failure of
 			// the secondary audit append cannot undo the paid queue write.
 			if _, auditErr := h.config.Record.Append(r.Context(), record.Event{
 				Kind: record.RequestChanges, Job: it.ID, Handle: who, Cost: jobCost(it), Detail: words,
@@ -203,4 +212,66 @@ func (h *Handler) offersProofSendBack(r *http.Request, it factory.Item, caller s
 	}
 	_, err := run.ProofSendBackBudget(it)
 	return err == nil
+}
+
+// retryModels returns the eligible models and whether the requested model
+// can run through the organization's model door. Only the server runner
+// attaches with the door's service access. A personal runner on the same
+// factory still uses its own provider.
+func (h *Handler) retryModels(it factory.Item, requested string) ([]string, bool) {
+	if h.workers == nil {
+		return []string{}, false
+	}
+	owner, solo := it.Person(), h.mode() == api.FactorySolo
+	// A new attachment supersedes the machine's previous model policy.
+	newest := map[[2]string]registeredWorker{}
+	h.workers.mu.RLock()
+	for _, row := range h.workers.credentials {
+		w := row.Worker
+		if it.WorktreeMachine != "" && it.WorktreeMachine != w.Machine {
+			continue
+		}
+		if !solo && (owner == "" || w.Handle != owner && !lease.ServerRunner(w)) {
+			continue
+		}
+		key := [2]string{w.Handle, w.Machine}
+		if prev, ok := newest[key]; !ok || row.Attached.After(prev.Attached) {
+			newest[key] = row
+		}
+	}
+	h.workers.mu.RUnlock()
+
+	pin := h.textModel("")
+	if h.config.RunnerModels != nil {
+		if local := h.config.RunnerModels(); local.OneModel && local.Launch != "" {
+			if pin != "" && pin != local.Launch {
+				return []string{}, false
+			}
+			pin = local.Launch
+		}
+	}
+	cutoff := h.clock().Add(-h.runnerOfflineAfter())
+	models := []string{}
+	hosted := false
+	for _, row := range newest {
+		if row.Asleep || row.Needs != "" || !row.Last.After(cutoff) || !h.workerSessionLive(row) {
+			continue
+		}
+		model := row.Model
+		if pin != "" {
+			if model != "" && model != pin {
+				continue
+			}
+			model = pin
+		}
+		if lease.ServerRunner(row.Worker) && (model == "" || model == requested) {
+			hosted = true
+		}
+		models = append(models, model)
+	}
+	if slices.Contains(models, "") {
+		return nil, hosted
+	}
+	slices.Sort(models)
+	return slices.Compact(models), hosted
 }

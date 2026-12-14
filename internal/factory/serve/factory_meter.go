@@ -391,11 +391,21 @@ func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[strin
 		}
 		return spent, err
 	}
+	// The runner reuses its open grant across conversation steps. A retry
+	// can lower the job cap while that grant still has the old budget.
+	var jobCap float64
+	if jobs && len(candidates) == 1 && slices.Contains(candidates[0].Services, FactoryRunner) {
+		it, _, err := h.config.Store.GetReadOnly(candidates[0].Job)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return factoryLimit{}, err
+		}
+		jobCap = it.Cap
+	}
 	var jobSpends map[int]float64
 	if jobs {
 		ids := make([]int, 0, len(candidates))
 		for _, g := range candidates {
-			if g.BudgetUSD > 0 || limits.JobBudgetUSD > 0 {
+			if jobCap > 0 || g.BudgetUSD > 0 || limits.JobBudgetUSD > 0 {
 				ids = append(ids, g.Job)
 			}
 		}
@@ -407,6 +417,9 @@ func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[strin
 		budget := g.BudgetUSD
 		if budget <= 0 {
 			budget = limits.JobBudgetUSD
+		}
+		if jobCap > 0 && (budget <= 0 || jobCap < budget) {
+			budget = jobCap
 		}
 		if budget > 0 && jobs {
 			consider(api.FactoryLimitJob, "job:"+strconv.Itoa(g.Job), factoryJobSentence(g, budget), budget, jobSpends[g.Job])

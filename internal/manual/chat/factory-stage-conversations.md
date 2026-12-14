@@ -571,8 +571,9 @@ nobody has passed yet: <step>`, and nothing is published, in Auto or Manual.
 A failed pipeline step has **Try again** in the job's current conversation status.
 It reruns that step and its unfinished tail, keeping earlier completed steps,
 the working branch, linked PR, retry history and total spend. **Take over** remains
-available through its normal ownership and budget gates. A cap must be raised before
-another attempt can spend. Completed publication status does not disable step retry.
+available through its normal ownership and budget gates. If the job has spent its
+budget, raise the cap before trying again. Completed publication status does not
+disable step retry.
 
 In Auto, a lost runner or a recognised transient model connection failure gets at
 most three automatic retries, after 2, 5 and 15 seconds. They are counted in
@@ -591,6 +592,21 @@ An old error in a cold or factory-owned conversation does not imply that capabil
 Message retry and step retry are different actions. Unknown failures, authentication
 and permission denials require attention. Interrupted publication and merge are not
 blindly replayed: their recorded outcomes and commit authority must be reconciled.
+
+## Try again and Send back — retry models and spending limits
+
+When you choose **Try again** on a failed conversation step or **Send back** on
+a finished proof, choose a model the server allows and a runner for this job can
+use. A runner set to one model offers only that model. If no eligible runner can
+use an allowed model, reconnect the runner that holds the job's working folder
+or check its model settings, then get a new estimate.
+
+Review the estimate and approve how much more the job may spend. The allowance
+must fit the remaining budget. On an organization runner the job's new cap is
+what it already spent plus that allowance. For example, if it spent $2 and you
+approve another $1, the cap becomes $3. The organization's spending limits still
+apply. A runner that calls OpenRouter directly also enforces the approved quote
+on model requests.
 
 ## Auto exceptions and critical approvals
 

@@ -193,8 +193,8 @@ func stopRelease(doc *document, held Lease) {
 
 // RetryFailedStep admits a quoted retry under the exact job revision and
 // worker lease lock. An uncommitted or stale approval cannot queue work.
-func (d *Doors) RetryFailedStep(id, revision int, model string, capUSD float64, quoteID string, approve func(time.Time) error) error {
-	return d.updateAt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
+func (d *Doors) RetryFailedStep(id, revision int, model string, capUSD float64, quoteID string, approve func(time.Time) error) (bool, error) {
+	return d.updateWithReceipt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
 		if held != nil {
 			return false, run.StepControlRefusal("retry needs a settled failed step")
 		}
@@ -208,7 +208,7 @@ func (d *Doors) RetryFailedStep(id, revision int, model string, capUSD float64, 
 		if err := run.RetryFailedStep(it, model, capUSD, now); err != nil {
 			return false, err
 		}
-		it.ModelQuote = &factory.JobModelQuote{ID: quoteID, Model: model, USD: capUSD, BeforeUSD: before}
+		applyRetryBudget(it, model, capUSD, before, quoteID)
 		delete(doc.Signals, id)
 		return true, nil
 	})
@@ -216,8 +216,8 @@ func (d *Doors) RetryFailedStep(id, revision int, model string, capUSD float64, 
 
 // SendBackProof commits the quoted prove round under the same lease and
 // document locks used for a quoted retry.
-func (d *Doors) SendBackProof(id, revision int, model, words string, capUSD float64, quoteID string, approve func(time.Time) error) error {
-	return d.updateAt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
+func (d *Doors) SendBackProof(id, revision int, model, words string, capUSD float64, quoteID string, approve func(time.Time) error) (bool, error) {
+	return d.updateWithReceipt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
 		if held != nil {
 			return false, run.StepControlRefusal("wait for the proof worker to release the job")
 		}
@@ -230,8 +230,19 @@ func (d *Doors) SendBackProof(id, revision int, model, words string, capUSD floa
 		if err := run.QuotedProofSendBack(it, model, words, capUSD, now); err != nil {
 			return false, err
 		}
-		it.ModelQuote = &factory.JobModelQuote{ID: quoteID, Model: model, USD: capUSD, BeforeUSD: factory.JobLifetimeSpent(*it)}
+		applyRetryBudget(it, model, capUSD, factory.JobLifetimeSpent(*it), quoteID)
 		delete(doc.Signals, id)
 		return true, nil
 	})
+}
+
+// An empty quote ID means the model door meters this round against the job
+// cap. Clear any quote left by an earlier attempt on a direct provider.
+func applyRetryBudget(it *factory.Item, model string, allowance, spent float64, quoteID string) {
+	if quoteID == "" {
+		it.Cap, it.CapChosen = spent+allowance, true
+		it.ModelQuote = nil
+		return
+	}
+	it.ModelQuote = &factory.JobModelQuote{ID: quoteID, Model: model, USD: allowance, BeforeUSD: spent}
 }

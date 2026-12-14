@@ -22,6 +22,7 @@ func TestJobRetryQuotesExactRevisionAndRetainsEarlierRounds(t *testing.T) {
 		return 0.05, nil
 	}
 	f.h = serve.New(f.seam, f.cfg)
+	attachRetryRunner(t, f, "")
 	stream := recordedRun()
 	failure := &factory.Failure{Step: "write", Code: factory.CodeToolError, Detail: "provider failed"}
 	stream.Phases[1].State = factory.PhaseFailed
@@ -70,6 +71,7 @@ func TestJobRetryEstimateRefusesAStepThatCannotUseTheApprovedModel(t *testing.T)
 		return .05, nil
 	}
 	f.h = serve.New(f.seam, f.cfg)
+	attachRetryRunner(t, f, "")
 	failure := &factory.Failure{Step: "verify", Code: factory.CodeToolError, Detail: "command failed"}
 	stage := factory.Stage{Name: failure.Step, Kind: factory.StageCheck, On: true}
 	it := f.create(t, factory.Item{
@@ -86,6 +88,7 @@ func TestProofSendBackRequiresQuoteForExactReviewNote(t *testing.T) {
 	f.h.Close()
 	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
 	f.h = serve.New(f.seam, f.cfg)
+	attachRetryRunner(t, f, "")
 	it := f.create(t, factory.Item{State: factory.StateLanded, Assignee: "sam", Cap: 3, Stream: &factory.Stream{
 		Phases: []factory.Phase{{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone}},
 	}})
@@ -116,6 +119,7 @@ func TestProofQuoteReturnsCommittedWhenAuditAppendFails(t *testing.T) {
 	f.h.Close()
 	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
 	f.h = serve.New(f.seam, f.cfg)
+	attachRetryRunner(t, f, "")
 	it := f.create(t, factory.Item{State: factory.StateLanded, Assignee: "sam", Cap: 3, Stream: &factory.Stream{
 		Phases: []factory.Phase{{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone}},
 	}})
@@ -128,7 +132,11 @@ func TestProofQuoteReturnsCommittedWhenAuditAppendFails(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &q); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(f.st.Root(), "events.jsonl"), 0700); err != nil {
+	events := filepath.Join(f.st.Root(), "events.jsonl")
+	if err := os.Rename(events, events+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(events, 0700); err != nil {
 		t.Fatal(err)
 	}
 	f.post(t, it, "proof/send-back", input(q.QuoteID), 200)
@@ -150,6 +158,7 @@ func TestNativeProofCapabilityRequiresPricingAndAnEnforceableRoute(t *testing.T)
 	f.h.Close()
 	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
 	f.h = serve.New(f.seam, f.cfg)
+	attachRetryRunner(t, f, "")
 	if got := f.read(t, f.create(t, job)); !got.Can.ProofSendBack || got.Can.RequestChanges {
 		t.Fatal("priced native proof did not offer its own quoted action")
 	}

@@ -8200,14 +8200,20 @@ a codeaf project, page or result; the engine does not bind meetings to work.
   session at the zero-based slot `session_arg`, or run
   `codeaf runner join '<join-link>'` when `join_link` is offered. No session or
   join-link secret is returned by the command read.
+- On a failed step or a proof eligible for Send back, the job detail
+  (`GET /v1/jobs/{job}`) can include `retry_models`. Use these model IDs for
+  Try again and proof Send back. An absent field allows the usual model picker.
+  An empty array means no eligible runner can use a model the server allows.
+  Both estimate and approval return 409 for a model outside the list. Refresh
+  the job and request a new estimate if the choices change.
 - Request changes and Ask for more use the quoted native proof flow. If
   `can.proof_send_back` is true on a landed job, call
   `factory.proof_send_back_estimate {connection, job, rev, model, cap_usd, words}`.
   Present the returned estimate and cap. On explicit confirmation call
   `factory.proof_send_back` with the same inputs and the returned `quote_id`.
-  The quote binds the note, model, cap, caller and job revision, and only
-  an enforcing runner can take the queued prove round. The job retains
-  its existing spend and budget. Refresh `factory.job` after the receipt.
+  The quote binds the note, model, cap, caller and job revision. On an
+  organization runner the new job cap is prior spend plus the approved
+  allowance. Refresh `factory.job` after the receipt.
 - The Factory spending read and set support optional
   `repo_daily_caps_usd` (lowercase owner/repo to USD) and `weekly_limit_usd`
   (USD). The first replaces the cap map. Null clears either setting. Zero

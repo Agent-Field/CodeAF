@@ -1111,6 +1111,9 @@ func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		jobs[0].Can.ProofSendBack = h.offersProofSendBack(r, it, handle)
+		if (it.Failure != nil || jobs[0].Can.ProofSendBack) && (h.mode() == api.FactorySolo || it.Person() == factory.NormalizeHandle(handle)) {
+			jobs[0].RetryModels, _ = h.retryModels(it, "")
+		}
 	}
 	h.write(w, http.StatusOK, struct {
 		Factory api.Factory `json:"factory"`

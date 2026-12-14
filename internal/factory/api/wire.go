@@ -758,6 +758,9 @@ type Job struct {
 	// that names none, runs on; absent when the factory sets none.
 	FactoryModel string                 `json:"factory_model,omitempty"`
 	ModelQuote   *factory.JobModelQuote `json:"model_quote,omitempty"`
+	// RetryModels lists the choices for Try again and proof Send back.
+	// Nil allows any model. An empty list means no eligible runner.
+	RetryModels []string `json:"retry_models,omitzero"`
 	// RunsOn is THE model the job's current or next conversation step runs on,
 	// and the rung that named it ([factory.StepModel], the same resolution the
 	// runner opens the step on). Absent when this factory cannot know it: no
