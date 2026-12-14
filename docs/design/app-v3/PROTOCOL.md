@@ -8205,7 +8205,10 @@ a codeaf project, page or result; the engine does not bind meetings to work.
   must advertise quoted retry support and direct runners also need model quote
   support. Server runners require the owner's GitHub access. Estimate and
   approval return 409 for unsupported models, mixed routes or a route that
-  differs from the previous approval. The estimate also binds the route.
+  differs from the previous approval. Live registrations on a machine must
+  agree on the model pin. The estimate binds the route and approval keeps it
+  for subsequent leases. Hosted approval returns 409 while a model call for
+  this run is outstanding. Retry after it finishes if the estimate is still valid.
 - Request changes and Ask for more use the quoted native proof flow. If
   `can.proof_send_back` is true on a landed job, call
   `factory.proof_send_back_estimate {connection, job, rev, model, cap_usd, words}`.

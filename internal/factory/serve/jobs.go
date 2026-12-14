@@ -606,11 +606,20 @@ func (h *Handler) restoreJob(w http.ResponseWriter, r *http.Request, it factory.
 	}
 	h.throwAway(it, "brought back")
 	h.finish(w, h.recordAction(r, it, record.Restored, detail, func() error {
-		return h.config.Store.Update(it.ID, func(cur *factory.Item) error {
+		// Make the fresh run and the end of the old grant visible together.
+		if fc := h.config.FactoryMeter; fc != nil {
+			fc.state.mu.Lock()
+			defer fc.state.mu.Unlock()
+		}
+		err := h.config.Store.Update(it.ID, func(cur *factory.Item) error {
 			forgetRun(cur, recipe)
 			cur.Note(h.clock(), "Brought back to Backlog; earlier run cleared")
 			return nil
 		})
+		if fc := h.config.FactoryMeter; err == nil && fc != nil {
+			fc.state.dropLocked(it.ID)
+		}
+		return err
 	}))
 }
 

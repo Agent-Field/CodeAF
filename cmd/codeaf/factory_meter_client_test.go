@@ -248,6 +248,12 @@ func TestTheRunnerOpensAJobsAccessForItsOwnCalls(t *testing.T) {
 	if err := meter2.jobOpener(st.Get)(context.Background(), it.ID); err != nil || len(door2.grants) != 0 {
 		t.Fatalf("grants = %+v, err %v; want the held access left alone", door2.grants, err)
 	}
+	// Approval can end a grant between leases, even on the same runner.
+	keep := factoryLocalLease(st, meter)
+	keep(srv.URL, api.WorkerLease{Job: it.ID})
+	if err := open(t.Context(), it.ID); err != nil || len(door.grants) != 2 {
+		t.Fatalf("next lease did not reopen access: grants=%v, err=%v", door.grants, err)
+	}
 	// A job this runner does not have is not opened.
 	if err := open(context.Background(), it.ID+100); err == nil {
 		t.Fatal("a job the runner does not have was opened")

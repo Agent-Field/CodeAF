@@ -32,7 +32,7 @@ func TestRemoteTalkDoesNotReuseIdenticalLocalJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := "https://factory.example"
-	factoryLocalLease(mirror)(base, api.WorkerLease{ID: "remote-lease", Job: remote.ID, Worker: "here", ExpiresAt: time.Now().Add(time.Hour)})
+	factoryLocalLease(mirror, nil)(base, api.WorkerLease{ID: "remote-lease", Job: remote.ID, Worker: "here", ExpiresAt: time.Now().Add(time.Hour)})
 	doors := factoryLocalJobs(floor, base, web, profile, factory.Snapshot{Items: []factory.Item{remote}}, nil)
 	door := doors[remote.ID].seam.Talk
 	if door == nil {
@@ -67,7 +67,7 @@ func TestRemoteTalkWorksInTheFloorsFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := "https://factory.example"
-	factoryLocalLease(mirror)(base, api.WorkerLease{ID: "remote-lease", Job: remote.ID, Worker: "here", ExpiresAt: time.Now().Add(time.Hour)})
+	factoryLocalLease(mirror, nil)(base, api.WorkerLease{ID: "remote-lease", Job: remote.ID, Worker: "here", ExpiresAt: time.Now().Add(time.Hour)})
 	doors := factoryLocalJobs(floor, base, web, profile, factory.Snapshot{Items: []factory.Item{remote}}, nil)
 	chat, err := doors[remote.ID].seam.Talk(context.Background(), remote.ID)
 	if err != nil {

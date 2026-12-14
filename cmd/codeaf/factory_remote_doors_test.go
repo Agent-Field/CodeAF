@@ -60,7 +60,7 @@ func TestFactoryRemoteJobDoorsUseOnlyTheLiveWorkerMirror(t *testing.T) {
 	}
 	base := "https://factory.example"
 	held := api.WorkerLease{ID: "lease_remote", Job: 1, Worker: "worker_here", ExpiresAt: time.Now().Add(time.Hour)}
-	keep := factoryLocalLease(mirror)
+	keep := factoryLocalLease(mirror, nil)
 	keep(base, held)
 	c := &factoryConnection{at: factoryTarget{url: base}, seam: factory.Seam{
 		Load: func() (factory.Snapshot, error) { return factory.Snapshot{Items: []factory.Item{it}}, nil },

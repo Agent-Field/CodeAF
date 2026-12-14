@@ -33,10 +33,14 @@ func factoryLocalHoldPath(mirror *store.Store, id int) string {
 
 // factoryLocalLease keeps receipts next to the worker's mirror, so another
 // window on this machine can identify the run without knowing its secrets.
-func factoryLocalLease(mirror *store.Store) func(string, api.WorkerLease) {
+func factoryLocalLease(mirror *store.Store, meter *factoryMeterClient) func(string, api.WorkerLease) {
 	return func(base string, held api.WorkerLease) {
 		path := factoryLocalHoldPath(mirror, held.Job)
 		if held.ID == "" {
+			// Approval or Bring back can revoke the grant between leases.
+			if meter != nil {
+				meter.holds(held.Job, false)
+			}
 			_ = os.Remove(path)
 			return
 		}

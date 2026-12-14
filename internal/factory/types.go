@@ -724,6 +724,25 @@ type HostedRetry struct {
 	Spent, Billed float64
 }
 
+// RetryRoute reads the job's approval even after the retried step finishes.
+// Handoff quotes have no retry model. Older hosted jobs marked only the phase.
+func (it *Item) RetryRoute() (hosted, approved bool) {
+	if it.HostedRetry != nil {
+		return true, true
+	}
+	if it.ModelQuote != nil {
+		return false, it.ModelQuote.Model != ""
+	}
+	if it.Stream != nil {
+		for i := range it.Stream.Phases {
+			if it.Stream.Phases[i].RetryModel != "" {
+				return true, true
+			}
+		}
+	}
+	return false, false
+}
+
 type Item struct {
 	// CreateMarker binds a recoverable HTTP create to the first job write.
 	CreateMarker string `json:",omitempty"`

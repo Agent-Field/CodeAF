@@ -685,12 +685,8 @@ func eligible(it factory.Item, worker Worker) bool {
 	if factory.JobState(it) == "done" {
 		return false
 	}
-	if !owesStop(it) && it.Stream != nil && (!worker.QuotedRetry || ServerRunner(worker) != (it.ModelQuote == nil)) {
-		for _, ph := range it.Stream.Phases {
-			if ph.RetryModel != "" && (ph.State == factory.PhasePending || ph.State == factory.PhaseRunning || ph.State == factory.PhaseWaiting) {
-				return false
-			}
-		}
+	if hosted, approved := it.RetryRoute(); approved && (!worker.QuotedRetry || ServerRunner(worker) != hosted) {
+		return false
 	}
 	if it.Recovery != nil && it.Recovery.State == "waiting" {
 		return false

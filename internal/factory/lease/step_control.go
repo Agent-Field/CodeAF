@@ -247,8 +247,8 @@ func (d *Doors) SendBackProof(id, revision int, model, words string, budget Retr
 }
 
 func (b RetryBudget) apply(it *factory.Item, model string) {
+	it.HostedRetry, it.ModelQuote = b.Hosted, nil
 	if b.Hosted != nil {
-		it.HostedRetry = b.Hosted
 		it.Cap, it.CapChosen = b.Hosted.Spent+b.USD, true
 		return
 	}

@@ -599,15 +599,21 @@ Choose a model the server and a ready runner for this job allow. A runner must
 check for work and support retries. A server runner also needs your GitHub
 access. If no models are available, check the runner on the computer with the
 working folder, its model settings and your organization sign-in.
+“Runners on the same machine use different models” means live registrations
+disagree. Set them to the same model or wait for the old runner to go offline.
 
 “This job's runners reach models in different ways” means both organization
 and direct runners qualify. Pause one kind and get a new estimate. After an
-approval, reconnect a runner on the same route. Editing a later step keeps
-the approved model and route. A change of route invalidates an estimate.
+approval, every later step stays on that route, even after a runner hands
+the job back. Editing a later step keeps the approved retry model. A change
+of route invalidates an estimate.
 
 Approve only the additional amount you want to spend. It must fit the remaining
 budget. On an organization runner, $2 spent plus a $1 allowance sets a $3 job
-cap. Late charges reduce what remains. Organization limits still apply.
+cap. If a model call is still running, wait for it to finish and approve
+again. Get a fresh estimate if yours expires. Approval clears the old model
+access so the runner opens fresh access under current limits. Late charges
+reduce what remains. Organization limits still apply.
 A runner calling OpenRouter directly enforces the approved quote.
 
 Use **Stop step** on a queued or handed-back `prove` step to return to review.

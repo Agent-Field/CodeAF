@@ -598,7 +598,8 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		}
 		// The next request renews presence. Re-read a shortened policy on
 		// notification, but never extend the original request's heartbeat.
-		deadline := began.Add(min(h.workers.wait, h.runnerOfflineAfter()/2))
+		offline := h.runnerOfflineAfter()
+		deadline := began.Add(min(h.workers.wait, offline/2))
 		if !time.Now().Before(deadline) {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -648,6 +649,9 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			h.workers.mu.RUnlock()
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		if worker.QuotedRetry && !h.retryPinsAgreeLocked(current, worker.Solo, h.clock().Add(-offline)) {
+			worker.QuotedRetry = false
 		}
 		floor, idle := h.idleFloor()
 		look := idleLook{floor: floor, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned), modelQuote: worker.ModelQuote, quotedRetry: worker.QuotedRetry}

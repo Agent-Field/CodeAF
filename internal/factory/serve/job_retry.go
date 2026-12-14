@@ -112,7 +112,7 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			// A waiting runner can pull as soon as the job is saved.
 			meter.mu.Lock()
 			ledger, readErr := h.config.Store.FactoryRunSpend(it.ID, it.MeterRun)
-			conflict := !hosted && (ledger > 0 || meter.held[jobPool(it.ID, it.MeterRun)] > 0)
+			_, outstanding := meter.held[jobPool(it.ID, it.MeterRun)]
 			if estimate {
 				meter.mu.Unlock()
 			} else {
@@ -121,8 +121,12 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			if h.failed(w, readErr) {
 				return
 			}
-			if conflict {
+			if !hosted && (ledger > 0 || outstanding) {
 				h.fail(w, http.StatusConflict, previousRoute)
+				return
+			}
+			if hosted && outstanding && !estimate {
+				h.fail(w, http.StatusConflict, "Wait for the job's model call to finish before approving.")
 				return
 			}
 			if hosted {
@@ -192,10 +196,8 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		}
 		if committed {
 			delete(quotes.items, body.QuoteID)
-			if hosted {
-				if err := meter.approveRetryLocked(it.ID, spent+budget.USD); err != nil {
-					slog.Error("factory retry committed but grant update failed", "job", it.ID, "error", err)
-				}
+			if meter != nil {
+				meter.dropLocked(it.ID)
 			}
 		}
 		quotes.Unlock()
@@ -248,6 +250,27 @@ func (h *Handler) offersProofSendBack(r *http.Request, it factory.Item, caller s
 	return err == nil
 }
 
+func (row *registeredWorker) retryMachine(solo bool) [2]string {
+	if solo {
+		return [2]string{"", row.Worker.Machine}
+	}
+	return [2]string{row.Worker.Handle, row.Worker.Machine}
+}
+
+func (h *Handler) liveRetrySlot(row registeredWorker, cutoff time.Time) bool {
+	return !row.Asleep && row.Needs == "" && row.Last.After(cutoff) && h.workerSessionLive(row)
+}
+
+// A conflicting registration can arrive after approval, even during a long poll.
+func (h *Handler) retryPinsAgreeLocked(current registeredWorker, solo bool, cutoff time.Time) bool {
+	for _, row := range h.workers.credentials {
+		if row.Model != current.Model && row.retryMachine(solo) == current.retryMachine(solo) && h.liveRetrySlot(row, cutoff) {
+			return false
+		}
+	}
+	return true
+}
+
 const previousRoute = "This job needs its previous model route. Reconnect the original runner and get a new estimate."
 
 // retryModels chooses the route across all eligible runners, before looking
@@ -258,23 +281,26 @@ func (h *Handler) retryModels(it factory.Item) ([]string, bool, string) {
 		return []string{}, false, unavailable
 	}
 	owner, solo := it.Person(), h.mode() == api.FactorySolo
-	// Among slots that can actually pull, the newest attachment sets
-	// the machine's model policy.
+	// Any live slot can win a pull, including one attached before a restart.
 	cutoff := h.clock().Add(-h.runnerOfflineAfter())
-	newest := map[[2]string]registeredWorker{}
+	type machine struct {
+		model                   string
+		server, ready, conflict bool
+	}
+	machines := map[[2]string]machine{}
 	h.workers.mu.RLock()
 	for _, row := range h.workers.credentials {
 		w := row.Worker
-		if !row.RetryReady || row.Asleep || row.Needs != "" || !row.Last.After(cutoff) ||
-			it.WorktreeMachine != "" && it.WorktreeMachine != w.Machine ||
-			!solo && (owner == "" || w.Handle != owner && !lease.ServerRunner(w)) ||
-			!factory.ModelID(row.Model) || !h.workerSessionLive(row) {
+		if it.WorktreeMachine != "" && it.WorktreeMachine != w.Machine ||
+			!solo && (owner == "" || w.Handle != owner && !lease.ServerRunner(w)) || !h.liveRetrySlot(row, cutoff) {
 			continue
 		}
-		key := [2]string{w.Handle, w.Machine}
-		if prev, ok := newest[key]; !ok || row.Attached.After(prev.Attached) {
-			newest[key] = row
-		}
+		key := row.retryMachine(solo)
+		m, seen := machines[key]
+		m.conflict = m.conflict || seen && m.model != row.Model
+		m.ready = m.ready || row.RetryReady
+		m.server, m.model = lease.ServerRunner(w), row.Model
+		machines[key] = m
 	}
 	h.workers.mu.RUnlock()
 
@@ -296,27 +322,27 @@ func (h *Handler) retryModels(it factory.Item) ([]string, bool, string) {
 		access, _ := h.workers.githubAccess()
 		return access[owner]
 	})
-	for _, row := range newest {
-		model := row.Model
-		if pin != "" && model != "" && model != pin {
+	for _, m := range machines {
+		if !m.ready || m.server && (h.config.FactoryMeter == nil || !canHost()) {
 			continue
 		}
-		server := lease.ServerRunner(row.Worker)
-		if server && (h.config.FactoryMeter == nil || !canHost()) {
+		if m.conflict {
+			return []string{}, false, "Runners on the same machine use different models. Give them the same model setting and get a new estimate."
+		}
+		model := m.model
+		if !factory.ModelID(model) || pin != "" && model != "" && model != pin {
 			continue
 		}
-		if len(models) > 0 && hosted != server {
+		if len(models) > 0 && hosted != m.server {
 			return []string{}, false, "This job's runners reach models in different ways. Leave only one kind of runner online and get a new estimate."
 		}
-		hosted = server
+		hosted = m.server
 		models = append(models, firstNonEmpty(pin, model))
 	}
 	if len(models) == 0 {
 		return models, false, unavailable
 	}
-	// Earlier hosted approvals only marked their phase with a retry model.
-	wasHosted := it.HostedRetry != nil || it.ModelQuote == nil && it.Stream != nil && slices.ContainsFunc(it.Stream.Phases, func(p factory.Phase) bool { return p.RetryModel != "" })
-	if hosted && it.ModelQuote != nil || !hosted && wasHosted {
+	if prior, approved := it.RetryRoute(); hosted && it.ModelQuote != nil || approved && hosted != prior {
 		return []string{}, false, previousRoute
 	}
 	for _, receipt := range it.ReportReceipts {

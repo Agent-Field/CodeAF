@@ -1894,7 +1894,8 @@ The line under it splits today into factory jobs, `Factory AI` and your chats. `
 
 **Start**, **Run again** and **Undo Stop** keep earlier spending, including
 late reports. **Run as new** creates a separate job. **Bring back** clears the
-dropped run's charges from the job budget. Even late model calls from that run
+dropped run's charges from the job budget. The runner opens fresh model
+access even if the old run exhausted its budget. Late calls from that run
 still count toward factory totals and organization limits. Late reports add
 only the increase and must match the original lease, machine and person.
 

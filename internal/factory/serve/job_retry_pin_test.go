@@ -139,6 +139,8 @@ func TestJobRetryModelsAndAdmissionFollowEligibleRunners(t *testing.T) {
 			}
 		}
 	}
+	// Let the unpinned registration go offline before replacing it.
+	f.clock.Add(int64(time.Hour))
 	attachAndPoll(t, f, api.WorkerAttach{Model: "test/only"}, true)
 	models(`["test/only"]`)
 	refuse("test/only")
@@ -167,6 +169,7 @@ func TestRetryModelsRequireReadyCapableRegistrations(t *testing.T) {
 	}
 	check(api.WorkerAttach{}, false, "[]", 409)
 	check(api.WorkerAttach{Model: "test model"}, true, "[]", 409)
+	f.clock.Add(int64(time.Hour))
 	check(api.WorkerAttach{Model: "test/ready"}, true, `["test/ready"]`, 200)
 	check(api.WorkerAttach{Needs: "model"}, true, `["test/ready"]`, 200)
 }
