@@ -41,9 +41,11 @@ RUN go mod download
 RUN go build -trimpath -ldflags="-s -w" -o /out/pr-af ./cmd/pr-af
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
-# git: reviews clone, fetch and check out the pull request. tini: reaps what a harness leaves behind.
+# git: reviews clone, fetch and check out the pull request. gh: with GH_TOKEN set, the shared
+# node-entrypoint.sh makes it git's helper for github.com and stops the container without it, so a
+# private repository can be reviewed. tini: reaps what a harness leaves behind.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl git tini \
+        ca-certificates curl gh git tini \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10003 praf \
     && useradd --uid 10003 --gid 10003 --create-home --home-dir /home/praf --shell /bin/sh praf \
