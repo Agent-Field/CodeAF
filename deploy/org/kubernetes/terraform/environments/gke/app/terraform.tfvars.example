@@ -13,4 +13,4 @@ relay_url               = "https://relay.example.com"
 # With the cluster's runner_pool on, put runners there (the cluster output runner_placement):
 # overrides = { runner = { nodeSelector = { "codeaf.dev/pool" = "runner" },
 #   tolerations = [{ key = "codeaf.dev/pool", operator = "Equal", value = "runner", effect = "NoSchedule" }],
-#   seccompProfile = { type = "Unconfined" } } }
+#   seccompProfile = { type = "Unconfined" }, appArmorProfile = { type = "Unconfined" } } }
