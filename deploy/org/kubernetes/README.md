@@ -337,7 +337,7 @@ docker exec k3d-codeaf-org-server-0 cat "/sys/fs/cgroup/kubepods/burstable/pod${
 
 ## Runners and the fence
 
-A factory step's commands run under codeaf's whole fence: **Landlock and user namespaces**. The fence keeps a
+A factory step's commands run under codeaf's whole fence: **Landlock, user namespaces and mounts**. The fence keeps a
 step's commands out of the factory's own records on the runner, beside the job's worktree. Where a runner can
 apply only part of it, or none, it refuses the step with the reason, and no command runs. Three things stand in the
 way on a default cluster:
@@ -349,9 +349,8 @@ way on a default cluster:
   `Unconfined`, or to a `Localhost` profile that is the runtime default plus `unshare` and `clone` with namespace
   flags. Only the runner's profile may change; the chart refuses any other service's.
 - **The fence mounts inside its namespace.** A node's runtime-default AppArmor profile can deny every mount
-  (Ubuntu's `cri-containerd.apparmor.d` does), and each command then fails with "jail: permission denied". Set
-  `runner.appArmorProfile` to `Unconfined`, or to a `Localhost` profile that allows mounts. The probe below does
-  not catch this, because it only creates the namespace; check a step's commands too.
+  (Ubuntu's `cri-containerd.apparmor.d` does). Set `runner.appArmorProfile` to `Unconfined`, or to a
+  `Localhost` profile that allows the fence's mounts.
 
 `Unconfined` seccomp and AppArmor widen what a step's commands can ask of the node's kernel. Keep runners on nodes of their own, so a
 kernel escape from a step reaches runners and not the organization server and its keys. The GKE cluster root's
@@ -373,8 +372,14 @@ secret to start):
 
 ```sh
 kubectl -n codeaf-org exec runner-0 -- sh -c \
-  'CODEAF_SESSIONHOST_SECRET=$(head -c 24 /dev/urandom | base64) codeaf sessionhost probe' | grep fence_mode
+  'CODEAF_SESSIONHOST_SECRET=$(head -c 24 /dev/urandom | base64) codeaf sessionhost probe' | grep -E 'fence_mode|mount_error'
 ```
+
+The probe makes `/` recursively private in a throwaway namespace and tries the fence's bind, tmpfs and
+read-only mounts on temporary folders. A denial can leave `"userns": true` and `"fence_mode": "landlock"`
+with `"mount_error": "mount / rprivate failed (EACCES): check AppArmor and seccomp profiles"`.
+The runner refuses the step before its first command. Check both runner profiles above, recreate the pod
+and run the probe again.
 
 ## GCP costs and guardrails
 

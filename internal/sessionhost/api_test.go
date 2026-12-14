@@ -107,7 +107,7 @@ func newTestSupervisor(t *testing.T, cfg Config, report Report, launcher Launche
 }
 
 func healthyReport() Report {
-	return Report{Require: modeFenced, UIDSwitch: SwitchReport{OK: true}, Landlock: LandlockReport{Available: true, ABI: 7}}.decide()
+	return Report{Require: modeFenced, UIDSwitch: SwitchReport{OK: true}, Landlock: LandlockReport{Available: true, ABI: 7}}.decide(nil)
 }
 
 func request(h http.Handler, method, path, secret, person, body string) *httptest.ResponseRecorder {
@@ -222,12 +222,12 @@ func TestC4_ProbeRefusesWhenForced(t *testing.T) {
 func TestC4_UidModeNeedsExplicitRequire(t *testing.T) {
 	cfg := testConfig(t)
 	report := Report{Require: cfg.Require, UIDSwitch: SwitchReport{OK: true}}
-	if got := report.decide(); got.OK || got.Mode != "refused" {
+	if got := report.decide(nil); got.OK || got.Mode != "refused" {
 		t.Fatalf("missing command restrictions passed by default: %+v", got)
 	}
 	cfg.Require = "uid"
 	report.Require = cfg.Require
-	got := report.decide()
+	got := report.decide(nil)
 	if !got.OK || got.Mode != "uid" {
 		t.Fatalf("explicit process-only isolation failed: %+v", got)
 	}
@@ -241,7 +241,7 @@ func TestC4_UidModeNeedsExplicitRequire(t *testing.T) {
 	report.UIDSwitch = SwitchReport{Error: "could not switch identities"}
 	for _, requirement := range []string{"uid", "uid+fence"} {
 		report.Require = requirement
-		if got := report.decide(); got.OK || got.Mode != "refused" {
+		if got := report.decide(nil); got.OK || got.Mode != "refused" {
 			t.Fatalf("identity switch failure passed with %s: %+v", requirement, got)
 		}
 	}
@@ -468,14 +468,14 @@ func TestC2_FencedModeNeedsAKernelThatScopesAbstractSockets(t *testing.T) {
 	report := func(abi int, require string) Report {
 		return Report{Require: require, UIDSwitch: SwitchReport{OK: true}, Landlock: LandlockReport{Available: abi > 0, ABI: abi}}
 	}
-	if got := report(5, modeFenced).decide(); got.OK || got.Mode != modeRefused ||
+	if got := report(5, modeFenced).decide(nil); got.OK || got.Mode != modeRefused ||
 		!strings.Contains(got.Reason, "CODEAF_SESSIONHOST_REQUIRE=uid") || !strings.Contains(got.Reason, "Linux 6.12") {
 		t.Fatalf("an old kernel passed or was unexplained: %+v", got)
 	}
-	if got := report(6, modeFenced).decide(); !got.OK || got.Mode != modeFenced {
+	if got := report(6, modeFenced).decide(nil); !got.OK || got.Mode != modeFenced {
 		t.Fatalf("a kernel that can scope was refused: %+v", got)
 	}
-	if got := report(5, modeUID).decide(); !got.OK || got.Mode != modeUID {
+	if got := report(5, modeUID).decide(nil); !got.OK || got.Mode != modeUID {
 		t.Fatalf("the operator's explicit process-only choice was refused: %+v", got)
 	}
 }
@@ -603,11 +603,11 @@ func TestP1_0b_RefusalsNameTheSettingExactly(t *testing.T) {
 		"kernel 6.8 (ABI 4)": {Available: true, ABI: 4},
 		"no landlock":        {},
 	} {
-		refused := Report{Require: modeFenced, UIDSwitch: SwitchReport{OK: true}, Landlock: landlock}.decide()
+		refused := Report{Require: modeFenced, UIDSwitch: SwitchReport{OK: true}, Landlock: landlock}.decide(nil)
 		if refused.OK || refused.Mode != modeRefused || !strings.Contains(refused.Reason, "CODEAF_SESSIONHOST_REQUIRE=uid") {
 			t.Errorf("%s: default did not refuse with the setting named: %+v", name, refused)
 		}
-		accepted := Report{Require: modeUID, UIDSwitch: SwitchReport{OK: true}, Landlock: landlock}.decide()
+		accepted := Report{Require: modeUID, UIDSwitch: SwitchReport{OK: true}, Landlock: landlock}.decide(nil)
 		if !accepted.OK || accepted.Mode != modeUID {
 			t.Errorf("%s: the named setting did not start chats: %+v", name, accepted)
 		}

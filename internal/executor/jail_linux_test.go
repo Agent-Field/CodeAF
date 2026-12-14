@@ -201,3 +201,27 @@ func TestC18ProbeCachesTheHelperLaunch(t *testing.T) {
 		t.Fatalf("helper probe ran %d times", attempts)
 	}
 }
+
+func TestFenceMountProbeMatchesStorePreflight(t *testing.T) {
+	if unavailableJail(t) {
+		return
+	}
+	needLandlock(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	failure, known := probeFenceMounts()
+	if !known {
+		t.Fatalf("the mount probe helper did not run: %s", failure)
+	}
+	err := StoreFenceEnforceable(&Fence{Closed: []string{tmp}})
+	if failure == "" {
+		if err != nil || thisFenceMode() != fenceFull {
+			t.Fatalf("mounts succeeded but store preflight refused: %v", err)
+		}
+	} else if !errors.Is(err, ErrFenceRequired) || !strings.Contains(err.Error(), failure) || thisFenceMode() == fenceFull {
+		t.Fatalf("mount failure %q, store preflight = %v", failure, err)
+	}
+	if entries, err := os.ReadDir(tmp); err != nil || len(entries) != 0 {
+		t.Fatalf("probe left temporary files: %v, %v", entries, err)
+	}
+}

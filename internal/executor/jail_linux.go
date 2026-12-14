@@ -74,6 +74,12 @@ func boolArg(b bool) string {
 }
 
 func init() {
+	if len(os.Args) == 2 && os.Args[0] == helperName && os.Args[1] == mountProbeArg {
+		if _, err := os.Stdout.WriteString(runMountProbe()); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) == 2 && os.Args[0] == helperName && os.Args[1] == "probe" {
 		os.Exit(0)
 	}
@@ -88,7 +94,7 @@ func init() {
 // runHelper runs inside the new namespaces; it only returns on failure.
 func runHelper(landlock bool, root, path string, argv []string) int {
 	steps := []func() error{
-		func() error { return unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, "") },
+		privateMounts,
 		func() error { return privateTmp(root) },
 		func() error { return hideCell(root) },
 		func() error { return applyLandlock(landlock, root) },
