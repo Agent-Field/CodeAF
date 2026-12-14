@@ -8200,23 +8200,28 @@ a codeaf project, page or result; the engine does not bind meetings to work.
   session at the zero-based slot `session_arg`, or run
   `codeaf runner join '<join-link>'` when `join_link` is offered. No session or
   join-link secret is returned by the command read.
-- For Try again and proof Send back, read `retry_models` on
+- For Try again, read `retry_models` on
   `GET /v1/jobs/{job}`. Absent allows any model, `[]` means none. Ready runners
   must advertise quoted retry support and direct runners also need model quote
   support. Server runners require the owner's GitHub access. Estimate and
   approval return 409 for unsupported models, mixed routes or a route that
   differs from the previous approval. Live registrations on a machine must
-  agree on the model pin. The estimate binds the route and approval keeps it
+  agree on the model pin. Workers refresh the pin on each pull with
+  `X-Codeaf-Retry-Model`. Empty means Auto. Older workers omit the header
+  and keep their attachment pin. The estimate binds the route and approval keeps it
   for subsequent leases. Hosted approval returns 409 while a model call for
   this run is outstanding. Retry after it finishes if the estimate is still valid.
+  The hosted job cap becomes prior spending plus the approved allowance.
 - Request changes and Ask for more use the quoted native proof flow. If
   `can.proof_send_back` is true on a landed job, call
   `factory.proof_send_back_estimate {connection, job, rev, model, cap_usd, words}`.
   Present the returned estimate and cap. On explicit confirmation call
   `factory.proof_send_back` with the same inputs and the returned `quote_id`.
-  The quote binds the note, model, cap, caller and job revision. On an
-  organization runner the new job cap is prior spend plus the approved
-  allowance. Refresh `factory.job` after the receipt.
+  The quote binds the note, model, cap, caller and job revision, and only
+  an enforcing runner can take the queued prove round. The job retains
+  its existing spend and budget. Refresh `factory.job` after the receipt.
+  Hosted Send back is unavailable. The server leaves `can.proof_send_back`
+  false and returns 409 for both estimate and approval.
 - The Factory spending read and set support optional
   `repo_daily_caps_usd` (lowercase owner/repo to USD) and `weekly_limit_usd`
   (USD). The first replaces the cap map. Null clears either setting. Zero

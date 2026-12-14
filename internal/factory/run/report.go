@@ -909,7 +909,6 @@ func setPhaseState(ph *factory.Phase, state factory.PhaseState, now time.Time) {
 	}
 	switch state {
 	case factory.PhaseDone, factory.PhaseSkipped, factory.PhaseFailed:
-		ph.BeforeSendBack = nil
 		ph.At = now
 	case factory.PhaseRunning:
 		ph.At = time.Time{}

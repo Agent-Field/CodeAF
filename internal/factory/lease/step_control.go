@@ -20,7 +20,7 @@ func (d *Doors) StepControl(id int, name string, rerun bool, words string) error
 // followed by a later write must not rewind a step that has already moved on.
 // Brief-writing and Changed-only bookkeeping do not change that decision.
 func (d *Doors) StepControlExpected(id int, name string, rerun bool, words string, revision *int) error {
-	return d.rewind(id, name, revision, rerun, func(it *factory.Item, now time.Time) error {
+	return d.rewind(id, revision, rerun, func(it *factory.Item, now time.Time) error {
 		if rerun {
 			factory.ClearPersonStop(it)
 		}
@@ -32,7 +32,7 @@ func (d *Doors) StepControlExpected(id int, name string, rerun bool, words strin
 // the model the step runs on ([run.StepRerun]): run again from here, with
 // another model.
 func (d *Doors) StepRerunExpected(id int, name, words, model, from string, revision *int) error {
-	return d.rewind(id, name, revision, true, func(it *factory.Item, now time.Time) error {
+	return d.rewind(id, revision, true, func(it *factory.Item, now time.Time) error {
 		factory.ClearPersonStop(it)
 		return run.StepRerunFrom(it, name, words, model, from, now)
 	})
@@ -40,16 +40,12 @@ func (d *Doors) StepRerunExpected(id int, name, words, model, from string, revis
 
 // rewind applies one step control under the item lock and revokes the old
 // lease with it.
-func (d *Doors) rewind(id int, name string, revision *int, rerun bool, control func(it *factory.Item, now time.Time) error) error {
+func (d *Doors) rewind(id int, revision *int, rerun bool, control func(it *factory.Item, now time.Time) error) error {
 	return d.updateAt(id, revision, true, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
 		if rerun {
 			if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
 				return false, err
 			}
-		}
-		if !rerun && held == nil && run.CancelQueuedProof(it, name, now) {
-			delete(doc.Signals, id)
-			return true, nil
 		}
 		if err := control(it, now); err != nil {
 			return false, err
@@ -218,7 +214,12 @@ func (d *Doors) RetryFailedStep(id, revision int, model string, budget RetryBudg
 		if err := run.RetryFailedStep(it, model, budget.USD, now); err != nil {
 			return false, err
 		}
-		budget.apply(it, model)
+		if hosted := budget.Hosted; hosted != nil {
+			it.HostedRetry, it.ModelQuote = hosted, nil
+			it.Cap, it.CapChosen = hosted.Spent+budget.USD, true
+		} else {
+			it.ModelQuote = &factory.JobModelQuote{ID: budget.QuoteID, Model: model, USD: budget.USD, BeforeUSD: factory.JobLifetimeSpent(*it)}
+		}
 		delete(doc.Signals, id)
 		return true, nil
 	})
@@ -226,7 +227,7 @@ func (d *Doors) RetryFailedStep(id, revision int, model string, budget RetryBudg
 
 // SendBackProof commits the quoted prove round under the same lease and
 // document locks used for a quoted retry.
-func (d *Doors) SendBackProof(id, revision int, model, words string, budget RetryBudget, approve func(time.Time) error) error {
+func (d *Doors) SendBackProof(id, revision int, model, words string, capUSD float64, quoteID string, approve func(time.Time) error) error {
 	return d.updateAt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
 		if held != nil {
 			return false, run.StepControlRefusal("wait for the proof worker to release the job")
@@ -237,20 +238,11 @@ func (d *Doors) SendBackProof(id, revision int, model, words string, budget Retr
 		if err := approve(now); err != nil {
 			return false, err
 		}
-		if err := run.QuotedProofSendBack(it, model, words, budget.USD, now); err != nil {
+		if err := run.QuotedProofSendBack(it, model, words, capUSD, now); err != nil {
 			return false, err
 		}
-		budget.apply(it, model)
+		it.ModelQuote = &factory.JobModelQuote{ID: quoteID, Model: model, USD: capUSD, BeforeUSD: factory.JobLifetimeSpent(*it)}
 		delete(doc.Signals, id)
 		return true, nil
 	})
-}
-
-func (b RetryBudget) apply(it *factory.Item, model string) {
-	it.HostedRetry, it.ModelQuote = b.Hosted, nil
-	if b.Hosted != nil {
-		it.Cap, it.CapChosen = b.Hosted.Spent+b.USD, true
-		return
-	}
-	it.ModelQuote = &factory.JobModelQuote{ID: b.QuoteID, Model: model, USD: b.USD, BeforeUSD: factory.JobLifetimeSpent(*it)}
 }

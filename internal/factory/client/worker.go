@@ -66,6 +66,8 @@ func (r Refusal) Unwrap() error { return r.error }
 type WorkerClient struct {
 	*Client
 	credential string
+	// RetryModel reads the current pin and whether retries can run.
+	RetryModel func() (string, bool)
 }
 
 // Worker answers a worker door into the same factory as c. credential may be
@@ -144,7 +146,15 @@ func (w *WorkerClient) Pull(ctx context.Context) (api.WorkerPull, bool, error) {
 
 // PullQuotedRetry advertises support for the modern worker's model and budget guards.
 func (w *WorkerClient) PullQuotedRetry(ctx context.Context) (api.WorkerPull, bool, error) {
-	return w.pull(ctx, http.Header{api.QuotedRetryHeader: {"1"}, api.WorkerModelQuoteHeader: {"1"}})
+	headers := http.Header{api.QuotedRetryHeader: {"1"}, api.WorkerModelQuoteHeader: {"1"}}
+	if w.RetryModel != nil {
+		if model, ok := w.RetryModel(); ok {
+			headers.Set(api.RetryModelHeader, model)
+		} else {
+			headers.Del(api.QuotedRetryHeader)
+		}
+	}
+	return w.pull(ctx, headers)
 }
 
 func (w *WorkerClient) pull(ctx context.Context, extra http.Header) (api.WorkerPull, bool, error) {

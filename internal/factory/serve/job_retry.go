@@ -76,14 +76,24 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			h.fail(w, http.StatusConflict, "retry needs a settled failed step")
 			return
 		}
-		models, hosted, refusal := h.retryModels(it)
-		if refusal != "" {
-			h.fail(w, http.StatusConflict, refusal)
-			return
-		}
-		if models != nil && !slices.Contains(models, body.Model) {
-			h.fail(w, http.StatusConflict, "Choose a runner model for this job ("+strings.Join(models, ", ")+") and get a new estimate.")
-			return
+		model, hosted := body.Model, false
+		if proof {
+			if h.hostedProof(it) {
+				h.fail(w, http.StatusConflict, "Sending a proof back isn't available on the organization's runners yet. Try again works.")
+				return
+			}
+			model = h.textModel(model)
+		} else {
+			models, server, refusal := h.retryModels(it)
+			if refusal != "" {
+				h.fail(w, http.StatusConflict, refusal)
+				return
+			}
+			if models != nil && !slices.Contains(models, model) {
+				h.fail(w, http.StatusConflict, "Choose a runner model for this job ("+strings.Join(models, ", ")+") and get a new estimate.")
+				return
+			}
+			hosted = server
 		}
 		if err := h.checkOrgMonthlyCap(body.CapUSD); err != nil {
 			status, words := orgMonthlyCapRefused(err)
@@ -96,7 +106,7 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		// One binding: the estimate prices, names and queues the model the
 		// server runs ([Handler.textModel]); a moved pin needs a new quote.
 		q := taskRetryQuote{hosted: hosted, task: factory.JobTaskID(it.ID), person: factory.NormalizeHandle(who), rev: *body.Rev,
-			input: api.TaskRetry{Model: body.Model, CapUSD: body.CapUSD}}
+			input: api.TaskRetry{Model: model, CapUSD: body.CapUSD}}
 		if proof {
 			q.input.Scope = "proof"
 			q.sourceScopeKey = words
@@ -107,7 +117,7 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		budget := lease.RetryBudget{USD: body.CapUSD, QuoteID: body.QuoteID}
 		spent := factory.JobLifetimeSpent(it)
 		var meter *factoryMeterState
-		if fc := h.config.FactoryMeter; fc != nil {
+		if fc := h.config.FactoryMeter; !proof && fc != nil {
 			meter = fc.state
 			// A waiting runner can pull as soon as the job is saved.
 			meter.mu.Lock()
@@ -134,7 +144,7 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 				budget.Hosted = &factory.HostedRetry{ID: body.QuoteID, Spent: spent, Billed: ledger}
 			}
 		}
-		if it.Cap > 0 && spent+body.CapUSD > it.Cap {
+		if (estimate || !proof) && it.Cap > 0 && spent+body.CapUSD > it.Cap {
 			h.fail(w, http.StatusUnprocessableEntity, "the retry cap exceeds the remaining job budget")
 			return
 		}
@@ -177,9 +187,9 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		}
 		doors := lease.NewDoors(h.workers.desk)
 		if proof {
-			err = doors.SendBackProof(it.ID, *body.Rev, body.Model, words, budget, check)
+			err = doors.SendBackProof(it.ID, *body.Rev, q.input.Model, words, body.CapUSD, body.QuoteID, check)
 		} else {
-			err = doors.RetryFailedStep(it.ID, *body.Rev, body.Model, budget, check)
+			err = doors.RetryFailedStep(it.ID, *body.Rev, q.input.Model, budget, check)
 		}
 		committed := err == nil
 		if !committed && found && q.matches(approved) {
@@ -188,7 +198,7 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			// decides whether the caller's paid round was accepted.
 			saved, _, readErr := h.config.Store.GetReadOnly(it.ID)
 			committed = readErr == nil && (saved.ModelQuote != nil && saved.ModelQuote.ID == body.QuoteID ||
-				saved.HostedRetry != nil && saved.HostedRetry.ID == body.QuoteID)
+				!proof && saved.HostedRetry != nil && saved.HostedRetry.ID == body.QuoteID)
 			if committed {
 				slog.Error("factory retry committed but lease bookkeeping failed", "job", it.ID, "error", err)
 				err = nil
@@ -202,7 +212,7 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		}
 		quotes.Unlock()
 		if proof && err == nil && h.config.Record != nil {
-			// The note and approval are already durable on the job. Failure of
+			// The note and quote are already durable on the job. Failure of
 			// the secondary audit append cannot undo the paid queue write.
 			if _, auditErr := h.config.Record.Append(r.Context(), record.Event{
 				Kind: record.RequestChanges, Job: it.ID, Handle: who, Cost: jobCost(it), Detail: words,
@@ -235,19 +245,54 @@ func quoteCapableJob(it factory.Item) bool {
 	return true
 }
 
+// A direct proof can be quoted before its worker connects. Refuse a hosted
+// job even when the original runner has since gone offline.
+func (h *Handler) hostedProof(it factory.Item) bool {
+	var direct bool
+	for _, receipt := range it.ReportReceipts {
+		if receipt.Cleared || receipt.Handle == "" {
+			continue
+		}
+		if receipt.Handle == factory.ServerRunnerHandle {
+			return true
+		}
+		direct = true
+	}
+	if hosted, approved := it.RetryRoute(); approved {
+		return hosted
+	}
+	if h.config.FactoryMeter == nil || h.workers == nil {
+		return false
+	}
+	billed, _, err := h.config.Store.FactoryRunSpend(it.ID, it.MeterRun)
+	if err != nil || billed > 0 {
+		return true
+	}
+	if direct {
+		return false
+	}
+	h.workers.mu.RLock()
+	defer h.workers.mu.RUnlock()
+	for _, row := range h.workers.credentials {
+		if lease.ServerRunner(row.Worker) && (it.WorktreeMachine == "" || row.Worker.Machine == it.WorktreeMachine) {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Handler) offersProofSendBack(r *http.Request, it factory.Item, caller string) bool {
 	if h.config.Store == nil || h.config.TaskCommentEstimate == nil || h.workers == nil ||
 		caller == "" || isBotCall(r) || h.mode() != api.FactorySolo && it.Person() != factory.NormalizeHandle(caller) ||
 		!quoteCapableJob(it) {
 		return false
 	}
-	h.workers.mu.RLock()
-	defer h.workers.mu.RUnlock()
-	if h.workers.desk == nil || h.workers.err != nil {
+	if _, err := run.ProofSendBackBudget(it); err != nil || h.hostedProof(it) {
 		return false
 	}
-	_, err := run.ProofSendBackBudget(it)
-	return err == nil
+	h.workers.mu.RLock()
+	defer h.workers.mu.RUnlock()
+	return h.workers.desk != nil && h.workers.err == nil
 }
 
 func (row *registeredWorker) retryMachine(solo bool) [2]string {

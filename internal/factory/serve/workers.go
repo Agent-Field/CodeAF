@@ -197,6 +197,14 @@ func (h *Handler) authorizeWorker(w http.ResponseWriter, r *http.Request) (*http
 	if strings.HasSuffix(r.URL.Path, "/pull") {
 		// Include pre-handler settlement in the heartbeat budget.
 		worker.Worker.PullDeadline = time.Now().Add(h.workers.wait)
+		worker.Worker.Model = worker.Model
+		if pins := r.Header.Values(api.RetryModelHeader); len(pins) > 0 {
+			if len(pins) != 1 || len(pins[0]) > api.MaxRunnerModel || !factory.ModelID(pins[0]) {
+				h.fail(w, http.StatusUnprocessableEntity, factory.ErrModelID.Error())
+				return r, false
+			}
+			worker.Worker.Model = pins[0]
+		}
 		worker.Worker.QuotedRetry = r.Header.Get(api.QuotedRetryHeader) == "1"
 		worker.Worker.ModelQuote = r.Header.Get(api.WorkerModelQuoteHeader) == "1"
 	}
@@ -217,6 +225,7 @@ func (s *workerService) heard(worker lease.Worker, at time.Time) {
 			continue
 		}
 		if !worker.PullDeadline.IsZero() {
+			row.Model = worker.Model
 			row.RetryReady = worker.QuotedRetry && (lease.ServerRunner(worker) || worker.ModelQuote)
 		}
 		if !at.After(row.Last) {
@@ -655,7 +664,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			worker.QuotedRetry = false
 		}
 		floor, idle := h.idleFloor()
-		look := idleLook{floor: floor, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned), modelQuote: worker.ModelQuote, quotedRetry: worker.QuotedRetry}
+		look := idleLook{floor: floor, model: worker.Model, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned), modelQuote: worker.ModelQuote, quotedRetry: worker.QuotedRetry}
 		if idle && h.workers.lookedIdle(worker.ID, look) {
 			h.workers.mu.RUnlock()
 			wait.Reset(time.Until(deadline))
@@ -783,7 +792,7 @@ var pullLooks atomic.Int64
 // idleLook is what a look that found nothing read: the floor's files, the
 // worker's slots, consent to unassigned work and quote enforcement capabilities.
 type idleLook struct {
-	floor, takes            string
+	floor, takes, model     string
 	slots                   int
 	modelQuote, quotedRetry bool
 }

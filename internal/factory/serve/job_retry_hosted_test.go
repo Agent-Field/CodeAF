@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http/httptest"
 	"slices"
 	"strconv"
@@ -16,7 +17,9 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	factoryclient "github.com/Agent-Field/codeaf/internal/factory/client"
 	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/provider/modelapi"
 )
 
 const retryTestModel = "deepseek/deepseek-v4.1-flash"
@@ -84,7 +87,7 @@ func (j retryJob) attach(t *testing.T, hosted bool) *factoryclient.WorkerClient 
 	return worker
 }
 
-func (j retryJob) estimate(t *testing.T, allowance float64, words string) (string, map[string]any) {
+func (j retryJob) estimate(t *testing.T, allowance float64) (string, map[string]any) {
 	t.Helper()
 	var job api.Job
 	j.do(t, "abir", "GET", j.path, -1, nil, 200, &job)
@@ -93,18 +96,15 @@ func (j retryJob) estimate(t *testing.T, allowance float64, words string) (strin
 	}
 	body := map[string]any{"rev": job.Version, "model": retryTestModel, "cap_usd": allowance}
 	path := j.path + "/retry"
-	if words != "" {
-		path, body["words"] = j.path+"/proof/send-back", words
-	}
 	var q api.TaskRetryEstimate
 	j.do(t, "abir", "POST", path+"/estimate", -1, body, 200, &q)
 	body["quote_id"] = q.QuoteID
 	return path, body
 }
 
-func (j retryJob) approve(t *testing.T, allowance float64, words string) string {
+func (j retryJob) approve(t *testing.T, allowance float64) string {
 	t.Helper()
-	path, body := j.estimate(t, allowance, words)
+	path, body := j.estimate(t, allowance)
 	j.do(t, "abir", "POST", path, -1, body, 200, nil)
 	return body["quote_id"].(string)
 }
@@ -132,10 +132,10 @@ func TestRetryRefusesAmbiguousOrChangedRoute(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			j := newRetryJob(t, factory.Item{Cap: 1}, tc.hosted)
 			if tc.approved {
-				j.approve(t, .2, "")
+				j.approve(t, .2)
 				j.do(t, "abir", "POST", j.path+"/steps/write/stop", -1, nil, 200, nil)
 			}
-			path, body := j.estimate(t, .1, "")
+			path, body := j.estimate(t, .1)
 			if tc.name != "mixed" {
 				if err := j.worker.Presence(t.Context(), true); err != nil {
 					t.Fatal(err)
@@ -168,21 +168,18 @@ func (j retryJob) checkCall(t *testing.T, tokens, status int) {
 	}
 }
 
-func TestJobRetryAndProofUseTheRunnersBudget(t *testing.T) {
+func TestJobRetryUsesTheRunnersBudget(t *testing.T) {
 	for _, tc := range []struct {
-		name, words string
-		hosted      bool
-		cap         float64
+		name   string
+		hosted bool
+		cap    float64
 	}{
-		{"legacy hosted quote", "", true, .21}, {"hosted", "", true, 3}, {"hosted capped grant", "", true, .015},
-		{"hosted organization limit", "", true, .015}, {"hosted proof", "Show the tests", true, 3},
-		{"local OpenRouter", "", false, 3}, {"no GitHub access", "", false, 3},
+		{"legacy hosted quote", true, .21}, {"hosted", true, 3}, {"hosted capped grant", true, .015},
+		{"hosted organization limit", true, .015},
+		{"local OpenRouter", false, 3}, {"no GitHub access", false, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			job := factory.Item{Cap: tc.cap, SpentBefore: .01}
-			if tc.words != "" {
-				job.State = factory.StateLanded
-			}
 			if tc.name == "legacy hosted quote" {
 				job.ModelQuote = &factory.JobModelQuote{ID: "old", Model: retryTestModel, BeforeUSD: .01, USD: .2}
 				job.Failure = &factory.Failure{Step: "write", Code: factory.CodeToolError, Detail: provider.ErrQuoteUnsupported.Error()}
@@ -197,7 +194,7 @@ func TestJobRetryAndProofUseTheRunnersBudget(t *testing.T) {
 				j.checkCall(t, 151, 402)
 				j.do(t, "abir", "POST", j.path+"/raise_budget", -1, map[string]float64{"budget": 3}, 200, nil)
 			}
-			estimate := j.approve(t, .01, tc.words)
+			estimate := j.approve(t, .01)
 			if tc.name == "hosted" || tc.name == "local OpenRouter" {
 				j.attach(t, !tc.hosted)
 			}
@@ -244,7 +241,7 @@ func TestJobRetryAndProofUseTheRunnersBudget(t *testing.T) {
 
 func TestRetryStepEditKeepsApprovedRouteAndModel(t *testing.T) {
 	j := newRetryJob(t, factory.Item{Cap: 1}, true)
-	j.approve(t, .2, "")
+	j.approve(t, .2)
 	j.do(t, "abir", "POST", j.path+"/step-edits", -1, api.StepEditsRequest{Label: map[string]string{"test": "Run tests"}}, 200, nil)
 	j.attach(t, false)
 	if steps := j.pull(t).Job.Steps; steps[0].RetryModel != retryTestModel {
@@ -274,7 +271,7 @@ func (j retryJob) duringCall(t *testing.T, tokens int, change func()) {
 func TestRetryApprovalWaitsForOutstandingCall(t *testing.T) {
 	j := newRetryJob(t, factory.Item{Cap: 1}, true)
 	j.cost = .3
-	path, body := j.estimate(t, .1, "")
+	path, body := j.estimate(t, .1)
 	j.duringCall(t, 3000, func() {
 		if w := j.send(j.tokens["abir"], "POST", path, body); w.Code != 409 || !strings.Contains(w.Body.String(), "model call") {
 			t.Errorf("approval while spending = %d %s", w.Code, w.Body)
@@ -291,49 +288,17 @@ func TestRetryApprovalWaitsForOutstandingCall(t *testing.T) {
 
 func TestRetryStaleRefusalCannotCapRefreshedGrant(t *testing.T) {
 	j := newRetryJob(t, factory.Item{Cap: .01}, true)
-	_, old, _ := j.h.config.FactoryMeter.state.attribution(FactoryRunner, j.id, j.now)
+	st := j.h.config.FactoryMeter.state
+	_, old, _ := st.attribution(FactoryRunner, st.grants[j.id], j.now)
 	limit, release, err := j.h.factoryHold(old, .02)
 	if err != nil || release != nil {
 		t.Fatalf("old refusal: %v", err)
 	}
 	j.do(t, "abir", "POST", j.path+"/raise_budget", -1, map[string]float64{"budget": 1}, 200, nil)
-	j.approve(t, .2, "")
+	j.approve(t, .2)
 	j.reopenGrant(t)
 	j.h.factoryCapped(old, limit, .02)
 	j.checkCall(t, 100, 200)
-}
-
-func TestRetryStopUnleasedSendBack(t *testing.T) {
-	for _, started := range []bool{false, true} {
-		const words = "Show the tests"
-		j := newRetryJob(t, factory.Item{Cap: 1, State: factory.StateLanded}, true)
-		j.approve(t, .2, words)
-		if started {
-			pull := j.pull(t)
-			if err := j.worker.Report(t.Context(), pull.Lease.ID, api.WorkerReport{
-				Cost: .05, Steps: []api.StepReport{{Name: "prove", State: api.StepRunning, Round: 1}},
-				Claims: []api.Claim{{Text: "original", Proven: true, Evidence: &api.Evidence{Kind: "test", Ref: "replaced"}},
-					{Text: "extra"}, {Text: "rule", Evidence: &api.Evidence{Kind: "policy", Ref: "new"}}},
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if err := j.worker.HandBack(t.Context(), pull.Lease.ID); err != nil {
-				t.Fatal(err)
-			}
-		}
-		j.do(t, "abir", "POST", j.path+"/steps/prove/stop", -1, nil, 200, nil)
-		it, err := j.st.Get(j.id)
-		if err != nil || it.State != factory.StateLanded || len(it.Proof) != 1 || it.Proof[0].Text != "original" || it.Proof[0].Evidence != "" || len(it.Policy) != 0 || !slices.Contains(it.Notes, words) {
-			t.Fatalf("cancelled proof = %s, %+v, notes %q, %v", it.State, it.Proof, it.Notes, err)
-		}
-		if started && (factory.JobLifetimeSpent(it) != .05 || it.Stream.Phases[1].Round != 1) {
-			t.Fatal("lost the interrupted proof's cost or round")
-		}
-		j.approve(t, .1, words)
-		if steps := j.pull(t).Job.Steps; steps[len(steps)-1].Note != words {
-			t.Fatalf("new proof = %+v", steps)
-		}
-	}
 }
 
 func TestRetryBringBackClearsDoorLedgerOnlyForJob(t *testing.T) {
@@ -355,7 +320,7 @@ func TestRetryBringBackClearsDoorLedgerOnlyForJob(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	j.approve(t, .2, "")
+	j.approve(t, .2)
 	if fresh, err := j.st.Get(j.id); err != nil || fresh.Cap != .2 {
 		t.Fatalf("fresh cap = %g, %v", fresh.Cap, err)
 	}
@@ -386,20 +351,20 @@ func TestRetryReplacesExpiredGrant(t *testing.T) {
 	st.grants[j.id].expires = j.now
 	st.mu.Unlock()
 	j.checkCall(t, 100, 403)
-	j.approve(t, .1, "")
+	j.approve(t, .1)
 	j.reopenGrant(t)
 	j.checkCall(t, 100, 200)
 }
 
-func TestSendBackRechecksRaisedRepoCap(t *testing.T) {
-	j := newRetryJob(t, factory.Item{Cap: 1, State: factory.StateLanded}, true)
+func TestRetryRechecksRaisedRepoCap(t *testing.T) {
+	j := newRetryJob(t, factory.Item{Cap: 1}, true)
 	setCap := func(cap float64) {
 		j.setAccessPolicy(t, func(p *acl.Policy) { p.Factory.RepoMonthlyCapUSD = map[string]float64{"acme/api": cap} })
 	}
 	setCap(.005)
 	j.checkCall(t, 100, 402)
 	setCap(.02)
-	j.approve(t, .1, "Show the tests")
+	j.approve(t, .1)
 	j.reopenGrant(t)
 	j.checkCall(t, 100, 200)
 	j.checkCall(t, 101, 402)
@@ -418,7 +383,7 @@ func TestBringBackReopensExhaustedGrant(t *testing.T) {
 func TestRetryRouteSurvivesCompletedStep(t *testing.T) {
 	for _, hosted := range []bool{true, false} {
 		j := newRetryJob(t, factory.Item{Cap: 1}, hosted)
-		j.approve(t, .2, "")
+		j.approve(t, .2)
 		pull := j.pull(t)
 		other := j.attach(t, !hosted)
 		if err := j.worker.Report(t.Context(), pull.Lease.ID, api.WorkerReport{Steps: []api.StepReport{
@@ -449,13 +414,13 @@ func (j retryJob) conflictingRunner(t *testing.T) {
 
 func TestRetryConflictingPinAfterApproval(t *testing.T) {
 	j := newRetryJob(t, factory.Item{Cap: 1}, true)
-	j.approve(t, .1, "")
+	j.approve(t, .1)
 	j.conflictingRunner(t)
 }
 
 func TestRetryRefusesConflictingMachinePins(t *testing.T) {
 	j := newRetryJob(t, factory.Item{Cap: 1}, true)
-	path, body := j.estimate(t, .1, "")
+	path, body := j.estimate(t, .1)
 	j.conflictingRunner(t)
 	var job api.Job
 	j.do(t, "abir", "GET", j.path, -1, nil, 200, &job)
@@ -473,7 +438,7 @@ func TestRetryCachedGrant(t *testing.T) {
 	j := newRetryJob(t, factory.Item{Cap: 1}, true)
 	old := j.grant(t, api.FactoryModelGrant{Job: j.id, Repo: "acme/api", Services: []string{"swe-af"}, BudgetUSD: 1})
 	j.checkCall(t, 100, 200)
-	j.approve(t, .01, "")
+	j.approve(t, .01)
 	j.pull(t)
 	if w := j.call(old.Token, 1); w.Code != 401 {
 		t.Fatalf("old node access = %d %s", w.Code, w.Body)
@@ -484,25 +449,35 @@ func TestRetryCachedGrant(t *testing.T) {
 }
 
 func TestRetryFirstApprovalCountsJobOnlyAndDoorCharges(t *testing.T) {
-	j := newRetryJob(t, factory.Item{Cap: 1, SpentBefore: .6}, true)
-	path, body := j.estimate(t, .4, "")
-	j.cost = .3
-	j.checkCall(t, 3000, 200)
-	for _, url := range []string{path + "/estimate", path} {
-		if w := j.send(j.tokens["abir"], "POST", url, body); w.Code != 422 || !strings.Contains(w.Body.String(), "remaining") {
-			t.Fatalf("%s after $0.90 spent = %d %s", url, w.Code, w.Body)
+	for _, legacy := range []bool{false, true} {
+		j := newRetryJob(t, factory.Item{Cap: 1, SpentBefore: .6}, true)
+		path, body := j.estimate(t, .4)
+		if legacy {
+			// The old ledger has the bill but no balance at admission.
+			err := j.st.AddFactoryCall(store.FactoryCall{Job: j.id, Service: FactoryRunner, CostUSD: .3, At: j.now.Format(time.RFC3339Nano)})
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			j.cost = .3
+			j.checkCall(t, 3000, 200)
 		}
+		for _, url := range []string{path + "/estimate", path} {
+			if w := j.send(j.tokens["abir"], "POST", url, body); w.Code != 422 || !strings.Contains(w.Body.String(), "remaining") {
+				t.Fatalf("%s after $0.90 spent = %d %s", url, w.Code, w.Body)
+			}
+		}
+		j.approve(t, .1)
+		j.reopenGrant(t)
+		j.cost = .1
+		j.checkCall(t, 1000, 200)
+		j.checkCall(t, 1, 402)
 	}
-	j.approve(t, .1, "")
-	j.reopenGrant(t)
-	j.cost = .1
-	j.checkCall(t, 1000, 200)
-	j.checkCall(t, 1, 402)
 }
 
 func TestRetryRaiseBudgetRestoresAccess(t *testing.T) {
 	j := newRetryJob(t, factory.Item{Cap: 1}, true)
-	j.approve(t, 1, "")
+	j.approve(t, 1)
 	j.reopenGrant(t)
 	pull := j.pull(t)
 	j.cost = 1
@@ -517,16 +492,10 @@ func TestRetryRaiseBudgetRestoresAccess(t *testing.T) {
 }
 
 func TestRetryReplacementRunnerMustAllowApprovedModel(t *testing.T) {
-	for _, state := range []factory.State{factory.StateNew, factory.StateLanded} {
-		j := newRetryJob(t, factory.Item{Cap: 1, State: state}, true)
-		words := ""
-		if state == factory.StateLanded {
-			words = "Show the tests"
-		}
-		j.approve(t, .1, words)
-		j.now = j.now.Add(j.h.runnerOfflineAfter() + time.Second)
-		j.conflictingRunner(t)
-	}
+	j := newRetryJob(t, factory.Item{Cap: 1}, true)
+	j.approve(t, .1)
+	j.now = j.now.Add(j.h.runnerOfflineAfter() + time.Second)
+	j.conflictingRunner(t)
 }
 
 func TestBringBackSharedServiceSpendsOnlyCurrentRun(t *testing.T) {
@@ -563,4 +532,130 @@ func TestBringBackSharedServiceSpendsOnlyCurrentRun(t *testing.T) {
 	if w := j.call(testSweafToken, 8001); w.Code != 402 {
 		t.Errorf("shared over budget = %d %s", w.Code, w.Body)
 	}
+}
+
+func TestHostedProofSendBackUnavailable(t *testing.T) {
+	j := newRetryJob(t, factory.Item{Cap: 1, State: factory.StateLanded}, true)
+	var job api.Job
+	j.do(t, "abir", "GET", j.path, -1, nil, 200, &job)
+	if job.Can.ProofSendBack {
+		t.Error("offered hosted Send back")
+	}
+	body := map[string]any{"rev": job.Version, "model": retryTestModel, "cap_usd": .2, "words": "Show the tests"}
+	for _, suffix := range []string{"/estimate", ""} {
+		w := j.send(j.tokens["abir"], "POST", j.path+"/proof/send-back"+suffix, body)
+		if w.Code != 409 || !strings.Contains(w.Body.String(), "Sending a proof back isn't available on the organization's runners yet. Try again works.") {
+			t.Errorf("send-back%s = %d %s", suffix, w.Code, w.Body)
+		}
+	}
+	if it, rev, err := j.st.GetWithRevision(j.id); err != nil || rev != job.Version || it.State != factory.StateLanded {
+		t.Errorf("proof changed: %s, revision %d, %v", it.State, rev, err)
+	}
+}
+
+type retryBody struct {
+	io.Reader
+	before func()
+}
+
+func (b *retryBody) Read(p []byte) (int, error) {
+	if b.before != nil {
+		b.before()
+		b.before = nil
+	}
+	return b.Reader.Read(p)
+}
+
+func TestRetryRejectsRequestsStartedOnPreviousGrant(t *testing.T) {
+	for _, runner := range []bool{false, true} {
+		j := newRetryJob(t, factory.Item{Cap: 1}, true)
+		access := j.grant(t, api.FactoryModelGrant{Job: j.id, Services: []string{"swe-af"}, BudgetUSD: 1})
+		r := httptest.NewRequest("POST", modelapi.ChatURL(api.FactoryModelPath), &retryBody{
+			Reader: strings.NewReader(`{"model":"deepseek/deepseek-v4.1-flash","messages":[{"role":"user","content":"Hi"}],"max_tokens":100}`),
+			before: func() {
+				j.approve(t, .01)
+				j.pull(t)
+			},
+		})
+		if runner {
+			r.Header.Set(provider.FactoryJobHeader, strconv.Itoa(j.id))
+			access.Token = testRunnerToken
+		}
+		r.Header.Set("Authorization", "Bearer "+access.Token)
+		w := httptest.NewRecorder()
+		j.h.ServeHTTP(w, r)
+		if w.Code != 403 || j.upstreamCalls() != 0 {
+			t.Errorf("runner=%t old call = %d %s, upstream calls = %d", runner, w.Code, w.Body, j.upstreamCalls())
+		}
+		j.checkCall(t, 100, 200)
+	}
+}
+
+func TestRetrySharedRefusalCannotCapFreshGrant(t *testing.T) {
+	j := newRetryJob(t, factory.Item{Cap: 1}, true)
+	g := api.FactoryModelGrant{Job: j.id, Services: []string{"swe-af"}, BudgetUSD: .01}
+	j.grant(t, g)
+	g.Job++
+	g.BudgetUSD = 1
+	j.grant(t, g)
+	_, candidates, _ := j.h.config.FactoryMeter.state.attribution("swe-af", nil, j.now)
+	limit, release, err := j.h.factoryHold(candidates, .02)
+	if len(candidates) != 2 || err != nil || release != nil {
+		t.Fatalf("expected shared refusal, got %d grants, %v", len(candidates), err)
+	}
+	j.approve(t, .2)
+	j.pull(t)
+	j.h.factoryCapped(candidates, limit, .02)
+	j.checkCall(t, 100, 200)
+}
+
+func TestRetryModelRefreshOnPull(t *testing.T) {
+	for _, hosted := range []bool{true, false} {
+		j := newRetryJob(t, factory.Item{Cap: 1}, hosted)
+		path, body := j.estimate(t, .1)
+		const next = "test/next"
+		if !hosted {
+			j.h.config.RunnerModels = func() factory.RunnerModels { return factory.RunnerModels{OneModel: true, Launch: next} }
+		}
+		j.worker.RetryModel = func() (string, bool) { return next, true }
+		if _, ok, err := j.worker.PullQuotedRetry(t.Context()); err != nil || ok {
+			t.Fatalf("unexpected pull: %v, %v", ok, err)
+		}
+		var job api.Job
+		j.do(t, "abir", "GET", j.path, -1, nil, 200, &job)
+		if !slices.Equal(job.RetryModels, []string{next}) {
+			t.Errorf("hosted=%t retry models = %v, want %s", hosted, job.RetryModels, next)
+			continue
+		}
+		j.do(t, "abir", "POST", path, -1, body, 409, nil)
+		body["model"] = next
+		var q api.TaskRetryEstimate
+		j.do(t, "abir", "POST", path+"/estimate", -1, body, 200, &q)
+		body["quote_id"] = q.QuoteID
+		j.do(t, "abir", "POST", path, -1, body, 200, nil)
+		j.pull(t)
+	}
+}
+
+func TestLocalProofKeepsDirectQuoteAfterHostedRunnerSleeps(t *testing.T) {
+	j := newRetryJob(t, factory.Item{Cap: 1, State: factory.StateLanded, ReportReceipts: []factory.WorkerReportReceipt{{Handle: "abir", Machine: "host"}}}, false)
+	hosted := j.attach(t, true)
+	if err := hosted.Presence(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	var job api.Job
+	j.do(t, "abir", "GET", j.path, -1, nil, 200, &job)
+	if !job.Can.ProofSendBack {
+		t.Error("local Send back unavailable")
+	}
+	body := map[string]any{"rev": job.Version, "model": retryTestModel, "cap_usd": .1, "words": "Show the tests"}
+	var q api.TaskRetryEstimate
+	j.do(t, "abir", "POST", j.path+"/proof/send-back/estimate", -1, body, 200, &q)
+	body["quote_id"] = q.QuoteID
+	j.do(t, "abir", "POST", j.path+"/proof/send-back", -1, body, 200, nil)
+	it, err := j.st.Get(j.id)
+	if err != nil || it.Cap != 1 || it.ModelQuote == nil || it.ModelQuote.ID != q.QuoteID || it.HostedRetry != nil {
+		t.Fatalf("local proof = %v, cap %g, %v", it.ModelQuote, it.Cap, err)
+	}
+	j.pull(t)
 }

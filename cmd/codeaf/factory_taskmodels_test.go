@@ -3,13 +3,19 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	factoryrun "github.com/Agent-Field/codeaf/internal/factory/run"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
@@ -342,5 +348,60 @@ func TestOneModelIdentityIsTheWholeCanonicalID(t *testing.T) {
 				t.Fatal("accepted a model that is not the pinned one")
 			}
 		})
+	}
+}
+
+func TestFactoryRunnerRefreshesRetryModelAfterPolicyChange(t *testing.T) {
+	t.Setenv(factoryBenchesEnv, "1")
+	profile := savedOneProfile(t)
+	floor, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &appFactoryHost{floor: floor, profile: profile, workspace: t.TempDir(), parent: func() session.Config { return session.Config{} }}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	polls := make(chan string, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/me":
+			_, _ = w.Write([]byte(`{"handle":"sam"}`))
+		case "/v1/workers/attach":
+			w.WriteHeader(201)
+			_, _ = w.Write([]byte(`{"credential":"worker","slots":1}`))
+		case "/v1/workers/pull":
+			select {
+			case polls <- r.Header.Get(api.RetryModelHeader):
+			case <-ctx.Done():
+			}
+			w.WriteHeader(204)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+	done := make(chan struct{})
+	go func() { defer close(done); h.runWorker(ctx, factoryTarget{url: server.URL}, nil) }()
+	defer func() { cancel(); <-done }()
+	const next = "openai/gpt-4.1"
+	for _, want := range []string{savedOneModel, next} {
+		select {
+		case got := <-polls:
+			if got != want {
+				t.Errorf("retry model on pull = %q, want %q", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatal("worker never polled")
+		}
+		if want == savedOneModel {
+			path := filepath.Join(profile, "config.json")
+			body, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(body), savedOneModel, next)), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }

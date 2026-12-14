@@ -54,10 +54,24 @@ func JobLifetimeSpent(it Item) float64 {
 
 // HostedSpent counts new door charges before the runner reports them.
 func HostedSpent(it Item, billed, jobOnly float64) float64 {
+	spent := JobLifetimeSpent(it)
 	if prior := it.HostedRetry; prior != nil {
 		jobOnly = max(jobOnly, prior.Spent-prior.Billed)
+	} else if billed > 0 && spent > jobOnly {
+		// Older bills lack the balance at admission. Only node spending
+		// and acknowledged server-runner costs are known to overlap.
+		// Reports for the same lease carry cumulative amounts.
+		overlap := it.NodeSpent
+		byLease := make(map[string]float64)
+		for _, r := range it.ReportReceipts {
+			if !r.Cleared && r.Handle == ServerRunnerHandle && r.AdditionalCost > byLease[r.Lease] {
+				overlap += r.AdditionalCost - byLease[r.Lease]
+				byLease[r.Lease] = r.AdditionalCost
+			}
+		}
+		jobOnly = max(jobOnly, spent-overlap)
 	}
-	return max(JobLifetimeSpent(it), billed+jobOnly)
+	return max(spent, billed+jobOnly)
 }
 
 // ClearJobRun keeps the money before clearing the run and its pre-run chat.

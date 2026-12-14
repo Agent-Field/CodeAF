@@ -49,6 +49,10 @@ const LeaseStoppedHeader = "X-Codeaf-Lease-Stopped"
 // signals; an older factory ignores the header and still receives an empty body.
 const SignalAcksHeader = "X-Codeaf-Signal-Acks"
 
+// RetryModelHeader refreshes the pin on a pull. Empty means Auto and
+// absence keeps the model from attachment for older workers.
+const RetryModelHeader = "X-Codeaf-Retry-Model"
+
 // QuotedRetryHeader attests that the pulling worker can enforce a retry model.
 const QuotedRetryHeader = "X-Codeaf-Quoted-Retry"
 

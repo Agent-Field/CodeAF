@@ -90,9 +90,7 @@ func TestProofSendBackRequiresQuoteForExactReviewNote(t *testing.T) {
 	f := newV2Jobs(t)
 	f.h.Close()
 	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
-	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
-	attachAndPoll(t, f, api.WorkerAttach{}, true)
 	it := f.create(t, factory.Item{State: factory.StateLanded, Assignee: "sam", Cap: 3, Stream: &factory.Stream{
 		Phases: []factory.Phase{{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone}},
 	}})
@@ -122,9 +120,7 @@ func TestProofQuoteReturnsCommittedWhenAuditAppendFails(t *testing.T) {
 	f := newV2Jobs(t)
 	f.h.Close()
 	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
-	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
-	attachAndPoll(t, f, api.WorkerAttach{}, true)
 	it := f.create(t, factory.Item{State: factory.StateLanded, Assignee: "sam", Cap: 3, Stream: &factory.Stream{
 		Phases: []factory.Phase{{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone}},
 	}})
@@ -137,11 +133,7 @@ func TestProofQuoteReturnsCommittedWhenAuditAppendFails(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &q); err != nil {
 		t.Fatal(err)
 	}
-	events := filepath.Join(f.st.Root(), "events.jsonl")
-	if err := os.Rename(events, events+".bak"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(events, 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(f.st.Root(), "events.jsonl"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	f.post(t, it, "proof/send-back", input(q.QuoteID), 200)
@@ -162,9 +154,7 @@ func TestNativeProofCapabilityRequiresPricingAndAnEnforceableRoute(t *testing.T)
 	}
 	f.h.Close()
 	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
-	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
-	attachAndPoll(t, f, api.WorkerAttach{}, true)
 	if got := f.read(t, f.create(t, job)); !got.Can.ProofSendBack || got.Can.RequestChanges {
 		t.Fatal("priced native proof did not offer its own quoted action")
 	}

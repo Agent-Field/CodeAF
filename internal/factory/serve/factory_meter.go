@@ -185,8 +185,6 @@ func (a factoryAttribution) key() string {
 func jobPool(job, run int) string { return fmt.Sprintf("job:%d:%d", job, run) }
 
 type factoryLimit struct {
-	// A refusal applies only to the grant that was current at admission.
-	grant   *factoryGrant
 	jobOnly float64
 	run     int
 	kind    string // api.FactoryLimitJob, …Repo, …Team or …Org
@@ -233,14 +231,14 @@ func (h *Handler) factoryMeterPath(r *http.Request) bool {
 func (h *Handler) factoryMeter(w http.ResponseWriter, r *http.Request) {
 	st := h.config.FactoryMeter.state
 	token := bearer(r)
-	service, job, ok := st.who(token, h.clock())
+	service, grant, ok := st.who(token, h.clock())
 	if !ok {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="factory-model"`)
 		writeHostedModelError(w, http.StatusUnauthorized, factoryModelEnded)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, api.FactoryModelAccessPath) {
-		if service != FactoryRunner || job != 0 {
+		if service != FactoryRunner || grant != nil {
 			writeHostedModelError(w, http.StatusForbidden, factoryRegisterRunner)
 			return
 		}
@@ -249,7 +247,7 @@ func (h *Handler) factoryMeter(w http.ResponseWriter, r *http.Request) {
 	}
 	if service == FactoryRunner {
 		// The runner's own calls name the job they are for; one naming none is no job's.
-		if job, ok = st.runnerJob(r.Header.Get(provider.FactoryJobHeader), h.clock()); !ok {
+		if grant, ok = st.runnerJob(r.Header.Get(provider.FactoryJobHeader), h.clock()); !ok {
 			writeHostedModelError(w, http.StatusForbidden, factoryNoSuchGrant)
 			return
 		}
@@ -261,7 +259,7 @@ func (h *Handler) factoryMeter(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.Method == http.MethodPost && "/"+rest == hostedCompletionPath:
-		h.factoryCompletion(w, r, service, job)
+		h.factoryCompletion(w, r, service, grant)
 	case r.Method == http.MethodGet && (rest == "models" || strings.HasPrefix(rest, "models/")):
 		h.factoryModels(w, r, rest)
 	default:
@@ -269,25 +267,25 @@ func (h *Handler) factoryMeter(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// who answers whose credential a bearer is: a service's (job 0), or a job's
-// own (no service, job above zero), which the runner hands the step's node.
+// who answers whose credential a bearer is: a service's (nil grant), or a job's
+// own (no service, live grant), which the runner hands the step's node.
 // Unknown and expired fail closed.
-func (st *factoryMeterState) who(token string, now time.Time) (service string, job int, ok bool) {
+func (st *factoryMeterState) who(token string, now time.Time) (service string, grant *factoryGrant, ok bool) {
 	hash := bearerHash(token)
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	switch {
 	case FactoryServiceAccessShape(token):
 		service, ok = st.services[hash]
-		return service, 0, ok
+		return service, nil, ok
 	case strings.HasPrefix(token, factoryJobTokenPrefix):
-		job, ok = st.tokens[hash]
+		job, ok := st.tokens[hash]
 		if g := st.grants[job]; !ok || g == nil || !now.Before(g.expires) {
-			return "", 0, false
+			return "", nil, false
 		}
-		return "", job, true
+		return "", st.grants[job], true
 	}
-	return "", 0, false
+	return "", nil, false
 }
 
 // gitJob is the job a git access (cfg_…) opens the doors of, while its grant
@@ -305,22 +303,22 @@ func (st *factoryMeterState) gitJob(token string, now time.Time) (int, bool) {
 	return job, true
 }
 
-// runnerJob is the job a runner call names in [provider.FactoryJobHeader]: 0
+// runnerJob is the job a runner call names in [provider.FactoryJobHeader]: nil
 // for none, and not ok when it names a job with no live access, so a job's
 // call is never quietly booked to no job.
-func (st *factoryMeterState) runnerJob(header string, now time.Time) (int, bool) {
+func (st *factoryMeterState) runnerJob(header string, now time.Time) (*factoryGrant, bool) {
 	header = strings.TrimSpace(header)
 	if header == "" {
-		return 0, true
+		return nil, true
 	}
 	job, err := strconv.Atoi(header)
 	if err != nil || job <= 0 || strconv.Itoa(job) != header {
-		return 0, false
+		return nil, false
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	g := st.grants[job]
-	return job, g != nil && now.Before(g.expires)
+	return g, g != nil && now.Before(g.expires)
 }
 
 // attribution is the grant a call belongs to: the job's own, or the one live
@@ -330,15 +328,11 @@ func (st *factoryMeterState) runnerJob(header string, now time.Time) (int, bool)
 //
 // The runner's own calls are never guessed at: they name their job or are no
 // job's, so a call that is no job's is not booked to the one job that is live.
-func (st *factoryMeterState) attribution(service string, job int, now time.Time) (attr factoryAttribution, candidates []api.FactoryModelGrant, capped string) {
+func (st *factoryMeterState) attribution(service string, g *factoryGrant, now time.Time) (attr factoryAttribution, candidates []*factoryGrant, capped string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	attr.service = service
-	if job > 0 {
-		g := st.grants[job]
-		if g == nil { // ended since the credential was checked
-			return attr, nil, factoryModelEnded
-		}
+	if g != nil {
 		attr.grant, capped = g.FactoryModelGrant, g.capped
 		// A job's own access is carried by the node the step went to: its
 		// calls are that node's, which the runner copies into the job as what
@@ -349,19 +343,19 @@ func (st *factoryMeterState) attribution(service string, job int, now time.Time)
 				attr.service = attr.grant.Services[i]
 			}
 		}
-		return attr, []api.FactoryModelGrant{attr.grant}, capped
+		return attr, []*factoryGrant{g}, capped
 	}
 	if service == FactoryRunner {
 		return attr, nil, ""
 	}
 	for _, g := range st.grants {
 		if now.Before(g.expires) && slices.Contains(g.Services, service) {
-			candidates = append(candidates, g.FactoryModelGrant)
+			candidates = append(candidates, g)
 		}
 	}
-	slices.SortFunc(candidates, func(a, b api.FactoryModelGrant) int { return a.Job - b.Job })
+	slices.SortFunc(candidates, func(a, b *factoryGrant) int { return a.Job - b.Job })
 	if len(candidates) == 1 {
-		attr.grant = candidates[0]
+		attr.grant = candidates[0].FactoryModelGrant
 	}
 	return attr, candidates, ""
 }
@@ -373,7 +367,7 @@ func (st *factoryMeterState) attribution(service string, job int, now time.Time)
 //
 // held is the quotes of the calls still out, by limit (nil leaves them out).
 // jobs false leaves out each job's own budget: the caps alone.
-func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[string]factoryHoldTotal, jobs bool) (factoryLimit, error) {
+func (h *Handler) factoryRoom(candidates []*factoryGrant, held map[string]factoryHoldTotal, jobs bool) (factoryLimit, error) {
 	policy, err := h.config.Store.OrgPolicy()
 	if err != nil {
 		return factoryLimit{}, err
@@ -423,9 +417,7 @@ func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[strin
 	if jobs && len(candidates) > 1 {
 		runs = make(map[int]int, len(candidates))
 		for _, g := range candidates {
-			if current := h.config.FactoryMeter.state.grants[g.Job]; current != nil {
-				runs[g.Job] = current.Run
-			}
+			runs[g.Job] = g.Run
 		}
 		if jobSpends, err = h.config.Store.FactoryRunSpends(runs); err != nil {
 			return factoryLimit{}, err
@@ -452,7 +444,7 @@ func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[strin
 				jobOnly = max(0, factory.JobLifetimeSpent(job)-billed)
 				spent = factory.HostedSpent(job, billed, gap)
 			}
-			consider(api.FactoryLimitJob, jobPool(g.Job, run), factoryJobSentence(g, budget), budget, spent)
+			consider(api.FactoryLimitJob, jobPool(g.Job, run), factoryJobSentence(g.FactoryModelGrant, budget), budget, spent)
 		}
 		if capUSD := limits.RepoCap(g.Repo); capUSD > 0 {
 			spent, err := monthly(store.FactoryByRepo, g.Repo)
@@ -498,11 +490,18 @@ func factoryJobSentence(g api.FactoryModelGrant, budget float64) string {
 // factoryCompletion meters one Factory call. EVERY REFUSAL COMES BEFORE THE
 // CALL: a limit already reached, or a quote that would pass what is left, is
 // answered 402 with the limit's sentence and never reaches the provider.
-func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, service string, job int) {
+func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, service string, grant *factoryGrant) {
 	fc := h.config.FactoryMeter
 	st := fc.state
 	if h.config.Store == nil {
 		writeHostedModelError(w, http.StatusServiceUnavailable, factoryLimitCheck)
+		return
+	}
+	// Bind the request to the grants that authorized it before reading
+	// the body. Approval can replace them while the client is sending it.
+	attr, candidates, capped := st.attribution(service, grant, h.clock())
+	if capped != "" {
+		writeHostedModelError(w, http.StatusPaymentRequired, capped)
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, factoryModelBodyCap))
@@ -512,13 +511,11 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	quote, _ := modelapi.Quote(body, fc.ModelPrice)
-	now := h.clock()
-	attr, candidates, capped := st.attribution(service, job, now)
-	if capped != "" {
-		writeHostedModelError(w, http.StatusPaymentRequired, capped)
+	limit, release, err := h.factoryHold(candidates, quote)
+	if errors.Is(err, errFactoryGrantEnded) {
+		writeHostedModelError(w, http.StatusForbidden, factoryModelEnded)
 		return
 	}
-	limit, release, err := h.factoryHold(candidates, quote)
 	if err != nil {
 		writeHostedModelError(w, http.StatusServiceUnavailable, factoryLimitCheck)
 		return
@@ -557,23 +554,23 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 	entry.server.Handler().ServeHTTP(reply, request)
 }
 
+var errFactoryGrantEnded = errors.New(factoryModelEnded)
+
 // factoryHold quotes a call against the room left on every limit it counts
 // toward, less the quotes of the calls still out, and holds its quote on each
 // of them until release. It answers no release, with the binding limit, when
 // a limit is already reached or the quote would pass what is left of one.
-func (h *Handler) factoryHold(candidates []api.FactoryModelGrant, quote float64) (factoryLimit, func(), error) {
+func (h *Handler) factoryHold(candidates []*factoryGrant, quote float64) (factoryLimit, func(), error) {
 	st := h.config.FactoryMeter.state
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	var current *factoryGrant
-	if len(candidates) == 1 {
-		current = st.grants[candidates[0].Job]
-		if current != nil {
-			candidates[0].BudgetUSD = current.BudgetUSD
+	now := h.clock()
+	for _, g := range candidates {
+		if st.grants[g.Job] != g || !now.Before(g.expires) {
+			return factoryLimit{}, nil, errFactoryGrantEnded
 		}
 	}
 	limit, err := h.factoryRoom(candidates, st.held, true)
-	limit.grant = current
 	if err != nil {
 		return factoryLimit{}, nil, err
 	}
@@ -614,7 +611,7 @@ type factoryModelCall struct {
 // jobs, every one of theirs. SWE-AF and PR-AF send all their builds' calls on
 // one service access, so one job's places would hold an organization's whole
 // fleet of builds to factoryModelInFlight calls at once.
-func factoryPlaces(candidates []api.FactoryModelGrant) int {
+func factoryPlaces(candidates []*factoryGrant) int {
 	return factoryModelInFlight * max(1, len(candidates))
 }
 
@@ -764,7 +761,7 @@ func (h *Handler) bookFactoryCall(attr factoryAttribution, charge modelapi.Charg
 	// The call keeps its original attribution, but approval may have
 	// refreshed the grant while the provider was answering.
 	if current := st.grants[g.Job]; current != nil && current.capped == "" {
-		grants := []api.FactoryModelGrant{current.FactoryModelGrant}
+		grants := []*factoryGrant{current}
 		if limit, err := h.factoryRoom(grants, nil, true); err == nil && limit.set && limit.room <= factoryDust {
 			st.capLocked(grants, limit, 0)
 		}
@@ -773,19 +770,16 @@ func (h *Handler) bookFactoryCall(attr factoryAttribution, charge modelapi.Charg
 
 // factoryCapped marks the grants a limit stopped, so the runner pauses those
 // jobs and asks the person who started each one.
-func (h *Handler) factoryCapped(grants []api.FactoryModelGrant, limit factoryLimit, quote float64) {
+func (h *Handler) factoryCapped(grants []*factoryGrant, limit factoryLimit, quote float64) {
 	st := h.config.FactoryMeter.state
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if len(grants) == 1 && limit.grant != st.grants[grants[0].Job] {
-		return
-	}
 	st.capLocked(grants, limit, quote)
 }
 
-func (st *factoryMeterState) capLocked(grants []api.FactoryModelGrant, limit factoryLimit, quote float64) {
+func (st *factoryMeterState) capLocked(grants []*factoryGrant, limit factoryLimit, quote float64) {
 	for _, g := range grants {
-		if row := st.grants[g.Job]; row != nil {
+		if row := st.grants[g.Job]; row == g {
 			row.quote = quote
 			if row.capped == limit.words && row.limit == limit.kind {
 				continue
@@ -997,7 +991,7 @@ func (h *Handler) factoryCapCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	st := h.config.FactoryMeter.state
 	st.mu.Lock()
-	limit, err := h.factoryRoom([]api.FactoryModelGrant{body.Grant}, st.held, false)
+	limit, err := h.factoryRoom([]*factoryGrant{{FactoryModelGrant: body.Grant}}, st.held, false)
 	st.mu.Unlock()
 	if err != nil {
 		writeHostedModelError(w, http.StatusServiceUnavailable, factoryLimitCheck)

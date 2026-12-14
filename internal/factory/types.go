@@ -362,11 +362,9 @@ type Phase struct {
 	// Persist it before a round starts so reopening cannot revoke that grant.
 	RoundLimit int `json:",omitempty"`
 	// RetryModel is the approved model for this step's quoted retry.
-	RetryModel string `json:",omitempty"`
-	// BeforeSendBack restores claims that a partial prove report replaced.
-	BeforeSendBack *ProofSnapshot    `json:",omitempty"`
-	Verification   *StepVerification `json:",omitempty"`
-	Tasks          int
+	RetryModel   string            `json:",omitempty"`
+	Verification *StepVerification `json:",omitempty"`
+	Tasks        int
 
 	// Copies is how far the step's fanned-out copies have got ([StepCopies]);
 	// nil when it handed out none.
@@ -457,11 +455,6 @@ type Stream struct {
 	// policy findings back to be repaired before its first publication
 	// ([BeginAutoRepair]); a new run starts again from none.
 	AutoRepairs int `json:",omitempty"`
-}
-
-// ProofSnapshot holds the evidence under review when a prove round starts.
-type ProofSnapshot struct {
-	Proof, Policy []Claim
 }
 
 // Claim is one row of a proof sheet: what was claimed, whether it was shown,
@@ -948,7 +941,7 @@ type Item struct {
 	// be kept when the job's rules are read after the clone (run.settledCap).
 	CapChosen  bool           `json:",omitempty"`
 	ModelQuote *JobModelQuote `json:",omitempty"`
-	// HostedRetry survives a cancelled proof or a rebuilt stream. A direct
+	// HostedRetry survives a rebuilt stream. A direct
 	// approval already leaves its ModelQuote on the job.
 	HostedRetry *HostedRetry `json:",omitempty"`
 	// MeterRun advances only when Bring back clears the job's spending.

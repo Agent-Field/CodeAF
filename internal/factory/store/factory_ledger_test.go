@@ -1,9 +1,13 @@
 package store
 
 import (
+	"database/sql"
 	"math"
+	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
 // The Factory ledger is its own table: a Factory call never shows in the chat
@@ -142,5 +146,40 @@ func TestFactoryRunSpendsReadsEveryJobAtOnce(t *testing.T) {
 	}
 	if none, err := st.FactoryRunSpends(nil); err != nil || len(none) != 0 {
 		t.Fatalf("no jobs = %v, %v", none, err)
+	}
+}
+
+func TestRetryFirstApprovalCountsPreUpgradeSpending(t *testing.T) {
+	for _, reported := range []float64{0, .3} {
+		st, err := Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		it, err := st.Create(factory.Item{Title: "upgrade", Repo: "acme/api", Cap: 1, SpentBefore: .6,
+			Stream: &factory.Stream{Spent: reported}, ReportReceipts: []factory.WorkerReportReceipt{{Lease: "first", Handle: factory.ServerRunnerHandle, AdditionalCost: reported}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		db, err := sql.Open("sqlite", filepath.Join(st.Root(), WorkstreamsDB))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = db.Exec(factoryLedgerSchema+`
+			ALTER TABLE factory_spend DROP COLUMN run;
+			ALTER TABLE factory_spend DROP COLUMN job_only;
+			INSERT INTO factory_spend(at, job, service, usd) VALUES ('2026-12-01', ?, 'runner', .3)`, it.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		billed, jobOnly, err := st.FactoryRunSpend(it.ID, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if spent := factory.HostedSpent(it, billed, jobOnly); math.Abs(spent-.9) > 1e-9 || spent+.4 <= it.Cap {
+			t.Errorf("reported $%.2f: first approval sees $%.2f spent, want $0.90", reported, spent)
+		}
 	}
 }

@@ -1,18 +1,19 @@
 ---
 kind: fixed
-title: Try again and Send back use the runner's models and the approved job budget
+title: Try again uses the hosted runner's model and the remaining job budget
 pr: 3109
 surface: [factory, docs]
 invalidates:
-  - "Retry choices could include models the runner refused. Only ready runners with retry support and the required access count now."
-  - "Hosted retries carried a quote the organization could not enforce. A new approval clears that unused quote and applies the job cap. Direct OpenRouter runners keep their quote."
-  - "A returning runner could take a later step on another route. Every lease now checks the approved route. Conflicting model settings on the same machine block retry."
-  - "Approval could lower the cap during a model call. It now waits for you to approve again after the call finishes."
-  - "Cached model access could block a fresh run or a budget increase. Older runners also get fresh access on the next lease, and raising a job cap clears its budget refusal."
-  - "Bring back could charge an old call to the fresh job. Shared services now count only the current run against the job while all runs count toward organization limits."
+  - "A hosted retry could carry a quote the organization could not enforce. A new Try again approval clears that unused quote and gives the runner fresh model access."
+  - "A retry could offer a model the runner refused. Ready runners now refresh their Task models policy when checking for work. Estimates and approvals refuse mixed or changed routes."
+  - "The first approval could miss charges from before an upgrade. It now counts earlier job spending and model bills, including bills the runner has yet to report."
+  - "An old request or a shared service refusal could consume or block a new allowance. Each request stays with the grants that admitted it."
 ---
 
-Try again and Send back keep the approved model and route across later step
-edits. A replacement runner must allow the approved model. The first approval
-counts charges recorded only on the job before later model calls. Stop step
-restores the previous proof and keeps the cancelled round's notes and cost.
+**Try again** reruns a failed step. On a hosted runner, the new job cap is
+prior spending plus the approved allowance. Approval waits for outstanding
+model calls to finish. Later steps keep the same route, and a replacement
+runner must allow the approved retry model.
+
+**Send back** for a proof is not available on hosted runners yet. Local
+OpenRouter runners keep their existing proof quotes and job budgets.

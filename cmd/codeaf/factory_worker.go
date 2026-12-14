@@ -33,9 +33,10 @@ import (
 // factoryWorkerDial is one process's worker door: where the factory is now,
 // and the credentials this machine holds there.
 type factoryWorkerDial struct {
-	mu      sync.Mutex
-	floor   *store.Store
-	resolve func() (factoryTarget, error)
+	mu         sync.Mutex
+	floor      *store.Store
+	resolve    func() (factoryTarget, error)
+	retryModel func() (string, bool)
 	// awake says this machine has not said it is going to sleep. Nil never
 	// corrects the factory.
 	awake func() bool
@@ -59,7 +60,9 @@ func (d *factoryWorkerDial) dial(slot int) *client.WorkerClient {
 	if slot < len(creds) {
 		credential = creds[slot]
 	}
-	return client.Open(t.url, t.token).Worker(credential)
+	w := client.Open(t.url, t.token).Worker(credential)
+	w.RetryModel = d.retryModel
+	return w
 }
 
 // desiredSlots reads the capacity the owner saved with slot 0's own worker

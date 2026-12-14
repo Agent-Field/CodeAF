@@ -593,11 +593,12 @@ Message retry and step retry are different actions. Unknown failures, authentica
 and permission denials require attention. Interrupted publication and merge are not
 blindly replayed: their recorded outcomes and commit authority must be reconciled.
 
-## Try again and Send back — retry models, runners and spending limits
+## Try again on a failed step — retry models, hosted runners and spending limits
 
 Choose a model the server and a ready runner for this job allow. A runner must
 check for work and support retries. A server runner also needs your GitHub
-access. If no models are available, check the runner on the computer with the
+access. After you change Task models, the runner updates its model choice
+when it next checks for work. If no models are available, check the runner with the
 working folder, its model settings and your organization sign-in.
 “Runners on the same machine use different models” means live registrations
 disagree. Set them to the same model or wait for the old runner to go offline.
@@ -623,9 +624,16 @@ before reporting them. Raising an exhausted job budget restores model access
 up to the new cap. Organization limits still apply.
 A runner calling OpenRouter directly enforces the approved quote.
 
-Use **Stop step** on a queued or handed-back `prove` step to return to review.
-The job restores the earlier evidence and keeps your request, round history and cost.
-Choose **Send back** again to approve another round on the same route.
+## Send back a proof on a hosted or local runner
+
+**Send back** for a landed proof is not available yet on the organization's
+hosted runners. The server says “Sending a proof back isn't available on the
+organization's runners yet. Try again works.” **Try again** reruns a failed
+pipeline step. It cannot request another review of a landed proof.
+
+On a local runner that calls OpenRouter directly, enter what the proof should
+show and approve the estimate. The quote covers that note and model. The job
+keeps its existing budget and spending.
 
 ## Auto exceptions and critical approvals
 
