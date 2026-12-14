@@ -53,11 +53,11 @@ func JobLifetimeSpent(it Item) float64 {
 }
 
 // HostedSpent counts new door charges before the runner reports them.
-func HostedSpent(it Item, billed float64) float64 {
+func HostedSpent(it Item, billed, jobOnly float64) float64 {
 	if prior := it.HostedRetry; prior != nil {
-		billed = prior.Spent + (billed - prior.Billed)
+		jobOnly = max(jobOnly, prior.Spent-prior.Billed)
 	}
-	return max(JobLifetimeSpent(it), billed)
+	return max(JobLifetimeSpent(it), billed+jobOnly)
 }
 
 // ClearJobRun keeps the money before clearing the run and its pre-run chat.
@@ -86,8 +86,8 @@ func ForgetJobSpend(it *Item) {
 	it.MeterRun++
 	it.HostedRetry, it.ModelQuote = nil, nil
 	ClearJobRun(it)
-	it.SpentCleared += it.SpentBefore
-	it.SpentBefore, it.MemorySpent = 0, 0
+	it.SpentCleared += it.SpentBefore + it.NodeSpent
+	it.SpentBefore, it.MemorySpent, it.NodeSpent = 0, 0, 0
 	for i := range it.ReportReceipts {
 		it.ReportReceipts[i].Cleared = true
 	}

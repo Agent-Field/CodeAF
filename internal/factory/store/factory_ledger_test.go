@@ -114,9 +114,9 @@ func TestFactoryTotalsByJobKeysNoJobAsEmpty(t *testing.T) {
 	}
 }
 
-// One read answers every job's whole spend: a service's call is checked against
+// One read answers every job's current spend: a service's call is checked against
 // all its live builds at once, and a job with no calls is simply absent.
-func TestFactoryJobSpendsReadsEveryJobAtOnce(t *testing.T) {
+func TestFactoryRunSpendsReadsEveryJobAtOnce(t *testing.T) {
 	st, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +124,8 @@ func TestFactoryJobSpendsReadsEveryJobAtOnce(t *testing.T) {
 	for i, c := range []FactoryCall{
 		{At: "2026-11-20T00:00:00Z", Job: 1, CostUSD: 4},
 		{At: "2026-12-01T00:00:00Z", Job: 1, CostUSD: 1},
-		{At: "2026-12-02T00:00:00Z", Job: 2, CostUSD: 3},
+		{At: "2026-12-02T00:00:00Z", Job: 2, CostUSD: 8},
+		{At: "2026-12-02T00:00:00Z", Job: 2, Run: 1, CostUSD: 3},
 		{At: "2026-12-03T00:00:00Z", Job: 9, CostUSD: 7},
 	} {
 		c.Key = "fs-" + strconv.Itoa(i)
@@ -132,14 +133,14 @@ func TestFactoryJobSpendsReadsEveryJobAtOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := st.FactoryJobSpends([]int{1, 2, 3})
+	got, err := st.FactoryRunSpends(map[int]int{1: 0, 2: 1, 3: 0})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || got[1] != 5 || got[2] != 3 {
 		t.Fatalf("spends = %v, want job 1 at $5 and job 2 at $3, and nothing for job 3 or job 9", got)
 	}
-	if none, err := st.FactoryJobSpends(nil); err != nil || len(none) != 0 {
+	if none, err := st.FactoryRunSpends(nil); err != nil || len(none) != 0 {
 		t.Fatalf("no jobs = %v, %v", none, err)
 	}
 }

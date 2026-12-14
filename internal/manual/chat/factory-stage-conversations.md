@@ -605,19 +605,26 @@ disagree. Set them to the same model or wait for the old runner to go offline.
 “This job's runners reach models in different ways” means both organization
 and direct runners qualify. Pause one kind and get a new estimate. After an
 approval, every later step stays on that route, even after a runner hands
-the job back. Editing a later step keeps the approved retry model. A change
-of route invalidates an estimate.
+the job back. Editing a later step keeps the approved retry model. If a
+replacement runner requires a different model, the step waits for a compatible
+runner. A change of route invalidates an estimate.
+
+If an organization step failed with “this provider request has no enforceable
+quote ceiling” before the upgrade, choose **Try again** and approve a new
+estimate. When the job's receipts confirm the organization runner, approval
+clears its unused quote.
 
 Approve only the additional amount you want to spend. It must fit the remaining
 budget. On an organization runner, $2 spent plus a $1 allowance sets a $3 job
 cap. If a model call is still running, wait for it to finish and approve
-again. Get a fresh estimate if yours expires. Approval clears the old model
-access so the runner opens fresh access under current limits. Late charges
-reduce what remains. Organization limits still apply.
+again. Get a fresh estimate if yours expires. Approval gives the runner fresh
+model access under current limits. Charges count even if the runner disconnected
+before reporting them. Raising an exhausted job budget restores model access
+up to the new cap. Organization limits still apply.
 A runner calling OpenRouter directly enforces the approved quote.
 
 Use **Stop step** on a queued or handed-back `prove` step to return to review.
-The job keeps your request in its notes and retains any round history and cost.
+The job restores the earlier evidence and keeps your request, round history and cost.
 Choose **Send back** again to approve another round on the same route.
 
 ## Auto exceptions and critical approvals

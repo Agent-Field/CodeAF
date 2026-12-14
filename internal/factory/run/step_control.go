@@ -316,7 +316,9 @@ func QuotedProofSendBack(it *factory.Item, model, words string, capUSD float64, 
 	if err := SendBackItem(it, words, now); err != nil {
 		return StepControlRefusal(err.Error())
 	}
-	it.Stream.Phases[it.Stream.Cur].RetryModel = model
+	p := &it.Stream.Phases[it.Stream.Cur]
+	p.RetryModel = model
+	p.BeforeSendBack = &factory.ProofSnapshot{Proof: slices.Clone(it.Proof), Policy: slices.Clone(it.Policy)}
 	return nil
 }
 
@@ -332,6 +334,9 @@ func CancelQueuedProof(it *factory.Item, name string, now time.Time) bool {
 	if p.Name != name || p.State != factory.PhasePending && p.State != factory.PhaseRunning || p.RetryModel == "" ||
 		!sentBackPhase(p) || factory.StageIndex(it.Stages, name) >= 0 {
 		return false
+	}
+	if before := p.BeforeSendBack; before != nil {
+		it.Proof, it.Policy = before.Proof, before.Policy
 	}
 	if p.Round == 0 && p.State == factory.PhasePending {
 		s.Phases = slices.Delete(s.Phases, s.Cur, s.Cur+1)

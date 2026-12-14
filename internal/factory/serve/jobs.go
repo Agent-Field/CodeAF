@@ -917,7 +917,13 @@ func (h *Handler) raiseBudget(w http.ResponseWriter, r *http.Request, it factory
 	var budgetRefused error
 	var atCap *factory.Item // the job as its cap question stood, when the raise resumes it
 	err := h.recordAction(r, it, record.BudgetChanged, fmt.Sprintf("$%.2f", body.Budget), func() error {
-		return h.config.Store.UpdateBudgetExpected(it.ID, revision, func(cur *factory.Item) error {
+		// Make the budget and its grant visible together before waking the runner.
+		fc := h.config.FactoryMeter
+		if fc != nil {
+			fc.state.mu.Lock()
+			defer fc.state.mu.Unlock()
+		}
+		err := h.config.Store.UpdateBudgetExpected(it.ID, revision, func(cur *factory.Item) error {
 			if factory.JobState(*cur) == api.StateDone || cur.State == factory.StateDismissed {
 				return factory.EditRefusal{Cause: errors.New("finished or dropped jobs cannot change budget")}
 			}
@@ -938,6 +944,10 @@ func (h *Handler) raiseBudget(w http.ResponseWriter, r *http.Request, it factory
 			}
 			return nil
 		})
+		if err == nil && fc != nil {
+			err = fc.state.budgetLocked(it.ID, body.Budget)
+		}
+		return err
 	})
 	if budgetRefused != nil {
 		h.fail(w, 422, budgetRefused.Error())

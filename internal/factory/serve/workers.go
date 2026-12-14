@@ -642,6 +642,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		worker.Slots = h.workers.machineSlotsLocked(h.mode(), worker)
+		worker.Model = current.Model
 		worker.Owners = h.workers.machinePoolLocked(h.mode(), worker)
 		// A worker that cannot run a step yet is answered as an asleep one is:
 		// nothing to do, so the job stays queued for a runner that can.
@@ -876,6 +877,12 @@ func (h *Handler) pulled(w http.ResponseWriter, r *http.Request, held lease.Leas
 	} else {
 		signals, err = h.workers.desk.Drain(held.ID, held.Worker)
 		if h.workerError(w, err) {
+			return
+		}
+	}
+	if fc := h.config.FactoryMeter; fc != nil && !held.StopOnly && lease.ServerRunner(requestWorker(r)) &&
+		(it.HostedRetry != nil || it.MeterRun > 0) {
+		if h.failed(w, fc.state.openRunner(it, h.clock())) {
 			return
 		}
 	}

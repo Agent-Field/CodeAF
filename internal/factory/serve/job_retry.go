@@ -111,7 +111,7 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			meter = fc.state
 			// A waiting runner can pull as soon as the job is saved.
 			meter.mu.Lock()
-			ledger, readErr := h.config.Store.FactoryRunSpend(it.ID, it.MeterRun)
+			ledger, jobOnly, readErr := h.config.Store.FactoryRunSpend(it.ID, it.MeterRun)
 			_, outstanding := meter.held[jobPool(it.ID, it.MeterRun)]
 			if estimate {
 				meter.mu.Unlock()
@@ -130,7 +130,7 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 				return
 			}
 			if hosted {
-				spent = factory.HostedSpent(it, ledger)
+				spent = factory.HostedSpent(it, ledger, jobOnly)
 				budget.Hosted = &factory.HostedRetry{ID: body.QuoteID, Spent: spent, Billed: ledger}
 			}
 		}
@@ -342,13 +342,25 @@ func (h *Handler) retryModels(it factory.Item) ([]string, bool, string) {
 	if len(models) == 0 {
 		return models, false, unavailable
 	}
-	if prior, approved := it.RetryRoute(); hosted && it.ModelQuote != nil || approved && hosted != prior {
-		return []string{}, false, previousRoute
-	}
+	var serverReceipt bool
 	for _, receipt := range it.ReportReceipts {
-		if !receipt.Cleared && receipt.Handle != "" && hosted != (receipt.Handle == factory.ServerRunnerHandle) {
+		if receipt.Cleared || receipt.Handle == "" {
+			continue
+		}
+		serverReceipt = receipt.Handle == factory.ServerRunnerHandle
+		if hosted != serverReceipt {
 			return []string{}, false, previousRoute
 		}
+	}
+	// Older approvals attached a direct quote even to a server runner.
+	// Its pre-call receipt identifies that route. Only a new approval
+	// can discard the unused quote, never a pull of the old job.
+	if q := it.ModelQuote; hosted && q != nil {
+		if !serverReceipt || q.Model == "" || q.Hold != "" || q.ChargedUSD != 0 {
+			return []string{}, false, previousRoute
+		}
+	} else if prior, approved := it.RetryRoute(); approved && hosted != prior {
+		return []string{}, false, previousRoute
 	}
 	if slices.Contains(models, "") {
 		return nil, hosted, ""

@@ -5,13 +5,14 @@ pr: 3109
 surface: [factory, docs]
 invalidates:
   - "Retry choices could include models the runner refused. Only ready runners with retry support and the required access count now."
-  - "Hosted retries carried a quote the organization could not enforce. Its model door now applies the approved job cap. Direct OpenRouter runners keep their quote."
+  - "Hosted retries carried a quote the organization could not enforce. A new approval clears that unused quote and applies the job cap. Direct OpenRouter runners keep their quote."
   - "A returning runner could take a later step on another route. Every lease now checks the approved route. Conflicting model settings on the same machine block retry."
   - "Approval could lower the cap during a model call. It now waits for you to approve again after the call finishes."
-  - "Expired or capped model access could block a fresh run. Try again, Send back and Bring back now clear it so the runner registers under current limits."
-  - "Bring back could charge an old call to the fresh job. The charge stays with its original run and still counts toward organization limits."
+  - "Cached model access could block a fresh run or a budget increase. Older runners also get fresh access on the next lease, and raising a job cap clears its budget refusal."
+  - "Bring back could charge an old call to the fresh job. Shared services now count only the current run against the job while all runs count toward organization limits."
 ---
 
 Try again and Send back keep the approved model and route across later step
-edits. Stop step returns a queued or handed-back proof to review with its
-notes and spending intact. An older refusal cannot pause a refreshed budget.
+edits. A replacement runner must allow the approved model. The first approval
+counts charges recorded only on the job before later model calls. Stop step
+restores the previous proof and keeps the cancelled round's notes and cost.

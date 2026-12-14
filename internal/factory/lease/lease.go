@@ -124,6 +124,8 @@ type Worker struct {
 	Owners []string
 	// QuotedRetry is what this pull can enforce. Old workers leave it false.
 	QuotedRetry bool
+	// Model is the pulling registration's one-model pin, if any.
+	Model string `json:"-"`
 	// Server is the organization's own server runner ([factory.ServerRunnerHandle]),
 	// registered by the operator with its own service identity. It takes any
 	// member's job and never unassigned work, since a job runs as its member.
@@ -685,8 +687,17 @@ func eligible(it factory.Item, worker Worker) bool {
 	if factory.JobState(it) == "done" {
 		return false
 	}
-	if hosted, approved := it.RetryRoute(); approved && (!worker.QuotedRetry || ServerRunner(worker) != hosted) {
-		return false
+	if hosted, approved := it.RetryRoute(); approved {
+		if !worker.QuotedRetry || ServerRunner(worker) != hosted {
+			return false
+		}
+		if worker.Model != "" && it.Stream != nil {
+			for _, p := range it.Stream.Phases {
+				if p.RetryModel != "" && p.RetryModel != worker.Model && p.State != factory.PhaseDone && p.State != factory.PhaseSkipped {
+					return false
+				}
+			}
+		}
 	}
 	if it.Recovery != nil && it.Recovery.State == "waiting" {
 		return false

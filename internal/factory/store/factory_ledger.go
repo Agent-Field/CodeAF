@@ -23,10 +23,13 @@ import (
 type FactoryCall struct {
 	At string
 	// Job is the Factory job the call was made for, and Step its step or stage.
-	Job  int
-	Run  int
-	Step string
-	Repo string
+	Job int
+	Run int
+	// JobOnly is the excess of reported spend over billed calls at admission.
+	// The largest gap in a run counts once against the job, never as a bill.
+	JobOnly float64
+	Step    string
+	Repo    string
 	// Role is worker, planner or checker: what the call was doing for the job.
 	Role  string
 	Model string
@@ -56,6 +59,7 @@ CREATE TABLE IF NOT EXISTS factory_spend (
 	at         TEXT NOT NULL,
 	job        INTEGER NOT NULL DEFAULT 0,
 	run        INTEGER NOT NULL DEFAULT 0,
+	job_only   REAL NOT NULL DEFAULT 0,
 	step       TEXT NOT NULL DEFAULT '',
 	repo       TEXT NOT NULL DEFAULT '',
 	role       TEXT NOT NULL DEFAULT '',
@@ -84,10 +88,10 @@ func (st *Store) AddFactoryCall(c FactoryCall) error {
 		over = 1
 	}
 	return st.wsTx(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO factory_spend (at, job, run, step, repo, role, model, started_by, team, service,
+		_, err := tx.Exec(`INSERT INTO factory_spend (at, job, run, job_only, step, repo, role, model, started_by, team, service,
 			tokens_in, tokens_out, cached, quote_usd, usd, over_quote, generation, key)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-			c.At, c.Job, c.Run, c.Step, c.Repo, c.Role, c.Model, c.StartedBy, c.Team, c.Service,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+			c.At, c.Job, c.Run, c.JobOnly, c.Step, c.Repo, c.Role, c.Model, c.StartedBy, c.Team, c.Service,
 			c.TokensIn, c.TokensOut, c.Cached, c.QuoteUSD, c.CostUSD, over, c.GenerationID, c.Key)
 		return err
 	})
@@ -186,16 +190,15 @@ func (st *Store) FactorySpendSince(since string, by FactoryGroup, key string) (f
 	return usd, err
 }
 
-// FactoryRunSpend counts calls admitted since the last Bring back, even
-// when earlier calls are still settling into the same job's ledger.
-func (st *Store) FactoryRunSpend(job, run int) (float64, error) {
+// FactoryRunSpend separates provider bills from spending already on the
+// job before those calls. Neither includes calls from before Bring back.
+func (st *Store) FactoryRunSpend(job, run int) (billed, jobOnly float64, err error) {
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
-		return 0, err
+		return 0, 0, err
 	}
-	var usd float64
-	err = db.QueryRow(`SELECT coalesce(sum(usd), 0) FROM factory_spend WHERE job = ? AND run = ?`, job, run).Scan(&usd)
-	return usd, err
+	err = db.QueryRow(`SELECT coalesce(sum(usd), 0), coalesce(max(job_only), 0) FROM factory_spend WHERE job = ? AND run = ?`, job, run).Scan(&billed, &jobOnly)
+	return
 }
 
 // FactoryJobSpend is one job's whole Factory spend, whenever it was made.
@@ -210,25 +213,23 @@ func (st *Store) FactoryJobSpend(job int) (FactoryTotal, error) {
 	return t, err
 }
 
-// FactoryJobSpends is the whole Factory spend of each of jobs, whenever it was
-// made, in one read: a job with no calls is absent. It is what a call that may
-// belong to any of a service's live jobs is checked against, so a fleet of N
-// builds costs one read per call and not N.
-func (st *Store) FactoryJobSpends(jobs []int) (map[int]float64, error) {
-	out := make(map[int]float64, len(jobs))
-	if len(jobs) == 0 {
+// FactoryRunSpends checks all the jobs sharing a service in one read.
+func (st *Store) FactoryRunSpends(runs map[int]int) (map[int]float64, error) {
+	out := make(map[int]float64, len(runs))
+	if len(runs) == 0 {
 		return out, nil
 	}
 	db, err := st.wsDB(false)
 	if err != nil || db == nil {
 		return out, err
 	}
-	args := make([]any, len(jobs))
-	marks := make([]string, len(jobs))
-	for i, job := range jobs {
-		args[i], marks[i] = job, "?"
+	args := make([]any, 0, 2*len(runs))
+	marks := make([]string, 0, len(runs))
+	for job, run := range runs {
+		args = append(args, job, run)
+		marks = append(marks, "(?,?)")
 	}
-	rows, err := db.Query(`SELECT job, coalesce(sum(usd), 0) FROM factory_spend WHERE job IN (`+strings.Join(marks, ",")+`) GROUP BY job`, args...)
+	rows, err := db.Query(`SELECT job, sum(usd) + max(job_only) FROM factory_spend WHERE (job, run) IN (VALUES `+strings.Join(marks, ",")+`) GROUP BY job`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +251,7 @@ func (st *Store) FactoryJobCalls(job int) ([]FactoryCall, error) {
 	if err != nil || db == nil {
 		return nil, err
 	}
-	rows, err := db.Query(`SELECT at, job, run, step, repo, role, model, started_by, team, service, tokens_in, tokens_out,
+	rows, err := db.Query(`SELECT at, job, run, job_only, step, repo, role, model, started_by, team, service, tokens_in, tokens_out,
 		cached, quote_usd, usd, generation, key FROM factory_spend WHERE job = ? ORDER BY seq`, job)
 	if err != nil {
 		return nil, err
@@ -259,7 +260,7 @@ func (st *Store) FactoryJobCalls(job int) ([]FactoryCall, error) {
 	var out []FactoryCall
 	for rows.Next() {
 		var c FactoryCall
-		if err := rows.Scan(&c.At, &c.Job, &c.Run, &c.Step, &c.Repo, &c.Role, &c.Model, &c.StartedBy, &c.Team, &c.Service,
+		if err := rows.Scan(&c.At, &c.Job, &c.Run, &c.JobOnly, &c.Step, &c.Repo, &c.Role, &c.Model, &c.StartedBy, &c.Team, &c.Service,
 			&c.TokensIn, &c.TokensOut, &c.Cached, &c.QuoteUSD, &c.CostUSD, &c.GenerationID, &c.Key); err != nil {
 			return nil, err
 		}

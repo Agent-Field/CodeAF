@@ -121,6 +121,8 @@ type FactoryMeterConfig struct {
 
 type factoryGrant struct {
 	api.FactoryModelGrant
+	// Run is assigned by the server and persisted with the grant.
+	Run     int `json:"run,omitempty"`
 	expires time.Time
 	// capped is the sentence of the limit that stopped the job, and limit its
 	// kind (job, repo, team, org); both empty while the grant is open.
@@ -167,6 +169,7 @@ type factoryModel struct {
 }
 
 type factoryAttribution struct {
+	jobOnly float64
 	run     int
 	grant   api.FactoryModelGrant
 	service string
@@ -176,19 +179,20 @@ type factoryAttribution struct {
 // same job, step, role and service.
 func (a factoryAttribution) key() string {
 	g := a.grant
-	return strings.Join([]string{a.service, jobPool(g.Job, a.run), g.Step, g.Role, g.Repo, g.StartedBy, g.Team}, "\x00")
+	return strings.Join([]string{a.service, jobPool(g.Job, a.run), strconv.FormatFloat(a.jobOnly, 'g', -1, 64), g.Step, g.Role, g.Repo, g.StartedBy, g.Team}, "\x00")
 }
 
 func jobPool(job, run int) string { return fmt.Sprintf("job:%d:%d", job, run) }
 
 type factoryLimit struct {
 	// A refusal applies only to the grant that was current at admission.
-	grant *factoryGrant
-	run   int
-	kind  string // api.FactoryLimitJob, …Repo, …Team or …Org
-	words string
-	room  float64
-	set   bool
+	grant   *factoryGrant
+	jobOnly float64
+	run     int
+	kind    string // api.FactoryLimitJob, …Repo, …Team or …Org
+	words   string
+	room    float64
+	set     bool
 	// pools are every limit the call counts toward, binding or not.
 	pools []string
 }
@@ -414,14 +418,16 @@ func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[strin
 		}
 	}
 	var jobSpends map[int]float64
+	var runs map[int]int
+	var jobOnly float64
 	if jobs && len(candidates) > 1 {
-		ids := make([]int, 0, len(candidates))
+		runs = make(map[int]int, len(candidates))
 		for _, g := range candidates {
-			if g.BudgetUSD > 0 || limits.JobBudgetUSD > 0 {
-				ids = append(ids, g.Job)
+			if current := h.config.FactoryMeter.state.grants[g.Job]; current != nil {
+				runs[g.Job] = current.Run
 			}
 		}
-		if jobSpends, err = h.config.Store.FactoryJobSpends(ids); err != nil {
+		if jobSpends, err = h.config.Store.FactoryRunSpends(runs); err != nil {
 			return factoryLimit{}, err
 		}
 	}
@@ -435,14 +441,18 @@ func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[strin
 		}
 		if jobs {
 			spent := jobSpends[g.Job]
-			if len(candidates) == 1 && budget > 0 {
-				spent, err = h.config.Store.FactoryRunSpend(g.Job, job.MeterRun)
+			run := runs[g.Job]
+			if len(candidates) == 1 {
+				run = job.MeterRun
+				billed, gap, err := h.config.Store.FactoryRunSpend(g.Job, run)
 				if err != nil {
 					return factoryLimit{}, err
 				}
-				spent = factory.HostedSpent(job, spent)
+				// Capture the gap before this charge can also appear on the job.
+				jobOnly = max(0, factory.JobLifetimeSpent(job)-billed)
+				spent = factory.HostedSpent(job, billed, gap)
 			}
-			consider(api.FactoryLimitJob, jobPool(g.Job, job.MeterRun), factoryJobSentence(g, budget), budget, spent)
+			consider(api.FactoryLimitJob, jobPool(g.Job, run), factoryJobSentence(g, budget), budget, spent)
 		}
 		if capUSD := limits.RepoCap(g.Repo); capUSD > 0 {
 			spent, err := monthly(store.FactoryByRepo, g.Repo)
@@ -470,7 +480,7 @@ func (h *Handler) factoryRoom(candidates []api.FactoryModelGrant, held map[strin
 		}
 		consider(api.FactoryLimitOrg, "org", fmt.Sprintf(factoryOrgWords, limitMoney(capUSD)), capUSD, spent)
 	}
-	best.run = job.MeterRun
+	best.run, best.jobOnly = job.MeterRun, jobOnly
 	best.pools = slices.Compact(slices.Sorted(slices.Values(pools)))
 	return best, nil
 }
@@ -519,7 +529,7 @@ func (h *Handler) factoryCompletion(w http.ResponseWriter, r *http.Request, serv
 		return
 	}
 	defer release()
-	attr.run = limit.run
+	attr.run, attr.jobOnly = limit.run, limit.jobOnly
 	key := attr.key()
 	entry, status, words := h.factoryAdmit(key, attr, limit, factoryPlaces(candidates))
 	if entry == nil {
@@ -736,7 +746,7 @@ func (h *Handler) bookFactoryCall(attr factoryAttribution, charge modelapi.Charg
 	var suffix [6]byte
 	_, _ = rand.Read(suffix[:])
 	g := attr.grant
-	call := store.FactoryCall{At: now.Format(time.RFC3339Nano), Job: g.Job, Run: attr.run, Step: g.Step, Repo: g.Repo, Role: g.Role,
+	call := store.FactoryCall{At: now.Format(time.RFC3339Nano), Job: g.Job, Run: attr.run, JobOnly: attr.jobOnly, Step: g.Step, Repo: g.Repo, Role: g.Role,
 		Model: charge.Model, StartedBy: g.StartedBy, Team: g.Team, Service: attr.service,
 		TokensIn: charge.TokensIn, TokensOut: charge.TokensOut, Cached: charge.Cached,
 		QuoteUSD: charge.Quote, CostUSD: charge.CostUSD, GenerationID: charge.GenerationID,
@@ -803,13 +813,14 @@ func (st *factoryMeterState) load(now time.Time) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	for _, row := range rows {
-		var g api.FactoryModelGrant
+		var g factoryGrant
 		expires, terr := time.Parse(time.RFC3339Nano, row.Expires)
 		if json.Unmarshal([]byte(row.Grant), &g) != nil || terr != nil || g.Job != row.Job || !now.Before(expires) {
 			st.dropLocked(row.Job)
 			continue
 		}
-		st.grants[g.Job] = &factoryGrant{FactoryModelGrant: g, expires: expires, capped: row.Capped, limit: row.Limit}
+		g.expires, g.capped, g.limit = expires, row.Capped, row.Limit
+		st.grants[g.Job] = &g
 		for _, hash := range row.Tokens {
 			if git, ok := strings.CutPrefix(hash, factoryGitHashMark); ok {
 				st.gitToks[git] = g.Job
@@ -947,6 +958,9 @@ func (h *Handler) factoryGrants(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, c := range calls {
+			if c.Run != g.Run {
+				continue
+			}
 			state.SpentUSD += c.CostUSD
 			if c.Service != FactoryRunner {
 				state.NodeSpentUSD += c.CostUSD
@@ -1036,14 +1050,17 @@ func (st *factoryMeterState) register(g api.FactoryModelGrant, now time.Time) (a
 	if held := st.grants[g.Job]; held != nil && now.Before(held.expires) && slices.Equal(g.Services, []string{FactoryRunner}) {
 		return api.FactoryModelAccess{Job: g.Job, ExpiresAt: held.expires.UTC().Format(time.RFC3339), BudgetUSD: held.BudgetUSD}, nil
 	}
+	row := factoryGrant{FactoryModelGrant: g, expires: expires}
 	if st.keep != nil {
-		body, _ := json.Marshal(g)
-		if err := st.keep.SaveFactoryGrant(store.FactoryGrantRow{Job: g.Job, Grant: string(body),
-			Expires: expires.UTC().Format(time.RFC3339Nano)}, bearerHash(token), factoryGitHashMark+bearerHash(gitToken)); err != nil {
+		it, _, err := st.keep.GetReadOnly(g.Job)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return api.FactoryModelAccess{}, err
 		}
+		row.Run = it.MeterRun
 	}
-	st.grants[g.Job] = &factoryGrant{FactoryModelGrant: g, expires: expires}
+	if err := st.saveLocked(row, bearerHash(token), factoryGitHashMark+bearerHash(gitToken)); err != nil {
+		return api.FactoryModelAccess{}, err
+	}
 	st.tokens[bearerHash(token)] = g.Job
 	st.gitToks[bearerHash(gitToken)] = g.Job
 	for job, row := range st.grants {
@@ -1052,6 +1069,50 @@ func (st *factoryMeterState) register(g api.FactoryModelGrant, now time.Time) (a
 		}
 	}
 	return api.FactoryModelAccess{Job: g.Job, Token: token, GitToken: gitToken, ExpiresAt: expires.UTC().Format(time.RFC3339), BudgetUSD: g.BudgetUSD}, nil
+}
+
+func (st *factoryMeterState) saveLocked(g factoryGrant, hashes ...string) error {
+	if st.keep != nil {
+		body, err := json.Marshal(g)
+		if err != nil {
+			return err
+		}
+		if err := st.keep.SaveFactoryGrant(store.FactoryGrantRow{Job: g.Job, Grant: string(body),
+			Expires: g.expires.UTC().Format(time.RFC3339Nano), Capped: g.capped, Limit: g.limit}, hashes...); err != nil {
+			return err
+		}
+	}
+	st.grants[g.Job] = &g
+	return nil
+}
+
+// Older runners cache registration across leases. Open only runner access
+// for the new lease, without reviving any previous node or git access.
+func (st *factoryMeterState) openRunner(it factory.Item, now time.Time) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if g := st.grants[it.ID]; g != nil {
+		if now.Before(g.expires) {
+			return nil
+		}
+		st.dropLocked(it.ID)
+	}
+	g := api.FactoryModelGrant{Job: it.ID, Role: "worker", Repo: it.Repo, StartedBy: factory.SpendPerson(it),
+		Team: it.Product, Services: []string{FactoryRunner}, BudgetUSD: it.Cap}
+	return st.saveLocked(factoryGrant{FactoryModelGrant: g, Run: it.MeterRun, expires: now.Add(factoryGrantTTL)})
+}
+
+func (st *factoryMeterState) budgetLocked(job int, budget float64) error {
+	current := st.grants[job]
+	if current == nil {
+		return nil
+	}
+	g := *current
+	if budget > g.BudgetUSD && g.limit == api.FactoryLimitJob {
+		g.capped, g.limit, g.quote = "", "", 0
+	}
+	g.BudgetUSD = budget
+	return st.saveLocked(g)
 }
 
 func (st *factoryMeterState) end(job int) {
