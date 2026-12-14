@@ -89,11 +89,8 @@ func (h *Handler) postInvite(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusCreated, api.InviteMade{Invite: inv, URL: link})
 }
 
-// createInvite makes an invite, or refreshes the open one already made for
-// the same email (else the same name): its team and workstreams are added to
-// and its link is made again for seven more days, so pressing Send invite
-// twice, or Afi's setup running twice, invites a person once. It answers the
-// invite and its link, which is shown this once.
+// createInvite updates a pending invitation only when the email matches.
+// Names can be shared or supplied as placeholders by older clients.
 func (h *Handler) createInvite(r *http.Request, in api.InviteNew) (api.Invite, string, error) {
 	in.Email = strings.TrimSpace(in.Email)
 	in.Name = strings.TrimSpace(in.Name)
@@ -131,14 +128,10 @@ func (h *Handler) createInvite(r *http.Request, in api.InviteNew) (api.Invite, s
 	}
 	now := h.now()
 	by := h.orgActor(r)
-	secret, err := tokens.Mint()
-	if err != nil {
-		return api.Invite{}, "", err
-	}
 	var row tokens.Token
 	err = tokens.Edit(h.config.TokensPath, func(rows []tokens.Token) ([]tokens.Token, error) {
 		for i := range rows {
-			if !sameInvitee(rows[i], in, now) {
+			if !sameInvitee(rows[i], in) {
 				continue
 			}
 			t := &rows[i]
@@ -149,12 +142,22 @@ func (h *Handler) createInvite(r *http.Request, in api.InviteNew) (api.Invite, s
 			if in.Name != "" {
 				t.Invite.Name, t.InvitedName = in.Name, in.Name
 			}
-			if in.Email != "" {
-				t.Invite.Email = in.Email
+			t.Invite.Email = in.Email
+			// Older invitations stored only a hash, so their link cannot be recovered.
+			if t.Token == "" {
+				secret, err := tokens.Mint()
+				if err != nil {
+					return nil, err
+				}
+				t.Token, t.TokenHash = secret.Token, ""
 			}
-			t.Token, t.TokenHash, t.Expires = secret.Token, "", now.Add(tokens.HumanLinkTTL)
+			t.Expires = now.Add(tokens.HumanLinkTTL)
 			row = *t
 			return rows, nil
+		}
+		secret, err := tokens.Mint()
+		if err != nil {
+			return nil, err
 		}
 		row = secret
 		row.Created, row.Expires, row.InvitedBy = now, now.Add(tokens.HumanLinkTTL), by
@@ -175,7 +178,7 @@ func (h *Handler) createInvite(r *http.Request, in api.InviteNew) (api.Invite, s
 }
 
 // sameInvitee is whether old is the open invite in would refresh.
-func sameInvitee(old tokens.Token, in api.InviteNew, now time.Time) bool {
+func sameInvitee(old tokens.Token, in api.InviteNew) bool {
 	if old.Invite == nil || old.Revoked || !old.Invite.Settled.IsZero() || old.Used() > 0 {
 		return false
 	}
@@ -184,10 +187,7 @@ func sameInvitee(old tokens.Token, in api.InviteNew, now time.Time) bool {
 	if old.Invite.Guest != in.Guest {
 		return false
 	}
-	if in.Email != "" {
-		return strings.EqualFold(old.Invite.Email, in.Email)
-	}
-	return in.Name != "" && old.Invite.Email == "" && strings.EqualFold(old.Invite.Name, in.Name)
+	return in.Email != "" && strings.EqualFold(old.Invite.Email, in.Email)
 }
 
 func mergeIDs(a, b []string) []string {

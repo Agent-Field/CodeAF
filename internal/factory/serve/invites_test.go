@@ -15,6 +15,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
 
 // inviteOrg is AgentField from the v2 design: Priya runs the server, the
@@ -86,6 +87,68 @@ func (o *inviteOrg) tasks(t *testing.T, who, ws string) []factory.WorkstreamTask
 	var list api.WorkstreamTasks
 	o.f.request(t, "GET", "/v1/workstreams/"+ws+"/tasks", who, nil, 200, &list)
 	return list.Tasks
+}
+
+func TestNameOnlyInvitesStayIndependent(t *testing.T) {
+	for _, name := range []string{"Ara", "Someone"} {
+		t.Run(name, func(t *testing.T) {
+			o := newInviteOrg(t)
+			in := api.InviteNew{Name: name}
+			first, a := o.invite(t, o.priya, in, 201)
+			second, b := o.invite(t, o.priya, in, 201)
+			if first.Invite.ID == second.Invite.ID || first.URL == second.URL {
+				t.Error("repeated name should create independent invitations and links")
+			}
+			signInHandle(t, o.f.h, o.g, &o.f.now, "ara1", a)
+			signInHandle(t, o.f.h, o.g, &o.f.now, "ara2", b)
+		})
+	}
+}
+
+func TestEmailInviteExtendsOriginalLink(t *testing.T) {
+	o := newInviteOrg(t)
+	f := o.f
+	var messages []string
+	f.h.config.SendMail = func(_ context.Context, _, _, body string) error {
+		messages = append(messages, body)
+		return nil
+	}
+	first, gate := o.invite(t, o.priya, api.InviteNew{Email: "Ara@example.com"}, 201)
+	f.now = f.now.Add(24 * time.Hour)
+	again, _ := o.invite(t, o.priya, api.InviteNew{Email: "ara@example.com", Name: "Ara", Team: o.team.ID}, 201)
+	if again.Invite.ID != first.Invite.ID || again.URL != first.URL {
+		t.Error("expected the original invitation and link")
+	}
+	if again.Invite.Name != "Ara" || again.Invite.Team != o.team.ID || !again.Invite.ExpiresAt.Equal(f.now.Add(tokens.HumanLinkTTL)) {
+		t.Errorf("expected updated name, team and expiry, got %+v", again.Invite)
+	}
+	if len(messages) != 2 || !strings.Contains(messages[0], first.URL) || !strings.Contains(messages[1], first.URL) {
+		t.Error("both emails should contain the original link")
+	}
+	f.now = first.Invite.ExpiresAt.Add(time.Minute)
+	signInHandle(t, f.h, o.g, &f.now, "ara", gate)
+}
+
+func TestResendReplacesPreservedEmailInviteLink(t *testing.T) {
+	o := newInviteOrg(t)
+	f := o.f
+	in := api.InviteNew{Email: "ara@example.com"}
+	first, gate := o.invite(t, o.priya, in, 201)
+	again, _ := o.invite(t, o.priya, in, 201)
+	if again.URL != first.URL {
+		t.Error("link changed before explicit replacement")
+	}
+	var replaced api.InviteMade
+	f.request(t, "POST", "/v1/invites/"+first.Invite.ID+"/resend", o.priya, nil, 200, &replaced)
+	if replaced.URL == again.URL || replaced.Invite.ID != first.Invite.ID {
+		t.Fatal("resend should replace only the link")
+	}
+	f.request(t, "POST", "/v1/auth/device", gate, nil, 401, nil)
+	fresh, err := accessSecret(replaced.URL, f.h.factory.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signInHandle(t, f.h, o.g, &f.now, "ara", fresh)
 }
 
 func TestInvitePreviewAndLinkRecovery(t *testing.T) {
