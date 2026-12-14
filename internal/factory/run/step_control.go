@@ -324,20 +324,27 @@ func QuotedProofSendBack(it *factory.Item, model, words string, capUSD float64, 
 // A synthetic prove has no pipeline stage to retry after an ordinary Stop.
 func CancelQueuedProof(it *factory.Item, name string, now time.Time) bool {
 	s := it.Stream
-	if it.State != factory.StateQueued || s == nil || len(s.Phases) < 2 || s.Cur < 0 || s.Cur >= len(s.Phases) {
+	waiting := it.State == factory.StateQueued || it.State == factory.StateNeedsYou && it.QKind == factory.QKindGitHubAccess
+	if !waiting || s == nil || len(s.Phases) < 2 || s.Cur < 0 || s.Cur >= len(s.Phases) {
 		return false
 	}
 	p := s.Phases[s.Cur]
-	if p.Name != name || p.State != factory.PhasePending || p.Round != 0 || p.RetryModel == "" ||
+	if p.Name != name || p.State != factory.PhasePending && p.State != factory.PhaseRunning || p.RetryModel == "" ||
 		!sentBackPhase(p) || factory.StageIndex(it.Stages, name) >= 0 {
 		return false
 	}
-	s.Phases = slices.Delete(s.Phases, s.Cur, s.Cur+1)
+	if p.Round == 0 && p.State == factory.PhasePending {
+		s.Phases = slices.Delete(s.Phases, s.Cur, s.Cur+1)
+	} else {
+		// Handback leaves a begun round with its transcript and costs.
+		setPhaseState(&s.Phases[s.Cur], factory.PhaseSkipped, now)
+		s.Phases[s.Cur].SkipReason = "Stopped before the runner resumed"
+	}
 	s.Cur, s.Ended = len(s.Phases)-1, now
 	if gate := factory.LandingGate(*it); gate >= 0 {
 		s.Phases[gate].State = factory.PhaseWaiting
 	}
-	it.State, it.ModelQuote = factory.StateLanded, nil
+	it.State, it.QKind, it.Question = factory.StateLanded, "", ""
 	it.Notes = append(it.Notes, p.Note)
 	loopSay(it, now, "said", "Stopped step "+name)
 	return true

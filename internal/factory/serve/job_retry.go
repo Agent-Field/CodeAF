@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -75,9 +76,9 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			h.fail(w, http.StatusConflict, "retry needs a settled failed step")
 			return
 		}
-		models, hosted := h.retryModels(it, body.Model)
-		if models != nil && len(models) == 0 {
-			h.fail(w, http.StatusConflict, "No eligible runner can run this job with the allowed models. Check the runners and get a new estimate.")
+		models, hosted, refusal := h.retryModels(it)
+		if refusal != "" {
+			h.fail(w, http.StatusConflict, refusal)
 			return
 		}
 		if models != nil && !slices.Contains(models, body.Model) {
@@ -94,7 +95,7 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		}
 		// One binding: the estimate prices, names and queues the model the
 		// server runs ([Handler.textModel]); a moved pin needs a new quote.
-		q := taskRetryQuote{task: factory.JobTaskID(it.ID), person: factory.NormalizeHandle(who), rev: *body.Rev,
+		q := taskRetryQuote{hosted: hosted, task: factory.JobTaskID(it.ID), person: factory.NormalizeHandle(who), rev: *body.Rev,
 			input: api.TaskRetry{Model: body.Model, CapUSD: body.CapUSD}}
 		if proof {
 			q.input.Scope = "proof"
@@ -103,20 +104,32 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		if h.teamResourceRefused(w, h.config.Store.CheckJobTeamExecution(it, "")) {
 			return
 		}
-		// Serialize approval with door settlement on both routes. A waiting
-		// runner can pull as soon as the job is saved.
+		budget := lease.RetryBudget{USD: body.CapUSD, QuoteID: body.QuoteID}
+		spent := factory.JobLifetimeSpent(it)
 		var meter *factoryMeterState
-		if !estimate && h.config.FactoryMeter != nil {
-			meter = h.config.FactoryMeter.state
+		if fc := h.config.FactoryMeter; fc != nil {
+			meter = fc.state
+			// A waiting runner can pull as soon as the job is saved.
 			meter.mu.Lock()
-			defer meter.mu.Unlock()
+			ledger, readErr := h.config.Store.FactoryRunSpend(it.ID, it.MeterRun)
+			conflict := !hosted && (ledger > 0 || meter.held[jobPool(it.ID, it.MeterRun)] > 0)
+			if estimate {
+				meter.mu.Unlock()
+			} else {
+				defer meter.mu.Unlock()
+			}
+			if h.failed(w, readErr) {
+				return
+			}
+			if conflict {
+				h.fail(w, http.StatusConflict, previousRoute)
+				return
+			}
+			if hosted {
+				spent = factory.HostedSpent(it, ledger)
+				budget.Hosted = &factory.HostedRetry{ID: body.QuoteID, Spent: spent, Billed: ledger}
+			}
 		}
-		ledger, err := h.config.Store.FactoryJobSpend(it.ID)
-		if h.failed(w, err) {
-			return
-		}
-		spent := factory.JobMeteredSpent(it, ledger.USD)
-		budget := lease.RetryBudget{USD: body.CapUSD, QuoteID: body.QuoteID, Hosted: hosted, LedgerUSD: ledger.USD}
 		if it.Cap > 0 && spent+body.CapUSD > it.Cap {
 			h.fail(w, http.StatusUnprocessableEntity, "the retry cap exceeds the remaining job budget")
 			return
@@ -159,15 +172,23 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 			return nil
 		}
 		doors := lease.NewDoors(h.workers.desk)
-		var committed bool
 		if proof {
-			committed, err = doors.SendBackProof(it.ID, *body.Rev, body.Model, words, budget, check)
+			err = doors.SendBackProof(it.ID, *body.Rev, body.Model, words, budget, check)
 		} else {
-			committed, err = doors.RetryFailedStep(it.ID, *body.Rev, body.Model, budget, check)
+			err = doors.RetryFailedStep(it.ID, *body.Rev, body.Model, budget, check)
 		}
-		if committed && err != nil {
-			slog.Error("factory retry committed but lease bookkeeping failed", "job", it.ID, "error", err)
-			err = nil
+		committed := err == nil
+		if !committed && found && q.matches(approved) {
+			// A secondary lease-file write may fail after the job saved.
+			// The durable quote identity, rather than the secondary error,
+			// decides whether the caller's paid round was accepted.
+			saved, _, readErr := h.config.Store.GetReadOnly(it.ID)
+			committed = readErr == nil && (saved.ModelQuote != nil && saved.ModelQuote.ID == body.QuoteID ||
+				saved.HostedRetry != nil && saved.HostedRetry.ID == body.QuoteID)
+			if committed {
+				slog.Error("factory retry committed but lease bookkeeping failed", "job", it.ID, "error", err)
+				err = nil
+			}
 		}
 		if committed {
 			delete(quotes.items, body.QuoteID)
@@ -227,13 +248,14 @@ func (h *Handler) offersProofSendBack(r *http.Request, it factory.Item, caller s
 	return err == nil
 }
 
-// retryModels returns the eligible models and whether the requested model
-// can run through the organization's model door. Only the server runner
-// attaches with the door's service access. A personal runner on the same
-// factory still uses its own provider.
-func (h *Handler) retryModels(it factory.Item, requested string) ([]string, bool) {
+const previousRoute = "This job needs its previous model route. Reconnect the original runner and get a new estimate."
+
+// retryModels chooses the route across all eligible runners, before looking
+// at the requested model. A model choice must never decide how a job pays.
+func (h *Handler) retryModels(it factory.Item) ([]string, bool, string) {
+	const unavailable = "No eligible runner can run this job with the allowed models. Check the runners and get a new estimate."
 	if h.workers == nil {
-		return []string{}, false
+		return []string{}, false, unavailable
 	}
 	owner, solo := it.Person(), h.mode() == api.FactorySolo
 	// Among slots that can actually pull, the newest attachment sets
@@ -243,16 +265,9 @@ func (h *Handler) retryModels(it factory.Item, requested string) ([]string, bool
 	h.workers.mu.RLock()
 	for _, row := range h.workers.credentials {
 		w := row.Worker
-		if it.WorktreeMachine != "" && it.WorktreeMachine != w.Machine {
-			continue
-		}
-		if !solo && (owner == "" || w.Handle != owner && !lease.ServerRunner(w)) {
-			continue
-		}
-		if lease.ServerRunner(w) && h.config.FactoryMeter == nil {
-			continue
-		}
 		if !row.RetryReady || row.Asleep || row.Needs != "" || !row.Last.After(cutoff) ||
+			it.WorktreeMachine != "" && it.WorktreeMachine != w.Machine ||
+			!solo && (owner == "" || w.Handle != owner && !lease.ServerRunner(w)) ||
 			!factory.ModelID(row.Model) || !h.workerSessionLive(row) {
 			continue
 		}
@@ -267,32 +282,51 @@ func (h *Handler) retryModels(it factory.Item, requested string) ([]string, bool
 	if h.config.RunnerModels != nil {
 		if local := h.config.RunnerModels(); local.OneModel && local.Launch != "" {
 			if pin != "" && pin != local.Launch {
-				return []string{}, false
+				return []string{}, false, unavailable
 			}
 			pin = local.Launch
 		}
 	}
 	if !factory.ModelID(pin) {
-		return []string{}, false
+		return []string{}, false, unavailable
 	}
 	models := []string{}
-	hosted := false
+	var hosted bool
+	canHost := sync.OnceValue(func() bool {
+		access, _ := h.workers.githubAccess()
+		return access[owner]
+	})
 	for _, row := range newest {
 		model := row.Model
-		if pin != "" {
-			if model != "" && model != pin {
-				continue
-			}
-			model = pin
+		if pin != "" && model != "" && model != pin {
+			continue
 		}
-		if lease.ServerRunner(row.Worker) && (model == "" || model == requested) {
-			hosted = true
+		server := lease.ServerRunner(row.Worker)
+		if server && (h.config.FactoryMeter == nil || !canHost()) {
+			continue
 		}
-		models = append(models, model)
+		if len(models) > 0 && hosted != server {
+			return []string{}, false, "This job's runners reach models in different ways. Leave only one kind of runner online and get a new estimate."
+		}
+		hosted = server
+		models = append(models, firstNonEmpty(pin, model))
+	}
+	if len(models) == 0 {
+		return models, false, unavailable
+	}
+	// Earlier hosted approvals only marked their phase with a retry model.
+	wasHosted := it.HostedRetry != nil || it.ModelQuote == nil && it.Stream != nil && slices.ContainsFunc(it.Stream.Phases, func(p factory.Phase) bool { return p.RetryModel != "" })
+	if hosted && it.ModelQuote != nil || !hosted && wasHosted {
+		return []string{}, false, previousRoute
+	}
+	for _, receipt := range it.ReportReceipts {
+		if !receipt.Cleared && receipt.Handle != "" && hosted != (receipt.Handle == factory.ServerRunnerHandle) {
+			return []string{}, false, previousRoute
+		}
 	}
 	if slices.Contains(models, "") {
-		return nil, hosted
+		return nil, hosted, ""
 	}
 	slices.Sort(models)
-	return slices.Compact(models), hosted
+	return slices.Compact(models), hosted, ""
 }

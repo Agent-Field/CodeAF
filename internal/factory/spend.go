@@ -52,10 +52,12 @@ func JobLifetimeSpent(it Item) float64 {
 	return it.SpentBefore + JobSpent(it) + it.NodeSpent
 }
 
-// JobMeteredSpent counts direct charges alongside door calls even before
-// the hosted worker reports them. Older jobs may only have a reported total.
-func JobMeteredSpent(it Item, ledger float64) float64 {
-	return max(ledger+it.LedgerOffset, JobLifetimeSpent(it))
+// HostedSpent counts new door charges before the runner reports them.
+func HostedSpent(it Item, billed float64) float64 {
+	if prior := it.HostedRetry; prior != nil {
+		billed = prior.Spent + (billed - prior.Billed)
+	}
+	return max(JobLifetimeSpent(it), billed)
 }
 
 // ClearJobRun keeps the money before clearing the run and its pre-run chat.
@@ -80,10 +82,10 @@ func ClearJobRun(it *Item) {
 // totals read ([SpentIn]). The receipts of the old run's reports are marked
 // Cleared, so usage that settles late for one of them follows the money there
 // and is never booked on the fresh job.
-func ForgetJobSpend(it *Item, ledger float64) {
+func ForgetJobSpend(it *Item) {
+	it.MeterRun++
+	it.HostedRetry, it.ModelQuote = nil, nil
 	ClearJobRun(it)
-	it.LedgerOffset = -ledger
-	it.ModelQuote = nil
 	it.SpentCleared += it.SpentBefore
 	it.SpentBefore, it.MemorySpent = 0, 0
 	for i := range it.ReportReceipts {

@@ -24,7 +24,7 @@ func TestJobRetryQuotesExactRevisionAndRetainsEarlierRounds(t *testing.T) {
 	}
 	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
-	attachRetryRunner(t, f, "")
+	attachAndPoll(t, f, api.WorkerAttach{}, true)
 	stream := recordedRun()
 	failure := &factory.Failure{Step: "write", Code: factory.CodeToolError, Detail: "provider failed"}
 	stream.Phases[1].State = factory.PhaseFailed
@@ -74,7 +74,7 @@ func TestJobRetryEstimateRefusesAStepThatCannotUseTheApprovedModel(t *testing.T)
 	}
 	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
-	attachRetryRunner(t, f, "")
+	attachAndPoll(t, f, api.WorkerAttach{}, true)
 	failure := &factory.Failure{Step: "verify", Code: factory.CodeToolError, Detail: "command failed"}
 	stage := factory.Stage{Name: failure.Step, Kind: factory.StageCheck, On: true}
 	it := f.create(t, factory.Item{
@@ -92,7 +92,7 @@ func TestProofSendBackRequiresQuoteForExactReviewNote(t *testing.T) {
 	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
 	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
-	attachRetryRunner(t, f, "")
+	attachAndPoll(t, f, api.WorkerAttach{}, true)
 	it := f.create(t, factory.Item{State: factory.StateLanded, Assignee: "sam", Cap: 3, Stream: &factory.Stream{
 		Phases: []factory.Phase{{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone}},
 	}})
@@ -124,7 +124,7 @@ func TestProofQuoteReturnsCommittedWhenAuditAppendFails(t *testing.T) {
 	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
 	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
-	attachRetryRunner(t, f, "")
+	attachAndPoll(t, f, api.WorkerAttach{}, true)
 	it := f.create(t, factory.Item{State: factory.StateLanded, Assignee: "sam", Cap: 3, Stream: &factory.Stream{
 		Phases: []factory.Phase{{Name: "proof", Kind: factory.StageChat, State: factory.PhaseDone}},
 	}})
@@ -164,7 +164,7 @@ func TestNativeProofCapabilityRequiresPricingAndAnEnforceableRoute(t *testing.T)
 	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
 	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
-	attachRetryRunner(t, f, "")
+	attachAndPoll(t, f, api.WorkerAttach{}, true)
 	if got := f.read(t, f.create(t, job)); !got.Can.ProofSendBack || got.Can.RequestChanges {
 		t.Fatal("priced native proof did not offer its own quoted action")
 	}

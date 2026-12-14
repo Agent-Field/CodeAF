@@ -197,16 +197,15 @@ func stopRelease(doc *document, held Lease) {
 
 // RetryBudget carries one of the two approved routes into the job write.
 type RetryBudget struct {
-	USD       float64
-	QuoteID   string
-	Hosted    bool
-	LedgerUSD float64
+	USD     float64
+	QuoteID string
+	Hosted  *factory.HostedRetry
 }
 
 // RetryFailedStep admits a quoted retry under the exact job revision and
 // worker lease lock. An uncommitted or stale approval cannot queue work.
-func (d *Doors) RetryFailedStep(id, revision int, model string, budget RetryBudget, approve func(time.Time) error) (bool, error) {
-	return d.updateWithReceipt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
+func (d *Doors) RetryFailedStep(id, revision int, model string, budget RetryBudget, approve func(time.Time) error) error {
+	return d.updateAt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
 		if held != nil {
 			return false, run.StepControlRefusal("retry needs a settled failed step")
 		}
@@ -219,7 +218,7 @@ func (d *Doors) RetryFailedStep(id, revision int, model string, budget RetryBudg
 		if err := run.RetryFailedStep(it, model, budget.USD, now); err != nil {
 			return false, err
 		}
-		budget.apply(it, model, false)
+		budget.apply(it, model)
 		delete(doc.Signals, id)
 		return true, nil
 	})
@@ -227,8 +226,8 @@ func (d *Doors) RetryFailedStep(id, revision int, model string, budget RetryBudg
 
 // SendBackProof commits the quoted prove round under the same lease and
 // document locks used for a quoted retry.
-func (d *Doors) SendBackProof(id, revision int, model, words string, budget RetryBudget, approve func(time.Time) error) (bool, error) {
-	return d.updateWithReceipt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
+func (d *Doors) SendBackProof(id, revision int, model, words string, budget RetryBudget, approve func(time.Time) error) error {
+	return d.updateAt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
 		if held != nil {
 			return false, run.StepControlRefusal("wait for the proof worker to release the job")
 		}
@@ -241,23 +240,17 @@ func (d *Doors) SendBackProof(id, revision int, model, words string, budget Retr
 		if err := run.QuotedProofSendBack(it, model, words, budget.USD, now); err != nil {
 			return false, err
 		}
-		budget.apply(it, model, true)
+		budget.apply(it, model)
 		delete(doc.Signals, id)
 		return true, nil
 	})
 }
 
-func (b RetryBudget) apply(it *factory.Item, model string, proof bool) {
-	// Carry forward any earlier direct spending known only from the job.
-	reported := factory.JobLifetimeSpent(*it)
-	it.LedgerOffset = max(it.LedgerOffset, reported-b.LedgerUSD)
-	if b.Hosted || !proof {
-		it.Cap, it.CapChosen = factory.JobMeteredSpent(*it, b.LedgerUSD)+b.USD, true
-	}
-	if b.Hosted {
-		it.ModelQuote = nil
+func (b RetryBudget) apply(it *factory.Item, model string) {
+	if b.Hosted != nil {
+		it.HostedRetry = b.Hosted
+		it.Cap, it.CapChosen = b.Hosted.Spent+b.USD, true
 		return
 	}
-	// The direct worker measures quote usage against its reported total.
-	it.ModelQuote = &factory.JobModelQuote{ID: b.QuoteID, Model: model, USD: b.USD, BeforeUSD: reported}
+	it.ModelQuote = &factory.JobModelQuote{ID: b.QuoteID, Model: model, USD: b.USD, BeforeUSD: factory.JobLifetimeSpent(*it)}
 }

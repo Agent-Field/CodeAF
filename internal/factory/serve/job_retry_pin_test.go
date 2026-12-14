@@ -11,6 +11,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/client"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
 )
 
@@ -30,7 +31,7 @@ func TestAPinnedJobRetryPricesNamesAndQueuesOneModel(t *testing.T) {
 	}
 	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
-	attachRetryRunner(t, f, "")
+	attachAndPoll(t, f, api.WorkerAttach{}, true)
 	stream := recordedRun()
 	failure := &factory.Failure{Step: "write", Code: factory.CodeToolError, Detail: "provider failed"}
 	stream.Phases[1].State = factory.PhaseFailed
@@ -68,43 +69,30 @@ func TestAPinnedJobRetryPricesNamesAndQueuesOneModel(t *testing.T) {
 	}
 }
 
-func attachRetryRunner(t *testing.T, f *v2Jobs, model string) {
-	t.Helper()
-	attachAndPoll(t, f, api.WorkerAttach{Model: model}, true)
-}
-
 func attachAndPoll(t *testing.T, f *v2Jobs, worker api.WorkerAttach, modern bool) {
 	t.Helper()
 	f.clock.Add(int64(time.Second))
 	worker.Name, worker.Handle = "laptop", "sam"
-	body, err := json.Marshal(worker)
-	if err != nil {
+	server := httptest.NewServer(f.h)
+	defer server.Close()
+	w := client.Open(server.URL, "").Worker("")
+	if _, err := w.Attach(t.Context(), worker); err != nil {
 		t.Fatal(err)
 	}
-	w := verbRequest(f.h, "POST", "/v1/workers/attach", string(body))
-	checkJSON(t, w, 201)
-	var attached api.WorkerAttached
-	if err := json.Unmarshal(w.Body.Bytes(), &attached); err != nil {
-		t.Fatal(err)
-	}
-	r := httptest.NewRequest("GET", "/v1/workers/pull", nil)
-	r.Header.Set("Authorization", "Bearer "+attached.Credential)
+	pull := w.Pull
 	if modern {
-		r.Header.Set(api.QuotedRetryHeader, "1")
-		r.Header.Set(api.WorkerModelQuoteHeader, "1")
+		pull = w.PullQuotedRetry
 	}
-	w = httptest.NewRecorder()
-	f.h.ServeHTTP(w, r)
-	if w.Code != 204 {
-		t.Fatalf("idle pull = %d %s", w.Code, w.Body)
+	if _, ok, err := pull(t.Context()); err != nil || ok {
+		t.Fatalf("idle pull = %v, %v", ok, err)
 	}
 }
 
-func TestJobRetryModelsAndAdmissionFollowEligibleRunners(t *testing.T) {
+func retryModelFixture(t *testing.T, pin *string) (*v2Jobs, factory.Item) {
+	t.Helper()
 	f := newV2Jobs(t)
 	f.h.Close()
-	pin := ""
-	f.cfg.TextModel = func(string) string { return pin }
+	f.cfg.TextModel = func(string) string { return *pin }
 	f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .05, nil }
 	f.cfg.PullWait = time.Millisecond
 	f.h = serve.New(f.seam, f.cfg)
@@ -112,6 +100,12 @@ func TestJobRetryModelsAndAdmissionFollowEligibleRunners(t *testing.T) {
 	it := f.create(t, factory.Item{State: factory.StateNew, Assignee: "sam", WorktreeMachine: "laptop", Cap: 4, Failure: failure,
 		Stages: []factory.Stage{{Name: "write", Kind: factory.StageChat, On: true}},
 		Stream: &factory.Stream{Phases: []factory.Phase{{Name: "write", Kind: factory.StageChat, State: factory.PhaseFailed, Failure: failure}}}})
+	return f, it
+}
+
+func TestJobRetryModelsAndAdmissionFollowEligibleRunners(t *testing.T) {
+	pin := ""
+	f, it := retryModelFixture(t, &pin)
 	rev := f.read(t, it).Version
 	models := func(want string) {
 		t.Helper()
@@ -128,7 +122,7 @@ func TestJobRetryModelsAndAdmissionFollowEligibleRunners(t *testing.T) {
 	models("[]")
 	checkJSON(t, verbRequest(f.h, "POST", "/v1/workers/attach", `{"name":"laptop","handle":"sam","needs":"model"}`), 201)
 	models("[]")
-	attachRetryRunner(t, f, "")
+	attachAndPoll(t, f, api.WorkerAttach{}, true)
 	models("")
 	body := func(id string) string {
 		return fmt.Sprintf(`{"rev":%d,"model":"test/other","cap_usd":0.2,"quote_id":%q}`, rev, id)
@@ -145,7 +139,7 @@ func TestJobRetryModelsAndAdmissionFollowEligibleRunners(t *testing.T) {
 			}
 		}
 	}
-	attachRetryRunner(t, f, "test/only")
+	attachAndPoll(t, f, api.WorkerAttach{Model: "test/only"}, true)
 	models(`["test/only"]`)
 	refuse("test/only")
 	pin = "test/other"
@@ -158,39 +152,21 @@ func TestJobRetryModelsAndAdmissionFollowEligibleRunners(t *testing.T) {
 }
 
 func TestRetryModelsRequireReadyCapableRegistrations(t *testing.T) {
-	for _, tc := range []struct {
-		name, model, want string
-		legacy, needs     bool
-	}{
-		{"legacy pull", "", "[]", true, false},
-		{"newer slot needs model", "test/ready", `["test/ready"]`, false, true},
-		{"invalid model ID", "test model", "[]", false, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newV2Jobs(t)
-			f.h.Close()
-			f.cfg.PullWait = time.Millisecond
-			f.cfg.TaskCommentEstimate = func(context.Context, string, string, string) (float64, error) { return .01, nil }
-			f.h = serve.New(f.seam, f.cfg)
-			failure := &factory.Failure{Step: "write", Code: factory.CodeToolError}
-			it := f.create(t, factory.Item{State: factory.StateNew, Assignee: "sam", WorktreeMachine: "laptop", Cap: 4, Failure: failure,
-				Stages: []factory.Stage{{Name: "write", Kind: factory.StageChat, On: true}},
-				Stream: &factory.Stream{Phases: []factory.Phase{{Name: "write", Kind: factory.StageChat, State: factory.PhaseFailed, Failure: failure}}}})
-			attachAndPoll(t, f, api.WorkerAttach{Model: tc.model}, !tc.legacy)
-			if tc.needs {
-				attachAndPoll(t, f, api.WorkerAttach{Needs: "model"}, true)
-			}
-			detail := f.read(t, it)
-			if got, _ := json.Marshal(detail.RetryModels); string(got) != tc.want {
-				t.Errorf("retry_models = %s, want %s", got, tc.want)
-			}
-			body := fmt.Sprintf(`{"rev":%d,"model":"test/ready","cap_usd":0.2}`, detail.Version)
-			if tc.want == "[]" {
-				f.post(t, it, "retry/estimate", body, 409)
-				f.post(t, it, "retry", body, 409)
-			} else {
-				f.post(t, it, "retry/estimate", body, 200)
-			}
-		})
+	f, it := retryModelFixture(t, new(string))
+	body := fmt.Sprintf(`{"rev":%d,"model":"test/ready","cap_usd":0.2}`, f.read(t, it).Version)
+	check := func(worker api.WorkerAttach, modern bool, want string, status int) {
+		t.Helper()
+		attachAndPoll(t, f, worker, modern)
+		if got, _ := json.Marshal(f.read(t, it).RetryModels); string(got) != want {
+			t.Errorf("retry_models = %s, want %s", got, want)
+		}
+		f.post(t, it, "retry/estimate", body, status)
+		if status == 409 {
+			f.post(t, it, "retry", body, 409)
+		}
 	}
+	check(api.WorkerAttach{}, false, "[]", 409)
+	check(api.WorkerAttach{Model: "test model"}, true, "[]", 409)
+	check(api.WorkerAttach{Model: "test/ready"}, true, `["test/ready"]`, 200)
+	check(api.WorkerAttach{Needs: "model"}, true, `["test/ready"]`, 200)
 }

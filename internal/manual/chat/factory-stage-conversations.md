@@ -593,35 +593,26 @@ Message retry and step retry are different actions. Unknown failures, authentica
 and permission denials require attention. Interrupted publication and merge are not
 blindly replayed: their recorded outcomes and commit authority must be reconciled.
 
-## Try again and Send back — retry models and spending limits
+## Try again and Send back — retry models, runners and spending limits
 
-When you choose **Try again** on a failed conversation step or **Send back** on
-a finished proof, choose a model the server allows and a runner for this job can
-use. A runner counts once it checks for work and supports retries. A runner set
-to one model offers only that model. If there are no choices, update or reconnect
-the runner that holds the job's working folder, check its model settings and
-get a new estimate.
+Choose a model the server and a ready runner for this job allow. A runner must
+check for work and support retries. A server runner also needs your GitHub
+access. If no models are available, check the runner on the computer with the
+working folder, its model settings and your organization sign-in.
 
-Review the estimate and approve how much more the job may spend. The allowance
-must fit the remaining budget. Both the estimate and approval count earlier
-spending on either route, including charges the organization recorded before
-its runner reported them. On an organization runner the job's new cap is
-what it already spent plus that allowance. For example, if it spent $2 calling
-a provider directly and you approve another $1, the cap becomes $3 and only $1
-remains. A late charge from the earlier runner reduces what's left. A new
-approval can reopen a job that reached its old cap. The organization's
-spending limits still apply.
+“This job's runners reach models in different ways” means both organization
+and direct runners qualify. Pause one kind and get a new estimate. After an
+approval, reconnect a runner on the same route. Editing a later step keeps
+the approved model and route. A change of route invalidates an estimate.
 
-Approval fixes how the retry reaches the model. If the organization's server
-runner can run the chosen model, the retry uses the organization's model door.
-Otherwise a runner calling OpenRouter directly enforces the approved quote.
-Editing a later step keeps the approved model and route. If that route goes
-offline, the retry waits for a runner on the same route.
+Approve only the additional amount you want to spend. It must fit the remaining
+budget. On an organization runner, $2 spent plus a $1 allowance sets a $3 job
+cap. Late charges reduce what remains. Organization limits still apply.
+A runner calling OpenRouter directly enforces the approved quote.
 
-To change routes before a runner takes a **Send back** request, use **Stop
-step** on the queued `prove` step. The original proof returns for review and
-the job notes keep your request. Choose **Send back** again, enter the request
-and approve a fresh estimate for an available runner.
+Use **Stop step** on a queued or handed-back `prove` step to return to review.
+The job keeps your request in its notes and retains any round history and cost.
+Choose **Send back** again to approve another round on the same route.
 
 ## Auto exceptions and critical approvals
 

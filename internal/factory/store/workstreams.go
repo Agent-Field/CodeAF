@@ -173,6 +173,14 @@ func (st *Store) wsDB(create bool) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)
 	}
+	var hasRun bool
+	if err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('factory_spend') WHERE name='run')`).Scan(&hasRun); err == nil && !hasRun {
+		_, err = db.Exec(`ALTER TABLE factory_spend ADD COLUMN run INTEGER NOT NULL DEFAULT 0`)
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("the factory ledger cannot be opened: %w", err)
+	}
 	if err := addPageVersionsBasedOn(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("the organization's workstreams cannot be opened: %w", err)

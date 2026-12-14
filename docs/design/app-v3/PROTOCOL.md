@@ -8200,16 +8200,12 @@ a codeaf project, page or result; the engine does not bind meetings to work.
   session at the zero-based slot `session_arg`, or run
   `codeaf runner join '<join-link>'` when `join_link` is offered. No session or
   join-link secret is returned by the command read.
-- On a failed step or a proof eligible for Send back, the job detail
-  (`GET /v1/jobs/{job}`) can include `retry_models`. Use these model IDs for
-  Try again and proof Send back. An absent field allows the usual model picker.
-  An empty array means no eligible runner can use a model the server allows.
-  Only live, ready registrations whose latest pull advertised
-  `X-Codeaf-Quoted-Retry: 1` count. Direct runners also need quote support.
-  Approval binds the retry to the organization's model door when its server
-  runner qualifies for the model, or to a direct provider otherwise.
-  Both estimate and approval return 409 for a model outside the list. Refresh
-  the job and request a new estimate if the choices change.
+- For Try again and proof Send back, read `retry_models` on
+  `GET /v1/jobs/{job}`. Absent allows any model, `[]` means none. Ready runners
+  must advertise quoted retry support and direct runners also need model quote
+  support. Server runners require the owner's GitHub access. Estimate and
+  approval return 409 for unsupported models, mixed routes or a route that
+  differs from the previous approval. The estimate also binds the route.
 - Request changes and Ask for more use the quoted native proof flow. If
   `can.proof_send_back` is true on a landed job, call
   `factory.proof_send_back_estimate {connection, job, rev, model, cap_usd, words}`.

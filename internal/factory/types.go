@@ -717,6 +717,13 @@ type JobModelQuote struct {
 	Hold       string  `json:"hold,omitempty"`
 }
 
+// HostedRetry records the job and door totals at approval. Later model
+// calls consume the allowance even when earlier work only appears on the job.
+type HostedRetry struct {
+	ID            string
+	Spent, Billed float64
+}
+
 type Item struct {
 	// CreateMarker binds a recoverable HTTP create to the first job write.
 	CreateMarker string `json:",omitempty"`
@@ -915,9 +922,11 @@ type Item struct {
 	// be kept when the job's rules are read after the clone (run.settledCap).
 	CapChosen  bool           `json:",omitempty"`
 	ModelQuote *JobModelQuote `json:",omitempty"`
-	// LedgerOffset is spending outside the model door less the door charges
-	// cleared by Bring back. It belongs to the job across runner changes.
-	LedgerOffset float64 `json:",omitempty"`
+	// HostedRetry survives a cancelled proof or a rebuilt stream. A direct
+	// approval already leaves its ModelQuote on the job.
+	HostedRetry *HostedRetry `json:",omitempty"`
+	// MeterRun advances only when Bring back clears the job's spending.
+	MeterRun int `json:",omitempty"`
 	// RunnerTime is the wall time runners held the job, per machine
 	// ([AddRunnerTime]); absent for a job no hold of has ended since the
 	// factory began recording it.

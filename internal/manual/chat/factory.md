@@ -1892,22 +1892,15 @@ The line under it splits today into factory jobs, `Factory AI` and your chats. `
 
 ## Job lifetime spending after Start, Run again and Bring back
 
-**Start** and **Run again** keep earlier spending on the job. **Undo Stop**
-keeps money reported after Stop too. **Run as new** creates a separate job
-with zero spending.
+**Start**, **Run again** and **Undo Stop** keep earlier spending, including
+late reports. **Run as new** creates a separate job. **Bring back** clears the
+dropped run's charges from the job budget. Even late model calls from that run
+still count toward factory totals and organization limits. Late reports add
+only the increase and must match the original lease, machine and person.
 
-**Bring back** clears the dropped job's spending, including charges through
-the organization's model door. The job has its full budget again. Earlier
-charges still count toward factory totals and organization limits. If an old
-runner reports more usage later, only the increase counts. It stays with
-the cleared run. Archived receipts must match the original lease, machine
-and person.
-
-The job and queue show `cost` for the current run and `lifetime_cost` for all
-reported spending since the last Bring back. For example, $5.25 on the first
-run plus $1 on a rerun reaches $6.25 of a $6 budget. Start, Carry on, Rerun
-and Start over keep that limit. Work waits for you to raise the budget above
-the job total.
+The job and queue show `cost` for this run and `lifetime_cost` for all reported
+spending since the last Bring back. For example, $5.25 on the first run plus
+$1 on a rerun reaches $6.25 of a $6 budget. Raise the budget to continue.
 A job already at its cap asks before its first step spends anything.
 Step costs and attempt limits stay unchanged. A pipeline's `default_budget`
 supplies this same job budget; `start.max_cost` still governs intake.

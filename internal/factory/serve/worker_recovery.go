@@ -68,12 +68,6 @@ func (h *Handler) recoverWorkerReport(w http.ResponseWriter, r *http.Request) {
 	}
 	h.keepHeldClaimFiles(id, &report)
 	saved, already, err := h.workers.desk.ReconcileReport(id, requestWorker(r), body.OriginalLease, digest, body.AdditionalCost, func(it *factory.Item, receipt *factory.WorkerReportReceipt) error {
-		// Count only newly accepted direct usage. Cleared receipts change
-		// the factory total without changing this job's lifetime spend.
-		if !lease.ServerRunner(requestWorker(r)) {
-			before := factory.JobLifetimeSpent(*it)
-			defer func() { it.LedgerOffset += max(0, factory.JobLifetimeSpent(*it)-before) }()
-		}
 		if receipt != nil {
 			delta := body.AdditionalCost - receipt.AdditionalCost
 			if receipt.Cleared {

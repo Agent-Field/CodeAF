@@ -66,19 +66,11 @@ func (d *Doors) update(id int, change func(doc *document, held *Lease, it *facto
 // document; a stale revision is the store's StaleError and change never
 // runs. The lease file is persisted separately after the item write.
 func (d *Doors) updateAt(id int, revision *int, bookkeeping bool, change func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error)) error {
-	_, err := d.updateWithReceipt(id, revision, bookkeeping, change)
-	return err
-}
-
-// updateWithReceipt reports whether the job was saved even if the later
-// lease write failed. An approved round must only be charged once.
-func (d *Doors) updateWithReceipt(id int, revision *int, bookkeeping bool, change func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error)) (bool, error) {
 	read, err := d.desk.store.Get(id)
 	if err != nil {
-		return false, err
+		return err
 	}
 	var refusal error
-	var saved bool
 	err = d.desk.change(func(doc *document, now time.Time) (bool, error) {
 		held := find(doc, id)
 		dirty := false
@@ -109,13 +101,12 @@ func (d *Doors) updateWithReceipt(id int, revision *int, bookkeeping bool, chang
 		} else {
 			err = d.desk.store.UpdateExpected(id, *revision, write)
 		}
-		saved = err == nil && refusal == nil
 		return dirty && err == nil, err
 	})
 	if err != nil {
-		return saved, err
+		return err
 	}
-	return saved, refusal
+	return refusal
 }
 
 // Launch queues the job for a worker; a paused job goes on instead.

@@ -25,10 +25,11 @@ type taskRetryQuote struct {
 	sourceScopeKey   string
 	expires          time.Time
 	triggerID        string
+	hosted           bool
 }
 
 func (q taskRetryQuote) matches(other taskRetryQuote) bool {
-	return q.ws == other.ws && q.task == other.task && q.person == other.person &&
+	return q.hosted == other.hosted && q.ws == other.ws && q.task == other.task && q.person == other.person &&
 		q.rev == other.rev && q.wsRev == other.wsRev && q.sourceScopeKey == other.sourceScopeKey && q.input.Model == other.input.Model &&
 		q.input.CapUSD == other.input.CapUSD && q.input.Scope == other.input.Scope &&
 		slices.Equal(q.input.FileRequirements, other.input.FileRequirements) &&
