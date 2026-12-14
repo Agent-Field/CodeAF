@@ -158,3 +158,41 @@ func TestMemberLoadersSeparateSharedCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestPipelineRefusalByConnection(t *testing.T) {
+	for _, tc := range []struct {
+		status        int
+		local, member string
+	}{
+		{403, "GitHub answered 403 when asked for it; check this computer's GitHub connection",
+			"GitHub answered 403. Check your GitHub sign-in to this organization"},
+		{404, "GitHub can't show this repository with this computer's connection",
+			"GitHub can't show this repository with your GitHub sign-in to this organization"},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+			}))
+			defer gh.Close()
+			previous := factoryMemberGitHubBase
+			factoryMemberGitHubBase = gh.URL
+			defer func() { factoryMemberGitHubBase = previous }()
+			defer resetFactoryMemberReads()
+
+			read := func() (string, error) { return "gh-abir", nil }
+			local := factorygithub.NewPipelineLoader(func(context.Context) factorygithub.PipelineAPI {
+				return factoryMemberClient(read)
+			})
+			defer local.Close()
+			_, err := local.Load(context.Background(), "acme/api", "", "")
+			if got := pipeline.UnreadWhy(err); got != pipeline.RepoFile+": "+tc.local {
+				t.Errorf("local refusal = %q, want %q", got, tc.local)
+			}
+			ctx := factorygithub.WithMember(context.Background(), "abir", read)
+			_, err = factoryMainRead(ctx, "acme/api", "", "")
+			if got := pipeline.UnreadWhy(err); got != pipeline.RepoFile+": "+tc.member {
+				t.Errorf("member refusal = %q, want %q", got, tc.member)
+			}
+		})
+	}
+}

@@ -69,7 +69,7 @@ func factoryMemberRules(ctx context.Context, token string) *factorygithub.Pipeli
 	if loader := factoryMemberCaches.rules[key]; loader != nil {
 		return loader
 	}
-	loader := factorygithub.NewPipelineLoader(func(context.Context) factorygithub.PipelineAPI { return factoryMemberClient(read) })
+	loader := factorygithub.NewMemberPipelineLoader(func(context.Context) factorygithub.PipelineAPI { return factoryMemberClient(read) })
 	factoryMemberCaches.rules[key] = loader
 	return loader
 }
