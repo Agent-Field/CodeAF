@@ -1,7 +1,7 @@
 ---
 kind: fixed
 title: Factory retries and proof revisions honor the runner's model and the approved cap
-pr: 0
+pr: 3109
 surface: [factory, engine, app, docs]
 invalidates:
   - "Factory could quote a model that a one-model runner would refuse. Job details now list the runner's choices and approval checks them again."
