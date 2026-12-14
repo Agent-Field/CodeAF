@@ -6,7 +6,11 @@
 
 An invite is a link that works for **7 days** for one person. The person lands in the team and in exactly those workstreams the moment they join, and sees no other workstream unless someone shares it with them. A workstream inside another one takes its parent's people, so inviting someone to it puts them on the parent.
 
-Inviting the same email again adds the new team and workstreams to the same invite and makes a fresh link; it never invites them twice.
+## What happens if I invite the same name or address twice?
+
+With a name alone, each invitation creates a separate one-use link. Two people can share a name and both use their own links.
+
+Inviting the same email again updates the pending invitation with the name and team you supply and adds the selected workstreams. The same link works for another 7 days. If mail is set up, the person gets that link again. For older invitations where the server cannot retrieve the original link, it issues a new one.
 
 ## does it send an email? — Copy an invite link when the server has no mail
 
@@ -23,7 +27,7 @@ The **People** table under the form lists everyone with their **Name**, **Email*
 - **Invited · Send again** — the invite is waiting.
 - **Expired · Send again** — the 7 days ran out.
 
-**Send again** makes a new link for 7 more days, emails it (or copies it), and the old link stops working. **Withdraw invite…** (in the row's menu) ends an invite nobody has used: they leave its workstreams and the tasks they were given come back to you. A joined person cannot be sent an invite again. An invite made here is listed only here, not again among the plain invite links.
+**Replace invite link** (called **Send again** in some clients) makes a new link for 7 more days, emails it (or copies it), and the old link stops working. **Withdraw invite…** (in the row's menu) ends an invite nobody has used: they leave its workstreams and the tasks they were given come back to you. A joined person cannot be sent an invite again. An invite made here is listed only here, not again among the plain invite links.
 
 ## give a task to someone who hasn't joined yet — it waits until they join
 
