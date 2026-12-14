@@ -1,7 +1,7 @@
 ---
 kind: fixed
 title: Creating another invitation keeps earlier invite links working
-pr: 9999
+pr: 3110
 surface: [factory, docs]
 invalidates:
   - "Inviting the same name twice without an email used to replace the first link. Each invitation now has its own one-use link, even when older clients call everyone Someone."
