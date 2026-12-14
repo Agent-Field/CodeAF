@@ -65,15 +65,18 @@ def test():
     def pods(*args):
         return {d['metadata']['name']: d['spec']['template']['spec'] for d in render(*args)
                 if d and d['kind'] in ('StatefulSet', 'Deployment')}
-    placed = pods('--set', 'runner.seccompProfile.type=Unconfined,runner.nodeSelector.pool=runner',
+    placed = pods('--set', 'runner.seccompProfile.type=Unconfined,runner.appArmorProfile.type=Unconfined,runner.nodeSelector.pool=runner',
                   '--set-json', 'runner.tolerations=[{"key":"pool","operator":"Equal","value":"runner","effect":"NoSchedule"}]')
     assert placed['runner']['containers'][0]['securityContext']['seccompProfile'] == {'type': 'Unconfined'}
+    assert placed['runner']['containers'][0]['securityContext']['appArmorProfile'] == {'type': 'Unconfined'}
+    assert 'appArmorProfile' not in workloads['runner']['spec']['template']['spec']['containers'][0]['securityContext']
     assert placed['runner']['nodeSelector'] == {'pool': 'runner'}
     assert placed['runner']['tolerations'][0]['key'] == 'pool'
     for name, pod in placed.items():
         if name != 'runner':
             assert pod['containers'][0]['securityContext']['seccompProfile'] == {'type': 'RuntimeDefault'}, name
             assert 'nodeSelector' not in pod and 'tolerations' not in pod, name
+            assert 'appArmorProfile' not in pod['containers'][0]['securityContext'], name
     local = pods('--set', 'runner.seccompProfile.type=Localhost,runner.seccompProfile.localhostProfile=profiles/runner.json')
     assert local['runner']['containers'][0]['securityContext']['seccompProfile'] == {
         'type': 'Localhost', 'localhostProfile': 'profiles/runner.json'}
@@ -82,9 +85,15 @@ def test():
                 ('--set', 'runner.seccompProfile.type=Unconfined,runner.seccompProfile.localhostProfile=x.json')):
         out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), *bad], capture_output=True, text=True)
         assert out.returncode and 'seccompProfile' in out.stderr, (bad, out.stderr)
+    for bad in (('--set', 'runner.appArmorProfile.type=Localhost'), ('--set', 'runner.appArmorProfile.type=Privileged')):
+        out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), *bad], capture_output=True, text=True)
+        assert out.returncode and 'appArmorProfile' in out.stderr, (bad, out.stderr)
     for key in ('codeaf', 'sessionhost', 'sweAf', 'prAf', 'relay', 'agentfield', 'stub'):
         out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), '--set',
                               f'{key}.seccompProfile.type=Unconfined'], capture_output=True, text=True)
+        assert out.returncode and 'only the runner' in out.stderr, (key, out.stderr)
+        out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), '--set',
+                              f'{key}.appArmorProfile.type=Unconfined'], capture_output=True, text=True)
         assert out.returncode and 'only the runner' in out.stderr, (key, out.stderr)
     for mode in ('none', 'nodePort', 'loadBalancer', 'ingress'):
         render('--set', f'expose.type={mode}')

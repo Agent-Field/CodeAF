@@ -16,6 +16,9 @@
 {{- if and (ne $name "runner") (hasKey $v "seccompProfile") -}}
 {{- fail (printf "%s.seccompProfile is not a setting: only the runner's profile may allow user namespaces, which its factory-step fence needs; every other service keeps RuntimeDefault" $def.valueKey) -}}
 {{- end -}}
+{{- if and (ne $name "runner") (hasKey $v "appArmorProfile") -}}
+{{- fail (printf "%s.appArmorProfile is not a setting: only the runner's profile may allow the mounts its factory-step fence makes; every other service keeps the runtime default" $def.valueKey) -}}
+{{- end -}}
 {{- if $enabled }}
 {{- $env := deepCopy $def.env -}}
 {{- if $v.env -}}
@@ -106,6 +109,9 @@ spec:
             allowPrivilegeEscalation: false
             {{- if eq $name "runner" }}
             seccompProfile: {{ toJson (default (dict "type" "RuntimeDefault") $v.seccompProfile) }}
+            {{- with $v.appArmorProfile }}
+            appArmorProfile: {{ toJson . }}
+            {{- end }}
             {{- else }}
             seccompProfile: {type: RuntimeDefault}
             {{- end }}

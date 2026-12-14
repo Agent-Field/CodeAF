@@ -274,6 +274,7 @@ a pinned image tag, per-image references and service resources.
 | `sweAf.gomaxprocs`, `maxConcurrent` | 2 and 2; `GOMAXPROCS` and `AFORGE_MAX_CONCURRENT` bound runtime work. <!-- legacy-name: upstream runtime identifier. --> The former doubled builds per container in the design study's stress test. |
 | `sessionhost.enabled` | False; explicitly opt in only on a cluster that passes its fencing probe. |
 | `runner.seccompProfile` | `RuntimeDefault`. A runner refuses every factory step until its nodes have Landlock and this profile allows user namespaces: `Unconfined`, or `Localhost` with `localhostProfile`. Only the runner's may change; see "Runners and the fence". |
+| `runner.appArmorProfile` | Unset (the node's runtime default). On a node whose runtime-default AppArmor profile denies mounts (Ubuntu's `cri-containerd.apparmor.d`), set `Unconfined` or a `Localhost` profile, or every step's commands fail with "jail: permission denied". Only the runner's may be set. |
 | `<service>.nodeSelector`, `tolerations` | Empty. Place a service on a node pool, e.g. runners on a pool whose kernel has Landlock. `stub` places both stubs. |
 | `stub.enabled`, `stub.git.enabled` | False/false. Local model stub on; optional git host is a separate switch requiring `GITSTUB_TOKEN` in the Secret. Stub endpoints/models override the production settings, spending nothing. |
 | `networkPolicy.enabled`, `extraPrivateCidrs` | True, empty list. Add non-RFC1918 Pod/Service/private CIDRs to internet-rule exclusions. |
@@ -338,7 +339,7 @@ docker exec k3d-codeaf-org-server-0 cat "/sys/fs/cgroup/kubepods/burstable/pod${
 
 A factory step's commands run under codeaf's whole fence: **Landlock and user namespaces**. The fence keeps a
 step's commands out of the factory's own records on the runner, beside the job's worktree. Where a runner can
-apply only part of it, or none, it refuses the step with the reason, and no command runs. Two things stand in the
+apply only part of it, or none, it refuses the step with the reason, and no command runs. Three things stand in the
 way on a default cluster:
 
 - **The node's kernel needs Landlock.** GKE's default node image (Container-Optimized OS) has none. GKE's Ubuntu
@@ -347,17 +348,22 @@ way on a default cluster:
 - **The container needs user namespaces.** RuntimeDefault seccomp refuses them. Set `runner.seccompProfile` to
   `Unconfined`, or to a `Localhost` profile that is the runtime default plus `unshare` and `clone` with namespace
   flags. Only the runner's profile may change; the chart refuses any other service's.
+- **The fence mounts inside its namespace.** A node's runtime-default AppArmor profile can deny every mount
+  (Ubuntu's `cri-containerd.apparmor.d` does), and each command then fails with "jail: permission denied". Set
+  `runner.appArmorProfile` to `Unconfined`, or to a `Localhost` profile that allows mounts. The probe below does
+  not catch this, because it only creates the namespace; check a step's commands too.
 
-`Unconfined` widens what a step's commands can ask of the node's kernel. Keep runners on nodes of their own, so a
+`Unconfined` seccomp and AppArmor widen what a step's commands can ask of the node's kernel. Keep runners on nodes of their own, so a
 kernel escape from a step reaches runners and not the organization server and its keys. The GKE cluster root's
 `runner_pool` creates that pool (Ubuntu, labelled and tainted `codeaf.dev/pool=runner`); its output
 `runner_placement` is the app root's `overrides.runner`:
 
 ```hcl
 overrides = { runner = {
-  nodeSelector   = { "codeaf.dev/pool" = "runner" }
-  tolerations    = [{ key = "codeaf.dev/pool", operator = "Equal", value = "runner", effect = "NoSchedule" }]
-  seccompProfile = { type = "Unconfined" }
+  nodeSelector    = { "codeaf.dev/pool" = "runner" }
+  tolerations     = [{ key = "codeaf.dev/pool", operator = "Equal", value = "runner", effect = "NoSchedule" }]
+  seccompProfile  = { type = "Unconfined" }
+  appArmorProfile = { type = "Unconfined" }
 } }
 ```
 

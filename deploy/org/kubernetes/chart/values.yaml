@@ -34,6 +34,10 @@ runner:
   # runner's nodes have Landlock and this profile allows user namespaces (Unconfined, or a
   # Localhost profile that adds them to the runtime default).
   seccompProfile: {type: RuntimeDefault}
+  # The fence mounts inside its namespace. A node's runtime-default AppArmor profile (Ubuntu's
+  # cri-containerd.apparmor.d) denies every mount, so steps fail with "jail: permission denied".
+  # Unset renders nothing (the runtime default); set {type: Unconfined} or a Localhost profile there.
+  # appArmorProfile: {type: Unconfined}
 # Every service also takes nodeSelector and tolerations, e.g. to keep runners on a pool whose kernel has Landlock.
 sweAf:
   replicas: 1
