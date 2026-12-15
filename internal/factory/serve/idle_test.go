@@ -17,6 +17,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
+	"github.com/fsnotify/fsnotify"
 )
 
 func TestIdleWorkerWaitsInsteadOfRepeatedlyPullingFinishedStore(t *testing.T) {
@@ -447,6 +448,21 @@ func TestWaitingWorkerUsesAShortenedRunnerTimeout(t *testing.T) {
 func TestWaitingWorkerFallsBackAfterWatchFailure(t *testing.T) {
 	for _, failure := range []string{"closed", "error"} {
 		t.Run(failure, func(t *testing.T) {
+			var watchErrors chan error
+			if failure == "error" {
+				// fsnotify closes its own error channel during shutdown. Give
+				// the reader a test-owned channel before it starts instead.
+				watchErrors = make(chan error)
+				open := newFSWatcher
+				newFSWatcher = func() (*fsnotify.Watcher, error) {
+					fs, err := open()
+					if err == nil {
+						fs.Errors = watchErrors
+					}
+					return fs, err
+				}
+				t.Cleanup(func() { newFSWatcher = open })
+			}
 			st, err := store.Open(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -482,7 +498,11 @@ func TestWaitingWorkerFallsBackAfterWatchFailure(t *testing.T) {
 				if err := h.watch.fs.Remove(st.Root()); err != nil {
 					t.Fatal(err)
 				}
-				h.watch.fs.Errors <- errors.New("watch failed")
+				select {
+				case watchErrors <- errors.New("watch failed"):
+				case <-time.After(time.Second):
+					t.Fatal("watch reader did not receive the failure")
+				}
 			}
 			path := st.ItemPath(job.ID)
 			data, err := os.ReadFile(path)
