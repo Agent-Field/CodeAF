@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -243,13 +244,23 @@ func TestKnowledgeDailyLimitBlocksEveryRetry(t *testing.T) {
 			}
 			previous := http.DefaultTransport
 			t.Cleanup(func() { http.DefaultTransport = previous })
+			const compilerKey = "knowledge-retry-fixture"
 			var paid, owned atomic.Int32
-			http.DefaultTransport = moneyTransport(func(r *http.Request) (*http.Response, error) {
+			transport := moneyTransport(func(r *http.Request) (*http.Response, error) {
+				if r.Body != nil {
+					defer r.Body.Close()
+				}
+				// Count every completion attempt with this fixture's key, including retries.
+				// Keep unrelated traffic offline and out of the usage ledger.
+				if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/chat/completions") || r.Header.Get("Authorization") != "Bearer "+compilerKey {
+					return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+				}
 				paid.Add(1)
 				session.RecordUsage(session.UsageLedgerPath(), session.UsageLine{At: time.Now(), USD: 1, Calls: 1, Model: "fixture/concurrent-chat"})
 				session.FlushUsage()
 				return moneyReply(knowledge.Model, "length", "{", 8000), nil
 			})
+			http.DefaultTransport = transport
 			ctx := knowledgeCalls(t.Context(), profile, false)
 			if retry == "owner" {
 				if err := v.Capture(knowledge.Source{ID: "owned", Session: "stage", Job: true, Role: "user", TS: "2026-11-10T12:00:00Z", Text: "Cedar queues jobs."}); err != nil {
@@ -261,7 +272,7 @@ func TestKnowledgeDailyLimitBlocksEveryRetry(t *testing.T) {
 				})
 			}
 			if retry != "automatic backoff" {
-				if err := v.Flush(ctx, "fixture", true); err == nil || !strings.Contains(err.Error(), "length") {
+				if err := v.Flush(ctx, compilerKey, true); err == nil || !strings.Contains(err.Error(), "length") {
 					t.Fatalf("initial paid failure: %v", err)
 				}
 				if !session.FlushUsage() {
@@ -277,7 +288,7 @@ func TestKnowledgeDailyLimitBlocksEveryRetry(t *testing.T) {
 				// The repeat guard may still hold the failed call. Retry only
 				// until that guard yields the actual daily-limit refusal.
 				for {
-					err := v.Flush(ctx, "fixture", true)
+					err := v.Flush(ctx, compilerKey, true)
 					if err != nil && strings.Contains(err.Error(), "daily limit reached") {
 						break
 					}
@@ -297,14 +308,27 @@ func TestKnowledgeDailyLimitBlocksEveryRetry(t *testing.T) {
 			done := make(chan struct{})
 			var runErr error
 			go func() {
-				runErr = v.Run(worker, moneyHistory{}, func() string { return "fixture" })
+				runErr = v.Run(worker, moneyHistory{}, func() string { return compilerKey })
 				close(done)
 			}()
 			t.Cleanup(func() { cancel(); <-done })
+			probed := false
 			for {
 				state, err := v.Status()
 				if err != nil {
 					t.Fatal(err)
+				}
+				// Another caller can use the process transport while the worker backs off.
+				// Its completion must never be billed to this compiler.
+				if retry == "automatic backoff" && !probed && state.Build.Phase == knowledge.BuildFailed {
+					probed = true
+					probe := httptest.NewRequest(http.MethodPost, "https://other.invalid/chat/completions", nil)
+					probe.Header.Set("Authorization", "Bearer unrelated")
+					resp, err := transport.RoundTrip(probe)
+					if err != nil {
+						t.Fatal(err)
+					}
+					resp.Body.Close()
 				}
 				if state.Build.Phase == knowledge.BuildFailed && strings.Contains(state.Build.Error, "daily limit reached") {
 					break
