@@ -1162,6 +1162,48 @@ the worker graded that part careful (*Tasks*). It sits on the checker beside the
 the same reason: the failure it guards against is work that looks finished and is quietly
 wrong.
 
+## The model family row — open or all, and the /crew models rule it became
+
+Until 2026-09-24 a crew could carry a **model family** row alongside the preset word. It
+said `open` or `all` — which shelf of models the preset drew from: `open` meant only the
+open-weight rows, `all` the whole table. The row is retired: no build reads it any more,
+and a profile that still carries one is migrated on its first launch under this build.
+
+- A family of **`open`** becomes the allowed-models rule `open` — `/crew models open` —
+  because that is exactly what it meant: the models the person would accept.
+- A family of **`all`** becomes nothing: it is the default, and the default rule needs no row.
+
+The same choice lives on today in the **models** row of `/crew`, walked `←`/`→` through
+`all`, `open`, `price` and `custom`, or as `/crew models <rule>` — the **models** row
+and the old `model family` row mean the same thing: which models the crew may pick
+from. A profile that once said
+`open` reads as the rule `open` there; one that said `all` reads as the default `all`.
+
+**Why the crew word can read `custom` after a flip.** Flipping the family row never
+rewrote the class rows already on disk — they kept their model ids. While those ids match
+no preset in the family you flipped to, the crew is your own arrangement, not any preset,
+so the word reads `custom`. Re-apply a preset word, or set the **models** row to the rule
+you meant, and the crew reads a word again.
+
+## Picked from table, catalog or learn — the old pick row, and what "learned" meant
+
+Until 2026-09-24 a crew could carry a **picked from** row (`models.crew.pick`) saying where
+the seats nobody named were computed from, in one of three words:
+
+- **`table`** — the shipped preset tier table: the ids this build measured and shipped, the
+  same ones every preset word drew from. This was the default.
+- **`catalog`** — recomputed from today's published prices and scores, at the crew's budget,
+  on every read; nothing is stored.
+- **`learn`** — the catalog computation plus the Model Pool's measurements and your own
+  judged runs, carried as a quality rating the better-measured models read on top of their
+  published scores.
+
+The row is retired: every seat nobody pinned is routed per task now, and all three words
+read as `auto`. An old row that said **`learn`** meant the learned router — this install's
+own judged runs over the Model Pool's measurements — picked the seat. A receipt that says
+**`learned`** (as in `crew balanced, learned`) is that router's pick, named so you can tell
+it from the plain table.
+
 ## I changed the crew but the model at the bottom did not change — does /crew change my chat model
 
 No, and nothing is broken. **`/crew` does not change the model you are talking to**, and

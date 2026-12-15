@@ -190,6 +190,10 @@ func surfaceKeys() []string {
 // LoadDir reads every entry in a directory and reports every fault in all of
 // them together, for the same reason validate does.
 func LoadDir(dir string) ([]Entry, []error) {
+	return loadDir(dir, nil)
+}
+
+func loadDir(dir string, expectedPR map[string]int) ([]Entry, []error) {
 	names, err := filepath.Glob(filepath.Join(dir, "*.md"))
 	if err != nil {
 		return nil, []error{err}
@@ -201,10 +205,14 @@ func LoadDir(dir string) ([]Entry, []error) {
 		errs    []error
 	)
 	for _, n := range names {
-		if strings.EqualFold(filepath.Base(n), "README.md") {
+		base := filepath.Base(n)
+		if strings.EqualFold(base, "README.md") {
 			continue
 		}
 		e, es := ParseEntry(n)
+		if pr := expectedPR[base]; pr != 0 && (e.PR != pr || !strings.HasPrefix(base, strconv.Itoa(pr)+"-")) {
+			es = append(es, fmt.Errorf("rename the file to %d-<slug>.md and set `pr: %d`", pr, pr))
+		}
 		for _, err := range es {
 			errs = append(errs, fmt.Errorf("%s: %w", n, err))
 		}

@@ -3,7 +3,10 @@
 ## One entry per pull request
 
 Every pull request into `dev` carries a file in `docs/changes/unreleased/`.
-Name it `<pr>-<slug>.md`, using the pull request number. Create and validate it:
+Use the pull request number in both `<pr>-<slug>.md` and the `pr:` field.
+The release link points to that pull request. If you draft an entry before
+opening the PR, rename the file and update `pr:` once you know the PR number.
+For PR #82, create and validate the entry with these commands.
 
 ```sh
 make changelog-new PR=82 KIND=changed SLUG=example-change
@@ -19,6 +22,14 @@ surface: [chat, docs]
 invalidates: []
 ---
 ```
+
+`make changelog-check` checks the format and agreement between the filename
+and the field. CI also checks every new entry against the actual PR number.
+To run that check locally for PR #82 against dev, commit your entry and run
+`go run ./cmd/codeaf-changes check --pr 82 --base origin/dev`. The check
+compares additions since the merge base with HEAD. Existing entries keep
+their own numbers. Only historical entries listed in
+[`unnumbered.txt`](../../cmd/codeaf-changes/unnumbered.txt) may lack one.
 
 Kinds are `added`, `changed`, `renamed`, `fixed`, `removed` and `internal`.
 Optional surfaces are `chat`, `engine`, `resident`, `remote`, `build`, `docs`,
@@ -36,9 +47,10 @@ used to be true and what is true now, in complete sentences ending with a full
 stop and at least 25 characters long. Leave the list empty when no prior claim
 needs correcting. Read recent entries before relying on earlier documentation.
 
-For housekeeping with no user-facing change, a `kind: internal` entry with only
-a title is sufficient. The `no-changelog` pull request label is available for
-changes such as comment typos. Documentation changes normally still need entries.
+For housekeeping with no user-facing change, `kind: internal`, a title and
+the PR number are sufficient. For a comment typo, the `no-changelog` label
+waives the requirement to add an entry. CI still checks any entries you add.
+Documentation changes normally need entries.
 
 ## Release notes
 

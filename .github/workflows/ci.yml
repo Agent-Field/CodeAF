@@ -151,47 +151,18 @@ jobs:
       # because it is worth nothing written later: the only moment the author
       # knows they contradicted a page is the moment they went and edited it.
       #
-      # Two seconds, and the cost of complying is one file with three fields.
-      # `kind: internal` with just a title is a legitimate entry; the
-      # `no-changelog` label is the way out for a typo in a comment.
-      # docs/rules/changelog.md is the rule.
+      # The no-changelog label excuses a missing entry. Any entries added
+      # still have to name this pull request (docs/rules/changelog.md).
       - name: The change is written down
-        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'no-changelog')
+        if: github.event_name == 'pull_request'
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
           PRNUM: ${{ github.event.pull_request.number }}
+          ALLOW_EMPTY: ${{ contains(github.event.pull_request.labels.*.name, 'no-changelog') }}
         run: |
-          set -euo pipefail
-          go run ./cmd/codeaf-changes check
-          if git diff --name-only --diff-filter=A "$BASE" HEAD \
-               -- 'docs/changes/unreleased/*.md' | grep -q .; then
-            echo "This pull request adds a change entry."
-            exit 0
-          fi
-          cat <<'MSG'
-
-          This pull request adds no entry in docs/changes/unreleased/.
-
-          The changelog here is written for whoever reads the repository next,
-          and increasingly that is a model with a fortnight-old memory of it. Its
-          job is to say what somebody now believes WRONGLY — the branch that
-          stopped existing, the default that moved, the refusal that became a
-          capability. No tool can derive that from a diff, which is why it is
-          asked for here.
-
-          MSG
-          # The number is spelled out so the command pastes unedited — a message
-          # that can be pasted unedited is a message that gets pasted.
-          echo "  make changelog-new PR=${PRNUM} KIND=changed SLUG=<a-short-slug>"
-          cat <<'MSG'
-
-          Kinds: added changed renamed fixed removed internal. A one-line
-          `kind: internal` entry is perfectly legitimate and takes ten seconds.
-          If this really is a typo in a comment, add the `no-changelog` label.
-
-          docs/rules/changelog.md says what belongs in the fields.
-          MSG
-          exit 1
+          # The checkout is the merge of this pull request into the base as it is now, so HEAD^1 is that
+          # base. The recorded base sha is older once anything else merged, and measured from it the
+          # entries other pull requests added since would look like this one's.
+          go run ./cmd/codeaf-changes check --pr "$PRNUM" --base HEAD^1 --allow-empty="$ALLOW_EMPTY"
 
       # THE MANUAL LAW, ENFORCED HERE BECAUSE IT IS THE LAW AGENTS BREAK MOST.
       # A feature that ships without its page is a feature the running chat will

@@ -13,7 +13,7 @@
 //
 // Usage:
 //
-//	codeaf-changes check [dir]                validate every entry
+//	codeaf-changes check [--pr N --base REF] [dir]  validate every entry
 //	codeaf-changes render <version> [date]    print one version's section
 //	codeaf-changes roll   <version> [date]    render into CHANGELOG.md, then
 //	                                          remove the entries it consumed
@@ -45,7 +45,7 @@ func main() {
 	var err error
 	switch os.Args[1] {
 	case "check":
-		err = check(argOr(2, defaultDir))
+		err = check(os.Args[2:])
 	case "render":
 		err = render(os.Args[2:])
 	case "roll":
@@ -67,7 +67,8 @@ func main() {
 func usage() {
 	fmt.Fprint(os.Stderr, `codeaf-changes — the changelog entries in docs/changes/unreleased
 
-  check [dir]                 validate every entry and say everything wrong at once
+  check [--pr N --base REF [--allow-empty]] [dir]
+                              validate all entries and check additions against PR N
   render <version> [date]     print one version's section to stdout
   roll   <version> [date]     write that section into CHANGELOG.md and remove the
                               entries it consumed
@@ -79,28 +80,6 @@ func usage() {
 
 docs/rules/changelog.md is the rule and says what belongs in an entry.
 `)
-}
-
-func argOr(i int, fallback string) string {
-	if len(os.Args) > i {
-		return os.Args[i]
-	}
-	return fallback
-}
-
-func check(dir string) error {
-	entries, errs := LoadDir(dir)
-	if len(errs) > 0 {
-		var b strings.Builder
-		fmt.Fprintf(&b, "%d problem(s) in the change entries:\n", len(errs))
-		for _, e := range errs {
-			fmt.Fprintf(&b, "  · %v\n", e)
-		}
-		fmt.Fprintf(&b, "\ndocs/rules/changelog.md says what an entry has to carry.")
-		return fmt.Errorf("%s", b.String())
-	}
-	fmt.Printf("%s: %d entr%s, all well formed.\n", dir, len(entries), plural(len(entries)))
-	return nil
 }
 
 func plural(n int) string {
@@ -128,7 +107,7 @@ func render(args []string) error {
 	}
 	entries, errs := LoadDir(defaultDir)
 	if len(errs) > 0 {
-		return check(defaultDir)
+		return entryErrors(errs)
 	}
 	if len(entries) == 0 {
 		return fmt.Errorf("there is nothing in %s to roll up", defaultDir)
@@ -147,7 +126,7 @@ func roll(args []string) error {
 	}
 	entries, errs := LoadDir(defaultDir)
 	if len(errs) > 0 {
-		return check(defaultDir)
+		return entryErrors(errs)
 	}
 	if len(entries) == 0 {
 		return fmt.Errorf("there is nothing in %s to roll up", defaultDir)
