@@ -101,6 +101,7 @@ func (l *movingLedger) Beliefs(model string) []lanes.Belief {
 // ledger that warms up between the first attempt and the second.
 func refusingRouter(t *testing.T) (*Client, *lanestub.Server, *movingLedger, string) {
 	t.Helper()
+	isolateProvider(t)
 	const model = "openrouter/scripted-model"
 	healthy := lanestub.Profile{TTFT: time.Millisecond, Rate: 400, Tokens: 8, Tools: true}
 	server := lanestub.New(model,
@@ -135,19 +136,8 @@ func refusingRouter(t *testing.T) (*Client, *lanestub.Server, *movingLedger, str
 		t.Fatal(err)
 	}
 	lanes.HeardPrefsCarried(server.URL())
-	client.velocity = newVelocityLedger()
 	client.wait = func(context.Context, time.Duration) error { return nil }
 	lanes.Default().SetLedger(ledger)
-	lanes.ForgetPrefixes()
-	// NO SCENARIO HERE INHERITS ANOTHER'S TAKEOVER. The one that measures a
-	// warm belief arms the gate for itself; the cold one must not find it
-	// armed, or "no opinion at the start" is staged rather than measured.
-	forgetRouterGates()
-	t.Cleanup(func() {
-		lanes.Default().Reset()
-		lanes.ForgetPrefixes()
-		forgetRouterGates()
-	})
 	return client, server, ledger, model
 }
 
