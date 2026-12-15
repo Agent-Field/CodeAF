@@ -833,9 +833,10 @@ func v3Seated(cfg session.Config) session.Config {
 
 // v3SeatedPending builds the seat before committing its drive to journal ownership.
 func v3SeatedPending(cfg session.Config) (session.Config, func(bool)) {
-	cfg.Seat, cfg.Machine, cfg.Seals, cfg.Interrupted = nil, nil, nil, nil
+	cfg.Machine, cfg.Seals = nil, nil
 	seat, machine, seals, claim := v3SeatPending(cfg.Place, nil, syncDrives)
-	cfg.Seat, cfg.Interrupted = seat, executor.InterruptedOn(seat)
+	cfg.Seat = executor.ReapplyFactoryStepEnvironment(cfg.Seat, seat)
+	cfg.Interrupted = executor.InterruptedOn(seat)
 	cfg.Renewals = syncDrives.renewalsOf(cfg.Place.ID())
 	cfg.FinishSaving, cfg.SavingNotices = nil, nil
 	if drive := syncDrives.renewalsOf(cfg.Place.ID()); drive != nil {

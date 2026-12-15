@@ -522,7 +522,7 @@ The refusals begin "Nothing changed: merging is the person's alone, in Manual an
 
 ## Who is the Git author and committer for a factory step?
 
-On this computer and on hosted runners, a step’s shell sets both Git identities to the job person’s handle and `<handle>@users.noreply.github.com`. The factory uses the assignee, then the person who took the job, then the person who started it. With no handle it uses `codeaf <codeaf@users.noreply.github.com>`. These values override Git’s local and global user settings for the step without changing your configuration.
+On this computer and on hosted runners, every shell command in a new or resumed step gets the job person’s handle and `<handle>@users.noreply.github.com` as both Git author and committer. The runner needs no Git user configuration. The factory uses the assignee, then the person who took the job, then the person who started it. With no handle it uses `codeaf <codeaf@users.noreply.github.com>`. These values override Git’s local and global user settings for the step without changing your configuration.
 
 ## public acts from the manager — factory_act, reply to a review comment, push, change the base, "Posted by a WorkAF factory agent"
 
