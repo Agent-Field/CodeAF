@@ -49,6 +49,19 @@ const FeatureFactoryReposManage = "factory.repos_manage"
 // factory.repos_refresh.
 const FeatureFactoryReposRefresh = "factory.repos_refresh"
 
+// FactoryReposParams defaults to the full list for existing callers.
+// An explicit GitHub refresh always requests discovery and takes precedence.
+type FactoryReposParams struct {
+	FactoryRef
+	WatchedOnly bool `json:"watched_only,omitempty"`
+}
+
+// FactoryWatchedReader lets a team inventory avoid discovery. Older engines
+// still return the full list, which includes the watched rows.
+type FactoryWatchedReader interface {
+	FactoryWatchedRepos(ctx context.Context, id string) (FactoryRepos, error)
+}
+
 // FactoryReposRefresher is the engine's optional repository discovery read.
 type FactoryReposRefresher interface {
 	FactoryReposRefresh(ctx context.Context, id string) (FactoryRepos, error)
@@ -141,7 +154,7 @@ func init() {
 	factoryRepoMethods[name] = methods[name]
 	// The method and its feature share one name, the way factory.repo_set's
 	// feature is named for it, so a client that sees the feature knows the method.
-	methods[FeatureFactoryReposRefresh] = shaped[FactoryRef, FactoryRepos](factoryReposRefresh)
+	methods[FeatureFactoryReposRefresh] = shaped[FactoryReposParams, FactoryRepos](factoryReposRefresh)
 }
 
 func factoryReposRefresh(e Engine, raw json.RawMessage) (*FactoryRepos, error) {
@@ -149,7 +162,7 @@ func factoryReposRefresh(e Engine, raw json.RawMessage) (*FactoryRepos, error) {
 	if _, isFactory := e.(Factory); !ok || !isFactory {
 		return nil, Errorf(CodeUnknownMethod, "this engine does not serve %s", FeatureFactoryReposRefresh)
 	}
-	var p FactoryRef
+	var p FactoryReposParams
 	if err := decode(raw, &p); err != nil {
 		return nil, err
 	}

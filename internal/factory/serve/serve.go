@@ -1194,18 +1194,34 @@ func (h *Handler) repos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refresh := r.URL.Query().Get("refresh")
-	watched, available, readAt, err := h.readRepos(r.Context(), refresh == "1" || refresh == "true")
+	// The team inventory needs only watched rows. The picker still requests full discovery.
+	watchedOnly := h.mode() == api.FactoryTeam && r.URL.Query().Get("watched") == "1"
+	watched, available, readAt, err := h.readRepoList(r.Context(), refresh == "1" || refresh == "true", watchedOnly)
 	if h.failed(w, err) {
 		return
 	}
 	if watched == nil {
 		watched = []string{}
 	}
+	if watchedOnly {
+		on := make(map[string]bool, len(watched))
+		for _, name := range watched {
+			addRepoKey(on, name)
+		}
+		rows := make([]factory.RepoInfo, 0, len(watched))
+		for _, repo := range available {
+			if on[strings.ToLower(strings.TrimSpace(repo.Full))] {
+				rows = append(rows, repo)
+			}
+		}
+		available = rows
+	}
 	keys := append([]string{}, watched...)
 	for _, repo := range available {
 		keys = append(keys, repo.Full)
 	}
-	if allow, filter := h.repoAccess(r, keys); filter {
+	if sight, filter := h.repoSightBatched(r, keys, inventoryBatch); filter {
+		allow := sight.allow
 		watched = keepNames(watched, allow)
 		next := make([]factory.RepoInfo, 0, len(available))
 		for _, repo := range available {

@@ -1209,6 +1209,12 @@ func (b *appBackend) FactoryRepos(ctx context.Context, id string) (appwire.Facto
 	return b.factoryRepos(ctx, id, "/v1/repos")
 }
 
+var _ appwire.FactoryWatchedReader = (*appBackend)(nil)
+
+func (b *appBackend) FactoryWatchedRepos(ctx context.Context, id string) (appwire.FactoryRepos, error) {
+	return b.factoryRepos(ctx, id, "/v1/repos?watched=1")
+}
+
 var _ appwire.FactoryReposRefresher = (*appBackend)(nil)
 
 func (b *appBackend) FactoryReposRefresh(ctx context.Context, id string) (appwire.FactoryRepos, error) {

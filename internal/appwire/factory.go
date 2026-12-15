@@ -724,8 +724,26 @@ var factoryMethods = map[string]method{
 		}
 		return &out, nil
 	}),
-	"factory.repos": factoryRead("factory.repos", func(f Factory, ctx context.Context, id string) (FactoryRepos, error) {
-		return f.FactoryRepos(ctx, id)
+	"factory.repos": typed(func(e Engine, p FactoryReposParams) (*FactoryRepos, error) {
+		f, err := factoryOf(e, "factory.repos")
+		if err != nil {
+			return nil, err
+		}
+		id, err := factoryID(p.ref())
+		if err != nil {
+			return nil, err
+		}
+		read := f.FactoryRepos
+		if inventory, ok := f.(FactoryWatchedReader); ok && p.WatchedOnly {
+			read = inventory.FactoryWatchedRepos
+		}
+		ctx, cancel := factoryCall()
+		defer cancel()
+		out, err := read(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return &out, nil
 	}),
 	"factory.pipeline": typed(func(e Engine, p FactoryRepoParams) (*FactoryPipeline, error) {
 		f, err := factoryOf(e, "factory.pipeline")

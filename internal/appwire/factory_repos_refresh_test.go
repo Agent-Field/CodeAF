@@ -109,3 +109,29 @@ func TestFactoryReposRefreshSchema(t *testing.T) {
 		t.Fatalf("refresh schema = %v, ordinary read = %v", got, doc["factory.repos"])
 	}
 }
+
+func (e *reposRefreshEngine) FactoryWatchedRepos(_ context.Context, id string) (FactoryRepos, error) {
+	e.calls = append(e.calls, "watched "+id)
+	return FactoryRepos{Watched: []string{"acme/on"}}, nil
+}
+
+func TestFactoryReposWatchedOnly(t *testing.T) {
+	e := &reposRefreshEngine{}
+	w := startWireOver(t, e, &e.fakeEngine)
+	w.next()
+	w.send(`{"id":1,"method":"factory.repos","params":{"connection":" f ","watched_only":true}}`)
+	if reply := w.next(); reply["result"] == nil || !slices.Equal(e.calls, []string{"watched f"}) {
+		t.Fatalf("inventory: %v, calls %v", reply, e.calls)
+	}
+	w.send(`{"id":2,"method":"factory.repos","params":{"factory":"f"}}`)
+	if reply := w.next(); reply["result"] == nil || len(e.calls) != 1 {
+		t.Fatalf("ordinary read: %v, calls %v", reply, e.calls)
+	}
+	legacy := &factoryEngine{}
+	old := startWireOver(t, legacy, &legacy.fakeEngine)
+	old.next()
+	old.send(`{"id":1,"method":"factory.repos","params":{"factory":"f","watched_only":true}}`)
+	if reply := old.next(); reply["result"] == nil {
+		t.Fatalf("legacy read: %v", reply)
+	}
+}
