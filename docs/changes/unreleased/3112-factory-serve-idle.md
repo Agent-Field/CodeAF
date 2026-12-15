@@ -1,7 +1,7 @@
 ---
 kind: internal
 title: Reduce idle work and repeated startup writes in the factory server
-pr: 9999
+pr: 3112
 surface: [factory]
 invalidates:
   - "The server used to parse access tokens on every lookup. It now rereads the file and reuses parsed rows only when all the bytes match."
