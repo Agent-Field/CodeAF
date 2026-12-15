@@ -4,7 +4,7 @@ title: Keep agent tasks paused while a conflicting project decision awaits an an
 pr: 3125
 surface: [chat, engine, docs]
 invalidates:
-  - "A late organization agent update could resume or finish a task paused for a conflicting project decision. The agent now waits for the decision to be answered."
+  - "A late organization agent update could resume or finish a task paused for a conflicting project decision. The agent can no longer change the paused task's state or replace the question."
 ---
 
-A project member can still record notes while the task waits. The person who made the decision can answer the question as before.
+A project member can still record notes while the task waits. The person who made the decision can answer the question. If the task owner stops the task and restarts it with a corrected request, the old question no longer blocks completion.

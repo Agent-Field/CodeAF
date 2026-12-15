@@ -53,8 +53,10 @@ No. Going back to the list, opening another chat, or closing a chat's tab stops 
 Every chat started inside a workstream, and Afi when it is inside one, carries ten tools onto the workstream's shared work:
 
 - `ws_tasks` lists the tasks, or reads one whole with its activity and comments. `ws_decisions` lists what the workstream's people decided.
-- `ws_task_create` makes a task; `ws_task_update` changes one this chat does (its state, its result, the check against the request, an Ask for its owner, what it assumed without asking); `ws_task_comment` writes on a task's thread. When work conflicts with a project decision, it pauses and the person who made the decision is asked. An organization agent cannot resume or finish the task while that decision is pending.
+- `ws_task_create` makes a task. `ws_task_update` changes a task this chat does, including its state, result, check against the request, Asks for its owner and assumptions. `ws_task_comment` writes on its thread.
 - `ws_files` lists files and folders; `ws_file_read` reads one, with the comments people left on a document's passages; `ws_file_create` makes a document, folder or link; `ws_file_suggest` suggests edits to a document; `ws_file_comment` comments on quoted words of a document, or answers a comment in its thread.
+
+A conflict with a project decision pauses the task and asks whoever made the decision. An organization agent cannot change that state or replace the question. If the owner stops, corrects and restarts the task, the agent can finish unless the conflict recurs.
 
 A canvas in the workstream's Files counts too: the agent drawing on a canvas filed there joins the workstream and carries the same tools, so it reads the brief and the other documents with `ws_file_read`. No agent reads a workstream's files from the app's data folder, its database or `/tmp`.
 

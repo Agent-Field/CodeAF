@@ -129,6 +129,15 @@ func TestProjectTaskConflictOnlyDescribesReadableDecisions(t *testing.T) {
 					}
 				}
 				for _, who := range []string{"abir", "santosh"} {
+					// Reporting a failure raises an owner question. It must not
+					// replace a conflict, even one this agent cannot read.
+					if ownAsk {
+						agent := &agentDoor{h: o.h, id: ws.ID, asker: who}
+						update := json.RawMessage(`{"task":"` + task.ID + `","state":"failed"}`)
+						if _, err := agent.Work(t.Context(), "ws_task_update", update); err == nil || !strings.Contains(err.Error(), "decision") {
+							t.Fatalf("agent replacing a pending decision: %v", err)
+						}
+					}
 					readable := who == "santosh" || decision.From.Task == jobs[0].ID
 					ask := task.Ask
 					if ask == nil {

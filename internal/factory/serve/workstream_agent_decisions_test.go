@@ -50,11 +50,17 @@ func TestServerAgentDoorAnswersTheDecisionCheck(t *testing.T) {
 				t.Fatalf("ws_task_conflict: %v", err)
 			}
 		}
-		// An in-flight response can still ask to finish after the decision check paused the task.
-		for _, state := range []string{"running", "done"} {
-			patch := json.RawMessage(`{"task":"` + task + `","state":"` + state + `","handoff":"Drafted the updated announcement."}`)
+		// A late update must not leave the pause, even via stopped or failed.
+		// A failure without an explicit Ask becomes an owner question instead.
+		for _, change := range []string{
+			`"state":"running"`,
+			`"state":"done","handoff":"Drafted the updated announcement."`,
+			`"state":"stopped"`,
+			`"state":"failed","ask":{"title":"Retry?","options":[{"label":"Retry"}]}`,
+		} {
+			patch := json.RawMessage(`{"task":"` + task + `",` + change + `}`)
 			if _, err := d.Work(ctx, "ws_task_update", patch); err == nil || !strings.Contains(err.Error(), "decision") {
-				t.Errorf("agent moving a paused task to %s with a decision pending: %v", state, err)
+				t.Errorf("agent changing a paused task with %s: %v", change, err)
 			}
 		}
 		if _, err := d.Work(ctx, "ws_task_conflict", json.RawMessage(`{"task":"`+task+`","decision":"nope","why":"x"}`)); err == nil {
@@ -90,5 +96,36 @@ func TestServerAgentDoorAnswersTheDecisionCheck(t *testing.T) {
 	}
 	if j := strings.Join(texts, " | "); !strings.Contains(j, "Plus stays one plan") || strings.Count(j, "No price change") != 1 {
 		t.Fatalf("decisions after: %s", j)
+	}
+}
+
+func TestServerAgentFinishesCorrectedWorkAfterOwnerRestartsTask(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "owner", api.WorkstreamNew{Name: "Launch",
+		Decisions: []api.WorkstreamDecision{{Text: "Keep the current price", State: "kept"}}})
+	path := "/v1/workstreams/" + ws.ID
+	task := o.task(t, "owner", path, api.TaskCreate{Title: "Announce the new price", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	path += "/tasks/" + task.ID
+	d := &agentDoor{h: o.h, id: ws.ID, asker: "owner"}
+	if _, err := d.Work(t.Context(), "ws_task_conflict", json.RawMessage(`{"task":"`+task.ID+`","decision":"`+ws.Decisions[0].ID+`","why":"The price would change."}`)); err != nil {
+		t.Fatal(err)
+	}
+	var paused, stopped, finished api.WorkstreamTask
+	o.do(t, "owner", "GET", path, -1, nil, 200, &paused)
+	if paused.State != factory.TaskNeeds || len(paused.Asks) != 1 {
+		t.Fatalf("expected a decision to pause the task, got %s with %d questions", paused.State, len(paused.Asks))
+	}
+	o.do(t, "owner", "PATCH", path, paused.Rev, map[string]string{"state": "stopped"}, 200, &stopped)
+
+	// The owner corrects the request and starts a new run without answering the old question.
+	o.serverMode(t, func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error) {
+		_, err := turn.Door.(workDoor).Work(ctx, "ws_task_update", json.RawMessage(`{"task":"`+turn.Task.ID+`","state":"done","handoff":"Kept the current price."}`))
+		return AgentTurnEnd{}, err
+	})
+	o.do(t, "owner", "PATCH", path, stopped.Rev, map[string]string{"state": "running", "title": "Announce the current price"}, 200, nil)
+	o.settle()
+	o.do(t, "owner", "GET", path, -1, nil, 200, &finished)
+	if finished.State != factory.TaskDone || finished.Handoff != "Kept the current price." {
+		t.Fatalf("corrected work ended %s (%s) with handoff %q", finished.State, finished.StateReason, finished.Handoff)
 	}
 }

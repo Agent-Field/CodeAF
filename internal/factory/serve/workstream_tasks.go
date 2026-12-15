@@ -710,11 +710,15 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if t.Rev != rev {
 			return store.ErrTaskStale
 		}
-		// A late agent response can arrive after the decision check paused the task.
-		// Check the stored questions here, since a reader may only see a subset.
-		if byAgent && p.State != nil && (*p.State == factory.TaskRunning || *p.State == factory.TaskDone) &&
-			slices.ContainsFunc(factory.OpenAsks(t), func(ask factory.TaskAsk) bool { return ask.Against != nil }) {
-			return factory.TaskRefused("wait for the pending decision before resuming or finishing this task")
+		// A person's restart can leave old questions on the task. Only Needs
+		// waits for answers. Check the stored questions, including hidden ones.
+		if byAgent && t.State == factory.TaskNeeds {
+			leavesPause := p.TakeBack || (p.State != nil && *p.State != t.State)
+			// Older tasks can hold the conflict in the owner's question slot.
+			replacesConflict := t.Ask != nil && t.Ask.Against != nil && (p.Ask != nil || p.ClearAsk)
+			if replacesConflict || leavesPause && slices.ContainsFunc(factory.OpenAsks(t), func(ask factory.TaskAsk) bool { return ask.Against != nil }) {
+				return factory.TaskRefused("wait for the pending decision before changing this task's state or replacing its question")
+			}
 		}
 		if t.RetryActive && p.State != nil && *p.State == factory.TaskRunning && !byAfi {
 			return errTaskBusy
