@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/tui2/tokens"
 )
@@ -38,9 +39,10 @@ func (f *setupOpenRouterFlow) Cancel() { f.cancelled = true }
 // and a file written afterwards would be a file it never saw.
 func setupProviderApp(t *testing.T, seed func(dir string)) (*app, string, *[]string) {
 	t.Helper()
-	for _, pin := range []string{config.APIKeyEnv, "OPENAI_API_KEY", "CODEAF_DAILY_BUDGET", "CODEAF_PROFILE_DIR"} {
+	for _, pin := range []string{config.APIKeyEnv, "OPENAI_API_KEY", "CODEAF_BASE_URL", "CODEAF_DAILY_BUDGET", "CODEAF_PROFILE_DIR"} {
 		t.Setenv(pin, "")
 	}
+	t.Setenv(env.Legacy("CODEAF_BASE_URL"), "")
 	t.Setenv("CODEAF_HOME", t.TempDir())
 	// The machine's own Claude Code must not decide what setup lists.
 	t.Setenv("CODEAF_CLAUDE_BIN", filepath.Join(t.TempDir(), "no-claude-here"))

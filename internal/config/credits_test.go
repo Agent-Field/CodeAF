@@ -9,6 +9,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/credits"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
+	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/router"
 )
@@ -19,6 +20,8 @@ func creditsProfile(t *testing.T) string {
 	t.Helper()
 	t.Setenv(APIKeyEnv, "")
 	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("CODEAF_BASE_URL", "")
+	t.Setenv(env.Legacy("CODEAF_BASE_URL"), "")
 	return t.TempDir()
 }
 
