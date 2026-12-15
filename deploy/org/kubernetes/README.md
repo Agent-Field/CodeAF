@@ -278,6 +278,7 @@ a pinned image tag, per-image references and service resources.
 | `<service>.nodeSelector`, `tolerations` | Empty. Place a service on a node pool, e.g. runners on a pool whose kernel has Landlock. `stub` places both stubs. |
 | `stub.enabled`, `stub.git.enabled` | False/false. Local model stub on; optional git host is a separate switch requiring `GITSTUB_TOKEN` in the Secret. Stub endpoints/models override the production settings, spending nothing. |
 | `networkPolicy.enabled`, `extraPrivateCidrs` | True, empty list. Add non-RFC1918 Pod/Service/private CIDRs to internet-rule exclusions. |
+| `networkPolicy.runnerInternet` | True. Runners may reach the public internet on TCP 443/80 so jobs can fetch packages and run tests. False seals them. |
 | `expose.type` | `none`, `nodePort`, `loadBalancer` or `ingress`. No public exposure by default. |
 | `expose.codeaf/relay/agentfield` | `enabled`, per-service `type`, `nodePort`, `host`, `annotations`. AgentField exposure defaults off; Compose also publishes it for operators. |
 | `expose.ingress` | `className`, common `annotations`, existing `tlsSecret`. Per-service annotations can select cert-manager or Google-managed certificates. GKE annotations create ManagedCertificate/BackendConfig resources. |
@@ -322,7 +323,14 @@ use. Where the cluster's resolver addresses are known and fixed, narrow that rul
 sessionhost can reach codeaf on 8787 and the internet on TCP 443/80/22/9418; it
 cannot reach AgentField or another application service. Internet rules exclude
 RFC1918, link-local (including metadata) and CGNAT; add custom cluster CIDRs as
-needed. No IPv6 internet egress is allowed by this IPv4 recipe. Policies require an
+needed.
+
+Runners reach the public internet on TCP 443/80 by default (`networkPolicy.runnerInternet`), because a job
+fetches its packages (Go modules, npm, PyPI, crates) and runs its tests there; a sealed runner cannot run a Go
+test on a fresh checkout. A NetworkPolicy cannot name sites, so allowlists and traffic logs belong one level down,
+in the cloud provider's firewall for the runner node pool: on GKE, a Cloud NGFW firewall policy with FQDN objects
+and firewall rules logging, targeted at the runner pool's nodes; on other clouds, the equivalent egress firewall
+or proxy. Set `networkPolicy.runnerInternet=false` to keep runners to DNS, codeaf and AgentField. No IPv6 internet egress is allowed by this IPv4 recipe. Policies require an
 enforcing CNI; they are not implemented by Helm itself.
 
 Kubernetes PID limits are **pod-level kubelet settings**, not a container resource

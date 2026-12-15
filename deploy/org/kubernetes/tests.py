@@ -46,6 +46,18 @@ def test():
     peers = [p.get('podSelector', {}).get('matchLabels', {}).get('app.kubernetes.io/component')
              for e in session['egress'] for p in e.get('to', []) if 'podSelector' in p and 'namespaceSelector' not in p]
     assert peers == ['codeaf'], peers
+    # Runners reach the public internet on 443/80 only, never private ranges, unless the switch seals them.
+    def internet(spec):
+        return [e for e in spec.get('egress', []) if any('ipBlock' in p for p in e.get('to', []))]
+    runner_internet = internet(policies['runner'])
+    assert len(runner_internet) == 1, runner_internet
+    assert runner_internet[0]['ports'] == [{'protocol': 'TCP', 'port': 443}, {'protocol': 'TCP', 'port': 80}], runner_internet
+    block = runner_internet[0]['to'][0]['ipBlock']
+    assert block['cidr'] == '0.0.0.0/0' and {'10.0.0.0/8', '169.254.0.0/16'} <= set(block['except']), block
+    sealed = {d['metadata']['name']: d['spec'] for d in render('--set', 'networkPolicy.runnerInternet=false')
+              if d and d['kind'] == 'NetworkPolicy'}
+    assert internet(sealed['runner']) == [], sealed['runner']
+    assert internet(sealed['swe-af']) == internet(policies['swe-af'])
     # The only destination-free egress is DNS: any resolver (kube-dns, a node-local cache, a cloud resolver), port 53 only.
     dns = [{'protocol': 'UDP', 'port': 53}, {'protocol': 'TCP', 'port': 53}]
     for name, spec in policies.items():

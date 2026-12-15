@@ -45,7 +45,12 @@ spec:
               app.kubernetes.io/component: {{ $target }}
       ports: [{protocol: TCP, port: {{ $port }}}]
     {{- end }}
-    {{- if has $name (list "codeaf" "swe-af" "pr-af" "sessionhost") }}
+    {{- $runnerInternet := and (eq $name "runner") $root.Values.networkPolicy.runnerInternet }}
+    {{- if or (has $name (list "codeaf" "swe-af" "pr-af" "sessionhost")) $runnerInternet }}
+    {{- if $runnerInternet }}
+    # Runners fetch packages (Go modules, npm, PyPI, crates) and run a job's tests, which may need the internet.
+    # Allowlists and traffic logs belong in the cloud provider's firewall on the runner node pool (README).
+    {{- end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -58,7 +63,11 @@ spec:
               {{- with $root.Values.networkPolicy.extraPrivateCidrs }}
               {{- toYaml . | nindent 14 }}
               {{- end }}
+      {{- if $runnerInternet }}
+      ports: [{protocol: TCP, port: 443}, {protocol: TCP, port: 80}]
+      {{- else }}
       ports: [{protocol: TCP, port: 443}, {protocol: TCP, port: 80}, {protocol: TCP, port: 22}, {protocol: TCP, port: 9418}]
+      {{- end }}
     {{- end }}
 {{- end }}
 {{- end }}
