@@ -8,6 +8,7 @@ import (
 	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/phonepush"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -328,9 +329,17 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 			return nil, err
 		}
 	}
+	var orgAddons []api.OrgAddon
+	var orgAddonToken string
+	if servedBy == "factory" && !host.appHosted {
+		orgAddons = resolveOrgAddons(host.OrgAddons, env.Lookup, log.Printf)
+		orgAddonToken = strings.TrimSpace(env.Get("CODEAF_ORG_ADDON_TOKEN"))
+	}
 	handlerConfig := serve.Config{
 		Push:          phonepush.FromEnvironment(),
 		FactoryMeter:  factoryMeter,
+		OrgAddons:     orgAddons,
+		OrgAddonToken: orgAddonToken,
 		GitHubToken:   jobWrites.Token,
 		LoopbackTrust: host.LoopbackTrust,
 

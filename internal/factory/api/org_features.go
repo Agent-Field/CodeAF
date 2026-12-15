@@ -115,6 +115,10 @@ const (
 	// FeatureOrgPageTaskRead is per-page task context sharing and the
 	// project.task_context read. Changes use the page's own revision.
 	FeatureOrgPageTaskRead = "org_page_task_read"
+	// FeatureOrgAddons says this organization announces at least one add-on on
+	// GET /v1/org and mints single-use handoff codes at POST /v1/addons/{id}/code
+	// (factory.org_addons, factory.org_addon_code).
+	FeatureOrgAddons = "org_addons"
 )
 
 // HostedFirstTurnMoved is the exact sentence a hosted chat's wire refuses a

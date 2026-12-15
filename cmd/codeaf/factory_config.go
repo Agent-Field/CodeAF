@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/serve"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"gopkg.in/yaml.v3"
@@ -31,6 +33,9 @@ type factoryHostConfig struct {
 	// RelayURL is the address of the relay the organization runs for its members' computers, with its scheme
 	// (https://relay.example.com). The server tells it to every signed-in person (GET /v1/org) and uses it for nothing else.
 	RelayURL string `yaml:"relay_url,omitempty"`
+	// OrgAddons are operator-configured add-on web apps announced to signed-in members on GET /v1/org.
+	// CODEAF_ORG_ADDONS overrides this list when set.
+	OrgAddons []api.OrgAddon `yaml:"org_addons,omitempty"`
 	// TLS is auto, files or off; empty is auto off loopback and off on it
 	// ([resolveFactoryTLS] decides once the listen address is final).
 	TLS      string `yaml:"tls,omitempty"`
@@ -76,6 +81,9 @@ func (cfg factoryHostConfig) MarshalYAML() (any, error) {
 	}
 	if cfg.RelayURL != "" {
 		doc["relay_url"] = cfg.RelayURL
+	}
+	if len(cfg.OrgAddons) > 0 {
+		doc["org_addons"] = cfg.OrgAddons
 	}
 	if len(cfg.Team) > 0 {
 		doc["team"] = cfg.Team
@@ -219,6 +227,15 @@ func checkFactoryRelayURL(raw string) (string, error) {
 		return "", errors.New("relay_url must be a web address such as https://relay.example.com, with no sign-in or query in it")
 	}
 	return strings.TrimRight(u.String(), "/"), nil
+}
+
+// resolveOrgAddons loads organization add-ons from CODEAF_ORG_ADDONS when set
+// and non-empty, otherwise from the server config file's org_addons list.
+func resolveOrgAddons(configAddons []api.OrgAddon, lookup func(string) (string, bool), logf func(string, ...any)) []api.OrgAddon {
+	if raw, ok := lookup("CODEAF_ORG_ADDONS"); ok && strings.TrimSpace(raw) != "" {
+		return serve.ParseOrgAddons(raw, logf)
+	}
+	return serve.ValidateOrgAddons(configAddons, logf)
 }
 
 // factoryHandleOK is a GitHub login after NormalizeHandle: letters, digits

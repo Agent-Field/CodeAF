@@ -18,8 +18,10 @@ import (
 // open loopback peer, and never a member who is not an administrator.
 
 const (
+	roleOwner  = "owner"
 	roleAdmin  = "admin"
 	roleMember = "member"
+	roleGuest  = "guest"
 )
 
 // personRole writes one member's role.
@@ -120,4 +122,20 @@ func (h *Handler) isStoredAdmin(handle string) bool {
 	}
 	saved, ok := roles[factory.NormalizeHandle(handle)]
 	return ok && saved.Role == roleAdmin
+}
+
+// personRoleWord is handle's organization role as GET /v1/me and add-on code
+// redeem report it: "owner", "admin", "member" or "guest".
+func (h *Handler) personRoleWord(r *http.Request, handle string) string {
+	norm := factory.NormalizeHandle(handle)
+	if norm != "" && h.isGuest(norm) {
+		return roleGuest
+	}
+	if norm != "" && norm == factory.NormalizeHandle(h.operatorLogin(r)) {
+		return roleOwner
+	}
+	if norm != "" && h.isStoredAdmin(norm) {
+		return roleAdmin
+	}
+	return roleMember
 }

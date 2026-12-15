@@ -97,6 +97,9 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 	if fc := h.config.FactoryMeter; fc != nil && fc.state != nil {
 		out.Features = append(out.Features, api.FeatureOrgFactorySpend)
 	}
+	if len(h.addons) > 0 {
+		out.Features = append(out.Features, api.FeatureOrgAddons)
+	}
 	h.write(w, http.StatusOK, out)
 }
 
