@@ -4,10 +4,11 @@
 // secret is a different door and must not drop these rows. Every other access
 // token, including one minted by `codeaf factory token add`, is a row in
 // tokens.json beside that file. A row may name when it expires. The service
-// checks the file on each lookup, so revoke applies without a restart.
+// reads the file on each lookup, so revoke applies without a restart.
 package tokens
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -17,7 +18,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -301,7 +304,33 @@ func Mint() (Token, error) {
 
 // Load reads the rows. A missing file is no rows, not an error.
 func Load(path string) ([]Token, error) {
+	return load(path, nil)
+}
+
+// Cache retains the last validated token document. Its zero value is ready
+// for concurrent use.
+type Cache struct {
+	mu   sync.Mutex
+	body []byte
+	rows []Token
+}
+
+// Load reads the file on every lookup so revocations and read errors take
+// effect immediately. Only decoding is shared between callers.
+func (c *Cache) Load(path string) ([]Token, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return load(path, c)
+}
+
+func load(path string, cache *Cache) ([]Token, error) {
 	body, err := os.ReadFile(path)
+	if cache != nil {
+		if err == nil && cache.body != nil && bytes.Equal(body, cache.body) {
+			return cloneRows(cache.rows), nil
+		}
+		cache.body, cache.rows = nil, nil
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -319,7 +348,33 @@ func Load(path string) ([]Token, error) {
 			return nil, fmt.Errorf("access tokens %s: %w", path, err)
 		}
 	}
+	if cache != nil {
+		cache.body, cache.rows = body, cloneRows(doc.Tokens)
+	}
 	return doc.Tokens, nil
+}
+
+func cloneRows(rows []Token) []Token {
+	out := slices.Clone(rows)
+	for i := range out {
+		row := &out[i]
+		if row.Profile != nil {
+			profile := *row.Profile
+			profile.Scopes = slices.Clone(profile.Scopes)
+			row.Profile = &profile
+		}
+		row.Joiners = slices.Clone(row.Joiners)
+		for j := range row.Joiners {
+			profile := &row.Joiners[j].Profile
+			profile.Scopes = slices.Clone(profile.Scopes)
+		}
+		if row.Invite != nil {
+			invite := *row.Invite
+			invite.Workstreams = slices.Clone(invite.Workstreams)
+			row.Invite = &invite
+		}
+	}
+	return out
 }
 
 // Save replaces the file by rename so a reader never sees half a row.

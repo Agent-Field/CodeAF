@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
@@ -128,7 +130,7 @@ func TestIdlePullSeesPreservedMtimeEnqueue(t *testing.T) {
 	}
 }
 
-// A warm desk must still see another process's handback and a broken
+// A warm desk must still see another desk's handback and a broken
 // replacement immediately, even if a caller edited its previous answer.
 func TestIdleLeaseReadsFollowOtherDesks(t *testing.T) {
 	f := setup(t)
@@ -155,5 +157,79 @@ func TestIdleLeaseReadsFollowOtherDesks(t *testing.T) {
 	}
 	if _, err := f.desk.Unheld(); err == nil {
 		t.Fatal("broken lease file treated as an empty desk")
+	}
+}
+
+// A second server can replace the document with one of the same size and
+// modification time. An old heartbeat must never write the first hold back.
+func TestIdleLeaseRenewAfterProcessReplacement(t *testing.T) {
+	const rootEnv = "CODEAF_TEST_LEASE_ROOT"
+	at := time.Unix(100, 0).UTC()
+	if root := os.Getenv(rootEnv); root != "" {
+		st, err := store.Open(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		child := &fixture{store: st, now: at}
+		other := child.open(t)
+		live, err := other.LiveReadOnly()
+		if err != nil || len(live) != 1 {
+			t.Fatalf("child read: %v, %v", live, err)
+		}
+		if err := other.HandBack(live[0].ID, "old"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := other.Pull(worker("new", "sam")); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	f := setup(t)
+	f.now = at
+	f.add(t, factory.Item{Assignee: "sam"})
+	held, err := f.desk.Pull(worker("old", "sam"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := f.desk.Path()
+	stamp := func() os.FileInfo {
+		t.Helper()
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	before := stamp()
+	if live, err := f.desk.Live(); err != nil || len(live) != 1 || live[0].ID != held.ID {
+		t.Fatalf("initial hold: %v, %v", live, err)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), rootEnv+"="+f.store.Root())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("second desk: %v, %s", err, out)
+	}
+	if after := stamp(); after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatal("replacement must preserve size and modification time")
+	}
+
+	f.now = f.now.Add(lease.RenewalSettles)
+	if _, err := f.desk.Renew(held.ID, held.Worker); !errors.Is(err, lease.ErrNoLease) {
+		t.Fatalf("old renewal: %v, want no lease", err)
+	}
+	live, err := f.desk.Live()
+	if err != nil || len(live) != 1 || live[0].Worker != "new" {
+		t.Fatalf("replacement hold: %v, %v", live, err)
+	}
+	if _, err := f.desk.Renew(live[0].ID, "new"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := f.open(t).LiveReadOnly()
+	if err != nil || len(saved) != 1 || saved[0].Worker != "new" || !saved[0].HeartbeatAt.Equal(f.now) {
+		t.Fatalf("saved renewal: %v, %v", saved, err)
 	}
 }

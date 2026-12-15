@@ -160,9 +160,8 @@ type Desk struct {
 	persist func(string, []byte) error
 	// queued is the floor as the last look read it ([Desk.floorQueue]).
 	queued queueCache
-	// Only locked operations use the last simple lease file.
-	leaseFile os.FileInfo
-	leases    []Lease
+	// Only locked operations share decoded leases.
+	cached leaseCache
 }
 
 // Open holds no handles. Reading is deferred to each operation so a desk
@@ -208,7 +207,7 @@ func (d *Desk) Live() ([]Lease, error) {
 // LiveReadOnly projects current holds from the atomic claims file. Expired
 // holds are omitted without reaping or changing the saved jobs.
 func (d *Desk) LiveReadOnly() ([]Lease, error) {
-	doc, err := d.read()
+	doc, err := d.read(nil)
 	if err != nil {
 		return nil, err
 	}

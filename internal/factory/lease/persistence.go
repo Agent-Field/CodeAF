@@ -1,6 +1,7 @@
 package lease
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -150,7 +151,7 @@ func (d *Desk) locked(change func(*document, time.Time) error) error {
 		return err
 	}
 	defer func() { _ = filelock.Unlock(lock) }()
-	doc, err := d.readLocked()
+	doc, err := d.read(&d.cached)
 	if err != nil {
 		return err
 	}
@@ -161,29 +162,21 @@ func (d *Desk) locked(change func(*document, time.Time) error) error {
 	return err
 }
 
-// readLocked checks the file under the cross-process lock. The usual
-// heartbeat reads only holds, which are values. Give each operation its
-// own slice so a failed write cannot change the next reader's answer.
-// Documents with signals or receipts have nested mutable state and take
-// the ordinary read path.
-func (d *Desk) readLocked() (document, error) {
-	info, err := os.Stat(d.Path())
-	if err == nil && sameFile(d.leaseFile, info) {
-		return document{Schema: schema, Leases: slices.Clone(d.leases)}, nil
-	}
-	d.leaseFile, d.leases = nil, nil
-	if os.IsNotExist(err) {
-		return document{Schema: schema}, nil
-	}
-	doc, err := d.read()
-	if err == nil && info != nil && doc.Receipts == nil && doc.Signals == nil && doc.Withdrawn == nil && doc.Stopped == nil {
-		d.leaseFile, d.leases = info, slices.Clone(doc.Leases)
-	}
-	return doc, err
+type leaseCache struct {
+	data   []byte
+	leases []Lease
 }
 
-func (d *Desk) read() (document, error) {
+// Each locked operation reads the current file under the cross-process lock.
+// LiveReadOnly passes nil because it runs outside that lock.
+func (d *Desk) read(cache *leaseCache) (document, error) {
 	data, err := os.ReadFile(d.Path())
+	if cache != nil {
+		if err == nil && cache.data != nil && bytes.Equal(data, cache.data) {
+			return document{Schema: schema, Leases: slices.Clone(cache.leases)}, nil
+		}
+		*cache = leaseCache{}
+	}
 	if os.IsNotExist(err) {
 		return document{Schema: schema}, nil
 	}
@@ -197,7 +190,15 @@ func (d *Desk) read() (document, error) {
 	if doc.Schema != schema {
 		return document{}, fmt.Errorf("factory lease: unsupported leases.json schema %d", doc.Schema)
 	}
-	return doc, validate(doc.Leases)
+	if err := validate(doc.Leases); err != nil {
+		return document{}, err
+	}
+	// Holds are values. Keep a private slice so an unsuccessful write cannot
+	// affect the next operation. Richer documents are decoded afresh.
+	if cache != nil && doc.Receipts == nil && doc.Signals == nil && doc.Withdrawn == nil && doc.Stopped == nil {
+		*cache = leaseCache{data: data, leases: slices.Clone(doc.Leases)}
+	}
+	return doc, nil
 }
 
 // validate refuses an unreadable desk rather than treating it as empty. Losing

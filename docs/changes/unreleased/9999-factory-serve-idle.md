@@ -4,9 +4,10 @@ title: Reduce idle work and repeated startup writes in the factory server
 pr: 9999
 surface: [factory]
 invalidates:
-  - "The server used to parse access tokens on every lookup. On Linux and macOS it now checks the file identity and timestamps before reusing parsed rows."
+  - "The server used to parse access tokens on every lookup. It now rereads the file and reuses parsed rows only when all the bytes match."
 ---
 
-Runner heartbeats reuse unchanged lease records under the existing lock.
-The server still checks expiry on each sweep and reads changed files immediately.
+Runner heartbeats reread the lease file under the existing lock and reuse
+decoded holds only when the contents match. The server still checks expiry
+on each sweep.
 Concurrent startup checks skip writing a job whose wait another check already repaired.

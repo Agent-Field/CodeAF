@@ -409,7 +409,7 @@ type Handler struct {
 	pwGuard *passwordGuard
 	// accounts is accounts.json as last read (password_accounts.go).
 	accounts accountsCache
-	links    tokenCache
+	links    tokens.Cache
 	// passkeys holds the WebAuthn ceremonies in flight (passkey.go).
 	passkeys       passkeyState
 	replays        replayCache
