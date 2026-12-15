@@ -19,6 +19,7 @@ module "cluster" {
   billing_account_id          = var.billing_account_id
   monthly_budget_usd          = var.monthly_budget_usd
   reserve_ingress_ips         = var.reserve_ingress_ips
+  org_enabled                 = var.org_enabled
   backup_enabled              = var.backup_enabled
   backup_retain_days          = var.backup_retain_days
   manage_node_iam             = var.manage_node_iam

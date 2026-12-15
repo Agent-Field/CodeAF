@@ -8,8 +8,19 @@ variable "zone" {
   type    = string
   default = "us-central1-a"
 }
-variable "public_url" { type = string }
-variable "relay_url" { type = string }
+variable "org_enabled" {
+  description = "Set false for AgentField-only mode (no codeaf, relay, runner, swe-af, pr-af, sessionhost or stub)."
+  type        = bool
+  default     = true
+}
+variable "public_url" {
+  type    = string
+  default = ""
+}
+variable "relay_url" {
+  type    = string
+  default = ""
+}
 variable "overrides" {
   description = "Additional non-secret Helm values (images, resources and other chart options)."
   type        = any
@@ -54,19 +65,29 @@ module "org" {
   values_file       = "${path.module}/../../../../chart/values-gke.yaml"
   provider_keys     = var.provider_keys
   additional_values = [yamlencode(var.overrides)]
-  overrides = {
-    codeaf = { publicUrl = var.public_url, relayUrl = var.relay_url }
-    expose = {
-      codeaf = { host = trimprefix(var.public_url, "https://"), annotations = merge({ "networking.gke.io/managed-certificates" = "codeaf-org" }, var.static_ip_names.codeaf != "" ? { "kubernetes.io/ingress.global-static-ip-name" = var.static_ip_names.codeaf } : {}) }
-      relay  = { host = trimprefix(var.relay_url, "https://"), annotations = merge({ "networking.gke.io/managed-certificates" = "relay-org" }, var.static_ip_names.relay != "" ? { "kubernetes.io/ingress.global-static-ip-name" = var.static_ip_names.relay } : {}) }
-    }
-  }
-  public_urls = { codeaf = var.public_url, relay = var.relay_url }
+  overrides = merge(
+    {
+      org = { enabled = var.org_enabled }
+    },
+    var.org_enabled ? {
+      codeaf = { publicUrl = var.public_url, relayUrl = var.relay_url }
+    } : {},
+    var.org_enabled ? {
+      expose = {
+        codeaf = { host = trimprefix(var.public_url, "https://"), annotations = merge({ "networking.gke.io/managed-certificates" = "codeaf-org" }, var.static_ip_names.codeaf != "" ? { "kubernetes.io/ingress.global-static-ip-name" = var.static_ip_names.codeaf } : {}) }
+        relay  = { host = trimprefix(var.relay_url, "https://"), annotations = merge({ "networking.gke.io/managed-certificates" = "relay-org" }, var.static_ip_names.relay != "" ? { "kubernetes.io/ingress.global-static-ip-name" = var.static_ip_names.relay } : {}) }
+      }
+    } : {}
+  )
+  public_urls = var.org_enabled ? { codeaf = var.public_url, relay = var.relay_url } : {}
 }
 output "urls" { value = module.org.urls }
 output "operator_link_command" { value = module.org.operator_link_command }
 variable "static_ip_names" {
   description = "Reserved global address names from the cluster root (ingress_ip_names); empty strings let GKE pick ephemeral IPs."
-  type        = object({ codeaf = string, relay = string })
-  default     = { codeaf = "", relay = "" }
+  type = object({
+    codeaf = optional(string, "")
+    relay  = optional(string, "")
+  })
+  default = {}
 }
