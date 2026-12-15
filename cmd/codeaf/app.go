@@ -56,6 +56,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/catalog"
 	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/cellstore"
+	"github.com/Agent-Field/codeaf/internal/chatlist"
 	"github.com/Agent-Field/codeaf/internal/clientrun"
 	"github.com/Agent-Field/codeaf/internal/clipboard"
 	"github.com/Agent-Field/codeaf/internal/config"
@@ -2152,7 +2153,8 @@ func (b *appBackend) OpenAgent(id string) (appwire.Agent, error) {
 	}
 	// Only a row already read for this paired identity can enable automatic
 	// pull. Ordinary local opens and single-device homes add no relay request.
-	if b.idleHandoffEnabled() {
+	handoff := b.idleHandoffEnabled()
+	if handoff {
 		row, found := b.chats.rowFor(id)
 		if found && row.CanOpen && !row.Here {
 			return b.takeAgent(appwire.TakeParams{Cell: row.Cell, Seen: appwire.Seen{Device: row.Seen.Device, Fence: row.Seen.Fence}}, true)
@@ -2163,7 +2165,16 @@ func (b *appBackend) OpenAgent(id string) (appwire.Agent, error) {
 	// hover's prefetch ([appBackend.WarmAgent]) never gets this far on purpose: a
 	// guess at a view starts no fetch.
 	b.restartHeldFiles(id)
-	return b.openAgent(id, false)
+	view, err := b.openAgent(id, false)
+	// A sender can reclaim the chat between listing and opening it. If the
+	// list already shows that hold, a peer without a local copy gets the
+	// same refusal as a peer that lost the race during the take.
+	if handoff && isWireCode(err, appwire.CodeNotFound) {
+		if row, ok := b.chats.rowFor(id); ok && !row.Here && row.LocalAgent == "" && row.Status == string(chatlist.Running) {
+			return appwire.Agent{}, appLocationRefusal(chatLocation(row))
+		}
+	}
+	return view, err
 }
 
 // rowFor is the last listed row for an agent id or a shared chat's cell id.

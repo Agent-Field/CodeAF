@@ -220,6 +220,17 @@ func TestIdleRelease_C2_C7_AppRunningAndQueuedWorkKeepTheLiveHold(t *testing.T) 
 	if row.CanOpen || !row.CanTake || row.Here {
 		t.Fatalf("C7 running chat lost its explicit Move here choice: %+v", row)
 	}
+	// The peer has already seen the new hold. This is the other ordering of
+	// the C12 race, where the sender wins before the peer tries to open.
+	_, refusal := peer.w.call("agents.open", map[string]any{"id": f.agent.ID})
+	if refusal == nil || refusal.Code != appwire.CodeConflict {
+		t.Fatalf("C7 opening a chat held elsewhere: %v", refusal)
+	}
+	detail, err := json.Marshal(refusal.Detail)
+	var held appwire.HeldElsewhere
+	if err != nil || json.Unmarshal(detail, &held) != nil || held.Kind != "held_elsewhere" || held.Holder == nil || held.Holder.ID != f.own.Device.ID() {
+		t.Fatalf("C7 expected the current holder, got %s", detail)
+	}
 	after, err := f.own.Dir.Cell(t.Context(), f.agent.ID)
 	if err != nil || after.Cell.Lease.Device != before.Cell.Lease.Device || after.Cell.Lease.Fence != before.Cell.Lease.Fence {
 		t.Fatalf("C7 watching took ownership: %+v, %v", after, err)
