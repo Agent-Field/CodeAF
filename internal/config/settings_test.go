@@ -380,6 +380,7 @@ func TestSettingEditorsRefuseNonsenseInPlainLanguage(t *testing.T) {
 func TestAfiMailTriageRequiresOptInAndHonorsBooleanEnvironmentPins(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CODEAF_HOME", dir)
+	t.Setenv(ProfileDirEnv, dir)
 	t.Setenv("CODEAF_AFI_BRAIN", "")
 	t.Setenv(env.Legacy(AfiMailTriageEnv), "on")
 	row, ok := registry(t, dir).Row("afi.mail_triage")
@@ -440,6 +441,7 @@ func TestAfiMailTriageRequiresOptInAndHonorsBooleanEnvironmentPins(t *testing.T)
 func TestRemoteControlIsOffByDefaultAndTheEnvironmentOverridesTheRow(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CODEAF_HOME", dir)
+	t.Setenv(ProfileDirEnv, dir)
 	t.Setenv("CODEAF_REMOTE_CONTROL", "")
 
 	rows := registry(t, dir)
