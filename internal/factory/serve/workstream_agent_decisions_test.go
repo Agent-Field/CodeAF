@@ -50,6 +50,13 @@ func TestServerAgentDoorAnswersTheDecisionCheck(t *testing.T) {
 				t.Fatalf("ws_task_conflict: %v", err)
 			}
 		}
+		// An in-flight response can still ask to finish after the decision check paused the task.
+		for _, state := range []string{"running", "done"} {
+			patch := json.RawMessage(`{"task":"` + task + `","state":"` + state + `","handoff":"Drafted the updated announcement."}`)
+			if _, err := d.Work(ctx, "ws_task_update", patch); err == nil || !strings.Contains(err.Error(), "decision") {
+				t.Errorf("agent moving a paused task to %s with a decision pending: %v", state, err)
+			}
+		}
 		if _, err := d.Work(ctx, "ws_task_conflict", json.RawMessage(`{"task":"`+task+`","decision":"nope","why":"x"}`)); err == nil {
 			t.Fatal("a decision the workstream does not keep raised an Ask")
 		}

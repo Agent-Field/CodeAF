@@ -710,6 +710,12 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if t.Rev != rev {
 			return store.ErrTaskStale
 		}
+		// A late agent response can arrive after the decision check paused the task.
+		// Check the stored questions here, since a reader may only see a subset.
+		if byAgent && p.State != nil && (*p.State == factory.TaskRunning || *p.State == factory.TaskDone) &&
+			slices.ContainsFunc(factory.OpenAsks(t), func(ask factory.TaskAsk) bool { return ask.Against != nil }) {
+			return factory.TaskRefused("wait for the pending decision before resuming or finishing this task")
+		}
 		if t.RetryActive && p.State != nil && *p.State == factory.TaskRunning && !byAfi {
 			return errTaskBusy
 		}
