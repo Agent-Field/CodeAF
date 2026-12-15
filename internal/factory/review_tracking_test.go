@@ -155,3 +155,58 @@ func TestReopenedReviewThreadIsActionableWithoutCreatingWorkOnResolution(t *test
 		t.Fatal("reopened unresolved thread was missed")
 	}
 }
+
+func TestFollowPRWaitsForOrdinaryChecksButNotCLAWhenCIHasFailed(t *testing.T) {
+	it := trackedJob()
+	pr := it.PullRequest
+	pr.FeedbackItems, pr.Feedback = nil, ""
+	pr.Problems = []PRReadProblem{{Area: "review policy", Summary: "Policy unavailable"}}
+	pr.Checks = PRChecks{Failed: 1, Pending: 2}
+	pr.CheckRuns = []CheckRun{
+		{Name: "light gate", State: "failure"},
+		{Name: "license/cla", State: "in_progress", URL: "https://cla-assistant.io/org/repo"},
+		{Name: "tests", State: "in_progress"},
+	}
+	now := time.Now()
+	QueueCIFollowUp(&it, now)
+	if it.State != StateShipped || it.FollowUp.Attempt != 0 {
+		t.Fatal("started repair before ordinary CI settled")
+	}
+	pr.CheckRuns[2].State = "success"
+	pr.Checks.Pending, pr.Checks.Passed = 1, 1
+	QueueCIFollowUp(&it, now)
+	if it.State != StateQueued || it.FollowUp.Attempt != 1 {
+		t.Fatalf("failed CI behind pending agreement: %s, attempts %d", it.State, it.FollowUp.Attempt)
+	}
+	if pr.Checks.Pending != 1 || it.FollowUp.Monitoring == "" {
+		t.Fatal("lost pending agreement or incomplete monitoring")
+	}
+}
+
+func TestFailedCIWaitsForUnconfirmedPendingChecks(t *testing.T) {
+	for _, mode := range []string{"different source", "partial read", "missing run"} {
+		t.Run(mode, func(t *testing.T) {
+			it := trackedJob()
+			pr := it.PullRequest
+			pr.FeedbackItems, pr.Feedback = nil, ""
+			pr.Checks.Failed = 1
+			pr.CheckRuns = []CheckRun{
+				{Name: "light gate", State: "failure"},
+				{Name: "license/cla", State: "pending", URL: "https://cla-assistant.io/org/repo"},
+			}
+			switch mode {
+			case "different source":
+				pr.CheckRuns[1].URL = "https://example.org/tests"
+			case "partial read":
+				pr.ChecksRead = false
+				pr.Problems = []PRReadProblem{{Area: "checks", Code: "access_denied"}}
+			case "missing run":
+				pr.Checks.Pending++
+			}
+			QueueCIFollowUp(&it, time.Now())
+			if it.State != StateShipped || it.FollowUp.Attempt != 0 {
+				t.Fatal("started repair with an unconfirmed pending check")
+			}
+		})
+	}
+}

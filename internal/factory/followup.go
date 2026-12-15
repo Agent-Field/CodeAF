@@ -360,7 +360,7 @@ func QueueCIFollowUp(it *Item, now time.Time) bool {
 		it.Stream.Phases[i].State, it.Stream.Phases[i].Note = PhaseWaiting, reason
 		return true
 	}
-	if !needs && (pr.Checks.Pending > 0 || (!pr.ChecksRead && !repairablePartialChecks(pr))) {
+	if !needs && waitForRepairChecks(pr) {
 		reason := PRWaitingWords(pr)
 		if f.State != "watching" || f.Reason != reason {
 			f.State, f.Reason = "watching", reason

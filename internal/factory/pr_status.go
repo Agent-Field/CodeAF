@@ -46,3 +46,24 @@ func PRWaitingWords(pr *PullRequest) string {
 	}
 	return "Checks passed. Watching review feedback and conflicts; awaiting your merge."
 }
+
+// Wait for ordinary CI to settle so one repair can address all failures.
+// A pending agreement still blocks merge, but cannot contribute a code failure.
+func waitForRepairChecks(pr *PullRequest) bool {
+	if !pr.ChecksRead {
+		return pr.Checks.Pending > 0 || !repairablePartialChecks(pr)
+	}
+	if pr.Checks.Pending == 0 {
+		return false
+	}
+	if !PRHasRepairableCheckFailure(pr) {
+		return true
+	}
+	external := 0
+	for _, c := range pr.CheckRuns {
+		if ExternalPRCheck(c) && (c.State == "pending" || c.State == "in_progress") {
+			external++
+		}
+	}
+	return external != pr.Checks.Pending
+}
