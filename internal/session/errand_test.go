@@ -10,6 +10,7 @@ import (
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/crewroute"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
@@ -379,5 +380,32 @@ func TestAnErrandOnAStoppedTaskIsOverBudgetOnlyForItsSpend(t *testing.T) {
 	}
 	if why := a.errandFailure(t.Context(), crewStopped{action: "no crew route answered", cause: errors.New("503 from every route")}, nil); why != ErrandModelFailed {
 		t.Fatalf("a seat out of routes answers %q", why)
+	}
+}
+
+func TestProjectDraftErrandRequestsOnlyTheAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		purpose, effort string
+		want            provider.Effort
+	}{
+		{"afi_project_draft", "", provider.EffortOff},
+		{"afi_project_draft", "low", provider.EffortLow},
+		{"afi_fill_form", "", provider.EffortNone},
+	} {
+		t.Run(tc.purpose+tc.effort, func(t *testing.T) {
+			c := &replyCompleter{answer: func(ctx context.Context, _ []ai.Message, req ai.Request) (*ai.Response, error) {
+				if got := provider.ReasoningEffortFrom(ctx); got != tc.want {
+					t.Errorf("effort=%q, want %q", got, tc.want)
+				}
+				return textResponse(`{"name":"Release checklist","purpose":"Check releases."}`), nil
+			}}
+			a, _ := newTestAgent(t, c, func(cfg *Config) { cfg.OneModel = true })
+			ask := errandAsk(tc.purpose)
+			ask.Effort = tc.effort
+			got, err := a.RunErrand(t.Context(), ask)
+			if err != nil || got.Text == "" {
+				t.Fatalf("project draft: %v %v", got.Reason, err)
+			}
+		})
 	}
 }
