@@ -542,6 +542,22 @@ func ConflictAsk(t WorkstreamTask, d WorkstreamDecision, why string, by TaskEven
 	}
 }
 
+// BypassesPendingDecision reports whether p would end a decision pause or
+// replace its question. A person's restart can leave old questions on a task
+// that no longer waits for an answer.
+func BypassesPendingDecision(t WorkstreamTask, p TaskPatch) bool {
+	if t.State != TaskNeeds {
+		return false
+	}
+	leavesPause := p.TakeBack || (p.State != nil && *p.State != t.State)
+	if t.Ask != nil && t.Ask.Against != nil {
+		// Older tasks keep the conflict in the owner's slot. ApplyPatch
+		// routes a new question for another decider to a separate Ask.
+		return leavesPause || p.ClearAsk || askToDecider(t, p).Ask != nil
+	}
+	return leavesPause && slices.ContainsFunc(t.Asks, func(ask TaskAsk) bool { return ask.Against != nil })
+}
+
 // RaiseConflict pauses t on the conflict Ask for decision d: the task waits
 // on whoever made it, and its thread says so. A done task is not reopened
 // here (the check runs before work is called done); a task that already
