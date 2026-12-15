@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,9 +19,13 @@ type checkTransport func(*http.Request) (*http.Response, error)
 
 func (f checkTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// Check permissions and rate pauses outlive individual test fixtures.
+var checkHostID atomic.Uint64
+
 func TestFollowingPRCheckAccess(t *testing.T) {
 	for _, mode := range []string{"neither", "statuses", "statuses failing", "check runs only", "checks", "limited"} {
-		t.Run(mode, func(t *testing.T) {
+		exercise := func(t *testing.T, mode string) {
+			t.Helper()
 			calls := map[string]int{}
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls[r.URL.Path]++
@@ -75,7 +80,8 @@ func TestFollowingPRCheckAccess(t *testing.T) {
 				handler.ServeHTTP(w, r)
 				return w.Result(), nil
 			})
-			api := forge.NewClient(t.Name()).WithBaseURL("http://github.test").WithHTTPClient(&http.Client{Transport: transport}).WithSleep(func(context.Context, time.Duration) error { return nil })
+			baseURL := fmt.Sprintf("http://checks-%d.test", checkHostID.Add(1))
+			api := forge.NewClient(t.Name()).WithBaseURL(baseURL).WithHTTPClient(&http.Client{Transport: transport}).WithSleep(func(context.Context, time.Duration) error { return nil })
 			src := New(api, nil, nil)
 			st := openStore(t)
 			var jobs []int
@@ -147,7 +153,7 @@ func TestFollowingPRCheckAccess(t *testing.T) {
 			}
 			if mode == "neither" {
 				mode = "checks"
-				restored := forge.NewClient(t.Name() + "-restored").WithBaseURL("http://github.test").WithHTTPClient(&http.Client{Transport: transport})
+				restored := forge.NewClient(t.Name() + "-restored").WithBaseURL(baseURL).WithHTTPClient(&http.Client{Transport: transport})
 				if err := followOpened(context.Background(), New(restored, nil, nil), st); err != nil {
 					t.Fatal(err)
 				}
@@ -166,6 +172,13 @@ func TestFollowingPRCheckAccess(t *testing.T) {
 						t.Fatalf("recovery repeated warning: %d", warnings)
 					}
 				}
+			}
+		}
+		t.Run(mode, func(t *testing.T) {
+			exercise(t, mode)
+			// A fresh transport must see its own probes even when the test name repeats.
+			if mode == "neither" {
+				exercise(t, mode)
 			}
 		})
 	}
