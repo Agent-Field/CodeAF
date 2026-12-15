@@ -4144,6 +4144,30 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 	}
 }
 
+// The retired crew rows, asked in a person's own words. Both questions used to
+// land on pages that named the row without explaining it; the answers live in
+// the crew section under the retired rows' own words, so the probe pins the
+// exact section rather than just the page.
+func TestTheRetiredCrewRowQuestionsReachTheirOwnSections(t *testing.T) {
+	for _, probe := range []struct{ question, page, title string }{
+		{"what does model family mean", "models-and-cost", "The model family row"},
+		{"what does picked from learn mean", "models-and-cost", "Picked from table, catalog or learn"},
+	} {
+		found := Chat().Search(probe.question, DefaultResults)
+		reached := false
+		where := make([]string, 0, len(found))
+		for _, section := range found {
+			where = append(where, section.Page+" · "+section.Title)
+			if section.Page == probe.page && strings.Contains(section.Title, probe.title) {
+				reached = true
+			}
+		}
+		if !reached {
+			t.Errorf("%q does not reach %s · %q; it reached %v", probe.question, probe.page, probe.title, where)
+		}
+	}
+}
+
 // Contract M1: The exact question reaches the recovery steps, and the refresh
 // section explains how a picker request fits with the ordinary cache interval.
 func TestNewRepositoryInAddReposHelp(t *testing.T) {
