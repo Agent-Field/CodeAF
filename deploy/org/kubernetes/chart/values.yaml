@@ -4,7 +4,10 @@ tag: dev
 pullPolicy: IfNotPresent
 # Full image references (including a tag or digest) override registry/tag per image.
 images: {codeaf: '', agentfield: '', swe-af: '', pr-af: '', modelstub: '', gitstub: ''}
+imagePullSecrets: []
 existingSecret: codeaf-org
+org:
+  enabled: true
 storageClass: '' # Empty selects the cluster default; existing PVCs are never migrated.
 # Requests are scheduling reservations; limits bound each pod's CPU/memory usage.
 resources:
@@ -18,17 +21,21 @@ codeaf:
   orgName: codeaf organization
   trustedProxies: '' # Comma-separated CIDRs of proxies that set X-Forwarded-For.
   env: {}
+  secretEnv: {}
 agentfield:
   replicas: 1
   # Mounted YAML is a first-class control-plane configuration surface. No secrets here.
   config: {}
   env: {}
+  secretEnv: {}
 relay:
   replicas: 1
   env: {}
+  secretEnv: {}
 runner:
   replicas: 1
   env: {}
+  secretEnv: {}
   # A factory step runs only under the whole fence: Landlock AND user namespaces (README "Runners
   # and the fence"). RuntimeDefault refuses user namespaces, so every step is refused until the
   # runner's nodes have Landlock and this profile allows user namespaces (Unconfined, or a
@@ -45,17 +52,21 @@ sweAf:
   gomaxprocs: 2
   maxConcurrent: 2 # AFORGE_MAX_CONCURRENT; legacy-name: upstream runtime identifier.
   env: {}
+  secretEnv: {}
 prAf:
   replicas: 1
   env: {}
+  secretEnv: {}
 sessionhost:
   enabled: false
   replicas: 1
   env: {}
+  secretEnv: {}
 stub:
   enabled: false
   git: {enabled: false}
   env: {}
+  secretEnv: {}
 networkPolicy:
   enabled: true
   # Add non-RFC1918 Pod/Service CIDRs here. Internet rules exclude private networks.

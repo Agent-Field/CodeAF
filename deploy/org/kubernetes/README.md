@@ -261,13 +261,16 @@ a pinned image tag, per-image references and service resources.
 | --- | --- |
 | `registry`, `tag` | `agentfield`, `dev`, matching `images.env`. Pin a published **12-character commit tag** for deployments you keep. |
 | `images` | Full image reference per image: codeaf, agentfield, swe-af, pr-af, modelstub, gitstub. Server/runner/relay/sessionhost share the codeaf image. |
+| `imagePullSecrets` | Empty list. Registry pull secret names (strings or `{name: ...}`) attached to every pod spec the chart creates. |
 | `pullPolicy` | `IfNotPresent`; use `Always` when deliberately following mutable `dev`. |
 | `existingSecret` | One existing Secret, default `codeaf-org`; the chart never creates secrets. |
+| `org.enabled` | `true`. Set `false` for AgentField-only mode (omits codeaf, relay, runner, swe-af, pr-af, sessionhost and stubs). |
 | `storageClass`, `persistence.size` | Cluster default / 5 Gi per stateful pod; local 1 Gi with local-path, GKE standard-rwo. Existing claims are not migrated. |
 | `resources` | Default requests 50m/96 Mi, limits 2 CPU/1 Gi. Local 25m/64 Mi, 2 CPU/768 Mi. Each service can override `resources` and `storageSize`. |
 | `codeaf.publicUrl` | Public HTTPS URL (no path); its authority sets `CODEAF_PUBLIC_DOMAIN`. Empty locally. |
 | `codeaf.orgName`, `relayUrl`, `trustedProxies` | Organization name, public relay URL and proxy CIDRs. Relay needs its own hostname, never a path prefix. |
 | `<service>.env` | Non-secret compose environment overrides. YAML names are `sweAf`/`prAf`; the remaining service names are unchanged. Dedicated values take precedence where provided. |
+| `<service>.secretEnv` | Empty map. Reference extra Kubernetes Secret keys as env vars (`{ENV_NAME: {key, name, optional}}`; `name` defaults to `existingSecret`, `optional` to `false`). Collisions with chart-managed env vars are refused. |
 | `agentfield.config` | Non-secret YAML mounted at `/etc/agentfield/agentfield.yaml`. Storage env remains local SQLite/Bolt; this recipe does not deploy PostgreSQL. |
 | `<service>.replicas` | One by default. Five singleton services reject values above one. Runners have distinct pod-derived IDs and PVCs. |
 | `sweAf.multiInstance` | False; multiple replicas require explicit true **and** an AgentField control plane with node instances. Today's second swe-planner replaces the first node link. |
@@ -291,6 +294,24 @@ also generates the factory token and gitstub access. Optional keys include
 provider keys; runner/SWE/PR receive their own Factory model-door access instead.
 Sessionhost receives only its shared hosted secret. In stub mode, the model door
 uses a generated service access as its dummy upstream key, never a real provider key.
+
+Each workload also accepts `<service>.secretEnv` to reference extra secret keys as env vars (`valueFrom.secretKeyRef`) without putting credentials in Helm values. Each entry maps an uppercase `ENV_NAME` to `{key, name, optional}`, where `name` defaults to `existingSecret` and `optional` defaults to `false`; colliding with an env var already set by the chart fails rendering.
+
+## AgentField-only mode
+
+Set `org.enabled=false` to deploy only AgentField without `codeaf`, `relay`,
+`runner`, `swe-af`, `pr-af`, `sessionhost` or the stubs:
+
+```sh
+helm upgrade --install codeaf-org deploy/org/kubernetes/chart -n codeaf-org \
+  --set org.enabled=false \
+  --set existingSecret=codeaf-org
+```
+
+When `org.enabled=false`, none of the organization workloads, Services, NetworkPolicies, Ingresses, BackendConfigs or
+ManagedCertificates render, and `existingSecret` only needs `AGENTFIELD_API_KEY`.
+In Terraform (`existing-cluster`, `gke/cluster`, and `gke/app`), set `org_enabled = false`; `public_url` and
+`relay_url` are optional in that mode.
 
 ## Singletons, security and process limits
 

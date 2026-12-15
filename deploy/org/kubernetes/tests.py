@@ -109,7 +109,100 @@ def test():
         assert out.returncode and 'only the runner' in out.stderr, (key, out.stderr)
     for mode in ('none', 'nodePort', 'loadBalancer', 'ingress'):
         render('--set', f'expose.type={mode}')
-    print('PASS chart: compose environment parity, secrets, storage, identities, fencing, runner placement, policies, refusals and all values')
+    test_image_pull_secrets()
+    test_agentfield_only()
+    test_secret_env()
+    print('PASS chart: compose environment parity, secrets, storage, identities, fencing, runner placement, policies, refusals, pull secrets, agentfield-only, secretEnv and all values')
+
+def test_image_pull_secrets():
+    # imagePullSecrets appears on every pod spec when set, and nowhere when empty.
+    default_pods = [d['spec']['template']['spec'] for d in render() if d and d['kind'] in ('StatefulSet', 'Deployment')]
+    assert default_pods and all('imagePullSecrets' not in pod for pod in default_pods)
+
+    for pull_arg in ('imagePullSecrets[0].name=registry-pull', 'imagePullSecrets[0]=registry-pull'):
+        docs = render('--set', f'{pull_arg},stub.enabled=true,stub.git.enabled=true,sessionhost.enabled=true')
+        workloads = {d['metadata']['name']: d['spec']['template']['spec'] for d in docs if d and d['kind'] in ('StatefulSet', 'Deployment')}
+        assert {'agentfield', 'codeaf', 'relay', 'runner', 'swe-af', 'pr-af', 'sessionhost', 'modelstub', 'gitstub'} == set(workloads)
+        for name, pod in workloads.items():
+            assert pod.get('imagePullSecrets') == [{'name': 'registry-pull'}], (pull_arg, name, pod.get('imagePullSecrets'))
+
+def test_agentfield_only():
+    # org.enabled=false renders only agentfield (plus its networkpolicy/service/expose if enabled) and passes schema.
+    subprocess.run(['helm', 'lint', str(ROOT / 'chart'), '--set', 'org.enabled=false'], check=True)
+    docs = render('--set', 'org.enabled=false,stub.enabled=true,stub.git.enabled=true,sessionhost.enabled=true')
+    by_kind = {}
+    for d in docs:
+        if d:
+            by_kind.setdefault(d['kind'], set()).add(d['metadata']['name'])
+    assert by_kind == {
+        'StatefulSet': {'agentfield'},
+        'Service': {'agentfield'},
+        'NetworkPolicy': {'agentfield'},
+        'ConfigMap': {'agentfield-config'},
+    }, by_kind
+    af_pod = next(d['spec']['template']['spec'] for d in docs if d and d['kind'] == 'StatefulSet')
+    secret_keys = {e['valueFrom']['secretKeyRef']['key'] for e in af_pod['containers'][0]['env'] if 'secretKeyRef' in e.get('valueFrom', {})}
+    assert secret_keys == {'AGENTFIELD_API_KEY'}, secret_keys
+    af_policy = next(d['spec'] for d in docs if d and d['kind'] == 'NetworkPolicy')
+    assert not af_policy.get('ingress'), af_policy
+    assert af_policy['egress'] == [{'ports': [{'protocol': 'UDP', 'port': 53}, {'protocol': 'TCP', 'port': 53}]}], af_policy
+
+    # Even with GKE values (codeaf/relay expose enabled by default), org.enabled=false emits no org Ingress/BackendConfig/ManagedCertificate.
+    gke_only = render('-f', str(ROOT / 'chart/values-gke.yaml'), '--set', 'org.enabled=false,expose.agentfield.enabled=true')
+    gke_kinds = {}
+    for d in gke_only:
+        if d:
+            gke_kinds.setdefault(d['kind'], set()).add(d['metadata']['name'])
+    assert gke_kinds == {
+        'StatefulSet': {'agentfield'},
+        'Service': {'agentfield'},
+        'Ingress': {'agentfield'},
+        'NetworkPolicy': {'agentfield'},
+        'ConfigMap': {'agentfield-config'},
+    }, gke_kinds
+    af_exposed_policy = next(d['spec'] for d in gke_only if d and d['kind'] == 'NetworkPolicy')
+    assert {'ports': [{'protocol': 'TCP', 'port': 8080}]} in af_exposed_policy['ingress'], af_exposed_policy
+
+def test_secret_env():
+    # Per-workload secretEnv: default existingSecret, explicit secret name, optional flag, collision and schema refusals.
+    docs = render(
+        '--set', 'agentfield.secretEnv.EXTRA_DEFAULT_SECRET.key=MY_KEY',
+        '--set', 'agentfield.secretEnv.EXTRA_OTHER_SECRET.key=OTHER_KEY',
+        '--set', 'agentfield.secretEnv.EXTRA_OTHER_SECRET.name=other-secret',
+        '--set', 'agentfield.secretEnv.EXTRA_OTHER_SECRET.optional=true',
+        '--set', 'codeaf.secretEnv.EXTRA_ORG_TOKEN.key=ORG_EXTRA_KEY',
+        '--set', 'codeaf.secretEnv.EXTRA_ORG_TOKEN.name=extra-secret',
+    )
+    workloads = {d['metadata']['name']: d for d in docs if d and d['kind'] in ('StatefulSet', 'Deployment')}
+    af_env = {e['name']: e for e in workloads['agentfield']['spec']['template']['spec']['containers'][0]['env']}
+    assert af_env['EXTRA_DEFAULT_SECRET']['valueFrom']['secretKeyRef'] == {
+        'name': 'codeaf-org', 'key': 'MY_KEY', 'optional': False
+    }
+    assert af_env['EXTRA_OTHER_SECRET']['valueFrom']['secretKeyRef'] == {
+        'name': 'other-secret', 'key': 'OTHER_KEY', 'optional': True
+    }
+    codeaf_env = {e['name']: e for e in workloads['codeaf']['spec']['template']['spec']['containers'][0]['env']}
+    assert codeaf_env['EXTRA_ORG_TOKEN']['valueFrom']['secretKeyRef'] == {
+        'name': 'extra-secret', 'key': 'ORG_EXTRA_KEY', 'optional': False
+    }
+
+    # Collision with plain env or chart-managed secret env is refused.
+    for collision in ('agentfield.secretEnv.AGENTFIELD_PORT.key=X',
+                      'agentfield.secretEnv.AGENTFIELD_API_KEY.key=X',
+                      'codeaf.secretEnv.CODEAF_SERVER_KEY.key=X',
+                      'codeaf.secretEnv.CODEAF_ORG_NAME.key=X'):
+        out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), '--set', collision],
+                             capture_output=True, text=True)
+        assert out.returncode and 'collides' in out.stderr, (collision, out.stderr)
+
+    # Bad env name or missing key is refused by values.schema.json.
+    for bad in ('agentfield.secretEnv.bad-name.key=X',
+                'agentfield.secretEnv.lower_name.key=X',
+                'agentfield.secretEnv.1STARTS_WITH_DIGIT.key=X',
+                'agentfield.secretEnv.MISSING_KEY.name=other'):
+        out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), '--set', bad],
+                             capture_output=True, text=True)
+        assert out.returncode, (bad, out.stderr)
 
 def refused(*args):
     out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), *args], capture_output=True, text=True)

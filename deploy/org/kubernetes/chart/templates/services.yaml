@@ -1,9 +1,10 @@
 {{- $root := . -}}
 {{- range $name, $port := dict "agentfield" 8080 "codeaf" 8787 "relay" 8788 "runner" 0 "swe-af" 8005 "pr-af" 8007 "sessionhost" 8790 "modelstub" 8890 "gitstub" 8891 -}}
-{{- $enabled := true -}}
-{{- if eq $name "sessionhost" }}{{ $enabled = $root.Values.sessionhost.enabled }}{{ end -}}
-{{- if eq $name "modelstub" }}{{ $enabled = $root.Values.stub.enabled }}{{ end -}}
-{{- if eq $name "gitstub" }}{{ $enabled = and $root.Values.stub.enabled $root.Values.stub.git.enabled }}{{ end -}}
+{{- $enabled := $root.Values.org.enabled -}}
+{{- if eq $name "agentfield" }}{{ $enabled = true }}{{ end -}}
+{{- if eq $name "sessionhost" }}{{ $enabled = and $root.Values.org.enabled $root.Values.sessionhost.enabled }}{{ end -}}
+{{- if eq $name "modelstub" }}{{ $enabled = and $root.Values.org.enabled $root.Values.stub.enabled }}{{ end -}}
+{{- if eq $name "gitstub" }}{{ $enabled = and $root.Values.org.enabled $root.Values.stub.enabled $root.Values.stub.git.enabled }}{{ end -}}
 {{- if $enabled -}}
 {{- $expose := index $root.Values.expose $name | default dict -}}
 {{- $mode := ternary (default $root.Values.expose.type $expose.type) "none" (default false $expose.enabled) -}}

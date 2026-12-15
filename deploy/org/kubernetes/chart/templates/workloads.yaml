@@ -2,10 +2,11 @@
 {{- $defs := .Files.Get "files/workloads.yaml" | fromYaml -}}
 {{- range $name, $def := $defs -}}
 {{- $v := index $root.Values $def.valueKey -}}
-{{- $enabled := true -}}
-{{- if eq $name "sessionhost" }}{{ $enabled = $v.enabled }}{{ end -}}
-{{- if eq $name "modelstub" }}{{ $enabled = $v.enabled }}{{ end -}}
-{{- if eq $name "gitstub" }}{{ $enabled = and $v.enabled $v.git.enabled }}{{ end -}}
+{{- $enabled := $root.Values.org.enabled -}}
+{{- if eq $name "agentfield" }}{{ $enabled = true }}{{ end -}}
+{{- if eq $name "sessionhost" }}{{ $enabled = and $root.Values.org.enabled $v.enabled }}{{ end -}}
+{{- if eq $name "modelstub" }}{{ $enabled = and $root.Values.org.enabled $v.enabled }}{{ end -}}
+{{- if eq $name "gitstub" }}{{ $enabled = and $root.Values.org.enabled $v.enabled $v.git.enabled }}{{ end -}}
 {{- $replicas := int (default 1 $v.replicas) -}}
 {{- if and (has $name (list "codeaf" "agentfield" "relay" "sessionhost" "pr-af")) (gt $replicas 1) -}}
 {{- fail (printf "%s is a singleton: local disk state and process-local ownership/admission require one replica; shared disks do not provide HA" $name) -}}
@@ -54,6 +55,11 @@
 {{- if eq $name "pr-af" }}{{ $_ := set $env "PR_AF_MODEL" "stub/scripted" }}{{ end -}}
 {{- if eq $name "sessionhost" }}{{ $_ := set $env "CODEAF_SESSIONHOST_MODEL" "stub/scripted" }}{{ end -}}
 {{- end }}
+{{- range $key, $ref := $v.secretEnv -}}
+{{- if or (hasKey $env $key) (hasKey $def.secrets $key) -}}
+{{- fail (printf "%s.secretEnv.%s collides with an environment variable already set for %s" $def.valueKey $key $name) -}}
+{{- end -}}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: {{ if $def.mount }}StatefulSet{{ else }}Deployment{{ end }}
@@ -81,6 +87,9 @@ spec:
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
+      {{- with $root.Values.imagePullSecrets }}
+      {{- include "org.imagePullSecrets" $root | nindent 6 }}
+      {{- end }}
       {{- with $v.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -138,6 +147,14 @@ spec:
                   key: {{ $source }}
                   {{- end }}
                   optional: {{ not (has $source (list "AGENTFIELD_API_KEY" "CODEAF_SERVER_KEY" "CODEAF_FACTORY_RUNNER_MODEL_TOKEN" "CODEAF_FACTORY_SWEAF_MODEL_TOKEN" "CODEAF_FACTORY_PRAF_MODEL_TOKEN" "CODEAF_HOSTED_SECRET" "GITSTUB_TOKEN")) }}
+            {{- end }}
+            {{- range $key, $ref := $v.secretEnv }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ default $root.Values.existingSecret $ref.name }}
+                  key: {{ $ref.key }}
+                  optional: {{ default false $ref.optional }}
             {{- end }}
           {{- if $def.port }}
           ports:
