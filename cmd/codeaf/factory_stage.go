@@ -172,7 +172,6 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	// its commands carry the step's marker, which a dev server keeps however
 	// it detaches (`npm run dev &`, nohup, setsid).
 	marker := processgroup.NewMarker()
-	cfg.Seat = factoryStepSeat(cfg.Seat, spec, marker)
 	cfg.AutomaticModels = spec.AutomaticModels
 	var retryModel string
 	if spec.Item.Stream != nil {
@@ -245,10 +244,7 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	if cfg.ApprovalPolicy, cfg.Guardian, err = gate.Build(cfg.ApprovalPosture); err != nil {
 		return nil, err
 	}
-	// NO DESIGNER, NO CARDS, NO ADAPTIVE RUNS: each of those reaches a person
-	// through a lane, and this conversation has no person on any lane.
-	cfg, open := v3Shape(cfg, v3Lanes{})
-	agent, cfg, _, err := openV3Agent(cfg, where, open)
+	agent, cfg, err := openFactoryStageAgent(cfg, where, spec, marker)
 	if err != nil {
 		return nil, err
 	}
@@ -312,6 +308,16 @@ func (m stageMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) 
 	return c, nil
 }
 
+func openFactoryStageAgent(cfg session.Config, project string, spec factoryrun.ConversationSpec, marker string) (*session.Agent, session.Config, error) {
+	// A stage has no one to answer cards or steer adaptive runs.
+	cfg, open := v3Shape(cfg, v3Lanes{})
+	// Keep the step environment outermost so seating can move it to the
+	// selected cell without carrying over the parent's executor.
+	cfg.Seat = factoryStepSeat(cfg.Seat, spec, marker)
+	agent, cfg, _, err := openV3Agent(cfg, project, open)
+	return agent, cfg, err
+}
+
 func factoryStepSeat(seat executor.Seat, spec factoryrun.ConversationSpec, marker string) executor.Seat {
 	if seat == nil {
 		seat = executor.Host
@@ -326,7 +332,7 @@ func factoryStepSeat(seat executor.Seat, spec factoryrun.ConversationSpec, marke
 	if self, err := os.Executable(); err == nil {
 		env = append(env, stepCLIEnv+"="+self)
 	}
-	return executor.WithEnvironment(seat, env)
+	return executor.WithFactoryStepEnvironment(seat, env)
 }
 
 // stageConfig aims the launch's config at the stage's conversation: the

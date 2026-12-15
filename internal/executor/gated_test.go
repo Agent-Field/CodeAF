@@ -2,8 +2,28 @@ package executor
 
 import (
 	"errors"
+	"slices"
 	"testing"
 )
+
+func TestFactoryStepKeepsSelectedSeatOwnership(t *testing.T) {
+	refusal := &WorkRefusal{Line: "another computer continued this chat"}
+	selected := Gated(Host, func() error { return refusal })
+	parent := WithEnvironment(Host, []string{"PARENT=old"})
+	step := WithFactoryStepEnvironment(parent, []string{"STEP=current"})
+	seated := ReapplyFactoryStepEnvironment(step, selected)
+	for _, seat := range []Seat{seated, ForSetup(seated)} {
+		if err := CheckWork(seat); !errors.Is(err, refusal) {
+			t.Fatalf("selected seat's refusal = %v", err)
+		}
+		if got := SeatEnvironment(seat); !slices.Equal(got, []string{"STEP=current"}) {
+			t.Fatalf("step inherited the parent's environment: %v", got)
+		}
+	}
+	if got := ReapplyFactoryStepEnvironment(parent, nil); got != nil {
+		t.Fatal("ordinary chat kept a stale seat")
+	}
+}
 
 // C1/C6: user admission reads the existing viewer fact without the tool's
 // capture or relay work, and the setup form keeps the same refusal.

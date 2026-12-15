@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/env"
@@ -17,12 +18,33 @@ func WithEnvironment(seat Seat, environment []string) Seat {
 	if len(environment) == 0 {
 		return seat
 	}
-	return environmentSeat{Seat: seat, environment: append([]string(nil), environment...)}
+	return environmentSeat{Seat: seat, environment: slices.Clone(environment)}
+}
+
+// WithFactoryStepEnvironment marks the one layer that belongs to the step
+// even when opening its conversation selects a different cell.
+func WithFactoryStepEnvironment(seat Seat, environment []string) Seat {
+	return environmentSeat{Seat: seat, environment: slices.Clone(environment), factoryStep: true}
+}
+
+// ReapplyFactoryStepEnvironment keeps only the step's own layer. The selected
+// seat supplies all ownership checks and the parent seat is discarded.
+func ReapplyFactoryStepEnvironment(previous, selected Seat) Seat {
+	step, ok := previous.(environmentSeat)
+	if !ok || !step.factoryStep {
+		return selected
+	}
+	if selected == nil {
+		selected = Host
+	}
+	step.Seat = selected
+	return step
 }
 
 type environmentSeat struct {
 	Seat
 	environment []string
+	factoryStep bool
 }
 
 func (s environmentSeat) In(dir string) Runner {
