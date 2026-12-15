@@ -156,11 +156,13 @@ jobs:
       - name: The change is written down
         if: github.event_name == 'pull_request'
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
           PRNUM: ${{ github.event.pull_request.number }}
           ALLOW_EMPTY: ${{ contains(github.event.pull_request.labels.*.name, 'no-changelog') }}
         run: |
-          go run ./cmd/codeaf-changes check --pr "$PRNUM" --base "$BASE" --allow-empty="$ALLOW_EMPTY"
+          # The checkout is the merge of this pull request into the base as it is now, so HEAD^1 is that
+          # base. The recorded base sha is older once anything else merged, and measured from it the
+          # entries other pull requests added since would look like this one's.
+          go run ./cmd/codeaf-changes check --pr "$PRNUM" --base HEAD^1 --allow-empty="$ALLOW_EMPTY"
 
       # THE MANUAL LAW, ENFORCED HERE BECAUSE IT IS THE LAW AGENTS BREAK MOST.
       # A feature that ships without its page is a feature the running chat will

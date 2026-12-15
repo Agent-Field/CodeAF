@@ -84,3 +84,56 @@ func TestCheckPullRequest(t *testing.T) {
 	commit()
 	check([]string{"3115-field.md" + fix, "1199-name.md" + fix}, pr...)
 }
+
+// CI checks out the merge of the pull request into the base as it is now, so entries that reached the
+// base after the branch was cut are in that checkout too. Measured from the PR's recorded base they look
+// added by this PR; measured from the merge commit's first parent, only the PR's own entries are.
+func TestCheckPullRequestMergedIntoNewerBase(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "codeaf-changes.exe")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build checker: %v\n%s", err, out)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	dir := filepath.Join(root, defaultDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	commit := func(msg string) {
+		git("add", "--", defaultDir)
+		git("commit", "-qm", msg)
+	}
+	git("init", "-q", "-b", "dev")
+	write(t, dir, "82-old.md", good)
+	commit("old entry")
+	git("tag", "recorded-base")
+	git("checkout", "-q", "-b", "pr")
+	write(t, dir, "3121-mine.md", strings.Replace(good, "pr: 82", "pr: 3121", 1))
+	commit("this pull request")
+	git("checkout", "-q", "dev")
+	write(t, dir, "3119-other.md", strings.Replace(good, "pr: 82", "pr: 3119", 1))
+	commit("another pull request merged meanwhile")
+	git("checkout", "-q", "--detach", "dev")
+	git("merge", "-q", "--no-ff", "-m", "merge pr into dev", "pr")
+
+	check := func(base string) (string, error) {
+		cmd := exec.Command(bin, "check", "--pr", "3121", "--base", base)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	out, err := check("recorded-base")
+	if err == nil || !strings.Contains(out, "3119-other.md: rename the file to 3121-<slug>.md") {
+		t.Fatalf("from the recorded base, the newer base's entry should look added: err %v\n%s", err, out)
+	}
+	if out, err := check("HEAD^1"); err != nil {
+		t.Fatalf("from the merge commit's first parent, only this PR's entry counts: %v\n%s", err, out)
+	}
+}
