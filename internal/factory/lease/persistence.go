@@ -150,7 +150,7 @@ func (d *Desk) locked(change func(*document, time.Time) error) error {
 		return err
 	}
 	defer func() { _ = filelock.Unlock(lock) }()
-	doc, err := d.read()
+	doc, err := d.readLocked()
 	if err != nil {
 		return err
 	}
@@ -159,6 +159,27 @@ func (d *Desk) locked(change func(*document, time.Time) error) error {
 	err = change(&doc, now)
 	d.countRunnerTime(doc.track.ended, now)
 	return err
+}
+
+// readLocked checks the file under the cross-process lock. The usual
+// heartbeat reads only holds, which are values. Give each operation its
+// own slice so a failed write cannot change the next reader's answer.
+// Documents with signals or receipts have nested mutable state and take
+// the ordinary read path.
+func (d *Desk) readLocked() (document, error) {
+	info, err := os.Stat(d.Path())
+	if err == nil && sameFile(d.leaseFile, info) {
+		return document{Schema: schema, Leases: slices.Clone(d.leases)}, nil
+	}
+	d.leaseFile, d.leases = nil, nil
+	if os.IsNotExist(err) {
+		return document{Schema: schema}, nil
+	}
+	doc, err := d.read()
+	if err == nil && info != nil && doc.Receipts == nil && doc.Signals == nil && doc.Withdrawn == nil && doc.Stopped == nil {
+		d.leaseFile, d.leases = info, slices.Clone(doc.Leases)
+	}
+	return doc, err
 }
 
 func (d *Desk) read() (document, error) {

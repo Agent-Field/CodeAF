@@ -160,6 +160,9 @@ type Desk struct {
 	persist func(string, []byte) error
 	// queued is the floor as the last look read it ([Desk.floorQueue]).
 	queued queueCache
+	// Only locked operations use the last simple lease file.
+	leaseFile os.FileInfo
+	leases    []Lease
 }
 
 // Open holds no handles. Reading is deferred to each operation so a desk
@@ -915,11 +918,16 @@ func (l Lease) live(now time.Time) bool {
 }
 
 func (d *Desk) expire(doc *document, now time.Time) ([]Lease, error) {
+	if len(doc.Leases) == 0 {
+		return nil, nil
+	}
 	var expired, kept []Lease
 	// The timeout is shared by every hold. Read settings once per sweep,
 	// rather than once per live lease under the exclusive lock.
 	ttl := d.TTL()
-	for _, held := range append([]Lease(nil), doc.Leases...) {
+	// Releasing a hold edits doc.Leases. The desk already took a snapshot
+	// of the original holds for runner time before starting this sweep.
+	for _, held := range doc.track.was {
 		if !held.HeartbeatAt.IsZero() {
 			held.ExpiresAt = held.HeartbeatAt.Add(ttl)
 		}

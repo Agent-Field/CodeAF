@@ -261,7 +261,14 @@ func (h *Handler) autoPresses(it factory.Item) bool {
 // watchRewrite writes the job with nothing changed, so the store sets its
 // wait, offers and clocks again, and answers the job as saved.
 func (h *Handler) watchRewrite(id int) (factory.Item, bool) {
-	if err := h.config.Store.Annotate(id, func(*factory.Item) error { return nil }); err != nil {
+	if err := h.config.Store.Annotate(id, func(cur *factory.Item) error {
+		// Several requests can list the same missing wait at startup. Only
+		// the first one through the job lock needs to repair it.
+		if factory.WaitFault(*cur) == nil {
+			return errWatchMoved
+		}
+		return nil
+	}); err != nil && !errors.Is(err, errWatchMoved) {
 		return factory.Item{}, false
 	}
 	cur, err := h.config.Store.GetSaved(id)

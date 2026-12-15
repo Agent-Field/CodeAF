@@ -218,7 +218,7 @@ func (s *workerService) heard(id string, at time.Time) {
 		// to it. Last is what this process answers presence from, so it
 		// moves on every request. One write per interval records every
 		// row's heartbeat together.
-		if s.savedFile.IsZero() || !at.Before(s.savedFile.Add(presenceSaveEvery)) || !at.Before(row.persistedLast.Add(s.presenceSaveInterval())) {
+		if s.savedFile.IsZero() || !at.Before(s.savedFile.Add(presenceSaveEvery)) || s.presenceDue(row.persistedLast, at) {
 			if err := s.saveRegistry(); err != nil {
 				s.err = err
 			} else {
@@ -231,14 +231,19 @@ func (s *workerService) heard(id string, at time.Time) {
 
 // Persistence follows the configured silence window as well as the ordinary
 // write throttle, so a different slot's write cannot hide an old saved beat.
-func (s *workerService) presenceSaveInterval() time.Duration {
+func (s *workerService) presenceDue(saved, at time.Time) bool {
+	// A long poll often outlasts the ordinary save interval. A shorter
+	// configured timeout cannot change the decision in that case.
+	if !at.Before(saved.Add(presenceSaveEvery)) {
+		return true
+	}
 	timeout := lease.OfflineAfter
 	if s.st != nil {
 		if settings, err := s.st.RunnerSettings(); err == nil {
 			timeout = time.Duration(settings.RunnerTimeoutSeconds) * time.Second
 		}
 	}
-	return min(presenceSaveEvery, timeout/2)
+	return !at.Before(saved.Add(timeout / 2))
 }
 
 func requestWorker(r *http.Request) lease.Worker {

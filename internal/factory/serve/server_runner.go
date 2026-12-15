@@ -14,7 +14,6 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
-	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
 
 // ── THE ORGANIZATION'S SERVER RUNNER ───────────────────────────────────────
@@ -146,7 +145,7 @@ func (h *Handler) runnerGitHubAccess() (map[string]bool, error) {
 	// A nil member set means the link itself is active. Counted links
 	// instead retain exactly the people whose uses are still recorded.
 	links := sync.OnceValues(func() (map[string]map[string]bool, error) {
-		rows, err := tokens.Load(h.config.TokensPath)
+		rows, err := h.links.load(h.config.TokensPath)
 		if err != nil {
 			return nil, err
 		}

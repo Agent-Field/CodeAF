@@ -60,7 +60,7 @@ func TestIdleWorkerWaitsInsteadOfRepeatedlyPullingFinishedStore(t *testing.T) {
 	}
 }
 
-func attachIdleWorker(t *testing.T, h *Handler) api.WorkerAttached {
+func attachIdleWorker(t testing.TB, h *Handler) api.WorkerAttached {
 	t.Helper()
 	body, err := json.Marshal(api.WorkerAttach{Name: "idle", Handle: "sam"})
 	if err != nil {

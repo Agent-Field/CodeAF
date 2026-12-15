@@ -22,6 +22,8 @@ type machineRow struct {
 	// them, the one heard from last; held lets an announcement keep the job
 	// it named while the machine still holds it ([Handler.machineEvents]).
 	held []int
+	// offlineAt keeps the timer on the same timeout as this status.
+	offlineAt time.Time
 }
 
 // leases is the live holds, or none when this handler has no claims desk.
@@ -143,7 +145,8 @@ func (h *Handler) roster(now time.Time, leases []lease.Lease) []machineRow {
 			status = api.MachineBusy
 		}
 		out = append(out, machineRow{
-			Handle: got.handle,
+			Handle:    got.handle,
+			offlineAt: got.last.Add(limit),
 			Machine: api.Machine{
 				Name: got.name, OS: got.os, CodeafVersion: got.version,
 				Status: status, Job: got.job, LastHeartbeat: got.last,

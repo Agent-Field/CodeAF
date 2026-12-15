@@ -127,3 +127,33 @@ func TestIdlePullSeesPreservedMtimeEnqueue(t *testing.T) {
 		})
 	}
 }
+
+// A warm desk must still see another process's handback and a broken
+// replacement immediately, even if a caller edited its previous answer.
+func TestIdleLeaseReadsFollowOtherDesks(t *testing.T) {
+	f := setup(t)
+	f.add(t, factory.Item{Assignee: "sam"})
+	held, err := f.desk.Pull(worker("slot", "sam"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		live, err := f.desk.Live()
+		if err != nil || len(live) != 1 || live[0].ID != held.ID {
+			t.Fatalf("live leases %v, %v", live, err)
+		}
+		live[0].ID = "changed locally"
+	}
+	if err := f.open(t).HandBack(held.ID, held.Worker); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := f.desk.Live(); err != nil || len(live) != 0 {
+		t.Fatalf("after handback: %v, %v", live, err)
+	}
+	if err := os.WriteFile(f.desk.Path(), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.desk.Unheld(); err == nil {
+		t.Fatal("broken lease file treated as an empty desk")
+	}
+}

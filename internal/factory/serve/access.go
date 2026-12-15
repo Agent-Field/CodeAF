@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	gh "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/tokens"
 )
 
@@ -355,19 +358,47 @@ func (h *Handler) floorToken(token string) bool {
 	return h.sameSecret(h.config.AccessToken, got)
 }
 
-// tokenRows is the file named by TokensPath. A missing file is no rows. A
-// read or parse failure fails closed for those rows; the host token still
-// works. The file is small and read every time so two writes in one second
-// cannot hide a revoke behind a stale mtime.
+// tokenRows returns shared, read-only rows. A missing or unreadable file
+// grants no access through its rows. The host token still works.
 func (h *Handler) tokenRows() []tokens.Token {
-	if h.config.TokensPath == "" {
-		return nil
-	}
-	rows, err := tokens.Load(h.config.TokensPath)
-	if err != nil {
-		return nil
-	}
+	rows, _ := h.links.load(h.config.TokensPath)
 	return rows
+}
+
+type tokenCache struct {
+	mu   sync.Mutex
+	file os.FileInfo
+	rows []tokens.Token
+}
+
+// Check the file on every lookup, including within a request. A revoke
+// replaces it by rename. Only use the cache where FileStamp also includes
+// the change time, so an in-place edit with a restored mtime is visible.
+func (c *tokenCache) load(path string) ([]tokens.Token, error) {
+	if path == "" {
+		return nil, nil
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		return tokens.Load(path)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	info, err := os.Stat(path)
+	if err == nil && c.file != nil && os.SameFile(info, c.file) && store.FileStamp(info) == store.FileStamp(c.file) && info.Mode() == c.file.Mode() {
+		return c.rows, nil
+	}
+	c.file, c.rows = nil, nil
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tokens.Load(path)
+	if err == nil {
+		c.file, c.rows = info, rows
+	}
+	return rows, err
 }
 
 // sessionUsable is a cookie that has not reached its own expiry and, when it

@@ -4,7 +4,7 @@
 // secret is a different door and must not drop these rows. Every other access
 // token, including one minted by `codeaf factory token add`, is a row in
 // tokens.json beside that file. A row may name when it expires. The service
-// reads the file on each request, so revoke applies without a restart.
+// checks the file on each lookup, so revoke applies without a restart.
 package tokens
 
 import (
