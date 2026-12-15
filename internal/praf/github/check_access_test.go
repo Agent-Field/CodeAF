@@ -9,14 +9,19 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
+// Check permissions and rate pauses outlive individual test fixtures.
+var checkHostID atomic.Uint64
+
 func TestCheckPermissionsAreSharedPerRepositoryAndCredential(t *testing.T) {
 	now := holdReadCacheClock(t)
 	for _, denied := range []string{"check-runs", "status", "both"} {
-		t.Run(denied, func(t *testing.T) {
+		exercise := func(t *testing.T, denied string) {
+			t.Helper()
 			f, base := newCheckForge(t, func(w http.ResponseWriter, r *http.Request) {
 				area := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 				if area == denied || denied == "both" {
@@ -64,6 +69,13 @@ func TestCheckPermissionsAreSharedPerRepositoryAndCredential(t *testing.T) {
 			poll("one", "r", "a")
 			if n := f.calls(path); n != 3 {
 				t.Fatalf("expired permission did not probe: %d", n)
+			}
+		}
+		t.Run(denied, func(t *testing.T) {
+			exercise(t, denied)
+			// A fresh transport must see its own probes even when the test name repeats.
+			if denied == "both" {
+				exercise(t, denied)
 			}
 		})
 	}
@@ -182,7 +194,8 @@ func newCheckForge(t *testing.T, answer func(http.ResponseWriter, *http.Request)
 		}
 		return w.Result(), nil
 	})
-	c := NewClient("token-" + t.Name()).WithBaseURL("http://" + strings.ReplaceAll(t.Name(), "/", "-") + ".test").WithHTTPClient(&http.Client{Transport: transport}).WithSleep(func(context.Context, time.Duration) error { return nil })
+	baseURL := fmt.Sprintf("http://checks-%d.test", checkHostID.Add(1))
+	c := NewClient("token-" + t.Name()).WithBaseURL(baseURL).WithHTTPClient(&http.Client{Transport: transport}).WithSleep(func(context.Context, time.Duration) error { return nil })
 	return f, c
 }
 
