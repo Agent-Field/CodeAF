@@ -1,7 +1,7 @@
 ---
 kind: added
 title: Organization add-on discovery and single-use sign-in handoff codes
-pr: 9999
+pr: 3130
 surface: [factory, app, docs]
 invalidates:
   - "Was true: GET /v1/me reported operator as a boolean only and omitted named admin and guest roles. Is true: GET /v1/me also carries role (owner, admin, member or guest)."
