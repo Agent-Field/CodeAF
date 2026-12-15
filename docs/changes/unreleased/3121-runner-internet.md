@@ -1,6 +1,6 @@
 ---
 kind: changed
-title: Kubernetes runners may reach the public internet on 443/80, so a job can fetch packages and run its tests
+title: Kubernetes runners may reach the public internet on 443/80 to fetch packages and run tests
 pr: 3121
 surface: [factory, build, docs]
 invalidates:
