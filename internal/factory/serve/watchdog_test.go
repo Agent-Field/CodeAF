@@ -672,3 +672,22 @@ func TestClosingEndsAManagerTurnOnAStall(t *testing.T) {
 		t.Fatalf("the lost turn is given again at %v", got.Stall.NextAt)
 	}
 }
+
+func TestWatchdogSkipsWaitAlreadyRepairedByAnotherPass(t *testing.T) {
+	f := newWatchFloor(t, false)
+	it := f.create(watchStep(factory.StateRunning, factory.PhaseRunning))
+	before, err := f.st.Stamp(it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This pass listed the job before a concurrent request saved its wait.
+	it.Wait = nil
+	f.h.watchJobs([]factory.Item{it}, f.h.watchFacts(nil), f.clock())
+	after, err := f.st.Stamp(it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !before.Same(after) {
+		t.Fatal("a stale listing rewrote the repaired job")
+	}
+}

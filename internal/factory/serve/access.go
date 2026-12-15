@@ -355,18 +355,13 @@ func (h *Handler) floorToken(token string) bool {
 	return h.sameSecret(h.config.AccessToken, got)
 }
 
-// tokenRows is the file named by TokensPath. A missing file is no rows. A
-// read or parse failure fails closed for those rows; the host token still
-// works. The file is small and read every time so two writes in one second
-// cannot hide a revoke behind a stale mtime.
+// A missing, unreadable or invalid file grants no access through its rows.
+// The host token still works.
 func (h *Handler) tokenRows() []tokens.Token {
 	if h.config.TokensPath == "" {
 		return nil
 	}
-	rows, err := tokens.Load(h.config.TokensPath)
-	if err != nil {
-		return nil
-	}
+	rows, _ := h.links.Load(h.config.TokensPath)
 	return rows
 }
 

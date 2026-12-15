@@ -55,7 +55,7 @@ func (h *Handler) machineEvents() {
 		}
 		h.machines[key] = row
 		if row.Status != api.MachineOffline && row.Status != api.RunnerAsleep {
-			due := row.LastHeartbeat.Add(h.runnerOfflineAfter())
+			due := row.offlineAt
 			if deadline.IsZero() || due.Before(deadline) {
 				deadline = due
 			}
