@@ -17,7 +17,8 @@ package main
 //     record as the person's steer line. A note that arrives after the turn
 //     has ended starts the turn it asks for, which this run waits out.
 //   - --json: print one machine object at the end instead of the reply:
-//     {ok, stop, answer, model, error, tokens, spend_usd} — the shape `codeaf exec --json` prints,
+//     {ok, stop, answer, model, approval_mode, approval_source, error, spend_usd, tokens} —
+//     the shape `codeaf exec --json` prints, with the active approval posture and source,
 //     so a harness reads either door the same way.
 //
 // None of them changes a run that does not pass it.
@@ -239,21 +240,63 @@ func (w *lockedWriter) String() string {
 
 // onceEnvelope is --json's one object.
 type onceEnvelope struct {
-	OK     bool   `json:"ok"`
-	Stop   string `json:"stop"`
-	Answer string `json:"answer,omitempty"`
-	Model  string `json:"model,omitempty"`
-	Error  string `json:"error,omitempty"`
+	OK             bool   `json:"ok"`
+	Stop           string `json:"stop"`
+	Answer         string `json:"answer,omitempty"`
+	Model          string `json:"model,omitempty"`
+	ApprovalMode   string `json:"approval_mode,omitempty"`
+	ApprovalSource string `json:"approval_source,omitempty"`
+	Error          string `json:"error,omitempty"`
 	envelopeUsage
 }
 
-func writeOnceEnvelope(w io.Writer, answer, model string, usage envelopeUsage, failure error) {
-	env := onceEnvelope{OK: failure == nil, Stop: "done", Answer: strings.TrimSpace(answer), Model: model, envelopeUsage: usage}
+func onceUsageDelta(before, after session.Usage) envelopeUsage {
+	return envelopeUsage{
+		SpendUSD: after.CostUSD - before.CostUSD,
+		Tokens:   envelopeTokens{In: after.Input - before.Input, Out: after.Output - before.Output},
+	}
+}
+
+func writeOnceEnvelope(w io.Writer, answer, model string, approval session.ApprovalResolution, usage envelopeUsage, failure error) {
+	env := onceEnvelope{
+		OK:             failure == nil,
+		Stop:           "done",
+		Answer:         strings.TrimSpace(answer),
+		Model:          model,
+		ApprovalMode:   approval.Posture,
+		ApprovalSource: approval.Source,
+		envelopeUsage:  usage,
+	}
 	if failure != nil {
 		env.Stop, env.Error = "error", failure.Error()
 	}
 	raw, _ := json.Marshal(env)
 	_, _ = w.Write(append(raw, '\n'))
+}
+
+// onceApprovalLine formats the single startup stderr line naming the active
+// approval posture and where it came from. Empty when the session has no gate.
+func onceApprovalLine(res session.ApprovalResolution) string {
+	if res.Posture == "" {
+		return ""
+	}
+	switch res.Source {
+	case session.ApprovalSourceProject:
+		if res.File != "" {
+			return "approvals: " + res.Posture + " (set by " + res.File + ")"
+		}
+		return "approvals: " + res.Posture + " (project config)"
+	case session.ApprovalSourceFlag:
+		return "approvals: " + res.Posture + " (--yolo)"
+	case session.ApprovalSourceConversation:
+		return "approvals: " + res.Posture + " (conversation)"
+	case session.ApprovalSourceProfile:
+		return "approvals: " + res.Posture + " (profile)"
+	case session.ApprovalSourceDefault:
+		return "approvals: " + res.Posture + " (default)"
+	default:
+		return "approvals: " + res.Posture
+	}
 }
 
 // ── A QUESTION ASKED WHERE NOBODY IS AT THE KEYBOARD, ANSWERED FROM WORKAF ──

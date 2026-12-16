@@ -521,7 +521,7 @@ func (a *app) deckItems() []deckItem {
 	// `YOLO` is a mark on a cell (approvalchip.go's [app.approvalPostureWord]).
 	// The one session with no row is one with no posture to report: a hosted
 	// window whose engine carried none, which is the badge's own silence there.
-	add(deckSegWords[segYolo], a.approvalPostureWord(), deckActNone)
+	add(deckSegWords[segYolo], a.approvalStatusWord(), deckActNone)
 	add("tasks", a.deckTaskWord(), deckActNone)
 	// AND WHAT IS ON THE CLOCK: how many automations will run again, which one
 	// is next, and how many are running now (automationsplace.go). Nothing at

@@ -1,6 +1,8 @@
 package tui3
 
 import (
+	"path/filepath"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -126,23 +128,75 @@ func (a *app) approvalDial() (approvalDialer, bool) {
 	return dial, true
 }
 
+// approvalResolver is an optional extension of [approvalDialer] that reports
+// which layer decided the active approval posture (flag, conversation, project,
+// profile or default).
+type approvalResolver interface {
+	ResolvedApproval() session.ApprovalResolution
+}
+
+// approvalResolution is the posture in force together with which layer decided
+// it: the dial's resolution where there is a dial, and the launch's handed-down
+// or profile-read mode where there is not.
+func (a *app) approvalResolution() session.ApprovalResolution {
+	if dial, ok := a.approvalDial(); ok {
+		if resolver, ok := dial.(approvalResolver); ok {
+			if res := resolver.ResolvedApproval(); res.Posture != "" {
+				return res
+			}
+		}
+		if posture := dial.ResolvedApprovalPosture(); posture != "" {
+			return session.ApprovalResolution{Posture: posture}
+		}
+		return session.ApprovalResolution{}
+	}
+	switch a.approval {
+	case "allow":
+		return session.ApprovalResolution{Posture: session.PostureAllow}
+	case "deny":
+		return session.ApprovalResolution{Posture: session.PostureDeny}
+	case "prompt":
+		return session.ApprovalResolution{Posture: session.PostureAsk}
+	}
+	return session.ApprovalResolution{}
+}
+
 // approvalPostureWord is the posture in force in the ladder's own words: the
 // dial's resolved answer where there is a dial, and the launch's handed-down or
 // profile-read mode where there is not (a hosted session, or a surface booted
 // on an agent with no door). "" is a surface with nothing to say.
 func (a *app) approvalPostureWord() string {
-	if dial, ok := a.approvalDial(); ok {
-		return dial.ResolvedApprovalPosture()
+	return a.approvalResolution().Posture
+}
+
+// approvalStatusWord is the posture as /status and the phone status sheet say
+// it: the ladder's word, naming the source when the repository's project file
+// or the --yolo launch flag decided it.
+func (a *app) approvalStatusWord() string {
+	res := a.approvalResolution()
+	if res.Posture == "" {
+		return ""
 	}
-	switch a.approval {
-	case "allow":
-		return session.PostureAllow
-	case "deny":
-		return session.PostureDeny
-	case "prompt":
-		return session.PostureAsk
+	switch res.Source {
+	case session.ApprovalSourceProject:
+		return res.Posture + " (this project's " + approvalProjectFileLabel(res.File) + ")"
+	case session.ApprovalSourceFlag:
+		return res.Posture + " (--yolo)"
 	}
-	return ""
+	return res.Posture
+}
+
+func approvalProjectFileLabel(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ".codeaf/config.json"
+	}
+	base := filepath.Base(path)
+	dir := filepath.Base(filepath.Dir(path))
+	if dir != "" && dir != "." && dir != string(filepath.Separator) {
+		return dir + "/" + base
+	}
+	return base
 }
 
 // approvalWord is the posture as a person reads it, and "" for a surface with

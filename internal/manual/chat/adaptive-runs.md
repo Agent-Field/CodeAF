@@ -1955,8 +1955,13 @@ question for a run that no longer exists.
 ## Watch codeaf chat --once live, or send it a note mid-turn — --events, --steer, --json
 
 `codeaf chat --once "<words>"` runs one turn of an ordinary chat with no
-screen. Three flags let another program watch and steer it, and need `--once`
-("--events, --steer and --json go with --once"):
+screen, printing the active approval mode on stderr at start:
+`approvals: <mode> (--yolo)`, `approvals: <mode> (conversation)`,
+`approvals: <mode> (set by <path>)` (or `(project config)` when no path is
+available), `approvals: <mode> (profile)`, `approvals: <mode> (default)`, or
+`approvals: <mode>` when the source is unknown. Three flags let another
+program watch and steer it, and need `--once` ("--events, --steer and --json
+go with --once"):
 
 - `--events PATH` — every line of the conversation's own record
   (`transcript.jsonl`) is copied to PATH as it is written, byte for byte. A
@@ -1969,8 +1974,10 @@ screen. Three flags let another program watch and steer it, and need `--once`
   run waits that turn out. Before it exits, the run reads PATH once more, so a
   note written as the last turn ends still gets its turn and is never lost.
 - `--json` — print one object at the end instead of the reply:
-  `{"ok", "stop", "answer", "model", "error"}`, the shape `codeaf exec --json`
-  prints.
+  `{"ok", "stop", "answer", "model", "approval_mode", "approval_source", "error", "spend_usd", "tokens"}`,
+  the shape `codeaf exec --json` prints, with the active approval posture and
+  `approval_source` (`flag`, `conversation`, `project`, `profile`, or
+  `default`, omitted when unknown).
 
 This is how an AgentField node runs a codeaf harness step that a factory can
 watch and steer.

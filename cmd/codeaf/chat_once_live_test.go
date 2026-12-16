@@ -207,14 +207,24 @@ func TestChatOnceTakesAMidRunNoteAndStreamsItsRecord(t *testing.T) {
 
 // --json's one object is `codeaf exec --json`'s shape.
 func TestChatOnceJSONEnvelope(t *testing.T) {
-	var ok, bad bytes.Buffer
-	writeOnceEnvelope(&ok, " the answer \n", "deepseek/deepseek-v4.1-flash", envelopeUsage{}, nil)
-	writeOnceEnvelope(&bad, "", "m", envelopeUsage{}, io.ErrUnexpectedEOF)
+	var ok, bad, withApproval bytes.Buffer
+	writeOnceEnvelope(&ok, " the answer \n", "deepseek/deepseek-v4.1-flash", session.ApprovalResolution{}, envelopeUsage{}, nil)
+	writeOnceEnvelope(&bad, "", "m", session.ApprovalResolution{}, envelopeUsage{}, io.ErrUnexpectedEOF)
+	writeOnceEnvelope(&withApproval, "ok", "m", session.ApprovalResolution{Posture: session.PostureAllow, Source: session.ApprovalSourceProject}, envelopeUsage{}, nil)
 	if got := strings.TrimSpace(ok.String()); got != `{"ok":true,"stop":"done","answer":"the answer","model":"deepseek/deepseek-v4.1-flash","spend_usd":0,"tokens":{"in":0,"out":0}}` {
 		t.Fatalf("ok envelope: %s", got)
 	}
 	if got := strings.TrimSpace(bad.String()); got != `{"ok":false,"stop":"error","model":"m","error":"unexpected EOF","spend_usd":0,"tokens":{"in":0,"out":0}}` {
 		t.Fatalf("error envelope: %s", got)
+	}
+	if got := strings.TrimSpace(withApproval.String()); got != `{"ok":true,"stop":"done","answer":"ok","model":"m","approval_mode":"allow","approval_source":"project","spend_usd":0,"tokens":{"in":0,"out":0}}` {
+		t.Fatalf("approval envelope: %s", got)
+	}
+	if got := onceApprovalLine(session.ApprovalResolution{Posture: session.PostureAsk, Source: session.ApprovalSourceDefault}); got != "approvals: ask (default)" {
+		t.Fatalf("default approval line = %q, want %q", got, "approvals: ask (default)")
+	}
+	if got := onceApprovalLine(session.ApprovalResolution{Posture: session.PostureAllow}); got != "approvals: allow" {
+		t.Fatalf("unknown-source approval line = %q, want %q", got, "approvals: allow")
 	}
 }
 

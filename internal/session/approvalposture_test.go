@@ -258,3 +258,153 @@ func TestTheStandingPostureIgnoresThisConversationsOwnPin(t *testing.T) {
 		t.Fatalf("a session with no door stands at %q, want nothing", got)
 	}
 }
+
+type fakeOriginGate struct {
+	*fakeApprovalGate
+	resolution ApprovalResolution
+}
+
+func (g *fakeOriginGate) Standing() string { return g.resolution.Posture }
+
+func (g *fakeOriginGate) StandingResolution() ApprovalResolution { return g.resolution }
+
+func TestResolvedApprovalReportsWhichLayerDecided(t *testing.T) {
+	projectFile := "/repo/.codeaf/config.json"
+	projectGate := &fakeOriginGate{
+		fakeApprovalGate: &fakeApprovalGate{standing: PostureAllow},
+		resolution:       ApprovalResolution{Posture: PostureAllow, Source: ApprovalSourceProject, File: projectFile},
+	}
+
+	// Project file answers when untouched and no flag was passed.
+	dir := t.TempDir()
+	agent, _ := newTestAgent(t, &scriptedCompleter{}, func(config *Config) {
+		config.SessionFile = filepath.Join(dir, "session.jsonl")
+		config.Place = Place{Dir: dir}
+		config.ApprovalGate = projectGate
+	})
+	if got := agent.ResolvedApproval(); got != projectGate.resolution {
+		t.Fatalf("project resolved = %+v, want %+v", got, projectGate.resolution)
+	}
+
+	// Conversation override replaces project source, while standing still reports project.
+	if err := agent.SetApprovalPosture(PostureAsk); err != nil {
+		t.Fatalf("set ask: %v", err)
+	}
+	if got := agent.ResolvedApproval(); got != (ApprovalResolution{Posture: PostureAsk, Source: ApprovalSourceConversation}) {
+		t.Fatalf("conversation resolved = %+v, want ask from conversation", got)
+	}
+	if got := agent.StandingApproval(); got != projectGate.resolution {
+		t.Fatalf("standing after conversation pin = %+v, want %+v", got, projectGate.resolution)
+	}
+
+	// Auto hands back to the project file.
+	if err := agent.SetApprovalPosture(PostureAuto); err != nil {
+		t.Fatalf("set auto: %v", err)
+	}
+	if got := agent.ResolvedApproval(); got != projectGate.resolution {
+		t.Fatalf("after auto resolved = %+v, want %+v", got, projectGate.resolution)
+	}
+
+	// Flag (--yolo) wins over standing when untouched; auto hands back to standing.
+	flaggedDir := t.TempDir()
+	flagged, _ := newTestAgent(t, &scriptedCompleter{}, func(config *Config) {
+		config.SessionFile = filepath.Join(flaggedDir, "session.jsonl")
+		config.Place = Place{Dir: flaggedDir}
+		config.ApprovalGate = projectGate
+		config.ApprovalPosture = PostureAllow
+	})
+	wantFlag := ApprovalResolution{Posture: PostureAllow, Source: ApprovalSourceFlag}
+	if got := flagged.ResolvedApproval(); got != wantFlag {
+		t.Fatalf("flagged resolved = %+v, want %+v", got, wantFlag)
+	}
+	if got := flagged.StandingApproval(); got != wantFlag {
+		t.Fatalf("flagged standing = %+v, want %+v", got, wantFlag)
+	}
+	if err := flagged.SetApprovalPosture(PostureAuto); err != nil {
+		t.Fatalf("flagged auto: %v", err)
+	}
+	if got := flagged.ResolvedApproval(); got != projectGate.resolution {
+		t.Fatalf("flagged after auto = %+v, want %+v", got, projectGate.resolution)
+	}
+
+	// Plain gate without ApprovalOriginGate falls back to default source.
+	plain, _ := newTestAgent(t, &scriptedCompleter{}, func(config *Config) {
+		config.ApprovalGate = &fakeApprovalGate{standing: PostureAsk}
+	})
+	if got := plain.ResolvedApproval(); got != (ApprovalResolution{Posture: PostureAsk, Source: ApprovalSourceDefault}) {
+		t.Fatalf("plain gate resolved = %+v, want ask from default", got)
+	}
+
+	// Bare agent with no gate reports empty resolution.
+	bare, _ := newTestAgent(t, &scriptedCompleter{}, nil)
+	if got := bare.ResolvedApproval(); got != (ApprovalResolution{}) {
+		t.Fatalf("bare resolved = %+v, want empty", got)
+	}
+}
+
+type unreadableApprovalGate struct {
+	*fakeOriginGate
+	readErr string
+}
+
+func (g *unreadableApprovalGate) Build(posture string) (*approval.Policy, bool, error) {
+	if g.readErr != "" {
+		return &approval.Policy{ProfileReadError: g.readErr}, false, nil
+	}
+	return g.fakeOriginGate.Build(posture)
+}
+
+func (g *unreadableApprovalGate) ProfileReadError() string { return g.readErr }
+
+func TestResolvedApprovalAccountsForProfileReadError(t *testing.T) {
+	projectFile := "/repo/.codeaf/config.json"
+	projectGate := &fakeOriginGate{
+		fakeApprovalGate: &fakeApprovalGate{standing: PostureAllow},
+		resolution:       ApprovalResolution{Posture: PostureAllow, Source: ApprovalSourceProject, File: projectFile},
+	}
+
+	// Unreadable profile policy overrides --yolo flag and project allow.
+	flagged, _ := newTestAgent(t, &scriptedCompleter{}, func(config *Config) {
+		config.SessionFile = filepath.Join(t.TempDir(), "session.jsonl")
+		config.ApprovalGate = projectGate
+		config.ApprovalPosture = PostureAllow
+		config.ApprovalPolicy = &approval.Policy{ProfileReadError: "open config.json: permission denied"}
+	})
+	if got := flagged.ResolvedApproval(); got != (ApprovalResolution{Posture: PostureAsk}) {
+		t.Fatalf("flagged with ProfileReadError: resolved = %+v, want ask with no misleading source", got)
+	}
+	if got := flagged.StandingApproval(); got != (ApprovalResolution{Posture: PostureAsk}) {
+		t.Fatalf("flagged with ProfileReadError: standing = %+v, want ask with no misleading source", got)
+	}
+
+	// Conversation override also reports ask when the effective policy carries ProfileReadError.
+	liveGate := &unreadableApprovalGate{fakeOriginGate: projectGate, readErr: "open config.json: is a directory"}
+	convDir := t.TempDir()
+	conv, _ := newTestAgent(t, &scriptedCompleter{}, func(config *Config) {
+		config.SessionFile = filepath.Join(convDir, "session.jsonl")
+		config.Place = Place{Dir: convDir}
+		config.ApprovalGate = liveGate
+	})
+	if err := conv.SetApprovalPosture(PostureAllow); err != nil {
+		t.Fatalf("SetApprovalPosture: %v", err)
+	}
+	if got := conv.ResolvedApproval(); got != (ApprovalResolution{Posture: PostureAsk}) {
+		t.Fatalf("conversation allow with ProfileReadError: resolved = %+v, want ask", got)
+	}
+
+	// Profile becoming unreadable after startup overrides a previously built allow policy.
+	laterGate := &unreadableApprovalGate{fakeOriginGate: projectGate}
+	later, _ := newTestAgent(t, &scriptedCompleter{}, func(config *Config) {
+		config.SessionFile = filepath.Join(t.TempDir(), "session.jsonl")
+		config.ApprovalGate = laterGate
+		config.ApprovalPosture = PostureAllow
+		config.ApprovalPolicy = &approval.Policy{Default: approval.ActionAllow}
+	})
+	laterGate.readErr = "open config.json: is a directory"
+	if got := later.ResolvedApproval(); got != (ApprovalResolution{Posture: PostureAsk}) {
+		t.Fatalf("gate reporting ProfileReadError after launch: resolved = %+v, want ask", got)
+	}
+	if got := later.StandingApproval(); got != (ApprovalResolution{Posture: PostureAsk}) {
+		t.Fatalf("gate reporting ProfileReadError after launch: standing = %+v, want ask", got)
+	}
+}

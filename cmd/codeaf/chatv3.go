@@ -127,7 +127,7 @@ func openChatV3(name string, args []string, pickSession bool) error {
 	// The three live flags of a headless turn (chat_once_live.go).
 	onceEvents := flags.String("events", "", "with --once: copy every line of this conversation's record to this file as it is written")
 	onceSteer := flags.String("steer", "", "with --once: read each line appended to this file as a note into the running turn")
-	onceJSON := flags.Bool("json", false, "with --once: print one machine-readable object {ok, stop, answer, model, error} instead of the reply")
+	onceJSON := flags.Bool("json", false, "with --once: print one machine-readable object {ok, stop, answer, model, approval_mode, approval_source, error, spend_usd, tokens} instead of the reply")
 	// --blinders IS `codeaf chat`'S ALONE: `resume` opens what was already there,
 	// and a conversation reopened without the flag behaves as it always does.
 	blinders := new(bool)
@@ -3109,6 +3109,10 @@ func runChatV3Once(ctx context.Context, cfg session.Config, workspace, text, lev
 		return reported(err)
 	}
 	agent.SetReasoning(level)
+	resolvedApproval := agent.ResolvedApproval()
+	if line := onceApprovalLine(resolvedApproval); line != "" {
+		fmt.Fprintln(os.Stderr, line)
+	}
 	live := chatOnceLive
 	usageBefore := agent.Usage()
 	var answer *lockedWriter
@@ -3121,10 +3125,8 @@ func runChatV3Once(ctx context.Context, cfg session.Config, workspace, text, lev
 		if failure == nil {
 			failure = onceErr
 		}
-		used := agent.Usage()
-		usage := envelopeUsage{SpendUSD: used.CostUSD - usageBefore.CostUSD,
-			Tokens: envelopeTokens{In: used.Input - usageBefore.Input, Out: used.Output - usageBefore.Output}}
-		writeOnceEnvelope(os.Stdout, answer.String(), cfg.Model, usage, failure)
+		usage := onceUsageDelta(usageBefore, agent.Usage())
+		writeOnceEnvelope(os.Stdout, answer.String(), cfg.Model, resolvedApproval, usage, failure)
 	}()
 	// --events' LAST COPY WAITS FOR THE RECORD TO BE CLOSED. Closing the
 	// agent and the usage ledger still writes lines — a background helper's

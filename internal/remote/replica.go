@@ -151,13 +151,26 @@ func (r *replica) setThinking(rung string) {
 	r.facts.Thinking = rung
 }
 
-// setApproval is the same optimism for the conversation's posture on the tool
-// gate, written with the engine's own answer for [replica.setThinking]'s reason
-// (approval.go's [Agent.SetApprovalPosture] reads it back).
-func (r *replica) setApproval(posture string) {
+// revision returns the latest facts revision applied to this replica.
+func (r *replica) revision() uint64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.facts.Approval = posture
+	return r.rev
+}
+
+// setApproval is the same optimism for the conversation's posture on the tool
+// gate, written with the engine's own answer for [replica.setThinking]'s reason
+// (approval.go's [Agent.SetApprovalPosture] reads it back). If a newer engine
+// push already landed since revBefore, keep its authoritative facts.
+func (r *replica) setApproval(revBefore uint64, res session.ApprovalResolution) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.rev > revBefore && r.facts.Approval != "" {
+		return
+	}
+	r.facts.Approval = res.Posture
+	r.facts.ApprovalSource = res.Source
+	r.facts.ApprovalFile = res.File
 }
 
 // referPlace and removePlace are the same optimism for the folders a person
