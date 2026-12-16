@@ -133,6 +133,89 @@ func TestQuotedFactoryRetryDoesNotSendToAnotherModel(t *testing.T) {
 	}
 }
 
+func TestHostedRetryStageOpensThroughModelDoorWithoutQuoteUnsupported(t *testing.T) {
+	needWholeFence(t)
+	const orgModel = "org/one-model"
+	root := resolvedTempDir(t)
+	work := filepath.Join(root, "work")
+	profile := filepath.Join(root, "profile")
+	if err := os.Mkdir(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	t.Setenv(home.EnvVar, filepath.Join(root, "state"))
+	t.Setenv(config.ProfileDirEnv, profile)
+	t.Setenv("OPENROUTER_API_KEY", "cfs_runner-test-token-000000000000")
+	t.Setenv(factoryPostureEnv, "")
+	model := newScriptedStageModel(t)
+	t.Setenv("CODEAF_BASE_URL", model.server.URL+api.FactoryModelPath)
+	t.Chdir(work)
+	freshEngineProcess(t)
+	proc, err := openEngineProcess()
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch, err := openV3Launch(proc, engineLaunchOptions(remote.Hello{Version: remote.Version, Workspace: work}, work, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch.Config.OneModel = true
+	launch.Config.Model = orgModel
+	floor, err := store.Open(filepath.Join(root, "floor"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := factory.Stage{Name: "write", Kind: factory.StageChat, On: true, Model: "wrong/model"}
+	failure := &factory.Failure{Step: stage.Name, Code: factory.CodeToolError, Detail: "this provider request has no enforceable quote ceiling"}
+	id, err := floor.Add(t.Context(), factory.Item{
+		Title: "Write a greeting", Repo: "work", Tier: factory.TierOwner, Cap: 2,
+		ModelQuote: &factory.JobModelQuote{ID: "stale", Model: "wrong/model", USD: 0.2},
+		Stages:     []factory.Stage{stage}, Failure: failure,
+		Stream: &factory.Stream{Phases: []factory.Phase{
+			{Name: stage.Name, Kind: stage.Kind, Round: 1, State: factory.PhaseFailed, Failure: failure, RetryModel: "wrong/model"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := floor.Update(id, func(it *factory.Item) error {
+		return factoryrun.RetryHostedFailedStep(it, orgModel, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	item, err := floor.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.ModelQuote != nil || item.Cap != 2 || item.Stream.Phases[0].RetryModel != "" {
+		t.Fatalf("hosted retry left quote=%v cap=%g retryModel=%q", item.ModelQuote, item.Cap, item.Stream.Phases[0].RetryModel)
+	}
+	item = api.ToItem(api.WorkerJob(item))
+	maker := factoryStageMaker(floor, work, profile, launch.Config)
+	round, err := maker.Open(t.Context(), factoryrun.ConversationSpec{
+		Item: item, Name: "write", Dir: work, Brief: "Write a greeting.", Model: item.Stages[0].Model, VerificationStage: stage.Name,
+	})
+	if err != nil {
+		t.Fatalf("hosted retry stage failed to open: %v", err)
+	}
+	defer round.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	if err := round.Wait(ctx); err != nil {
+		t.Fatalf("hosted retry stage failed: %v", err)
+	}
+	model.mu.Lock()
+	defer model.mu.Unlock()
+	if len(model.models) == 0 {
+		t.Fatal("there was no provider request through the model door")
+	}
+	for _, got := range model.models {
+		if got != orgModel {
+			t.Errorf("provider request used %q; want %q", got, orgModel)
+		}
+	}
+}
+
 func TestFactoryStageCallsPRBaseSyncThroughTheRealToolBelt(t *testing.T) {
 	needWholeFence(t)
 	root := resolvedTempDir(t)

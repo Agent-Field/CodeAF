@@ -592,6 +592,22 @@ Message retry and step retry are different actions. Unknown failures, authentica
 and permission denials require attention. Interrupted publication and merge are not
 blindly replayed: their recorded outcomes and commit authority must be reconciled.
 
+## Try again and Send back on hosted runners
+
+On an organization's hosted runners, **Try again** requeues a failed conversation step
+without a separate provider quote, using the runner's one model and spending inside
+the job's own budget at the organization's model door. Nothing raises the job's budget
+automatically. If no budget is left (or not enough for another step), the server says
+"This job has no budget left for a retry. Raise the job's budget and try again." or
+"This job does not have enough budget left for another step. Raise the job's budget
+and try again." If both an organization runner and a personal runner can take the job,
+Try again refuses until only one route applies.
+
+**Send back** for a landed proof is not available on the organization's hosted runners
+yet; the server says "Sending a proof back isn't available on the organization's
+runners yet. Try again works." Direct OpenRouter runners keep quoted Try again and
+Send back unchanged.
+
 ## Auto exceptions and critical approvals
 
 The conversation shows the engine's concrete Auto exception immediately, including

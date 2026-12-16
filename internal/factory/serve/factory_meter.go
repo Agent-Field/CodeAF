@@ -999,6 +999,45 @@ func (st *factoryMeterState) end(job int) {
 	st.dropLocked(job)
 }
 
+// jobHeld is the total quote currently in flight against job's own budget.
+func (st *factoryMeterState) jobHeld(job int) float64 {
+	if st == nil {
+		return 0
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.held["job:"+strconv.Itoa(job)]
+}
+
+// syncBudget updates a live grant's job budget after the server raises it or
+// admits a fresh hosted retry, clearing a stale job-budget cap without
+// invalidating the runner's active tokens.
+func (st *factoryMeterState) syncBudget(job int, budgetUSD float64, clearAnyCap bool) {
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	g := st.grants[job]
+	if g == nil {
+		return
+	}
+	oldBudget := g.BudgetUSD
+	g.BudgetUSD = max(budgetUSD, 0)
+	if clearAnyCap || (g.limit == api.FactoryLimitJob && g.BudgetUSD > oldBudget) {
+		g.capped, g.limit, g.quote = "", "", 0
+	}
+	if st.keep != nil {
+		body, _ := json.Marshal(g.FactoryModelGrant)
+		if err := st.keep.SaveFactoryGrant(store.FactoryGrantRow{
+			Job: job, Grant: string(body), Expires: g.expires.UTC().Format(time.RFC3339Nano),
+			Capped: g.capped, Limit: g.limit,
+		}); err != nil {
+			log.Printf("factory model: job %d: could not update its kept grant", job)
+		}
+	}
+}
+
 func (st *factoryMeterState) dropLocked(job int) {
 	if st.keep != nil {
 		if err := st.keep.DropFactoryGrant(job); err != nil {

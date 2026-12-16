@@ -40,7 +40,7 @@ func (h *Handler) verbs() {
 	h.postJob("merge", h.config.Store != nil, h.onlyOwner(h.mergeJob))
 	h.postJob("pr-ready", h.config.Store != nil, h.onlyOwner(h.prReady))
 	h.postJob("open_pr", h.folderDoor(), h.onlyOwner(h.openFolderPR))
-	h.postJob("request_changes", true, h.agentFieldAnswer(agentfield.DecisionRequestChanges, h.recordedWords(s.SendBack, record.RequestChanges), s.SendBack != nil))
+	h.postJob("request_changes", true, h.agentFieldAnswer(agentfield.DecisionRequestChanges, h.requestChanges, s.SendBack != nil))
 	h.postJob("recheck", s.Reverify != nil, h.guarded("recheck", h.idVerb(s.Reverify)))
 	// Take and release are the lease desk's own doors, not seam fields. The
 	// desk exists only after the worker routes open it, so the handler checks then.
