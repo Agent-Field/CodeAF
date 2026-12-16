@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/diskspace"
 	"github.com/Agent-Field/codeaf/internal/executor"
 	"github.com/Agent-Field/codeaf/internal/home"
 )
@@ -31,6 +33,24 @@ import (
 // fenceStateMaxAge is how long a job's own temp and cache folders are kept
 // after they were last used; a job that has not run for this long has ended.
 const fenceStateMaxAge = 14 * 24 * time.Hour
+
+// fenceStateLowDisk is the free share below which job folders still inside
+// the age above are removed, oldest first; fenceStateDiskGoal is the share
+// the removals stop at. Each share is capped at a size (…Most), so a large
+// disk is only "low" when it is nearly full: a fifth of a 1 TB disk is far
+// more room than any job needs. One CodeAF job left 5.5 GB on a hosted
+// runner's 49 GB disk, so about nine inside the age above would fill it.
+const (
+	fenceStateLowDisk      = 0.20
+	fenceStateLowDiskMost  = 20 << 30
+	fenceStateDiskGoal     = 0.30
+	fenceStateDiskGoalMost = 30 << 30
+)
+
+// fenceStateBusyWindow is how recently a job folder was used for it to be
+// spared from the low disk rule: a running job touches its tmp on every
+// command, so a folder this recent may still be in use.
+const fenceStateBusyWindow = 6 * time.Hour
 
 // unattendedFence is the fence for a run working in workspace under the
 // profile at profileDir, or nil when the person turned it off.
@@ -132,32 +152,94 @@ func fencedSeat(ctx context.Context, f *executor.Fence) context.Context {
 	return executor.With(ctx, executor.FencedSeat(f))
 }
 
-// pruneFenceState removes the job folders nobody has used for maxAge. A job
-// folder in use is touched by every command (its temp folder), so only a job
-// that ended is old. Failures are left for the next prune.
+// pruneFenceState removes the job folders nobody has used for maxAge, and
+// when the disk is running low, the least recently used ones beyond that. A
+// job folder in use is touched by every command (its temp folder), so only a
+// job that ended is old. Failures are left for the next prune.
 func pruneFenceState(dir string, maxAge time.Duration) {
+	pruneFenceStateAt(dir, maxAge, time.Now(), diskspace.Of)
+}
+
+// pruneFenceStateAt is pruneFenceState with the clock and the disk reading
+// passed in, so tests do not wait two weeks or fill a disk.
+func pruneFenceStateAt(dir string, maxAge time.Duration, now time.Time, disk func(string) (diskspace.Usage, error)) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
-	cutoff := time.Now().Add(-maxAge)
+	cutoff := now.Add(-maxAge)
+	var survivors []fenceStateUse
 	for _, e := range entries {
 		path := filepath.Join(dir, e.Name())
-		info, err := os.Stat(filepath.Join(path, "tmp"))
-		if err != nil {
-			info, err = e.Info()
-		}
-		if err != nil || info.ModTime().After(cutoff) {
+		used := fenceStateUsed(path, e)
+		if used.IsZero() {
 			continue
 		}
-		// Module caches are written read-only unless -modcacherw was set, so
-		// the tree is opened up before it is removed.
-		_ = filepath.Walk(path, func(p string, fi os.FileInfo, err error) error {
-			if err == nil && fi.IsDir() {
-				_ = os.Chmod(p, 0o700)
-			}
-			return nil
-		})
-		_ = os.RemoveAll(path)
+		if used.After(cutoff) {
+			survivors = append(survivors, fenceStateUse{path: path, used: used})
+			continue
+		}
+		removeFenceState(path)
 	}
+	if len(survivors) == 0 {
+		return
+	}
+	usage, err := disk(dir)
+	if err != nil {
+		// The disk is not known, so only the age rule applies.
+		return
+	}
+	// The disk is not low, so nothing beyond the age rule goes.
+	if usage.FreeBytes >= fenceStateFloor(usage.TotalBytes, fenceStateLowDisk, fenceStateLowDiskMost) {
+		return
+	}
+	sort.Slice(survivors, func(i, j int) bool { return survivors[i].used.Before(survivors[j].used) })
+	busy := now.Add(-fenceStateBusyWindow)
+	for _, s := range survivors {
+		if s.used.After(busy) || usage.FreeBytes >= fenceStateFloor(usage.TotalBytes, fenceStateDiskGoal, fenceStateDiskGoalMost) {
+			break
+		}
+		removeFenceState(s.path)
+		// The disk is read again after each removal; a removal may free little.
+		usage, err = disk(dir)
+		if err != nil {
+			return
+		}
+	}
+}
+
+// fenceStateFloor is share of total, but never more than most bytes.
+func fenceStateFloor(total uint64, share float64, most uint64) uint64 {
+	return min(uint64(float64(total)*share), most)
+}
+
+// fenceStateUse is one job folder and when it was last used.
+type fenceStateUse struct {
+	path string
+	used time.Time
+}
+
+// fenceStateUsed is when the job folder at path was last used: its tmp's
+// modification time, else the folder's own, else the zero time.
+func fenceStateUsed(path string, e os.DirEntry) time.Time {
+	info, err := os.Stat(filepath.Join(path, "tmp"))
+	if err != nil {
+		info, err = e.Info()
+	}
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
+}
+
+// removeFenceState removes one job folder. Module caches are written
+// read-only unless -modcacherw was set, so the tree is opened up first.
+func removeFenceState(path string) {
+	_ = filepath.Walk(path, func(p string, fi os.FileInfo, err error) error {
+		if err == nil && fi.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	_ = os.RemoveAll(path)
 }
