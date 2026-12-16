@@ -483,7 +483,7 @@ quota said no on behalf of requests that had already finished. What bounds a
 rescue now is this call's own budget and how many requests one question may have
 running at once, which is four.
 
-**A conversation turn gives up after ninety seconds** of not reaching a hosted
+**A watched conversation turn gives up after ninety seconds** of not reaching a hosted
 model with default settings. If the turn cannot reach any model, it tells you
 so in one line. It is the point where every model in the chain has had one fair
 try with a move between them: of the calls that recovered in ten days of logs,
@@ -505,7 +505,7 @@ times as long by default.
 | whose work | hosted give-up with default settings |
 | --- | --- |
 | a turn you are watching, or a task node with its room open | 90 seconds |
-| a task node nobody is watching, an automation's scheduled work, a memory pass, a side errand | 4 minutes 30 |
+| a task node nobody is watching, an unattended or headless run (`codeaf chat --once`, a factory step, non-terminal `codeaf exec` or `codeaf do`), an automation's scheduled work, a memory pass, a side errand | 4 minutes 30 |
 | a watch's judgment, a check, a design pass | 9 minutes |
 | the one-token measurement behind the model list | 45 seconds |
 

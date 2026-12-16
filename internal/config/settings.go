@@ -14,6 +14,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/ctxbudget"
 	"github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/money"
 	"github.com/Agent-Field/codeaf/internal/pool/poolcfg"
 	"github.com/Agent-Field/codeaf/internal/provider"
@@ -874,6 +875,7 @@ func InstallLaneRows(profileDir string) {
 	// door that installs one installs the other, so no client runs on a wait the
 	// person did not write.
 	InstallResponsePatience(profileDir)
+	lane.UsePatience(ResponseAttemptsAt(profileDir))
 }
 
 // InstallRoutingRow hands the routing row ALONE to the transport, and it is the

@@ -2169,7 +2169,7 @@ the limit is some provider's shared pool rather than your account, and it arrive
 `(via Wafer: … is temporarily rate-limited upstream.)`. That endpoint is taken off the next
 request and another machine serving the same model is asked **at once, with no wait at
 all**, for as long as the turn's own patience lasts — **90 seconds** for a turn you are
-sitting in front of, four and a half minutes for a task's own call, nine for a watch's
+sitting in front of, four and a half minutes for a task's own call or an unattended/headless run, nine for a watch's
 yes-or-no on what it saw. There is no count of attempts anywhere in this; see *How long codeaf keeps trying*.
 
 **A rate limit that names nobody is your whole account**, and there is no machine to step
@@ -2182,7 +2182,7 @@ faster; a different model is not on that allowance at all. On your screen it rea
 longer account of both roads.
 
 **A subscription with one provider has no other machine and no other model to move to**,
-so a task's call that meets a `429` there waits instead of ending: it backs off up to a
+so a task's or unattended/headless run's call that meets a `429` there waits instead of ending: it backs off up to a
 minute between tries and keeps trying for **ten minutes** from its first `429`, then fails
 with the provider's own words. A turn you are watching still gives up at 90 seconds.
 
@@ -2248,7 +2248,7 @@ the model would not take the request · asking again · 2 of 4
 asked, out of how many codeaf knows of — so it counts down real places left to go, and it
 draws no number at all when nobody has named a set. What bounds the whole thing is the
 give-up above, one deadline in your own time. With hosted defaults, it is 90 seconds on a
-turn you are sitting in front of and four and a half minutes for a task's own call. A local
+turn you are sitting in front of and four and a half minutes for a task's own call or an unattended/headless run. A local
 endpoint gets ten times as long by default. A machine that named a comeback is
 waited for exactly that long; a fault nobody named a wait for is asked again behind a wait
 that doubles.

@@ -956,10 +956,11 @@ func errandRun(request doRequest, seats config.Seats, started time.Time) (outcom
 		default:
 		}
 	}()
-	// A PERSON TYPED THIS, so its calls are made for somebody who is reading
-	// them (exec.go's [typedDoorContext]): the talk pin rides them and a
-	// refused pin is said to the one who is waiting.
-	ctx, cancel := context.WithTimeout(typedDoorContext(signalled), request.timeout)
+	// A PERSON TYPED THIS, so its calls carry the leaf door context
+	// (exec.go's [leafDoorContext]): role and pin handling stay unchanged, and
+	// without a terminal [provider.WithUnwatched] raises the give-up deadline
+	// and waits out sole-road rate limits.
+	ctx, cancel := context.WithTimeout(leafDoorContext(signalled), request.timeout)
 	defer cancel()
 	watcher := &settlementWatch{
 		graph: graph, session: session, commandSeq: command.Seq,
@@ -1269,7 +1270,8 @@ func headlessBrain(window *chatWindow, session string, request doRequest, seats 
 		// Two 5400-second runs ended at the wall mid-round with no gate cut
 		// and settled: false, which is not a slow run — it is a run that was
 		// never told when it had to be finished. See chatBrain.wall.
-		wall: request.timeout,
+		wall:      request.timeout,
+		unwatched: !typedDoorIsTerminal(),
 	})
 	if err != nil {
 		release()
@@ -3827,7 +3829,10 @@ func runErrand(request doRequest, seats config.Seats) (outcome headlessOutcome, 
 	memorySection := doMemory(workspace)
 	signalled, stopSignals := signal.NotifyContext(request.context(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
-	ctx, cancel := context.WithTimeout(signalled, request.timeout)
+	// The default road never took the typed door (its nodes are nobody's turn,
+	// so their role and pins stay their own); without a terminal its calls only
+	// carry the unwatched patience.
+	ctx, cancel := context.WithTimeout(unwatchedWithoutTerminal(signalled), request.timeout)
 	defer cancel()
 
 	// THE MACHINE'S HOLD IS SAID, because nothing else here would say it: the

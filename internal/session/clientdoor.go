@@ -290,6 +290,13 @@ func newProviderClient(config Config, model string) (*provider.Client, error) {
 	return client, nil
 }
 
+// unwatched reports a session nobody is reading as it runs: a factory step or
+// a headless launch, never an interactive one. Its calls carry
+// [provider.WithUnwatched].
+func (c Config) unwatched() bool {
+	return !c.Interactive && (c.Unattended || c.Headless)
+}
+
 // installSessionClient is the construction-time write of the completer every
 // request from this agent crosses. Keeping the field behind this file means no
 // caller can hand the raw conversation adapter to code that later pins another
@@ -299,10 +306,14 @@ func (a *Agent) installSessionClient(client Completer, config Config) {
 		inner:    client,
 		cacheKey: a.cacheKey,
 		// A task child waits out provider pacing while a watched conversation
-		// does not. The wrapper is per Agent even when the adapter underneath is
-		// shared, so this posture cannot leak from one side to the other.
-		patient: config.InTask,
-		pacing:  config.pacing,
+		// does not. An unwatched session (factory step or headless launch) and
+		// its non-interactive children also stretch their give-up deadline
+		// without changing role or routing. The wrapper is per Agent even when
+		// the adapter underneath is shared, so this posture cannot leak from
+		// one side to the other.
+		patient:   config.InTask,
+		unwatched: config.unwatched(),
+		pacing:    config.pacing,
 		// The field is spelled as the OFF state so a zero Config keeps the
 		// reply guard. Stamping it on the per-Agent wrapper also keeps one
 		// child's choice from changing another request on the shared adapter.

@@ -125,6 +125,16 @@ func TestTheEngineBuildsTheSessionWithTheShapeTheHelloCarried(t *testing.T) {
 	if probe.Interactive {
 		t.Fatal("a --once probe was marked steered")
 	}
+	headless := engineLaunchOptions(remote.Hello{
+		Headless:  true,
+		Workspace: "/srv/app",
+	}, "/srv/app", "")
+	if headless.Interactive || !headless.Headless {
+		t.Fatalf("a headless hello built %+v, want Headless=true and Interactive=false", headless)
+	}
+	if plain.Headless || shaped.Headless {
+		t.Fatalf("interactive hellos must not set Headless: plain=%+v shaped=%+v", plain, shaped)
+	}
 	// The session file the flags cannot override: the hello names it, and the
 	// engine's own flag is the fallback for a hand-run engine.
 	if got := engineLaunchOptions(remote.Hello{Session: "a.jsonl"}, "/srv/app", "b.jsonl").Session; got != "a.jsonl" {

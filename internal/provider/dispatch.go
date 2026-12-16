@@ -200,7 +200,7 @@ func (c *Client) dispatchPlan(ctx context.Context, request *ai.Request, knobs ca
 	model := c.modelFor(request)
 	plan, held := callPlanFrom(ctx)
 	if !held {
-		plan = c.stretchPlan(lanes.PlanFor(lanes.Choice{}, lanes.Pace{}, RoleFrom(ctx), dispatchNow()))
+		plan = c.stretchPlanFor(ctx, lanes.PlanFor(lanes.Choice{}, lanes.Pace{}, RoleFrom(ctx), dispatchNow()))
 	}
 	plan.Model = model
 	// THE SET IS THE REQUEST'S OWN AND NOT THE CHOICE'S. A rescue's demand and a
@@ -229,7 +229,7 @@ func (c *Client) dispatchPlan(ctx context.Context, request *ai.Request, knobs ca
 		plan.Moves = control.NewMoveLog()
 	}
 	if plan.Deadline.IsZero() {
-		plan.Deadline = dispatchNow().Add(lanes.Stretch(RoleFrom(ctx).GiveUp(), c.patience()))
+		plan.Deadline = dispatchNow().Add(lanes.Stretch(GiveUpFor(ctx, RoleFrom(ctx)), c.patience()))
 	}
 	return plan
 }

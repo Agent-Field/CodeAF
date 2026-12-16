@@ -2864,6 +2864,12 @@ type Config struct {
 	// unset, keeping the unattended [Steward] exactly as it was.
 	Interactive bool
 
+	// Headless marks an explicit non-interactive single-run conversation (such
+	// as `codeaf chat --once`, direct or through an engine). Kept separate from
+	// !Interactive so zero-value configs and watched server conversations still
+	// keep their watched give-up while headless runs get unwatched patience.
+	Headless bool
+
 	// OneModel is the door's `--one-model` promise kept where it can actually be
 	// kept: EVERY TEXT CALL THIS SESSION MAKES RIDES THE CONVERSATION'S MODEL,
 	// including the roles that otherwise refuse to fall back to it.
