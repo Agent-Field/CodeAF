@@ -336,6 +336,7 @@ func recordExecUsage(model string, outcome *exec.Outcome, root, workspace string
 		Calls:     outcome.Usage.Calls,
 		Input:     outcome.Usage.PromptTokens,
 		Output:    outcome.Usage.CompletionTokens,
+		CacheRead: outcome.Usage.CachedTokens,
 		USD:       outcome.Usage.Cost,
 		Root:      root,
 		Workspace: workspace,
@@ -590,19 +591,20 @@ func buildExecEnvelope(outcome *exec.Outcome, runErr error, model, run, workspac
 		branch = keptBranchIn(workspace)
 	}
 	return buildResultEnvelope(runResult{
-		Stop:       stop,
-		Answer:     outcome.Text,
-		Files:      artifacts,
-		Error:      failure,
-		SpendUSD:   outcome.Usage.Cost,
-		TokensIn:   outcome.Usage.PromptTokens,
-		TokensOut:  outcome.Usage.CompletionTokens,
-		Seconds:    outcome.Elapsed.Seconds(),
-		Model:      model,
-		Steps:      outcome.Turns,
-		Run:        run,
-		KeptBranch: branch,
-		Verdict:    verdict,
+		Stop:         stop,
+		Answer:       outcome.Text,
+		Files:        artifacts,
+		Error:        failure,
+		SpendUSD:     outcome.Usage.Cost,
+		TokensIn:     outcome.Usage.PromptTokens,
+		TokensOut:    outcome.Usage.CompletionTokens,
+		TokensCached: outcome.Usage.CachedTokens,
+		Seconds:      outcome.Elapsed.Seconds(),
+		Model:        model,
+		Steps:        outcome.Turns,
+		Run:          run,
+		KeptBranch:   branch,
+		Verdict:      verdict,
 		// `exec` does not plan and cannot grow, so `rounds` is left at the zero
 		// the contract documents as an absent measurement — the key is there
 		// for a caller that reads one object shape across all three verbs.

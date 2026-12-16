@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -468,5 +469,31 @@ func TestAGuardAlwaysHasADayWhereTheDailyLimitCouldTurnOn(t *testing.T) {
 	}
 	if _, err := guard.Wrap("m", calls).CompleteWithMessages(t.Context(), []ai.Message{textMessage("user", "hi")}, ai.WithMaxTokens(10)); err == nil || guard.Day == nil {
 		t.Fatalf("a limit turned on later did not hold: %v (day %v)", err, guard.Day != nil)
+	}
+}
+
+// A MODEL PRICED WITHOUT A CACHE PRICE PAYS THE PROMPT PRICE ON CACHED
+// TOKENS: a price sheet that names prompt and completion but no cache read
+// has said nothing about the cache share, so it is not taken as free. The
+// provider's cost is preferred when it is given, and a published cache
+// price keeps its own arithmetic.
+func TestSpendGuardAfterBillsCachedAtPromptPriceWhenNoCachePrice(t *testing.T) {
+	noCachePrice := func(string) (float64, float64, float64, bool) { return 1.0, 1.0, 0, true }
+	guard := &SpendGuard{Price: noCachePrice, Day: NewSpendDay(0)}
+	guard.after(t.Context(), "priced/no-cache", &ai.Response{
+		Usage: &ai.Usage{PromptTokens: 1000, CacheReadInputTokens: 900, CompletionTokens: 0},
+	}, 0)
+	if spent := guard.Day.Total(); spent != 1000 {
+		t.Errorf("cached tokens at no cache price: day spent $%.4f, want $1000 (1000 × prompt $1)", spent)
+	}
+
+	// A published cache price is honoured as before: 100 at $1 plus 900 at $0.1.
+	cachePrice := func(string) (float64, float64, float64, bool) { return 1.0, 1.0, 0.1, true }
+	guard = &SpendGuard{Price: cachePrice, Day: NewSpendDay(0)}
+	guard.after(t.Context(), "priced/with-cache", &ai.Response{
+		Usage: &ai.Usage{PromptTokens: 1000, CacheReadInputTokens: 900, CompletionTokens: 0},
+	}, 0)
+	if spent := guard.Day.Total(); math.Abs(spent-190) > 1e-9 {
+		t.Errorf("cached tokens at a cache price: day spent $%.4f, want $190 (100 × $1 + 900 × $0.1)", spent)
 	}
 }

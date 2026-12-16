@@ -985,3 +985,30 @@ func TestActualReceiptWireDoorKeepsResponseAndDeadlineBounds(t *testing.T) {
 		}
 	})
 }
+
+// TestAReceiptCarriesNativeCachedTokens pins that the late /generation receipt
+// keeps the cached share of the prompt. DeepSeek reports it beside the native
+// counts as native_tokens_cached; without it the usage ledger records the whole
+// prompt at the full price.
+func TestAReceiptCarriesNativeCachedTokens(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("id") {
+		case "native":
+			fmt.Fprint(w, `{"data":{"total_cost":0.07,"native_tokens_prompt":100,"native_tokens_completion":6,"native_tokens_cached":90}}`)
+		case "normalised":
+			fmt.Fprint(w, `{"data":{"total_cost":0.07,"tokens_prompt":100,"tokens_completion":6}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client := receiptTestClient(t, server)
+	native, found, noRoute := client.fetchReceipt(t.Context(), "native")
+	if !found || noRoute || native.CachedTokens != 90 {
+		t.Fatalf("native receipt = %+v, found %t, no route %t; want CachedTokens 90", native, found, noRoute)
+	}
+	normalised, found, noRoute := client.fetchReceipt(t.Context(), "normalised")
+	if !found || noRoute || normalised.CachedTokens != 0 {
+		t.Fatalf("normalised receipt = %+v, found %t, no route %t; want no cached count", normalised, found, noRoute)
+	}
+}

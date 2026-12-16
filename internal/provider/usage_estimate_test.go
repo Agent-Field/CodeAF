@@ -301,3 +301,26 @@ func TestUsageWholeResponseCountsTextPartsWithoutCountingMedia(t *testing.T) {
 		t.Fatalf("observation=%+v", o)
 	}
 }
+
+func TestUsageDeepSeekCacheHitFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		cached     int
+	}{
+		{"deepseek top-level field", `{"prompt_tokens":100,"completion_tokens":20,"prompt_cache_hit_tokens":90}`, 90},
+		{"canonical nesting wins", `{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":40},"prompt_cache_hit_tokens":90}`, 40},
+		{"anthropic field wins", `{"input_tokens":12,"cache_read_input_tokens":3,"prompt_cache_hit_tokens":9}`, 3},
+		{"explicit zero is kept", `{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0},"prompt_cache_hit_tokens":90}`, 0},
+		{"absent everywhere stays zero", `{"prompt_tokens":100,"completion_tokens":20}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var usage usageWire
+			if err := json.Unmarshal([]byte(tc.body), &usage); err != nil {
+				t.Fatal(err)
+			}
+			if got := usage.CacheReadTokens(); got != tc.cached {
+				t.Fatalf("%s: cached=%d want %d", tc.body, got, tc.cached)
+			}
+		})
+	}
+}

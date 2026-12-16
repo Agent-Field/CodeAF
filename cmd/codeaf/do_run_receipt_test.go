@@ -44,6 +44,11 @@ func TestDoRunOutcomeKeepsSpendTokensAndWorkspaceOnEveryEnding(t *testing.T) {
 			if tokens["in"] != float64(summary.TokensIn) || tokens["out"] != float64(summary.TokensOut) {
 				t.Errorf("tokens = %v; want %d in and %d out", tokens, summary.TokensIn, summary.TokensOut)
 			}
+			// `cached` is the key every verb carries now: present on the run
+			// road even at zero, because the run engine reports no cache split.
+			if cached, present := tokens["cached"]; !present || cached != float64(0) {
+				t.Errorf("tokens.cached = %v (present=%t); want the key at 0 on the run road", cached, present)
+			}
 		})
 	}
 }

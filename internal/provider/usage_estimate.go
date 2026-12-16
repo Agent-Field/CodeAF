@@ -64,6 +64,14 @@ func (u *usageWire) UnmarshalJSON(data []byte) error {
 	if value, known := read("total_tokens"); known {
 		u.TotalTokens, u.totalReported = value, true
 	}
+	// DeepSeek reports cache hits only as a top-level count. It stands in for
+	// the canonical fields when both are absent, so a provider that reports
+	// prompt_tokens_details.cached_tokens as a real zero keeps that zero.
+	if _, native := fields["cache_read_input_tokens"]; !native && u.PromptTokensDetails == nil {
+		if value, known := read("prompt_cache_hit_tokens"); known {
+			u.CacheReadInputTokens = value
+		}
+	}
 	return nil
 }
 

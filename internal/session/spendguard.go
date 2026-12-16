@@ -602,6 +602,12 @@ func (g *SpendGuard) after(ctx context.Context, model string, response *ai.Respo
 	case response != nil && response.Usage != nil && response.Usage.Cost != nil:
 		usd, known = *response.Usage.Cost, true
 	case response != nil && response.Usage != nil && priced:
+		// A PRICE SHEET WITH NO CACHE PRICE HAS NOT CALLED THE CACHE FREE:
+		// it names one input price, so cached tokens take it too, as crewpick
+		// charges them. A published cache price keeps its own lower rate.
+		if cacheRead <= 0 {
+			cacheRead = prompt
+		}
 		cached := float64(response.Usage.CacheReadTokens())
 		usd = (float64(response.Usage.PromptTokens)-cached)*prompt + cached*cacheRead +
 			float64(response.Usage.CompletionTokens)*completion

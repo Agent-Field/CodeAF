@@ -159,8 +159,9 @@ type headlessOutcome struct {
 	// same journal read that priced the run. They are unexported because they
 	// reach a caller only through the envelope's `tokens` field, which is the
 	// one spelling all three headless verbs share.
-	tokensIn  int
-	tokensOut int
+	tokensIn     int
+	tokensOut    int
+	tokensCached int
 	// workspace is the directory this errand worked in, absolute, as
 	// errandWorkspace resolved it. It is the answer to "where did the work
 	// go?", and it is on the outcome rather than read again at the end
@@ -1120,6 +1121,7 @@ func priceErrand(graph *store.Store, session string, openedAt int64, outcome *he
 	// these, and taking them from a second query would be a second bill.
 	outcome.tokensIn = spend.Work.PromptTokens + spend.Spine.PromptTokens
 	outcome.tokensOut = spend.Work.CompletionTokens + spend.Spine.CompletionTokens
+	outcome.tokensCached = spend.Work.CachedTokens + spend.Spine.CachedTokens
 	// AND THE ROUNDS OFF THE SAME JOURNAL. How many times this run bought more
 	// work is read from what was written down, for the reason the bill is: a
 	// counter in this process could not see a round a resident spliced.
@@ -3545,6 +3547,7 @@ func errandEnvelope(outcome headlessOutcome) resultEnvelope {
 		SpendUSD:        outcome.Spend,
 		TokensIn:        outcome.tokensIn,
 		TokensOut:       outcome.tokensOut,
+		TokensCached:    outcome.tokensCached,
 		Seconds:         outcome.Seconds,
 		CoreDoneSeconds: outcome.coreDoneSeconds,
 		Model:           outcome.Model,
