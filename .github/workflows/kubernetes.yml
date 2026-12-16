@@ -1,0 +1,50 @@
+name: Kubernetes template
+
+# THE ORGANIZATION'S KUBERNETES TEMPLATE (deploy/org/kubernetes), checked offline by its own check.sh: the smoke script's
+# unit test, the local scripts' tests, the chart tests (helm lint and template against compose) and terraform fmt and
+# validate of every root. No cluster, no cloud account, no plan; provider downloads are the only network use.
+# Third-party actions are pinned to a commit; the comment beside each is the release it was resolved from.
+on:
+  pull_request:
+    branches: [dev, org/main]
+    paths:
+      - deploy/org/kubernetes/**
+      - deploy/org/compose.yaml
+      - deploy/org/.env.example
+      - deploy/org/setup.sh
+      - deploy/org/scripts/smoke.py
+      - .github/workflows/kubernetes.yml
+  push:
+    branches: [dev]
+    paths:
+      - deploy/org/kubernetes/**
+      - deploy/org/compose.yaml
+      - deploy/org/.env.example
+      - deploy/org/setup.sh
+      - deploy/org/scripts/smoke.py
+      - .github/workflows/kubernetes.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kubernetes-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Kubernetes chart and Terraform
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: PyYAML for the chart tests
+        run: python3 -c 'import yaml' 2>/dev/null || sudo apt-get install -y --no-install-recommends python3-yaml
+      - name: Chart, scripts and Terraform checks
+        run: deploy/org/kubernetes/check.sh
