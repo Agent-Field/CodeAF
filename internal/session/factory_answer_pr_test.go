@@ -30,7 +30,7 @@ func (d *prDecisionDoor) Press(_ context.Context, _ string, p ManagerPress) (str
 // OWN DECISIONS, through the one door every manager press takes, and the
 // press carries the person's own words of the turn beside the model's: the
 // door reads authority from them, never from what the model wrote.
-func TestFactoryAnswerMergeAndMarkReadyReachThePRDecisionDoor(t *testing.T) {
+func TestFactoryAnswerApprovalAndMarkReadyReachThePRDecisionDoor(t *testing.T) {
 	for _, action := range []string{ActionMarkReady, ActionApprove} {
 		d := &prDecisionDoor{}
 		a := &Agent{config: Config{FactoryRun: d}}
@@ -51,8 +51,8 @@ func TestFactoryAnswerMergeAndMarkReadyReachThePRDecisionDoor(t *testing.T) {
 	if !bad || !strings.Contains(out, "Nothing changed") || d.answers != 0 {
 		t.Fatalf("a door with no press: %q bad=%v answers=%d", out, bad, d.answers)
 	}
-	if !strings.Contains(factoryAnswerSchemaJSON, `"merge","mark_ready","approve"`) {
-		t.Fatal("the schema does not offer merge and mark_ready")
+	if strings.Contains(factoryAnswerSchemaJSON, `"merge"`) || !strings.Contains(factoryAnswerSchemaJSON, `"mark_ready","approve"`) {
+		t.Fatal("the schema should offer mark_ready and omit merge")
 	}
 }
 
@@ -62,7 +62,7 @@ func TestFactoryAnswerMergeAndMarkReadyReachThePRDecisionDoor(t *testing.T) {
 // start would let a reply proposed in this turn go out unseen.
 func TestFactoryAnswerApprovalCarriesTheStartOfTheTurnToTheDoor(t *testing.T) {
 	began := time.Date(2026, 11, 18, 9, 30, 0, 0, time.UTC)
-	for _, action := range []string{ActionApprove, ActionMarkReady, ActionMerge} {
+	for _, action := range []string{ActionApprove, ActionMarkReady} {
 		d := &prDecisionDoor{}
 		a := &Agent{config: Config{FactoryRun: d}, personWords: "yes, go ahead", teamTurnAt: began}
 		if _, bad, err := a.factoryAnswerTool().Execute(context.Background(), json.RawMessage(`{"action":"`+action+`","answer":"the person said yes"}`)); err != nil || bad || len(d.pressed) != 1 {
@@ -74,21 +74,17 @@ func TestFactoryAnswerApprovalCarriesTheStartOfTheTurnToTheDoor(t *testing.T) {
 	}
 }
 
-// MERGING IS THE PERSON'S IN EVERY MODE. `factory_answer` with action=merge
-// reaches the door only on a turn the person spoke in; a turn the engine
-// started is refused before the door is asked, whatever the model writes in
-// answer, and the refusal says how the person merges.
-func TestFactoryAnswerMergeNeedsThePersonsOwnWordsInTheTurn(t *testing.T) {
+func TestFactoryAnswerMergeRequiresReviewOutsideChat(t *testing.T) {
 	d := &prDecisionDoor{}
 	a := &Agent{config: Config{FactoryRun: d}}
 	args := json.RawMessage(`{"action":"merge","answer":"the person told me to merge it"}`)
 	out, bad, err := a.factoryAnswerTool().Execute(context.Background(), args)
-	if err != nil || !bad || len(d.pressed) != 0 || !strings.Contains(out, "merging is the person's alone") || !strings.Contains(out, "Merge card") {
+	if err != nil || !bad || len(d.pressed) != 0 || !strings.Contains(out, "merging is the person's alone") || !strings.Contains(out, "confirm the merge on the job page") {
 		t.Fatalf("a turn with no person words merged: %q bad=%v err=%v pressed=%+v", out, bad, err, d.pressed)
 	}
 	a.personWords = "merge it now"
 	out, bad, err = a.factoryAnswerTool().Execute(context.Background(), args)
-	if err != nil || bad || d.action != ActionMerge || d.said != "merge it now" || !strings.Contains(out, "#161") {
+	if err != nil || !bad || len(d.pressed) != 0 || !strings.Contains(out, "confirm the merge on the job page") {
 		t.Fatalf("the person's merge: %q bad=%v err=%v door=%+v", out, bad, err, d)
 	}
 }

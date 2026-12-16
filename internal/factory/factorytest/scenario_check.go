@@ -352,7 +352,10 @@ func pressDoor(handler http.Handler, st *store.Store, it factory.Item, action st
 	case factory.DoAcceptStep:
 		return post("answer", map[string]any{"choice": factory.ChoiceAccept}), true
 	case factory.DoMerge:
-		return post("merge", map[string]any{}), true
+		if it.PullRequest == nil {
+			return post("merge", map[string]any{}), true
+		}
+		return post("merge", api.MergeConfirmation{Confirmed: true, Repo: factory.RepoOf(it), PR: it.PullRequest.Number, BaseBranch: it.PullRequest.BaseBranch, Commit: it.PullRequest.HeadSHA, Expect: &api.Expect{Version: &version}}), true
 	case factory.DoMarkReady:
 		return post("pr-ready", map[string]any{}), true
 	case factory.DoRetryPublish:

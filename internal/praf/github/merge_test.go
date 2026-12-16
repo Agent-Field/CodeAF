@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -91,5 +92,21 @@ func TestMergeMethodsReadsTheRepositorySettings(t *testing.T) {
 	// rebase is absent from the answer, which is GitHub's default: allowed.
 	if len(got) != 2 || got[0] != "squash" || got[1] != "rebase" {
 		t.Fatalf("methods %v", got)
+	}
+}
+
+func TestMergePullRequestDoesNotFollowRedirects(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/acme/api/pulls/40/merge" {
+			t.Error("merge redirected to another repository")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		http.Redirect(w, r, "/repos/other/api/pulls/40/merge", http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(server.Close)
+	c := NewClient("test-token").WithBaseURL(server.URL)
+	if _, err := c.MergePullRequest(context.Background(), "acme", "api", 40, strings.Repeat("1", 40), "squash"); err == nil {
+		t.Fatal("accepted a moved repository")
 	}
 }

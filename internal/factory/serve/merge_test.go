@@ -3,7 +3,9 @@ package serve
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -34,7 +36,7 @@ func mergeFixture(t *testing.T, policy *factory.MergePolicy) (*peopleV2Fixture, 
 		it.MergePolicy = policy
 		it.PullRequest = &factory.PullRequest{
 			Number: 42, URL: "https://github.com/acme/api/pull/42", State: factory.PROpen,
-			HeadSHA: mergeTestHead, Mergeable: factory.MergeableYes,
+			HeadSHA: mergeTestHead, BaseBranch: "main", Mergeable: factory.MergeableYes,
 			ChecksRead: true, Checks: factory.PRChecks{Passed: 2}, ReviewsRead: true,
 		}
 		return nil
@@ -72,7 +74,7 @@ func TestMergePressWaitsForUndoThenRidesTheLeaseToTheRunner(t *testing.T) {
 		Merge     *api.JobMerge `json:"merge"`
 		UndoUntil time.Time     `json:"undo_until"`
 	}
-	f.request(t, "POST", path+"/merge", "operator-secret", map[string]string{"commit": mergeTestHead}, 200, &pressed)
+	f.request(t, "POST", path+"/merge", "operator-secret", reviewedMerge(t, f, it), 200, &pressed)
 	if pressed.Merge == nil || pressed.Merge.Run == nil || pressed.Merge.Run.State != factory.MergeAsked || !pressed.UndoUntil.Equal(f.now.Add(factory.MergeUndo)) {
 		t.Fatalf("pressed = %+v", pressed)
 	}
@@ -91,7 +93,7 @@ func TestMergePressWaitsForUndoThenRidesTheLeaseToTheRunner(t *testing.T) {
 	var worker api.RunnerAttached
 	f.request(t, "POST", "/v1/runners/attach", "operator-secret", api.RunnerAttach{Runner: "mbp", Name: "mbp", Owner: "owner"}, 201, &worker)
 	var pull api.RunnerPull
-	f.request(t, "GET", "/v1/runners/pull", worker.Credential, nil, 200, &pull)
+	pullReviewedMerge(t, f, worker.Credential, &pull)
 	if len(pull.Signals) != 1 || pull.Signals[0].Verb != lease.SignalMerge || pull.Signals[0].Words != mergeTestHead {
 		t.Fatalf("merge signal = %+v", pull.Signals)
 	}
@@ -100,6 +102,7 @@ func TestMergePressWaitsForUndoThenRidesTheLeaseToTheRunner(t *testing.T) {
 	}
 	merged := *api.FromItem(it).PR
 	merged.State = factory.PRMerged
+	merged.MergedBy = "forge-account"
 	f.request(t, "POST", "/v1/runners/leases/"+pull.Lease.ID+"/report", worker.Credential, api.RunnerReport{Merge: &api.WorkerMerge{State: factory.MergeMerged, SHA: "m3rg3", PR: &merged}}, 200, nil)
 	f.request(t, "POST", "/v1/runners/leases/"+pull.Lease.ID+"/done", worker.Credential, api.RunnerDone{State: "done"}, 200, nil)
 
@@ -110,8 +113,16 @@ func TestMergePressWaitsForUndoThenRidesTheLeaseToTheRunner(t *testing.T) {
 	}
 	// The done of a merge is not a publish: nothing was posted again.
 	got := strings.Join(f.kinds(t, it.ID), " ")
-	if got != record.MergeAsked+" "+record.MergeQueued {
+	if got != record.MergeAsked+" "+record.MergeQueued+" "+record.PRMerged {
 		t.Fatalf("record = %s", got)
+	}
+	events, err := f.cfg.Record.Since(context.Background(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := events[len(events)-1]
+	if last.Kind != record.PRMerged || last.Handle != "forge-account" || last.Commit != mergeTestHead || !strings.Contains(last.Detail, "Confirmed by @owner") {
+		t.Fatalf("wrong merge attribution: %+v", last)
 	}
 }
 
@@ -133,7 +144,9 @@ func TestMergeRefusesWhatTheGateRefuses(t *testing.T) {
 	if err := f.st.Update(it.ID, func(it *factory.Item) error { it.PullRequest.Checks.Failed = 0; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	body = f.request(t, "POST", path, "operator-secret", map[string]string{"commit": strings.Repeat("2", 40)}, 409, nil)
+	stale := reviewedMerge(t, f, it)
+	stale["commit"] = strings.Repeat("2", 40)
+	body = f.request(t, "POST", path, "operator-secret", stale, 409, nil)
 	if !strings.Contains(body, "commits you did not approve") {
 		t.Fatalf("stale head refusal = %s", body)
 	}
@@ -142,7 +155,7 @@ func TestMergeRefusesWhatTheGateRefuses(t *testing.T) {
 func TestUndoWithdrawsAPressedMerge(t *testing.T) {
 	f, it := mergeFixture(t, nil)
 	path := fmt.Sprintf("/v1/jobs/%d", it.ID)
-	f.request(t, "POST", path+"/merge", "operator-secret", nil, 200, nil)
+	f.request(t, "POST", path+"/merge", "operator-secret", reviewedMerge(t, f, it), 200, nil)
 	var pressed api.Job
 	f.request(t, "GET", path, "operator-secret", nil, 200, &pressed)
 	if !pressed.Can.Undo {
@@ -156,10 +169,8 @@ func TestUndoWithdrawsAPressedMerge(t *testing.T) {
 	}
 }
 
-// AUTO-MERGE NEVER FIRES WHEN IT IS OFF. The same clean job is swept with no
-// policy, with a policy that says off, and with one that says on; only the
-// last is sent, citing the pipeline's rule.
-func TestAutoMergeSweepSendsOnlyWhatThePipelineTurnedOn(t *testing.T) {
+// A stored legacy auto-merge setting is never authority.
+func TestAutoMergeSweepNeverSendsWithoutReview(t *testing.T) {
 	for name, policy := range map[string]*factory.MergePolicy{
 		"no policy": nil,
 		"off":       {Auto: false},
@@ -173,22 +184,14 @@ func TestAutoMergeSweepSendsOnlyWhatThePipelineTurnedOn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			on := policy != nil && policy.Auto
-			if !on {
-				if saved.Merging != nil || len(f.kinds(t, it.ID)) != 0 {
-					t.Fatalf("auto-merge off sent a merge: %+v", saved.Merging)
-				}
-				return
-			}
-			if m := saved.Merging; m == nil || m.State != factory.MergeQueued || !m.Auto || m.By != "" || m.Method != factory.MergeMethodSquash || m.Rule != "auto-merge is on in this job's pipeline" {
-				t.Fatalf("auto merge = %+v", saved.Merging)
+			if saved.Merging != nil || len(f.kinds(t, it.ID)) != 0 {
+				t.Fatalf("policy caused merge: %+v", saved.Merging)
 			}
 		})
 	}
 }
 
-// An auto-merge whose facts are not there yet waits quietly: nothing is
-// refused, and the sweep sends it once they are.
+// A change to green checks is not a confirmation.
 func TestAutoMergeWaitsForChecksQuietly(t *testing.T) {
 	f, it := mergeFixture(t, &factory.MergePolicy{Auto: true})
 	if err := f.st.Update(it.ID, func(it *factory.Item) error { it.PullRequest.Checks.Pending = 1; return nil }); err != nil {
@@ -203,7 +206,7 @@ func TestAutoMergeWaitsForChecksQuietly(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.request(t, "GET", path, "operator-secret", nil, 200, nil)
-	if saved, _ := f.st.Get(it.ID); saved.Merging == nil || saved.Merging.State != factory.MergeQueued {
+	if saved, _ := f.st.Get(it.ID); saved.Merging != nil {
 		t.Fatalf("ready auto-merge = %+v", saved.Merging)
 	}
 }
@@ -213,11 +216,13 @@ func TestAutoMergeWaitsForChecksQuietly(t *testing.T) {
 func TestAFailedMergeNeedsYouAndIsNotRetried(t *testing.T) {
 	f, it := mergeFixture(t, &factory.MergePolicy{Auto: true})
 	path := fmt.Sprintf("/v1/jobs/%d", it.ID)
+	f.request(t, "POST", path+"/merge", "operator-secret", reviewedMerge(t, f, it), 200, nil)
+	f.now = f.now.Add(factory.MergeUndo)
 	f.request(t, "GET", path, "operator-secret", nil, 200, nil)
 	var worker api.RunnerAttached
 	f.request(t, "POST", "/v1/runners/attach", "operator-secret", api.RunnerAttach{Runner: "mbp", Name: "mbp", Owner: "owner"}, 201, &worker)
 	var pull api.RunnerPull
-	f.request(t, "GET", "/v1/runners/pull", worker.Credential, nil, 200, &pull)
+	pullReviewedMerge(t, f, worker.Credential, &pull)
 	f.request(t, "POST", "/v1/runners/leases/"+pull.Lease.ID+"/report", worker.Credential, api.RunnerReport{Merge: &api.WorkerMerge{State: factory.MergeFailed, Why: "the forge would not merge it: Base branch was modified"}}, 200, nil)
 	f.request(t, "POST", "/v1/runners/leases/"+pull.Lease.ID+"/done", worker.Credential, api.RunnerDone{State: "done"}, 200, nil)
 	var job api.Job
@@ -259,18 +264,18 @@ func TestApprovingTheProofPinsTheMergePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.MergePolicy == nil || !saved.MergePolicy.Auto || saved.MergePolicy.Method != factory.MergeMethodRebase {
+	if saved.MergePolicy == nil || saved.MergePolicy.Auto || saved.MergePolicy.Method != factory.MergeMethodRebase {
 		t.Fatalf("pinned = %+v", saved.MergePolicy)
 	}
 }
 
-func TestPostDoesNotSuppressTheNextAutoMergeSweep(t *testing.T) {
+func TestPostDoesNotAuthorizeAnAutoMerge(t *testing.T) {
 	f, it := mergeFixture(t, &factory.MergePolicy{Auto: true})
 	f.request(t, "POST", "/v1/about", "operator-secret", nil, 405, nil)
 	var job api.Job
 	f.request(t, "GET", fmt.Sprintf("/v1/jobs/%d", it.ID), "operator-secret", nil, 200, &job)
-	if job.Merge == nil || job.Merge.Run == nil || job.Merge.Run.State != factory.MergeQueued {
-		t.Fatalf("GET after POST skipped auto-merge: %+v", job.Merge)
+	if job.Merge == nil || job.Merge.Run != nil || job.Merge.Auto {
+		t.Fatalf("GET after POST triggered auto-merge: %+v", job.Merge)
 	}
 }
 
@@ -313,8 +318,8 @@ func TestAutoMergeSeesPreservedMtimeChecks(t *testing.T) {
 			}
 			var job api.Job
 			f.request(t, "GET", path, "operator-secret", nil, 200, &job)
-			if job.Merge == nil || job.Merge.Run == nil || job.Merge.Run.State != factory.MergeQueued {
-				t.Fatalf("checks passed but sweep stayed idle: %+v", job.Merge)
+			if job.Merge == nil || job.Merge.Run != nil || !job.Can.Merge {
+				t.Fatalf("passing checks should only offer a review: %+v", job.Merge)
 			}
 		})
 	}
@@ -330,7 +335,7 @@ func TestProjectManualMergePolicyAppliesToAnAlreadyApprovedJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.h.settleMerges(true, []factory.Item{it}); err != nil {
+	if err := f.h.settleMerges([]factory.Item{it}); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := f.st.Get(it.ID)
@@ -338,17 +343,31 @@ func TestProjectManualMergePolicyAppliesToAnAlreadyApprovedJob(t *testing.T) {
 		t.Fatalf("project auto-merge bypassed policy: merge %+v, err %v", saved.Merging, err)
 	}
 	path := fmt.Sprintf("/v1/jobs/%d/merge", it.ID)
-	f.request(t, "POST", path, "operator-secret", map[string]string{"commit": mergeTestHead}, 200, nil)
+	f.request(t, "POST", path, "operator-secret", reviewedMerge(t, f, it), 200, nil)
 	f.now = f.now.Add(factory.MergeUndo)
 	pressed, err := f.st.Get(it.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.h.settleMerges(false, []factory.Item{pressed}); err != nil {
+	if err := f.h.settleMerges([]factory.Item{pressed}); err != nil {
 		t.Fatal(err)
 	}
 	saved, err = f.st.Get(it.ID)
 	if err != nil || saved.Merging == nil || saved.Merging.State != factory.MergeQueued {
 		t.Fatalf("manual merge did not pass its normal gates: merge %+v, err %v", saved.Merging, err)
+	}
+}
+
+func pullReviewedMerge(t *testing.T, f *peopleV2Fixture, token string, out *api.RunnerPull) {
+	t.Helper()
+	// A worker that only understands commit checks cannot verify the target.
+	f.request(t, "GET", "/v1/runners/pull", token, nil, 204, nil)
+	req := httptest.NewRequest("GET", "/v1/runners/pull", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set(api.WorkerMergeReviewHeader, "1")
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, req)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), out) != nil {
+		t.Fatalf("reviewed pull: %d %s", w.Code, w.Body)
 	}
 }

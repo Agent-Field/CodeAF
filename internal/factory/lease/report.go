@@ -238,6 +238,16 @@ func (d *Desk) CheckPublish(id, worker string) error {
 			if err := d.store.CheckJobTeamExecution(*it, ""); err != nil {
 				return err
 			}
+			// The runner's local snapshot may predate a job edit or stop.
+			if held.Merge != "" {
+				m := it.Merging
+				if m == nil || (m.State != factory.MergeQueued && m.State != factory.MergeMerging) {
+					return factory.MergeRefusal(factory.MergeReviewRequired)
+				}
+				if err := m.Recheck(*it, held.Merge); err != nil {
+					return err
+				}
+			}
 			refusal = run.RefuseWrite(it, "write", now)
 			if refusal == nil {
 				return unchanged

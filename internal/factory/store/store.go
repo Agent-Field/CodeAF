@@ -180,6 +180,7 @@ func stampNewItem(it *factory.Item, now time.Time) {
 }
 
 func (st *Store) firstJobDocument(it *factory.Item, now time.Time) ([]byte, error) {
+	it.FirstExecutedAt = factory.FirstExecution(*it)
 	st.retainOutput(it)
 	factory.SettleWait(factory.Item{}, it, now)
 	return marshalDoc(doc{Revision: 1, BudgetRevision: 1, ActionRevision: 1, Item: *it})
@@ -419,6 +420,7 @@ func (st *Store) Save(it factory.Item) error {
 		if isTierProjection(it.Failure) {
 			it.Failure = current.Item.Failure
 		}
+		withdrawTransferredMerge(current.Item, &it)
 		factory.NoteWait(current.Item, &it, st.now())
 		factory.SettleWaitAsking(current.Item, &it, st.now(), st.mainAgentAsked())
 		st.retainOutput(&it)
@@ -432,6 +434,22 @@ func (st *Store) Save(it factory.Item) error {
 		was, wrote = current.Item, err == nil
 		return err
 	})
+}
+
+// Withdraw consent under the same lock as any ownership transition. This
+// includes revocation, unassign, release and a later return to the same person.
+// A queue entry for a merge must never fall through to executing job steps.
+func withdrawTransferredMerge(before factory.Item, it *factory.Item) {
+	if before.Merging == nil || it.Merging == nil || before.Person() == it.Person() {
+		return
+	}
+	switch it.Merging.State {
+	case factory.MergeAsked, factory.MergeQueued, factory.MergeMerging:
+		if it.State == factory.StateQueued && it.Merging.State == factory.MergeQueued {
+			it.State = factory.StateShipped
+		}
+		it.Merging = nil
+	}
 }
 
 // Update is a read-modify-write of one item under its own flock: change reads
@@ -677,6 +695,7 @@ func (st *Store) update(id int, mode writeMode, expect *int, change func(*factor
 		}
 		factory.RecordIssueTouch(before, &it)
 		noteBacklogReturn(before, &it, now)
+		withdrawTransferredMerge(before, &it)
 		factory.NoteChanges(before, &it, now)
 		factory.NoteWait(before, &it, now)
 		factory.SettleWaitAsking(before, &it, now, st.mainAgentAsked())
@@ -800,7 +819,13 @@ func (st *Store) CheckActionExpected(id, expected int) error {
 
 // nextDoc retains both histories across all item writers, including Save.
 func nextDoc(before doc, it factory.Item, revision int) doc {
+	// Preserve the earliest evidence before a restart replaces the stream.
+	it.FirstExecutedAt = factory.FirstExecution(before.Item)
+	if it.FirstExecutedAt.IsZero() {
+		it.FirstExecutedAt = factory.FirstExecution(it)
+	}
 	prior, next := before.Item, it
+	prior.FirstExecutedAt, next.FirstExecutedAt = time.Time{}, time.Time{}
 	prior.Changed, next.Changed = time.Time{}, time.Time{}
 	// The wait's clock is the store's bookkeeping, as Changed is.
 	prior.NeedsAt, next.NeedsAt = time.Time{}, time.Time{}

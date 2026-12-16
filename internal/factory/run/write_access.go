@@ -31,7 +31,20 @@ func (r *Runner) allowWrite(ctx context.Context, it factory.Item, st factory.Sta
 		return err
 	}
 	if check, ok := r.publishChecks.Load(it.ID); ok {
-		err := r.waitPublishCheck(ctx, it.ID, check.(func(context.Context) error))
+		checkNow := check.(func(context.Context) error)
+		var err error
+		if it.Merging != nil && it.Merging.State == factory.MergeMerging {
+			// A human confirmed a specific review. Never carry that decision
+			// through a permission outage or a delayed automatic retry.
+			checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			err = checkNow(checkCtx)
+			if err == nil {
+				err = checkCtx.Err()
+			}
+		} else {
+			err = r.waitPublishCheck(ctx, it.ID, checkNow)
+		}
 		if err != nil && err.Error() == refuseStrangerWrite {
 			return WriteAccessRefusal{Step: st.Name}
 		}

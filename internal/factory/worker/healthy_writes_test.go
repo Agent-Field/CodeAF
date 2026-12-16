@@ -23,10 +23,11 @@ func (s *healthyMergeSource) Follow(context.Context, factory.Item) (factory.Pull
 
 func TestHealthyWorkerApprovedMerge(t *testing.T) {
 	head := strings.Repeat("1", 40)
-	src := &healthyMergeSource{pr: factory.PullRequest{Number: 7, URL: "https://github.com/acme/api/pull/7", State: factory.PROpen, HeadSHA: head, Mergeable: factory.MergeableYes, ChecksRead: true, Checks: factory.PRChecks{Passed: 1}, ReviewsRead: true}}
+	src := &healthyMergeSource{pr: factory.PullRequest{Number: 7, URL: "https://github.com/acme/api/pull/7", State: factory.PROpen, HeadSHA: head, BaseBranch: "main", Mergeable: factory.MergeableYes, ChecksRead: true, Checks: factory.PRChecks{Passed: 1}, ReviewsRead: true}}
 	g := newRigWith(t, nil, func(o *run.Options) { o.Source = func(string) factory.Source { return src } }, "me")
 	id := g.add(t, check("true"))
 	if err := g.st.Update(id, func(it *factory.Item) error {
+		it.Repo = "acme/api"
 		it.State = factory.StateShipped
 		it.Publish = "pr"
 		it.HeadCommit = head
@@ -36,7 +37,11 @@ func TestHealthyWorkerApprovedMerge(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.Post(g.base+"/v1/jobs/"+strconv.Itoa(id)+"/merge", "application/json", strings.NewReader(`{"commit":"`+head+`"}`))
+	rev, err := g.st.Revision(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Post(g.base+"/v1/jobs/"+strconv.Itoa(id)+"/merge", "application/json", strings.NewReader(`{"commit":"`+head+`","repo":"acme/api","pr":7,"confirmed":true,"base_branch":"main","expect":{"version":`+strconv.Itoa(rev)+`}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

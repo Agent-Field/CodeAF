@@ -1002,14 +1002,13 @@ func TestManagerJoinTheAuthorityTableInManual(t *testing.T) {
 	if it = j.s.Do("time passes", j.s.Tick); it.Merging != nil || writesOf(j.s, "merge ") != 0 || it.Wait.Action != factory.ActMerge {
 		t.Fatalf("the manager's own merge moved the job: %+v\n%s", it.Merging, j.s.Story())
 	}
-	it = j.s.Do("the person says to merge, and the manager presses Merge", func() {
-		line := j.turn("merge it now").must(session.ManagerPress{Action: session.ActionMerge, Words: "they said to merge it now"})
-		if !strings.Contains(line, "Merge pressed for pull request #7, as the person") {
-			t.Errorf("the tool read back %q", line)
-		}
-	})
+	j.turn("merge it now").refused(session.ManagerPress{Action: session.ActionMerge, Words: "they said to merge it now"}, factory.ManagerMergeRefusal)
+	if it = j.s.Do("time passes", j.s.Tick); it.Merging != nil || writesOf(j.s, "merge ") != 0 {
+		t.Fatal("chat triggered merge")
+	}
+	it = j.s.Do("the person reviews the PR and confirms on the job page", func() { j.s.MustPress(factory.DoMerge) })
 	if it.Wait.Who != factory.WaitDone || writesOf(j.s, "merge ") != 1 {
-		t.Fatalf("the person's word did not merge it: %s\n%s", factorytest.WaitKey(it), j.s.Story())
+		t.Fatalf("the person's confirmation did not merge it: %s\n%s", factorytest.WaitKey(it), j.s.Story())
 	}
 	// A FINISHED JOB takes nothing more, and says so.
 	engine().refused(joinTask(joinTaskWords, false), "This job is finished, so it takes no more tasks.")
@@ -1046,11 +1045,13 @@ func TestManagerJoinTheAuthorityTableInAuto(t *testing.T) {
 	if it = j.s.Do("time passes", j.s.Tick); it.Merging != nil || writesOf(j.s, "merge ") != 0 {
 		t.Fatalf("Auto's manager merged by itself: %+v\n%s", it.Merging, j.s.Story())
 	}
-	it = j.s.Do("the person says to merge, and the manager presses Merge", func() {
-		j.turn("merge it").must(session.ManagerPress{Action: session.ActionMerge, Words: "they said to merge it"})
-	})
+	j.turn("merge it now").refused(session.ManagerPress{Action: session.ActionMerge, Words: "they said to merge it now"}, factory.ManagerMergeRefusal)
+	if it = j.s.Do("time passes", j.s.Tick); it.Merging != nil || writesOf(j.s, "merge ") != 0 {
+		t.Fatal("chat triggered merge")
+	}
+	it = j.s.Do("the person reviews the PR and confirms on the job page", func() { j.s.MustPress(factory.DoMerge) })
 	if it.Wait.Who != factory.WaitDone || writesOf(j.s, "merge ") != 1 {
-		t.Fatalf("the person's word did not merge it: %s\n%s", factorytest.WaitKey(it), j.s.Story())
+		t.Fatalf("the person's confirmation did not merge it: %s\n%s", factorytest.WaitKey(it), j.s.Story())
 	}
 }
 
@@ -1187,7 +1188,6 @@ func TestAPressTheFactoryDidNotTakeReadsAsItsSentence(t *testing.T) {
 		{Action: session.ActionDeclineActs},
 		{Action: session.ActionMarkReady, Words: "ready", Said: "mark it ready"},
 		{Action: session.ActionOfferMerge},
-		{Action: session.ActionMerge, Words: "merge", Said: "merge it"},
 	}
 	for _, c := range []struct {
 		answer *appwire.Error

@@ -208,7 +208,8 @@ func FromItem(it factory.Item) Job {
 		factory.MarkPersonStopped(&it)
 	}
 	j := Job{
-		Group: it.Group, Milestone: it.Milestone, Context: mapList(it.Context, fromJobContext),
+		FirstExecutedAt: factory.FirstExecution(it),
+		Group:           it.Group, Milestone: it.Milestone, Context: mapList(it.Context, fromJobContext),
 		FromJob: it.FromJob, SplitFrom: it.SplitFrom, SourceIssue: it.SourceIssue, RunOn: it.RunOn, AgentField: it.AgentField, AgentFieldSteps: it.AgentFieldSteps,
 		WaitsOn: append([]int(nil), it.WaitsOn...), PolicyRun: it.PolicyRun, Blocked: cloneBlocked(it.Blocked),
 		Recovery: it.Recovery, Autonomy: it.Autonomy, AutonomyWhy: factory.AutonomyBlockReason(it), FollowUp: it.FollowUp, Wait: it.Wait, Offers: append([]factory.Offer(nil), it.Offers...), Manual: it.Manual, Effort: it.Effort,
@@ -656,10 +657,11 @@ func jobMerge(it factory.Item) *JobMerge {
 	}
 	out := &JobMerge{}
 	if p := it.MergePolicy; p != nil {
-		out.Auto, out.Method, out.Rules = p.Auto, p.Method, p.Rules
+		out.Method = p.Method
 	}
 	if m := it.Merging; m != nil {
-		run := &JobMergeRun{State: m.State, By: m.By, Auto: m.Auto, Rule: m.Rule, RuleName: m.RuleName, Why: m.Why, Commit: m.Commit, Method: m.Method}
+		run := &JobMergeRun{Confirmed: m.Confirmed, Repo: m.Repo, PR: m.PR, BaseBranch: m.BaseBranch,
+			State: m.State, By: m.By, Auto: m.Auto, Rule: m.Rule, RuleName: m.RuleName, Why: m.Why, Commit: m.Commit, Method: m.Method}
 		if !m.At.IsZero() {
 			at := m.At
 			run.At = &at
@@ -694,7 +696,8 @@ func unmerge(m *JobMerge) (*factory.MergePolicy, *factory.MergeRun) {
 	if r == nil {
 		return policy, nil
 	}
-	run := &factory.MergeRun{State: r.State, By: r.By, Auto: r.Auto, Rule: r.Rule, RuleName: r.RuleName, Why: r.Why, Commit: r.Commit, Method: r.Method}
+	run := &factory.MergeRun{Confirmed: r.Confirmed, Repo: r.Repo, PR: r.PR, BaseBranch: r.BaseBranch,
+		State: r.State, By: r.By, Auto: r.Auto, Rule: r.Rule, RuleName: r.RuleName, Why: r.Why, Commit: r.Commit, Method: r.Method}
 	if r.At != nil {
 		run.At = *r.At
 	}
@@ -744,7 +747,7 @@ func ToItem(j Job) factory.Item {
 		Group: j.Group, Milestone: j.Milestone, Context: mapList(j.Context, toJobContext),
 		FromJob: j.FromJob, SplitFrom: j.SplitFrom, SourceIssue: j.SourceIssue, RunOn: j.RunOn, AgentField: j.AgentField, AgentFieldSteps: j.AgentFieldSteps,
 		WaitsOn: append([]int(nil), j.WaitsOn...), PolicyRun: j.PolicyRun, PolicyGroup: d.PolicyGroup, Blocked: cloneBlocked(j.Blocked),
-		Recovery: j.Recovery, Autonomy: j.Autonomy, FollowUp: j.FollowUp, Wait: j.Wait, Offers: append([]factory.Offer(nil), j.Offers...), Manual: j.Manual, Effort: j.Effort,
+		FirstExecutedAt: j.FirstExecutedAt, Recovery: j.Recovery, Autonomy: j.Autonomy, FollowUp: j.FollowUp, Wait: j.Wait, Offers: append([]factory.Offer(nil), j.Offers...), Manual: j.Manual, Effort: j.Effort,
 		Acts:      cloneActs(j.Acts),
 		SetupHeld: j.SetupHeld, StopAfterStep: j.StopAfterStep,
 		Owners: append([]string(nil), j.Owners...),

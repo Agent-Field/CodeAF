@@ -25,15 +25,16 @@ func mergeable() Item {
 
 func TestMergeGateLetsAPersonMergeACleanPullRequest(t *testing.T) {
 	v := MergeGate(mergeable(), MergeAsk{By: "@Jm"})
-	if !v.OK || v.Commit != mergeHead || v.Rule != "merged by @jm" {
+	if !v.OK || v.Commit != mergeHead || v.Rule != "confirmed by @jm" {
 		t.Fatalf("verdict = %+v", v)
 	}
 }
 
-func TestMergeGateLetsAutoMergeThroughOnlyWhenEveryFactHolds(t *testing.T) {
-	v := MergeGate(mergeable(), MergeAsk{Auto: true})
-	if !v.OK || v.Rule != "auto-merge is on in this job's pipeline" {
-		t.Fatalf("verdict = %+v", v)
+func TestMergeGateAlwaysRejectsAutoEvenWhenEveryFactHolds(t *testing.T) {
+	for _, ask := range []MergeAsk{{Auto: true}, {Auto: true, By: "owner"}} {
+		if v := MergeGate(mergeable(), ask); v.OK || v.Why != MergeReviewRequired {
+			t.Fatalf("verdict = %+v", v)
+		}
 	}
 }
 
@@ -47,7 +48,7 @@ func TestMergeGateNeverAutoMergesWhenAutoMergeIsOff(t *testing.T) {
 	} {
 		it := mergeable()
 		it.MergePolicy = policy
-		if v := MergeGate(it, MergeAsk{Auto: true}); v.OK || v.Why != "auto-merge is off in this job's pipeline" {
+		if v := MergeGate(it, MergeAsk{Auto: true}); v.OK || v.Why != MergeReviewRequired {
 			t.Fatalf("%s: auto verdict = %+v", name, v)
 		}
 		if v := MergeGate(it, MergeAsk{By: "jm"}); !v.OK {
@@ -81,12 +82,12 @@ func TestMergeGateRefusesEveryUnsafeOrUnknownFact(t *testing.T) {
 		{"checks unread", func(it *Item) { it.PullRequest.ChecksRead = false }, MergeAsk{By: "jm"}, "cannot read the pull request's checks"},
 		{"a check failing", func(it *Item) { it.PullRequest.Checks.Failed = 1 }, MergeAsk{By: "jm"}, "1 check is failing"},
 		{"checks running", func(it *Item) { it.PullRequest.Checks.Pending = 2 }, MergeAsk{By: "jm"}, "2 checks are still running"},
-		{"auto with no checks", func(it *Item) { it.PullRequest.Checks = PRChecks{} }, MergeAsk{Auto: true}, "auto-merge waits for at least one passing check"},
+		{"auto with no checks", func(it *Item) { it.PullRequest.Checks = PRChecks{} }, MergeAsk{Auto: true}, MergeReviewRequired},
 		{"reviews unread", func(it *Item) { it.PullRequest.ReviewsRead = false }, MergeAsk{By: "jm"}, "cannot read the pull request's reviews"},
 		{"changes requested", func(it *Item) { it.PullRequest.ReviewDecision = "changes_requested" }, MergeAsk{By: "jm"}, "a reviewer asked for changes"},
 		{"reviews required", func(it *Item) { it.PullRequest.Required = 2; it.PullRequest.ReviewDecision = "review_required" }, MergeAsk{By: "jm"}, "the branch needs 2 approving reviews"},
-		{"auto with an unproven claim", func(it *Item) { it.Proof = append(it.Proof, Claim{Text: "no regressions"}) }, MergeAsk{Auto: true}, "auto-merge needs every claim proven; 1 of 2 are"},
-		{"auto with no claims", func(it *Item) { it.Proof = nil }, MergeAsk{Auto: true}, "auto-merge needs every claim proven; 0 of 0 are"},
+		{"auto with an unproven claim", func(it *Item) { it.Proof = append(it.Proof, Claim{Text: "no regressions"}) }, MergeAsk{Auto: true}, MergeReviewRequired},
+		{"auto with no claims", func(it *Item) { it.Proof = nil }, MergeAsk{Auto: true}, MergeReviewRequired},
 	} {
 		it := mergeable()
 		tc.change(&it)
@@ -178,15 +179,15 @@ func TestHouseMergeConditionsOnlyTightenAutoMerge(t *testing.T) {
 		"files unread":   {MergeConditions{MaxFiles: 10}, mergeable, "the factory's rules: auto-merge waits for the changed files to be read"},
 	} {
 		cond := c.cond
-		if v := MergeGate(c.it(), MergeAsk{Auto: true, House: &cond}); v.OK || v.Why != c.why {
-			t.Fatalf("%s: auto verdict = %+v", name, v)
+		if why := cond.holds(c.it().PullRequest); why != c.why {
+			t.Fatalf("%s: legacy condition = %s", name, why)
 		}
 		if v := MergeGate(c.it(), MergeAsk{By: "jm", House: &cond}); !v.OK {
 			t.Fatalf("%s: a person's merge was refused: %+v", name, v)
 		}
 	}
 	met := MergeConditions{Approvals: 2, Checks: 3, MaxFiles: 4}
-	if v := MergeGate(small(), MergeAsk{Auto: true, House: &met}); !v.OK {
+	if v := MergeGate(small(), MergeAsk{Auto: true, House: &met}); v.OK {
 		t.Fatalf("conditions met, auto verdict = %+v", v)
 	}
 }

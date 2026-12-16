@@ -645,8 +645,9 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		floor, idle := h.idleFloor()
+		worker.ReviewedMerge = r.Header.Get(api.WorkerMergeReviewHeader) == "1"
 		worker.ModelQuote = r.Header.Get(api.WorkerModelQuoteHeader) == "1"
-		look := idleLook{floor: floor, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned), modelQuote: worker.ModelQuote, quotedRetry: worker.QuotedRetry}
+		look := idleLook{floor: floor, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned), modelQuote: worker.ModelQuote, quotedRetry: worker.QuotedRetry, reviewedMerge: worker.ReviewedMerge}
 		if idle && h.workers.lookedIdle(worker.ID, look) {
 			h.workers.mu.RUnlock()
 			wait.Reset(time.Until(deadline))
@@ -774,9 +775,9 @@ var pullLooks atomic.Int64
 // idleLook is what a look that found nothing read: the floor's files, the
 // worker's slots, consent to unassigned work and quote enforcement capabilities.
 type idleLook struct {
-	floor, takes            string
-	slots                   int
-	modelQuote, quotedRetry bool
+	floor, takes                           string
+	slots                                  int
+	modelQuote, quotedRetry, reviewedMerge bool
 }
 
 // idleFloor is the floor a look reads, as one directory read and one stat of
@@ -992,6 +993,7 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 	committed := h.commitWorker(w, r, false, capWait, func(it *factory.Item) error {
 		conversations, job = nil, it.ID
 		before := failureKey(it.Failure)
+		merge := it.Merging
 		spentBefore := factory.JobSpent(*it)
 		if advancesWorkerRound(*it, report) {
 			if err := h.config.Store.CheckJobTeamExecution(*it, ""); err != nil {
@@ -1007,6 +1009,31 @@ func (h *Handler) reportWorker(w http.ResponseWriter, r *http.Request) {
 			}
 		} else if err := run.ApplyReport(it, report, h.workers.now()); err != nil {
 			return err
+		}
+		if outcome := report.Merge; refused == nil && merge != nil && outcome != nil && h.config.Record != nil {
+			event := record.Event{Job: it.ID, Handle: merge.By, Commit: merge.Commit, Detail: merge.Target()}
+			switch outcome.State {
+			case factory.MergeMerged:
+				event.Kind = record.PRMerged
+				// PRMerged's handle denotes GitHub's attribution. The person
+				// who confirmed the merge may have used a different account.
+				event.Handle = ""
+				if outcome.PR != nil {
+					event.Handle = outcome.PR.MergedBy
+				}
+				event.Detail = "Confirmed by @" + merge.By + " · " + merge.Target()
+				if outcome.SHA != "" {
+					event.Detail += " merged as " + outcome.SHA
+				}
+			case factory.MergeFailed:
+				event.Kind = record.MergeRefused
+				event.Detail += " · " + outcome.Why
+			}
+			if event.Kind != "" {
+				if _, err := h.config.Record.Append(r.Context(), event); err != nil {
+					return err
+				}
+			}
 		}
 		if refused == nil {
 			// A refused round's results are not kept, nor is its talk.
@@ -1134,6 +1161,9 @@ func (h *Handler) doneWorker(w http.ResponseWriter, r *http.Request) {
 				cp := *m
 				cp.State, cp.Why = factory.MergeFailed, "the runner finished without saying what the merge did"
 				it.Merging = &cp
+				if h.config.Record != nil {
+					_, _ = h.config.Record.Append(r.Context(), record.Event{Kind: record.MergeRefused, Job: it.ID, Handle: m.By, Commit: m.Commit, Detail: m.Target() + " · " + cp.Why})
+				}
 			}
 			return nil
 		})

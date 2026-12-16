@@ -56,6 +56,10 @@ func TestStopMergeAfterForgePreparation(t *testing.T) {
 					_, _ = w.Write([]byte(`{"allow_squash_merge":true}`))
 					return
 				}
+				if r.Method == http.MethodGet && r.URL.Path == "/repos/acme/api/pulls/40" {
+					fmt.Fprintf(w, `{"number":40,"state":"open","mergeable":true,"base":{"ref":"main"},"head":{"sha":"%s"}}`, reviewedHead)
+					return
+				}
 				if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/merge") {
 					merges.Add(1)
 					_, _ = w.Write([]byte(`{"merged":true,"sha":"merged"}`))
@@ -65,7 +69,7 @@ func TestStopMergeAfterForgePreparation(t *testing.T) {
 			}))
 			defer srv.Close()
 			api := forge.NewClient("test-token").WithBaseURL(srv.URL)
-			_, err := New(api, []string{"acme/api"}, nil).Write(context.Background(), factory.Action{Verb: "merge", Item: mergeItem(), Commit: "approved", BeforeWrite: func(context.Context) error {
+			_, err := New(api, []string{"acme/api"}, nil).Write(context.Background(), factory.Action{Verb: "merge", Item: mergeItem(), Commit: reviewedHead, BeforeWrite: func(context.Context) error {
 				if !prepared.Load() {
 					t.Error("merge check ran before method lookup")
 				}

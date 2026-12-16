@@ -70,8 +70,8 @@ const (
 	// Tasked is an extra task sent into a job's checkout (factory's task.go),
 	// by its person or, with an agent as the actor, by its main agent.
 	Tasked = "tasked"
-	// PRMerged and PRClosed are the poll noticing a pull request this factory
-	// opened. The handle, when GitHub named one, is who merged it.
+	// PRMerged and PRClosed are observed by a runner or by polling. Only
+	// GitHub can name the account that performed the merge (Handle).
 	PRMerged = "pr_merged"
 	// PRReady records a person marking the job's draft ready for review.
 	PRReady  = "pr_ready"
@@ -89,9 +89,8 @@ const (
 	// SourceClosed is a poll or start finding that the source issue or pull
 	// request ended on GitHub. Its verb says closed or merged.
 	SourceClosed = "source_closed"
-	// MergeAsked is a person pressing Merge, inside its Undo window;
-	// MergeQueued a merge the gate passed and sent to the runner (Detail
-	// names the rule: the person, or the pipeline's auto-merge); and
+	// MergeAsked records a person's reviewed target and head.
+	// MergeQueued records the handoff of that confirmation to the runner.
 	// MergeRefused a merge the gate or the forge refused, with the words.
 	MergeAsked   = "merge_asked"
 	MergeQueued  = "merge_queued"

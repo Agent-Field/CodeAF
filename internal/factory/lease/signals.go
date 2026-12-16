@@ -1,12 +1,14 @@
 package lease
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"slices"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
@@ -156,6 +158,11 @@ func (d *Desk) drain(id, worker string, publishing bool, acknowledged ...[]strin
 		stopped := factory.StoppedByPerson(it)
 		var rejected *Signal
 		for _, s := range doc.Signals[held.Job] {
+			// An assignment change may have withdrawn a queued merge before
+			// this worker collected it. Do not hand it to a later run.
+			if publishing && s.Verb == SignalMerge && it.Merging == nil {
+				continue
+			}
 			if received(s.Delivery) {
 				if s.Verb == SignalAgentField && s.Decision == factory.AgentFieldRejected {
 					s := s
@@ -322,16 +329,18 @@ func (d *Desk) restorePublish(doc *document, job int) error {
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		// A merge whose runner vanished before reporting goes back as it was
-		// asked; the next runner reads the pull request first, so a merge that
-		// did happen is seen as merged and never sent twice.
+		// A disappearing worker may already have sent the request. Never replay
+		// the write, even if the next worker sees the same head.
 		if m := it.Merging; m != nil && (m.State == factory.MergeQueued || m.State == factory.MergeMerging) {
-			signal(doc, job, Signal{Verb: SignalMerge, Words: held.Merge})
-			_ = d.store.Update(job, func(it *factory.Item) error {
-				if it.Merging != nil && it.Merging.State == factory.MergeMerging {
-					cp := *it.Merging
-					cp.State = factory.MergeQueued
-					it.Merging = &cp
+			return d.store.Update(job, func(cur *factory.Item) error {
+				if cur.Merging != nil && *cur.Merging == *m {
+					cp := *m
+					cp.State, cp.Why = factory.MergeFailed, "The runner disconnected. Check the pull request before confirming a new merge."
+					cur.Merging = &cp
+					cur.State = factory.StateShipped
+					if d.record != nil {
+						_, _ = d.record.Append(context.Background(), record.Event{Kind: record.MergeRefused, Job: job, Handle: m.By, Commit: m.Commit, Detail: m.Target() + " · " + cp.Why})
+					}
 				}
 				return nil
 			})

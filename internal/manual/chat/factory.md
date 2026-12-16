@@ -472,7 +472,7 @@ In a Git repository, banking a recipe commits the change as `codeaf <agentfield-
 
 Banking a recipe never writes into a folder held by a running program. A separate change worktree can still be written when it is outside that hold. If the change has to be saved in the held checkout, nothing is written: wait for that run to end, or stop it, then bank the line again. A Git error and your confirmation do not bypass this check.
 
-The conversation that manages an item also has `factory_run` (shape its run), `factory_start` (start, resume or continue it when you ask), `factory_follow_pr` (request maintenance of the same open PR after publication approval), `factory_status` (read current saved progress, its pending decision, the public acts that wait and the open review threads), `factory_answer` (answer the temporary inbox question, save an exact persisted step reply, or send a waiting plan back with your requested changes; send critical decisions to you; settle a stop; and, when you ask, press the job page's Merge, Mark ready or publication approval), `factory_act` (propose public acts on the job's pull request) and `factory_task` (send a delegate into the job's checkout). The factory's own manager, opened from the app, has `factory_floor` (see the factory's own manager). These are absent from every other conversation, from `--once` runs and from windows over `--host` or `--at`.
+The conversation that manages an item also has `factory_run` (shape its run), `factory_start` (start, resume or continue it when you ask), `factory_follow_pr` (request maintenance of the same open PR after publication approval), `factory_status` (read current saved progress, its pending decision, the public acts that wait and the open review threads), `factory_answer` (answer the temporary inbox question, save an exact persisted step reply, or send a waiting plan back with your requested changes; send critical decisions to you; settle a stop; and, when you ask, show the job's merge decision, mark ready or approve publication), `factory_act` (propose public acts on the job's pull request) and `factory_task` (send a delegate into the job's checkout). The factory's own manager, opened from the app, has `factory_floor` (see the factory's own manager). These are absent from every other conversation, from `--once` runs and from windows over `--host` or `--at`.
 
 ## read a step's conversation when the step ran on another runner — an organization's factory, earlier rounds, "no conversation was kept for this step"
 
@@ -495,7 +495,7 @@ A job's manager answers job facts from `factory_status`, the job as the factory 
 
 - the public acts that wait for your yes and the latest carried out, and the pull request's open review threads by id (see public acts from the manager).
 
-Say "merge it", "mark it ready" or "approve it" in the manager's chat and it presses that decision for you, as you, through the job page's own door; a decision that is not offered is refused with the page's reason. A terminal chat has no signed-in factory connection to press with and says so; press it on the job page.
+Say "mark it ready" or "approve it" in the manager's chat and it presses that decision for you, as you, through the job page's own door; a decision that is not offered is refused with the page's reason. A terminal chat has no signed-in factory connection to press with and says so; press it on the job page.
 
 ## what a job's manager may do by itself — Manual and Auto, who pushes, who replies on GitHub, who merges
 
@@ -514,7 +514,7 @@ The mode, Manual or Auto, decides what the manager may do without you. A public 
 
 - **Manual:** the manager shows you exactly what will go public and waits. Nothing is posted until you say yes.
 - **Auto:** the manager carries the act out, and the job's log gets one line for each.
-- **Merge is always yours.** The manager shows you the Merge card and presses Merge only when you tell it to in its chat.
+- **Merge is always yours.** The manager can show you the merge decision. Only you can review and confirm it on the job page.
 
 The factory checks this itself, not the manager's instructions. On a turn you did not speak in (a step's question, a stall, a stop handed over) the manager cannot merge in any mode, and outside Auto cannot approve publication, mark the pull request ready, approve public acts or go past an approve step. A job with no saved mode, one you took over and one you stopped count as not in Auto. In Auto the manager still does not approve past what Auto itself stopped at (a failing finding, a rule that asks first, a named approver, a spent budget).
 
@@ -594,13 +594,13 @@ Each factory has one manager of its own beside the jobs' managers, titled "Facto
 
 When you ask ("start the oldest p1", "make #12 urgent"), it starts that one job or sets its priority (p0 to p3) through the job page's own Start and priority, as you. A start that would carry a job past an approve step needs your own words in that message. It can select jobs as a proposal you take or leave. It never stops or drops a job, and it ships, merges and posts nothing on its own judgment (see the Factory manager acts for you).
 
-## the Factory manager acts for you — what is waiting on me, approve it, merge it, answer its question from the Factory manager
+## the Factory manager acts for you — can the Factory manager approve or merge a job for me, what is waiting on me, answer its question
 
 Every row the Factory manager reads says who the job waits on, from the wait the factory stores on each job: you and for what ("waits on the person to approve the plan"), its main agent ("handed to its main agent, which is deciding what to do"), GitHub, a computer, or nobody while work is under way. A job the factory found stalled says "stalled" and why. The row lists what the job accepts from you now ("accepts from the person: approve, task") and public acts that wait for your yes ("waiting for approval to post 2 replies"). One job read with `item` says what it asks, the choices its question lists, and each waiting act in the words that would be posted.
 
-When you ask, it presses one action the job accepts from you, as you, through the job page's own door: `approve`, `answer`, `reject_plan`, `accept_step`, `acts_approve`, `acts_decline`, `merge`, `pr_ready`, `retry_publish`, `resume`, `resume_pipeline`, `resume_auto`, `rerun_step`, `start`, `task` and `raise_budget` (to 5, 10, 20 or 30 USD, or the job's next budget).
+When you ask, it presses one action the job accepts from you, as you, through the job page's own door: `approve`, `answer`, `reject_plan`, `accept_step`, `acts_approve`, `acts_decline`, `pr_ready`, `retry_publish`, `resume`, `resume_pipeline`, `resume_auto`, `rerun_step`, `start`, `task` and `raise_budget` (to 5, 10, 20 or 30 USD, or the job's next budget).
 
-The factory checks this itself, in Manual and in Auto. A press on a turn you did not write in answers "Nothing changed: you press a job's action only when the person asks for it, and nothing in this turn came from them." An action the job does not accept now is refused with what it does accept, such as "does not accept merge now. It waits on GitHub (a review)." A question that lists choices (a step out of rounds: `try_once_more`, `send_back`, `accept`) takes only a choice, never other words. Stopping a job, `spend_answer` and `publish_anyway` stay on the job page, and so do `reapprove` (only you can approve an acceptance that is not yours), an approval a rule asks you for, one that names someone else, and an approve step only a person passes. Ask it to show you what would be posted before you approve public acts.
+The factory checks this itself, in Manual and in Auto. A press on a turn you did not write in answers "Nothing changed: you press a job's action only when the person asks for it, and nothing in this turn came from them." An action the job does not accept now is refused with what it does accept, such as "does not accept approve now." The `merge` action requires your review and confirmation on the job page. Chat cannot perform it. A question that lists choices (a step out of rounds: `try_once_more`, `send_back`, `accept`) takes only a choice, never other words. Stopping a job, `spend_answer` and `publish_anyway` stay on the job page, and so do `reapprove` (only you can approve an acceptance that is not yours), an approval a rule asks you for, one that names someone else, and an approve step only a person passes. Ask it to show you what would be posted before you approve public acts.
 
 ## tell a job's main agent through the Factory manager — pass my words to a job, ask the job's manager to rebase from the Factory manager
 
@@ -608,7 +608,7 @@ The factory checks this itself, in Manual and in Auto. A press on a turn you did
 
 It is refused, and nothing is passed on, when the message was not yours, when the job has no main agent conversation yet (one is made when the job starts or when you open the job's chat), when the job is finished or you stopped it, and when its budget is spent. A main agent in the middle of a turn of its own is not interrupted: the words are not passed on, and you ask again.
 
-That turn is the factory's, not you speaking in the job's conversation. So outside Auto the main agent cannot push, approve publication, mark the pull request ready or approve public acts on it, and in Auto as in Manual it never merges on it. Ask the Factory manager to press those for you, or do them on the job page. Passing words on and pressing need the desktop app; a terminal window answers that it cannot.
+That turn is the factory's, not you speaking in the job's conversation. So outside Auto the main agent cannot push, approve publication, mark the pull request ready or approve public acts on it, and in Auto as in Manual it never merges on it. Review and confirm merges on the job page. Passing words on and pressing need the desktop app; a terminal window answers that it cannot.
 
 ## the Factory manager counts — how many jobs are running, how many repos are active, how many pull requests merged this week
 
@@ -1072,8 +1072,7 @@ Factory pushes the tested commit to the same pull request through the existing
 publication approval. Auto handles routine updates within the budget, and
 Manual asks. GitHub checks the new head again. If the base or head moves during
 verification, Follow PR needs to verify the new candidate before publishing.
-Merging the pull request still follows the job's separate merge setting and
-checks.
+Only a person can review and confirm a merge after checks pass.
 
 ## ready for review — draft PR, final review, automatic recovery, Resume pipeline
 
@@ -1101,8 +1100,7 @@ missing access can still pause the job, with the specific cause shown.
 PR head is unchanged. Returning from manual work or sending explicit repair
 instructions verifies that work first. Publication rechecks the live PR facts;
 changed code, CI or feedback cannot reuse stale readiness approval. Marking ready
-never grants merge authority. The repository's separate auto-merge setting is
-the explicit opt-in for automatic merge.
+never grants merge authority, even if the repository has a legacy automatic merge setting.
 
 ## Following PR cannot read GitHub checks — token permissions, 403 and rate limits
 
@@ -1143,20 +1141,20 @@ check the PR before trying again. Marking ready removes the draft block from
 Merge; checks, approved commits, reviews and every other merge rule still apply.
 It does not merge the PR or enable auto-merge.
 
-## merge a job's pull request — factory auto-merge when checks pass, or why it will not merge
+## merge a job's pull request — why Factory does not auto-merge when checks pass
 
-A job whose pull request is open has **Merge**. Only its assignee may press it, and pressing waits five seconds with **Undo** before anything is sent. Then the runner that holds the assignee's GitHub account reads the pull request again and merges it, handing GitHub the exact commit, so a branch that moved is refused. The job is done when the pull request reads merged.
+Only the assignee can confirm a merge. Open the job and review the repository, pull request number, target branch and exact head commit. Confirm that specific change. The job keeps a five-second **Undo** period after confirmation. Factory records the person who confirmed, the time, what they reviewed and the outcome. GitHub may report a different account as the one that performed the merge.
 
-One check, in code, decides every merge; no model does. Ask the job's manager in its chat to merge ("merge it"), or whether it is ready to, and it shows you the Merge card again, as it stands now (`factory_answer` with `action=offer_merge`), or tells you why merge is not offered. It presses Merge (`action=merge`) only when you then tell it to: the same press as the button, as you, with the same five-second Undo, refused in the same words. It never merges on its own judgment, in Auto or Manual: a merge asked for on a turn you did not speak in is refused. The check refuses, in these words, when:
+Chat can show the merge decision (`factory_answer` with `action=offer_merge`) or explain why a merge is unavailable. Even a direct request to merge in chat cannot authorize one. Approving publication, approving a step, marking ready, passing CI, Follow PR and Auto never grant merge permission.
+
+A change since review can invalidate confirmation. The runner reads the pull request again before sending GitHub the exact commit. If the runner disconnects after collecting the request, check the pull request before confirming again. Factory never retries a merge on its own. The same checks apply in Manual and Auto. A merge is refused when any of these apply.
 
 - the pull request has commits you did not approve (a push after the proof was approved needs the proof approved again);
 - the pull request is a draft, or has conflicts, or GitHub has not said whether it can merge yet;
 - a check is failing or still running, or a reviewer asked for changes, or the branch needs approving reviews;
 - the job's pull request is someone else's: codeaf merges only pull requests it opened.
 
-**Auto-merge** is off unless the repository's `.codeaf/factory.yaml` says `merge: {auto: on}` (`method: merge`, `squash` or `rebase`; omitted lets the repository's settings choose). A personal `~/.codeaf/factory.yaml` may only turn it off. The setting is fixed on a job when its proof is approved. An auto-merge also needs every claim proven and at least one passing check, and until then it waits quietly. A merge that failed is the person's to look at, says why, and is never tried again on its own.
-
-**Named merge rules** narrow auto-merge: under `merge:` the file may list `rules`, each with a `name` and optional `max_size` (`xs`, `s`, `m`, `l`, `xl`, read from a person's size label or GitHub's measured diff) and `paths` (folders or path rules every changed file must fall under), for example `- name: docs merge by itself` with `paths: [docs/]`. With rules, an auto-merge also needs one rule whose every condition holds, and the job's Merged by says which ("rule: docs merge by itself"). When none holds, or a fact is unknown, the job waits for a person's Merge. A rule never lets through what auto-merge alone would refuse. A personal file cannot set rules.
+**Auto-merge is disabled.** Existing pipelines may still contain `merge: {auto: on}` or named merge rules. Neither authorizes a merge. A pipeline can still specify the method (`merge`, `squash` or `rebase`). When omitted, the repository's settings choose.
 
 ## which files a merge changes — the pull request's file list, removed files, renamed files
 
@@ -2027,7 +2025,7 @@ read the job.
 
 ## Project Factory merge policy · inherit or manual only
 
-A project's Factory policy can require a person to press Merge. Manual only stops the automatic merge pass for jobs in the project. Pressing Merge still requires the usual proof, permissions and repository checks. Inherit uses the existing pipeline merge rules.
+Both Inherit and Manual only require a person to review and confirm each merge. Proof, permissions and repository checks still apply.
 
 ## Project Factory proof recipients
 
@@ -2081,3 +2079,10 @@ Free slots alone do not make a runner eligible. A native pipeline rerun
 keeps the computer that owns its worktree; a different computer cannot
 resume files it does not have. The runner must also have permission and
 budget to take the job.
+
+## When did a Factory job actually start?
+
+Started shows the first recorded step or external execution in local time.
+It excludes the time spent waiting in the queue. Restarting a job leaves this
+time in place. Opened is the issue's creation time. Older jobs may lack
+execution timestamps.

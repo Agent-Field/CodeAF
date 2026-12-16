@@ -10,9 +10,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
-// THE MANAGER'S MERGE AND MARK READY ARE THE JOB PAGE'S PRESSES: refused in
-// words unless the page offers them now, sent as the page's own POST, and
-// absent (said so, never pretended) where no factory connection is.
+// Mark ready uses the page's decision. Merging never goes through chat.
 func TestTheManagersPRDecisionIsTheJobPagesPress(t *testing.T) {
 	it := factory.Item{ID: 4, Kind: factory.KindIssue, Publish: "pr", HeadCommit: "abc", State: factory.StateShipped,
 		PullRequest: &factory.PullRequest{Number: 161, State: factory.PROpen, Draft: true, HeadSHA: "abc", Mergeable: factory.MergeableYes, ChecksRead: true, ReviewsRead: true}}
@@ -24,7 +22,7 @@ func TestTheManagersPRDecisionIsTheJobPagesPress(t *testing.T) {
 		verbs = append(verbs, verb)
 		return nil
 	})
-	if _, err := pressPRDecision(context.Background(), &press, it, session.ActionMerge, nil); err == nil || !strings.HasPrefix(err.Error(), "Nothing changed: merge is not offered: the pull request is a draft") {
+	if _, err := pressPRDecision(context.Background(), &press, it, session.ActionMerge, nil); err == nil || err.Error() != factory.ManagerMergeRefusal {
 		t.Fatalf("a draft was merged: %v", err)
 	}
 	// THE REPLY SAYS WHAT THE PAGE OFFERS NOW. The live walk's manager marked
@@ -45,19 +43,20 @@ func TestTheManagersPRDecisionIsTheJobPagesPress(t *testing.T) {
 	if _, err := pressPRDecision(context.Background(), &press, it, session.ActionMarkReady, nil); err == nil {
 		t.Fatal("a ready pull request was marked ready again")
 	}
-	if line, err := pressPRDecision(context.Background(), &press, it, session.ActionMerge, nil); err != nil || !strings.Contains(line, "Merge pressed for pull request #161") {
+	if line, err := pressPRDecision(context.Background(), &press, it, session.ActionMerge, nil); err == nil || err.Error() != factory.ManagerMergeRefusal {
 		t.Fatalf("merge = %q (%v)", line, err)
 	}
-	if strings.Join(verbs, ",") != "pr-ready,merge" {
+	if strings.Join(verbs, ",") != "pr-ready" {
 		t.Fatalf("pressed %v", verbs)
 	}
-	if _, err := pressPRDecision(context.Background(), nil, it, session.ActionMerge, nil); !errors.Is(err, errNoPress) {
+	it.PullRequest.Draft = true
+	if _, err := pressPRDecision(context.Background(), nil, it, session.ActionMarkReady, nil); !errors.Is(err, errNoPress) {
 		t.Fatalf("no connection = %v", err)
 	}
 	refused := localJobPress(func(context.Context, int, string, any) error {
 		return errors.New("Sign in to GitHub before merging this job")
 	})
-	if _, err := pressPRDecision(context.Background(), &refused, it, session.ActionMerge, nil); err == nil || !strings.HasPrefix(err.Error(), "Nothing changed: Sign in") {
+	if _, err := pressPRDecision(context.Background(), &refused, it, session.ActionMarkReady, nil); err == nil || !strings.HasPrefix(err.Error(), "Nothing changed: Sign in") {
 		t.Fatalf("a refusal = %v", err)
 	}
 }

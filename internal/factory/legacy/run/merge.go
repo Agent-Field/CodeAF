@@ -1,6 +1,6 @@
 package run
 
-// ── MERGING: A PERSON'S MERGE, OR THE PIPELINE'S, CARRIED OUT ────────────
+// ── MERGING: A CONFIRMED MERGE ────────────
 //
 // The factory decides that a merge may happen ([factory.MergeGate] on the
 // facts its last follow read) and leaves it beside the job's lease; the
@@ -50,7 +50,7 @@ func (r *Runner) Merge(id int, commit string) error {
 			return fmt.Errorf("%s has not opened its pull request", it.Ref())
 		}
 		m := it.Merging
-		if m == nil || (m.State != factory.MergeQueued && m.State != factory.MergeMerging) {
+		if m == nil || m.State != factory.MergeQueued {
 			return errors.New("no merge was asked for")
 		}
 		cp := *m
@@ -110,6 +110,12 @@ func (lp *floorLoop) mergeRun(c *loopCtl, commit string) {
 // the forge to merge exactly commit. It answers the pull request as last
 // read, the merge commit when the forge merged, and why when it did not.
 func (r *Runner) merge(ctx context.Context, it factory.Item, commit string) (*factory.PullRequest, string, string) {
+	if err := it.Merging.CheckReview(it, commit); err != nil {
+		return nil, "", err.Error()
+	}
+	if it.Merging.State != factory.MergeMerging {
+		return nil, "", factory.MergeReviewRequired
+	}
 	var src factory.Source
 	if r.opts.Publisher != nil {
 		target, err := r.opts.Publisher(ctx, it)
@@ -132,35 +138,38 @@ func (r *Runner) merge(ctx context.Context, it factory.Item, commit string) (*fa
 		return nil, "", "could not read the pull request: " + loopFirstLine(err.Error())
 	}
 	m := it.Merging
-	ask := factory.MergeAsk{}
-	method := ""
-	if m != nil {
-		ask = factory.MergeAsk{By: m.By, Auto: m.Auto}
-		method = m.Method
-	}
+	method := m.Method
 	if method == "" && it.MergePolicy != nil {
 		method = it.MergePolicy.Method
 	}
-	// THE SAME GATE, ON THE READ JUST MADE. The merge in hand is not a merge
-	// "already on its way" to itself, so the gate sees the job without it.
 	check := it
 	check.PullRequest = &fresh
-	check.Merging = nil
-	v := factory.MergeGate(check, ask)
-	if !v.OK {
-		return &fresh, "", v.Why
-	}
-	if !strings.EqualFold(v.Commit, commit) {
-		return &fresh, "", "the pull request has commits you did not approve"
-	}
-	if err := r.publishBoundary(ctx, it.ID); err != nil {
+	if err := m.Recheck(check, commit); err != nil {
 		return &fresh, "", err.Error()
 	}
-	rcpt, err := src.Write(ctx, factory.Action{Verb: "merge", Item: check, Commit: commit, Method: method})
+	// The execution lease and the human's decision must both still hold at
+	// the write boundary. Neither a stopped job nor a new attempt inherits it.
+	beforeWrite := func(ctx context.Context) error {
+		if err := r.publishBoundary(ctx, it.ID); err != nil {
+			return err
+		}
+		cur, err := r.opts.Store.Get(it.ID)
+		if err != nil {
+			return err
+		}
+		if cur.Merging == nil || *cur.Merging != *m {
+			return errors.New(factory.MergeReviewRequired)
+		}
+		return m.CheckReview(cur, commit)
+	}
+	if err := beforeWrite(ctx); err != nil {
+		return &fresh, "", err.Error()
+	}
+	rcpt, err := src.Write(ctx, factory.Action{Verb: "merge", Item: check, Commit: commit, Method: method, BeforeWrite: beforeWrite})
 	if err != nil {
 		// A LOST ANSWER MAY HIDE A MERGE. Read the pull request again before
 		// saying the merge failed; never send it a second time.
-		if again, ferr := follow.Follow(ctx, it); ferr == nil && again.State == factory.PRMerged {
+		if again, ferr := follow.Follow(ctx, it); ferr == nil && again.State == factory.PRMerged && again.Number == m.PR && again.BaseBranch == m.BaseBranch && again.HeadSHA == m.Commit {
 			return &again, "", ""
 		}
 		return &fresh, "", mergeRefusal(err)
@@ -168,9 +177,8 @@ func (r *Runner) merge(ctx context.Context, it factory.Item, commit string) (*fa
 	merged := fresh
 	merged.State = factory.PRMerged
 	merged.MergedAt = r.now()
-	if m != nil && m.By != "" {
-		merged.MergedBy = factory.NormalizeHandle(m.By)
-	}
+	// The initiating person's handle is not proof of GitHub identity.
+	// Attribute the forge action only when a subsequent read reports it.
 	return &merged, strings.TrimSpace(rcpt.ID), ""
 }
 
@@ -227,8 +235,11 @@ func applyMerge(it *factory.Item, rep *factory.MergeReport, now time.Time) error
 		cp.State = factory.MergeMerging
 		it.Merging = &cp
 	case factory.MergeMerged:
+		if err := m.CheckReview(*it, m.Commit); err != nil {
+			return err
+		}
 		pr := rep.PR
-		if pr == nil || pr.State != factory.PRMerged || it.PullRequest == nil || pr.Number != it.PullRequest.Number {
+		if pr == nil || pr.State != factory.PRMerged || it.PullRequest == nil || pr.Number != m.PR || pr.BaseBranch != m.BaseBranch || pr.HeadSHA != m.Commit {
 			return errors.New("a merge report carries the job's own pull request, merged")
 		}
 		next := *pr

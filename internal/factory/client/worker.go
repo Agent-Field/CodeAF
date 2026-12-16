@@ -144,7 +144,7 @@ func (w *WorkerClient) Pull(ctx context.Context) (api.WorkerPull, bool, error) {
 
 // PullQuotedRetry advertises support for the modern worker's model and budget guards.
 func (w *WorkerClient) PullQuotedRetry(ctx context.Context) (api.WorkerPull, bool, error) {
-	return w.pull(ctx, http.Header{api.QuotedRetryHeader: {"1"}, api.WorkerModelQuoteHeader: {"1"}})
+	return w.pull(ctx, http.Header{api.QuotedRetryHeader: {"1"}, api.WorkerModelQuoteHeader: {"1"}, api.WorkerMergeReviewHeader: {"1"}})
 }
 
 func (w *WorkerClient) pull(ctx context.Context, extra http.Header) (api.WorkerPull, bool, error) {

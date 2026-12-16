@@ -27,7 +27,7 @@ func (f *reviewStopMergeForge) Follow(ctx context.Context, it factory.Item) (fac
 
 func TestReviewStopPreventsMergeBeforeNextHeartbeat(t *testing.T) {
 	base := &fakeForge{follows: []factory.PullRequest{cleanPR()}}
-	runner, mirror, id := mergeRig(t, base, factory.MergeRun{State: factory.MergeQueued, By: "owner", Commit: runMergeHead})
+	runner, mirror, id := mergeRig(t, base, reviewedRun())
 	authoritative, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

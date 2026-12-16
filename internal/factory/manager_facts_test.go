@@ -45,7 +45,7 @@ func TestManagerStatusCarriesAutonomyStepCountPullRequestAndThePostPRDecision(t 
 	// Ready for review, with nothing standing in the gate's way: Merge is offered.
 	it.PullRequest.Draft = false
 	got = StatusForManager(it, false, now).Text
-	if !strings.Contains(got, "Waiting on the person: Merge pull request #161?") || !strings.Contains(got, "action=merge") {
+	if !strings.Contains(got, "Waiting on the person: Merge pull request #161?") || !strings.Contains(got, "action=offer_merge") || strings.Contains(got, "action=merge") || !strings.Contains(got, "review and confirm on the job page") {
 		t.Fatalf("an open, mergeable pull request offers no merge:\n%s", got)
 	}
 

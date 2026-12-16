@@ -135,7 +135,6 @@ func TestEachFactoryManagerPressSendsItsVerbAndBody(t *testing.T) {
 		{"out of rounds, accepted", isOutOfRounds, session.FloorPress{Action: factory.DoAcceptStep}, "answer", `{"choice":"accept"}`, "accepted as it stands, as the person"},
 		{"acts approved", hasProposedActs, session.FloorPress{Action: factory.DoActsApprove}, "acts_approve", `{}`, "are approved, as the person"},
 		{"acts declined", hasProposedActs, session.FloorPress{Action: factory.DoActsDecline, Words: "not before the release"}, "acts_decline", `{"words":"not before the release"}`, "are declined. Nothing was sent."},
-		{"merge", hasMergeablePullRequest, session.FloorPress{Action: factory.DoMerge}, "merge", `{"commit":"abc"}`, "Merge pressed for pull request #161 of {ref}, as the person."},
 		{"ready", hasDraftPullRequest, session.FloorPress{Action: factory.DoMarkReady}, "pr-ready", `{}`, "Pull request #161 of {ref} is marked ready for review."},
 		{"publish again", failedToPublish, session.FloorPress{Action: factory.DoRetryPublish}, "retry_publish", `{}`, "queued to be tried again, as the person"},
 		{"a held job", isHeld, session.FloorPress{Action: factory.DoResume}, "resume", `{}`, "{ref} resumed, as the person."},
@@ -233,12 +232,12 @@ func TestTheFactoryManagerPressesOnlyWhatAJobOffersAndOnlyOnThePersonsWord(t *te
 	// signed-in connection says so.
 	fakePress(t, func(string) error { return errors.New("the pull request has no approving review") })
 	merge, _ := managedJob(t, st, hasMergeablePullRequest)
-	if _, err := hand.Press(context.Background(), merge, session.FloorPress{Action: factory.DoMerge}, "merge it"); err == nil || err.Error() != "Nothing changed: the pull request has no approving review" {
+	if _, err := hand.Press(context.Background(), merge, session.FloorPress{Action: factory.DoMerge}, "merge it"); err == nil || err.Error() != factory.ManagerMergeRefusal {
 		t.Errorf("a merge the factory refused = %v", err)
 	}
 	prev := appLocalPress.Swap(nil)
 	t.Cleanup(func() { appLocalPress.Store(prev) })
-	if _, err := hand.Press(context.Background(), merge, session.FloorPress{Action: factory.DoMerge}, "merge it"); !errors.Is(err, errNoPress) {
+	if _, err := hand.Press(context.Background(), merge, session.FloorPress{Action: factory.DoMerge}, "merge it"); err == nil || err.Error() != factory.ManagerMergeRefusal {
 		t.Errorf("a merge with no connection = %v", err)
 	}
 }
@@ -453,7 +452,7 @@ func TestTheFactoryManagerPassesThePersonsWordsToAJobsMainAgent(t *testing.T) {
 		fmt.Sprintf("%d The person told the Factory manager, for you: Rebase on main, then run the ledger tests.\n\n", id),
 		"The factory started this turn to pass that on.",
 		"the turn does not carry their own words",
-		"merging, and outside Auto approving publication, marking the pull request ready and approving public acts, stay theirs",
+		"merging always needs their confirmation on the job page. Outside Auto, publication approval, marking ready and approving public acts stay theirs too.",
 		"The Factory manager reads your answer back to them.",
 	} {
 		if !strings.Contains((*asked)[0], want) {
@@ -678,7 +677,7 @@ func TestTheFactorysDoorsReadEveryBodyTheFactoryManagerSends(t *testing.T) {
 		{"out of rounds, accepted", isOutOfRounds, session.FloorPress{Action: factory.DoAcceptStep}, true, ""},
 		{"acts approved", hasProposedActs, session.FloorPress{Action: factory.DoActsApprove}, false, "Sign in to GitHub first"},
 		{"acts declined", hasProposedActs, session.FloorPress{Action: factory.DoActsDecline, Words: "not before the release"}, true, ""},
-		{"merge", hasMergeablePullRequest, session.FloorPress{Action: factory.DoMerge}, true, ""},
+		{"merge", hasMergeablePullRequest, session.FloorPress{Action: factory.DoMerge}, false, factory.ManagerMergeRefusal},
 		{"ready", hasDraftPullRequest, session.FloorPress{Action: factory.DoMarkReady}, false, "Sign in to GitHub before marking this job ready"},
 		{"publish again", failedToPublish, session.FloorPress{Action: factory.DoRetryPublish}, false, "job is not waiting for Retry publishing"},
 		{"a held job", isHeld, session.FloorPress{Action: factory.DoResume}, true, ""},

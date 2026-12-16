@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/client"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	forge "github.com/Agent-Field/codeaf/internal/praf/github"
 )
@@ -44,9 +45,13 @@ func (f *fakeForge) Follow(context.Context, factory.Item) (factory.PullRequest, 
 func cleanPR() factory.PullRequest {
 	return factory.PullRequest{
 		Number: 42, URL: "https://github.com/acme/api/pull/42", State: factory.PROpen,
-		HeadSHA: runMergeHead, Mergeable: factory.MergeableYes,
+		HeadSHA: runMergeHead, BaseBranch: "main", Mergeable: factory.MergeableYes,
 		ChecksRead: true, Checks: factory.PRChecks{Passed: 2}, ReviewsRead: true,
 	}
+}
+
+func reviewedRun() factory.MergeRun {
+	return factory.MergeRun{State: factory.MergeQueued, By: "owner", Commit: runMergeHead, Repo: "acme/api", PR: 42, BaseBranch: "main", Confirmed: true, At: time.Now().UTC()}
 }
 
 func mergeRig(t *testing.T, f *fakeForge, m factory.MergeRun) (*Runner, *store.Store, int) {
@@ -85,7 +90,9 @@ func settleMerge(t *testing.T, r *Runner, st *store.Store, id int) factory.Item 
 
 func TestRunnerMergesExactlyTheCommitOnAFreshRead(t *testing.T) {
 	f := &fakeForge{follows: []factory.PullRequest{cleanPR()}}
-	r, st, id := mergeRig(t, f, factory.MergeRun{State: factory.MergeQueued, By: "owner", Commit: runMergeHead, Method: factory.MergeMethodSquash})
+	m := reviewedRun()
+	m.Method = factory.MergeMethodSquash
+	r, st, id := mergeRig(t, f, m)
 	if err := r.Merge(id, runMergeHead); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +100,7 @@ func TestRunnerMergesExactlyTheCommitOnAFreshRead(t *testing.T) {
 	if len(f.wrote) != 1 || f.wrote[0].Verb != "merge" || f.wrote[0].Commit != runMergeHead || f.wrote[0].Method != factory.MergeMethodSquash {
 		t.Fatalf("forge asked %+v", f.wrote)
 	}
-	if it.Merging == nil || it.Merging.State != factory.MergeMerged || it.PullRequest.State != factory.PRMerged || it.PullRequest.MergedBy != "owner" {
+	if it.Merging == nil || it.Merging.State != factory.MergeMerged || it.PullRequest.State != factory.PRMerged || it.PullRequest.MergedBy != "" {
 		t.Fatalf("merged item = merging %+v pr %+v", it.Merging, it.PullRequest)
 	}
 	rep, _ := Diff(factory.Item{Merging: &factory.MergeRun{State: factory.MergeMerging}}, it)
@@ -107,16 +114,19 @@ func TestRunnerMergesExactlyTheCommitOnAFreshRead(t *testing.T) {
 // never asked.
 func TestRunnerRefusesWhenTheFreshReadFailsTheGate(t *testing.T) {
 	for name, change := range map[string]func(*factory.PullRequest){
-		"head moved":   func(pr *factory.PullRequest) { pr.HeadSHA = strings.Repeat("2", 40) },
-		"check failed": func(pr *factory.PullRequest) { pr.Checks.Failed = 1 },
-		"conflict":     func(pr *factory.PullRequest) { pr.Mergeable = factory.MergeableNo },
-		"closed":       func(pr *factory.PullRequest) { pr.State = factory.PRClosed },
+		"retargeted":     func(pr *factory.PullRequest) { pr.BaseBranch = "release" },
+		"other PR":       func(pr *factory.PullRequest) { pr.Number++ },
+		"unknown target": func(pr *factory.PullRequest) { pr.BaseBranch = "" },
+		"head moved":     func(pr *factory.PullRequest) { pr.HeadSHA = strings.Repeat("2", 40) },
+		"check failed":   func(pr *factory.PullRequest) { pr.Checks.Failed = 1 },
+		"conflict":       func(pr *factory.PullRequest) { pr.Mergeable = factory.MergeableNo },
+		"closed":         func(pr *factory.PullRequest) { pr.State = factory.PRClosed },
 	} {
 		t.Run(name, func(t *testing.T) {
 			pr := cleanPR()
 			change(&pr)
 			f := &fakeForge{follows: []factory.PullRequest{pr}}
-			r, st, id := mergeRig(t, f, factory.MergeRun{State: factory.MergeQueued, By: "owner", Commit: runMergeHead})
+			r, st, id := mergeRig(t, f, reviewedRun())
 			if err := r.Merge(id, runMergeHead); err != nil {
 				t.Fatal(err)
 			}
@@ -131,8 +141,26 @@ func TestRunnerRefusesWhenTheFreshReadFailsTheGate(t *testing.T) {
 	}
 }
 
-// An auto-merge carried out on a runner still needs the pinned policy: the
-// runner's gate refuses one whose policy is off.
+func TestRunnerNeverRetriesAMergePermissionOutage(t *testing.T) {
+	f := &fakeForge{follows: []factory.PullRequest{cleanPR()}}
+	r, st, id := mergeRig(t, f, reviewedRun())
+	calls := 0
+	r.SetPublishCheck(id, func(context.Context) error {
+		calls++
+		if calls == 1 {
+			return client.ErrPublishCheckUnavailable
+		}
+		return nil
+	})
+	if err := r.Merge(id, runMergeHead); err != nil {
+		t.Fatal(err)
+	}
+	it := settleMerge(t, r, st, id)
+	if calls != 1 || len(f.wrote) != 0 || it.Merging.State != factory.MergeFailed {
+		t.Fatalf("checks=%d writes=%d state=%s", calls, len(f.wrote), it.Merging.State)
+	}
+}
+
 func TestRunnerNeverAutoMergesWhenThePolicyIsOff(t *testing.T) {
 	f := &fakeForge{follows: []factory.PullRequest{cleanPR()}}
 	r, st, id := mergeRig(t, f, factory.MergeRun{State: factory.MergeQueued, Auto: true, Commit: runMergeHead})
@@ -140,14 +168,14 @@ func TestRunnerNeverAutoMergesWhenThePolicyIsOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	it := settleMerge(t, r, st, id)
-	if len(f.wrote) != 0 || it.Merging.State != factory.MergeFailed || it.Merging.Why != "auto-merge is off in this job's pipeline" {
+	if len(f.wrote) != 0 || it.Merging.State != factory.MergeFailed || it.Merging.Why != factory.MergeReviewRequired {
 		t.Fatalf("wrote %+v merging %+v", f.wrote, it.Merging)
 	}
 }
 
 func TestRunnerSaysWhatTheForgeRefused(t *testing.T) {
 	f := &fakeForge{follows: []factory.PullRequest{cleanPR()}, writeErr: fmt.Errorf("%w: Head branch was modified", forge.ErrHeadMoved)}
-	r, st, id := mergeRig(t, f, factory.MergeRun{State: factory.MergeQueued, By: "owner", Commit: runMergeHead})
+	r, st, id := mergeRig(t, f, reviewedRun())
 	if err := r.Merge(id, runMergeHead); err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +192,7 @@ func TestRunnerReadsAgainWhenTheForgeAnswerIsLost(t *testing.T) {
 	merged := cleanPR()
 	merged.State = factory.PRMerged
 	f := &fakeForge{follows: []factory.PullRequest{cleanPR(), merged}, writeErr: errors.New("connection reset by peer")}
-	r, st, id := mergeRig(t, f, factory.MergeRun{State: factory.MergeQueued, By: "owner", Commit: runMergeHead})
+	r, st, id := mergeRig(t, f, reviewedRun())
 	if err := r.Merge(id, runMergeHead); err != nil {
 		t.Fatal(err)
 	}
@@ -194,12 +222,15 @@ func TestApplyMergeTakesOnlyTheMergeItQueued(t *testing.T) {
 	now := time.Date(2026, 10, 17, 12, 0, 0, 0, time.UTC)
 	base := func() factory.Item {
 		pr := cleanPR()
-		return factory.Item{PullRequest: &pr, Merging: &factory.MergeRun{State: factory.MergeQueued, By: "owner", Commit: runMergeHead}}
+		return factory.Item{Repo: "acme/api", HeadCommit: runMergeHead, PullRequest: &pr, Merging: &factory.MergeRun{State: factory.MergeQueued, By: "owner", Commit: runMergeHead, Repo: "acme/api", PR: 42, BaseBranch: "main", Confirmed: true, At: time.Now().UTC()}}
 	}
 	merged := cleanPR()
 	merged.State = factory.PRMerged
 
 	it := base()
+	if err := applyMerge(&it, &factory.MergeReport{State: factory.MergeMerging}, now); err != nil {
+		t.Fatal(err)
+	}
 	if err := applyMerge(&it, &factory.MergeReport{State: factory.MergeMerged, PR: &merged}, now); err != nil || it.Merging != nil || it.PullRequest.State != factory.PRMerged || !it.DoneAt.Equal(now) {
 		t.Fatalf("merged apply = %+v %v", it, err)
 	}
@@ -209,6 +240,18 @@ func TestApplyMergeTakesOnlyTheMergeItQueued(t *testing.T) {
 	if err := applyMerge(&it, &factory.MergeReport{State: factory.MergeMerged, PR: &other}, now); err == nil {
 		t.Fatal("a report marked another pull request merged")
 	}
+	for _, field := range []string{"head", "base"} {
+		it = base()
+		wrong := merged
+		if field == "head" {
+			wrong.HeadSHA = strings.Repeat("f", 40)
+		} else {
+			wrong.BaseBranch = "other"
+		}
+		if err := applyMerge(&it, &factory.MergeReport{State: factory.MergeMerged, PR: &wrong}, now); err == nil {
+			t.Fatalf("accepted stale %s in merge report", field)
+		}
+	}
 	it = base()
 	it.Merging = nil
 	if err := applyMerge(&it, &factory.MergeReport{State: factory.MergeMerged, PR: &merged}, now); err == nil {
@@ -217,5 +260,22 @@ func TestApplyMergeTakesOnlyTheMergeItQueued(t *testing.T) {
 	it = base()
 	if err := applyMerge(&it, &factory.MergeReport{State: factory.MergeFailed, Why: "a check went red"}, now); err != nil || it.Merging.State != factory.MergeFailed || it.Merging.Why != "a check went red" {
 		t.Fatalf("failed apply = %+v %v", it.Merging, err)
+	}
+}
+
+func TestRunnerRefusesLegacyAndReplayedMergeSignals(t *testing.T) {
+	for _, m := range []factory.MergeRun{
+		{State: factory.MergeQueued, By: "owner", Commit: runMergeHead},
+		{State: factory.MergeMerging, By: "owner", Commit: runMergeHead, Repo: "acme/api", PR: 42, BaseBranch: "main", Confirmed: true, At: time.Now().UTC()},
+		{State: factory.MergeQueued, By: "owner", Auto: true, Commit: runMergeHead, Repo: "acme/api", PR: 42, BaseBranch: "main", Confirmed: true, At: time.Now().UTC()},
+	} {
+		f := &fakeForge{follows: []factory.PullRequest{cleanPR()}}
+		r, st, id := mergeRig(t, f, m)
+		if err := r.Merge(id, runMergeHead); err == nil {
+			settleMerge(t, r, st, id)
+		}
+		if len(f.wrote) != 0 || f.followed != 0 {
+			t.Fatalf("unreviewed or replayed signal sent to forge: %+v", m)
+		}
 	}
 }

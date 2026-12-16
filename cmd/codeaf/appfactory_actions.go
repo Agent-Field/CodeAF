@@ -414,10 +414,7 @@ func (b *appBackend) FactoryJobRetryPublish(ctx context.Context, p appwire.Facto
 // refusal comes back whole; a merge it takes waits with Undo, then rides the
 // job's lease to the runner that carries it out.
 func (b *appBackend) FactoryJobMerge(ctx context.Context, p appwire.FactoryJobMergeParams) (appwire.FactoryJobActed, error) {
-	return b.jobWrite(ctx, p.Factory, appwire.JobActMerge, p.Job, factoryVerbMerge, struct {
-		Commit string      `json:"commit,omitempty"`
-		Expect *api.Expect `json:"expect,omitempty"`
-	}{p.Commit, p.Expect})
+	return b.jobWrite(ctx, p.Factory, appwire.JobActMerge, p.Job, factoryVerbMerge, p.MergeConfirmation)
 }
 
 func (b *appBackend) FactoryJobSetModel(ctx context.Context, p appwire.FactoryJobSetModelParams) (appwire.FactoryJobActed, error) {

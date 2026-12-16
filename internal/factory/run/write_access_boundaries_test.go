@@ -18,7 +18,7 @@ func (f writeAccessGitFunc) Run(dir string, args ...string) (string, error) { re
 // Jobs without write access refuse merging and save the reason.
 func TestStrangerMergeIsRefused(t *testing.T) {
 	f := &fakeForge{follows: []factory.PullRequest{cleanPR()}}
-	r, st, id := mergeRig(t, f, factory.MergeRun{State: factory.MergeQueued, By: "owner", Commit: runMergeHead})
+	r, st, id := mergeRig(t, f, reviewedRun())
 	if err := st.Update(id, func(it *factory.Item) error { it.Tier = factory.TierStranger; return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestPublicationRechecksPermission(t *testing.T) {
 // Merging checks current permission after reading the source again.
 func TestMergeRechecksPermission(t *testing.T) {
 	base := &fakeForge{follows: []factory.PullRequest{cleanPR()}}
-	r, st, id := mergeRig(t, base, factory.MergeRun{State: factory.MergeQueued, By: "owner", Commit: runMergeHead})
+	r, st, id := mergeRig(t, base, reviewedRun())
 	r.opts.Source = func(string) factory.Source {
 		return &reviewStopMergeForge{fakeForge: base, stop: func() error {
 			return st.Update(id, func(it *factory.Item) error { it.Tier = factory.TierStranger; return nil })

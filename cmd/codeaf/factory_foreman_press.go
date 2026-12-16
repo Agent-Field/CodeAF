@@ -63,10 +63,10 @@ const (
 	foremanPassStepRefusal = "Nothing changed: going past an approve step is the person's, and nothing in this turn came from them. They approve it on the job page, or by asking you here."
 
 	foremanTellAsk  = "The person told the Factory manager, for you: %s"
-	foremanTellTail = "The factory started this turn to pass that on. The person is not typing in this conversation now, so the turn does not carry their own words: merging, and outside Auto approving publication, marking the pull request ready and approving public acts, stay theirs, on the job page or through the Factory manager. Do not try those here. Do what they asked as far as you may by yourself, then answer in a few plain sentences: what you did, and what still needs the person. The Factory manager reads your answer back to them."
+	foremanTellTail = "The factory started this turn to pass that on. The person is not typing in this conversation now, so the turn does not carry their own words: merging always needs their confirmation on the job page. Outside Auto, publication approval, marking ready and approving public acts stay theirs too. Do not try those here. Do what they asked as far as you may by yourself, then answer in a few plain sentences: what you did, and what still needs the person. The Factory manager reads your answer back to them."
 
-	foremanToldManual = "This job is not in Auto, and that turn was the factory's, not the person speaking in the job's conversation: its main agent could not push, approve publication, mark the pull request ready, approve public acts or merge on it. Do not promise any of those; press them here when the person asks and the job accepts them."
-	foremanToldAuto   = "This job is in Auto, so its main agent may push, approve publication and mark the pull request ready by itself. It cannot merge on that turn: merging is the person's, pressed here when they ask and the job accepts it."
+	foremanToldManual = "This job is not in Auto, and that turn was the factory's, not the person speaking in the job's conversation: its main agent could not push, approve publication, mark the pull request ready, approve public acts or merge on it. Do not promise any of those; merging always requires confirmation on the job page."
+	foremanToldAuto   = "This job is in Auto, so its main agent may push, approve publication and mark the pull request ready by itself. It cannot merge on that turn or any other. Review and confirm on the job page."
 )
 
 // errNoTell is words for a main agent asked where no factory host is to give
@@ -278,10 +278,7 @@ func (d seamFloorDoor) Press(ctx context.Context, id int, p session.FloorPress, 
 		}
 		return fmt.Sprintf("The public acts that waited on %s are declined. Nothing was sent.", ref), nil
 	case factory.DoMerge:
-		if err := sendPRDecision(ctx, press, it, session.ActionMerge); err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Merge pressed for pull request #%d of %s, as the person. It waits out its Undo window (%s) on the job page, then the factory checks the gate again and merges the approved commit. This confirms the press, not the merge; %s.", it.PullRequest.Number, ref, factory.MergeUndo, again), nil
+		return "", errors.New(factory.ManagerMergeRefusal)
 	case factory.DoMarkReady:
 		if err := sendPRDecision(ctx, press, it, session.ActionMarkReady); err != nil {
 			return "", err

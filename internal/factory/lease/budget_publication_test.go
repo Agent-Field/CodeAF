@@ -2,6 +2,7 @@ package lease_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -11,16 +12,44 @@ import (
 
 func TestBudgetAllowsApprovedMergePull(t *testing.T) {
 	f := setup(t)
-	it := f.add(t, factory.Item{State: factory.StateShipped, Assignee: "sam", Cap: 1, Stream: &factory.Stream{Spent: 1}})
-	if err := lease.NewDoors(f.desk).Merge(it.ID, factory.MergeRun{Commit: "abc123"}); err != nil {
+	head := strings.Repeat("1", 40)
+	m := factory.MergeRun{Confirmed: true, Repo: "acme/api", PR: 25, BaseBranch: "main", By: "sam", State: factory.MergeAsked, Commit: head, At: f.now}
+	it := f.add(t, factory.Item{State: factory.StateShipped, Assignee: "sam", Cap: 1, Stream: &factory.Stream{Spent: 1}, Publish: "pr", HeadCommit: head, Merging: &m, PullRequest: &factory.PullRequest{Number: 25, BaseBranch: "main", State: factory.PROpen, HeadSHA: head, Mergeable: factory.MergeableYes, ChecksRead: true, ReviewsRead: true}})
+	if err := lease.NewDoors(f.desk).Merge(it.ID, m); err != nil {
 		t.Fatal(err)
 	}
-	held, err := f.desk.Pull(worker("merger", "sam"))
+	runner := worker("merger", "sam")
+	if _, err := f.desk.Pull(runner); !errors.Is(err, lease.ErrNoJob) {
+		t.Fatalf("legacy runner could collect a merge: %v", err)
+	}
+	runner.ReviewedMerge = true
+	held, err := f.desk.Pull(runner)
 	if err != nil {
 		t.Fatalf("approved merge at cap refused: %v", err)
 	}
 	if held.Job != it.ID {
 		t.Fatalf("merge job=%d, want %d", held.Job, it.ID)
+	}
+	if signals, err := f.desk.Drain(held.ID, held.Worker); err != nil || len(signals) != 1 || signals[0].Verb != lease.SignalMerge {
+		t.Fatalf("expected one merge signal: %v %v", signals, err)
+	}
+	if err := f.desk.CheckPublish(held.ID, held.Worker); err != nil {
+		t.Fatalf("fresh confirmation was refused: %v", err)
+	}
+	if err := f.store.Update(it.ID, func(cur *factory.Item) error { cur.PullRequest.BaseBranch = "release"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.desk.CheckPublish(held.ID, held.Worker); err == nil {
+		t.Fatal("server allowed the runner to merge a retargeted PR")
+	}
+	if err := f.desk.HandBack(held.ID, held.Worker); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := f.store.GetSaved(it.ID); err != nil || saved.Merging == nil || saved.Merging.State != factory.MergeFailed || saved.State != factory.StateShipped {
+		t.Fatalf("disconnected merge left runnable: %+v %v", saved.Merging, err)
+	}
+	if _, err := f.desk.Pull(runner); !errors.Is(err, lease.ErrNoJob) {
+		t.Fatalf("replayed a collected merge: %v", err)
 	}
 }
 
@@ -57,7 +86,9 @@ func TestBudgetStillRejectsPaidStepDuringApprovedWrite(t *testing.T) {
 				it.Merging = &factory.MergeRun{Commit: "abc123", State: factory.MergeQueued}
 			}
 			it = f.add(t, it)
-			held, err := f.desk.Pull(worker("writer", "sam"))
+			runner := worker("writer", "sam")
+			runner.ReviewedMerge = true
+			held, err := f.desk.Pull(runner)
 			if err != nil {
 				t.Fatal(err)
 			}

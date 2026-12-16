@@ -21,9 +21,7 @@ func TestExplicitAutonomyModesDoNotGrantAutomaticMerge(t *testing.T) {
 	}
 }
 
-// THE MERGE A JOB PINS IS ITS OWN FILE'S: a job decided on main's file pins
-// main's merge settings although the factory now keeps a copy that merges by
-// itself, and a job that carries the copy pins the copy's.
+// A copy may supply the method but never permission to merge.
 func TestPinnedMergeIsTheJobsOwnFile(t *testing.T) {
 	copied := &factory.PipelineCopy{Repo: "acme/api", Text: "merge:\n  auto: true\n  method: squash\n", By: "test-owner"}
 	read := func(withCopy bool) (pipeline.File, error) {
@@ -42,7 +40,7 @@ func TestPinnedMergeIsTheJobsOwnFile(t *testing.T) {
 	if policy := h.pinnedMerge(r, factory.Item{Repo: "acme/api", PipelineDecided: true}); policy != nil {
 		t.Fatalf("a job decided on main pinned %+v", policy)
 	}
-	if policy := h.pinnedMerge(r, factory.Item{Repo: "acme/api", PipelineCopy: copied, PipelineDecided: true}); policy == nil || !policy.Auto {
+	if policy := h.pinnedMerge(r, factory.Item{Repo: "acme/api", PipelineCopy: copied, PipelineDecided: true}); policy == nil || policy.Auto || policy.Method != factory.MergeMethodSquash {
 		t.Fatalf("a job carrying the copy pinned %+v", policy)
 	}
 }

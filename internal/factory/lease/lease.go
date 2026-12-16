@@ -105,6 +105,7 @@ const EveryRepo = "*"
 type Worker struct {
 	// PullDeadline bounds this request even when policy or item locks contend.
 	PullDeadline    time.Time `json:"-"`
+	ReviewedMerge   bool      `json:"-"`
 	ModelQuote      bool      `json:"-"`
 	ID              string
 	Machine         string
@@ -648,8 +649,8 @@ func (d *Desk) Requeue(id int, worker string) error {
 
 // HandBack gives back the hold named id, which worker holds, because its
 // process is ending cleanly. It is [Desk.Requeue] by the hold's identity: a
-// running job is queued again with no failure stamped, a publish or a merge
-// the hold carried waits for the next pull, and the hold is released.
+// running job is queued again without a failure. A carried publish waits
+// for the next pull. A carried merge needs another human review.
 //
 // A QUIT IS NOT A LOST MACHINE. Before, a runner that quit let its holds run
 // out, so the job sat on a dead hold for the lease's whole silence (a minute)
@@ -678,6 +679,9 @@ func (d *Desk) HandBack(id, worker string) error {
 }
 
 func eligible(it factory.Item, worker Worker) bool {
+	if m := it.Merging; !worker.ReviewedMerge && m != nil && (m.State == factory.MergeQueued || m.State == factory.MergeMerging) {
+		return false
+	}
 	if !owesStop(it) && it.ModelQuote != nil && (!worker.ModelQuote || it.ModelQuote.Hold != "" && !approvedWriteOnly(it)) {
 		return false
 	}

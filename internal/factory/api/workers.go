@@ -118,6 +118,10 @@ type WorkerAttached struct {
 	Slots int `json:"slots,omitempty"`
 }
 
+// WorkerMergeReviewHeader advertises a worker that verifies explicit review
+// and the target branch against the forge before dispatch.
+const WorkerMergeReviewHeader = "X-CodeAF-Worker-Reviewed-Merge"
+
 // WorkerModelQuoteHeader advertises a worker's ability to enforce an approved job quote.
 const WorkerModelQuoteHeader = "X-CodeAF-Worker-Model-Quote"
 

@@ -38,7 +38,7 @@ func TestTheManagerMayPressOnlyWhatTheAuthorityTableGivesIt(t *testing.T) {
 			if err := ManagerMay(it, act, false); err == nil || !strings.HasPrefix(err.Error(), "Nothing changed: ") {
 				t.Errorf("%s: %s with no person words = %v, want a refusal", mode, act, err)
 			}
-			if err := ManagerMay(it, act, true); err != nil {
+			if err := ManagerMay(it, act, true); (err != nil) != (act == ManagerMerge) {
 				t.Errorf("%s: %s with the person's words = %v", mode, act, err)
 			}
 		}
@@ -50,7 +50,7 @@ func TestTheManagerMayPressOnlyWhatTheAuthorityTableGivesIt(t *testing.T) {
 			if !auto && (err == nil || !strings.Contains(err.Error(), "this job is not in Auto") || !strings.Contains(err.Error(), managerPressWords[act]+" is the person's") || !strings.HasSuffix(err.Error(), managerPressHow[act])) {
 				t.Errorf("%s: %s with no person words = %v, want the mode's refusal", mode, act, err)
 			}
-			if err := ManagerMay(it, act, true); err != nil {
+			if err := ManagerMay(it, act, true); (err != nil) != (act == ManagerMerge) {
 				t.Errorf("%s: %s with the person's words = %v", mode, act, err)
 			}
 		}
@@ -62,7 +62,7 @@ func TestTheManagerMayPressOnlyWhatTheAuthorityTableGivesIt(t *testing.T) {
 			}
 		}
 	}
-	if got := ManagerMay(modes["Manual"], ManagerMerge, false).Error(); got != ManagerMergeRefusal || !strings.Contains(got, "Merge card on the job page") || !strings.Contains(got, "telling you here to merge it") {
+	if got := ManagerMay(modes["Manual"], ManagerMerge, false).Error(); got != ManagerMergeRefusal || !strings.Contains(got, "confirm the merge on the job page") {
 		t.Errorf("the merge refusal does not say how the person merges: %q", got)
 	}
 }
@@ -136,7 +136,7 @@ func TestManagerStatusSaysWhatTheManagerMayDoInEachMode(t *testing.T) {
 		"this job is not in Auto, so a push, the pull request's title, body or base, marking it ready and every reply or comment wait for the person's yes",
 		"Propose them with factory_act, tell the person nothing is sent until they approve, and show them the exact text",
 		"refused unless the person said so in this turn",
-		"never merge unless they tell you to here",
+		"only the person can review and confirm on the job page",
 		"A stop comes to you first.", "factory_task", "action=hand_to_person",
 		"action=approve and answer set to their words", "Outside Auto it is refused on a turn the person did not speak in",
 	} {
@@ -145,7 +145,7 @@ func TestManagerStatusSaysWhatTheManagerMayDoInEachMode(t *testing.T) {
 		}
 	}
 	auto := StatusForManager(landedForApproval(AutonomyAuto), false, now).Text
-	for _, want := range []string{"in Auto you carry out public acts yourself with factory_act", "the factory logs each", "never merge unless they tell you to here"} {
+	for _, want := range []string{"in Auto you carry out public acts yourself with factory_act", "the factory logs each", "only the person can review and confirm on the job page"} {
 		if !strings.Contains(auto, want) {
 			t.Errorf("the Auto status lacks %q:\n%s", want, auto)
 		}

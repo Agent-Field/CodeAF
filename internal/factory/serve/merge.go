@@ -1,23 +1,11 @@
 package serve
 
-// ── MERGE: THE PERSON'S PRESS, AND THE PIPELINE'S AUTO-MERGE ─────────────
-//
-// POST /v1/jobs/{id}/merge is a person pressing Merge. The factory runs
-// [factory.MergeGate] on the job as its last follow read it and refuses with
-// the gate's words; a merge the gate passes waits [factory.MergeUndo] with
-// Undo, then settles: the gate runs again and the lease carries the merge to
-// the runner that holds the assignee's forge account (lease.Doors.Merge).
-//
-// AUTO-MERGE IS THE PIPELINE'S, AND NOTHING ELSE'S. The sweep below looks only
-// at jobs whose pinned policy turned auto-merge on when their proof was
-// approved, and sends a merge only when the gate passes for the pipeline's
-// own ask. A job whose policy is off, or absent, is never merged by it. A
-// merge that failed is never retried by the sweep: a person presses Merge.
+// A merge requires a person's explicit, versioned review. Undo can withdraw
+// that consent before dispatch. Neither a timer nor a rule can create it.
 
 import (
 	"context"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -28,16 +16,16 @@ import (
 
 // mergeJob is POST /v1/jobs/{id}/merge.
 func (h *Handler) mergeJob(w http.ResponseWriter, r *http.Request, it factory.Item) {
-	var body struct {
-		Expect *api.Expect `json:"expect,omitempty"`
-		// Commit is the head the person was shown; a different one now is
-		// refused rather than merged.
-		Commit string `json:"commit,omitempty"`
+	// A delegated request can carry its user's handle, but never their review.
+	if _, agent := agentCallOf(r); agent || r.Context().Value(workerKey{}) != nil || r.Context().Value(phoneDecisionContext{}) != nil {
+		h.fail(w, http.StatusForbidden, factory.MergeReviewRequired)
+		return
 	}
+	var body api.MergeConfirmation
 	if !h.decode(w, r, &body, true) || !h.fresh(w, r, it, "merge", body.Expect) || !h.owns(w, r, it) {
 		return
 	}
-	if h.workers == nil || h.workers.desk == nil {
+	if h.config.Store == nil || h.workers == nil || h.workers.desk == nil {
 		h.fail(w, http.StatusServiceUnavailable, "this factory has no runner to merge with")
 		return
 	}
@@ -50,26 +38,49 @@ func (h *Handler) mergeJob(w http.ResponseWriter, r *http.Request, it factory.It
 		h.fail(w, http.StatusUnprocessableEntity, "Sign in to GitHub before merging this job")
 		return
 	}
+	if h.mode() == api.FactoryTeam && it.Person() == "" {
+		h.fail(w, http.StatusForbidden, "Assign this job before confirming its merge.")
+		return
+	}
 	v := factory.MergeGate(it, factory.MergeAsk{By: who})
 	if !v.OK {
 		h.refuse(w, http.StatusConflict, v.Why, "merge_refused", "", nil, factory.JobState(it))
 		return
 	}
-	if c := strings.TrimSpace(body.Commit); c != "" && !strings.EqualFold(c, v.Commit) {
-		h.refuse(w, http.StatusConflict, "the pull request has commits you did not approve", "merge_refused", "", nil, factory.JobState(it))
-		return
-	}
 	now := h.clock().UTC()
-	m := factory.MergeRun{State: factory.MergeAsked, By: who, Rule: v.Rule, Commit: v.Commit, Method: mergeMethod(it), At: now, UndoUntil: now.Add(factory.MergeUndo)}
-	if h.failed(w, h.config.Store.Update(it.ID, func(cur *factory.Item) error {
-		cp := m
-		cur.Merging = &cp
-		return nil
-	})) {
+	m := factory.MergeRun{
+		State: factory.MergeAsked, By: who, Rule: v.Rule, Method: mergeMethod(it), At: now, UndoUntil: now.Add(factory.MergeUndo),
+		Confirmed: body.Confirmed, Repo: body.Repo, PR: body.PR, BaseBranch: body.BaseBranch, Commit: body.Commit,
+	}
+	if body.Expect == nil || body.Expect.Version == nil || *body.Expect.Version < 1 {
+		h.refuse(w, http.StatusConflict, factory.MergeReviewRequired, "merge_refused", "", nil, factory.JobState(it))
 		return
 	}
-	if h.config.Record != nil {
-		_, _ = h.config.Record.Append(r.Context(), record.Event{Kind: record.MergeAsked, Job: it.ID, Handle: who, Detail: v.Rule})
+	if err := m.CheckReview(it, m.Commit); err != nil {
+		h.refuse(w, http.StatusConflict, err.Error(), "merge_refused", "", nil, factory.JobState(it))
+		return
+	}
+	if h.config.Record == nil {
+		h.fail(w, http.StatusServiceUnavailable, "cannot record a merge confirmation")
+		return
+	}
+	// Record before saving consent, and only against the reviewed revision.
+	// A second submission or a change since the read cannot renew the timer.
+	err = h.config.Store.UpdateExpected(it.ID, *body.Expect.Version, func(cur *factory.Item) error {
+		if err := m.CheckReview(*cur, m.Commit); err != nil {
+			return err
+		}
+		if _, err := h.config.Record.Append(r.Context(), record.Event{Kind: record.MergeAsked, Job: it.ID, Handle: who, Commit: m.Commit, Detail: "Confirmed " + m.Target()}); err != nil {
+			return err
+		}
+		cur.Merging = &m
+		return nil
+	})
+	if err != nil {
+		if latest, ok := h.findJob(w, r); ok && h.fresh(w, r, latest, "merge", body.Expect) {
+			h.failed(w, err)
+		}
+		return
 	}
 	h.scheduleJobTimer()
 	h.write(w, http.StatusOK, struct {
@@ -93,28 +104,15 @@ func mergeMethod(it factory.Item) string {
 	return ""
 }
 
-// settleMerges sends every pressed Merge whose Undo window has passed, and,
-// when sweep is set, every merge the pipeline's auto-merge may make now.
-// Both run the gate again first: facts read since the press win.
-func (h *Handler) settleMerges(sweep bool, items []factory.Item) error {
+// settleMerges sends only human confirmations whose Undo period ended.
+func (h *Handler) settleMerges(items []factory.Item) error {
 	if h.config.Store == nil || h.workers == nil || h.workers.desk == nil {
 		return nil
 	}
 	now := h.clock().UTC()
-	var house *factory.MergeConditions
-	if sweep {
-		var ok bool
-		if house, ok = h.houseMerge(); !ok {
-			sweep = false
-		}
-	}
 	var due []factory.Item
 	for _, it := range items {
 		if m := it.Merging; m != nil && m.State == factory.MergeAsked && !now.Before(m.UndoUntil) {
-			due = append(due, it)
-			continue
-		}
-		if sweep && it.Merging == nil && it.MergePolicy != nil && it.MergePolicy.Auto && factory.MergeGate(it, factory.MergeAsk{Auto: true, House: house}).OK {
 			due = append(due, it)
 		}
 	}
@@ -142,44 +140,18 @@ func (h *Handler) settleMerges(sweep bool, items []factory.Item) error {
 // sendMerge runs the gate once more and hands a passing merge to the lease.
 func (h *Handler) sendMerge(doors *lease.Doors, it factory.Item, now time.Time) error {
 	ctx := context.Background()
-	var ask factory.MergeAsk
-	var run factory.MergeRun
-	switch m := it.Merging; {
-	case m != nil && m.State == factory.MergeAsked && !now.Before(m.UndoUntil):
-		ask = factory.MergeAsk{By: m.By}
-		run = *m
-	case m == nil && it.MergePolicy != nil && it.MergePolicy.Auto:
-		ask = factory.MergeAsk{Auto: true}
-		run = factory.MergeRun{Auto: true, Method: mergeMethod(it), At: now}
-	default:
+	m := it.Merging
+	if m == nil || m.State != factory.MergeAsked || now.Before(m.UndoUntil) {
 		return nil
 	}
-	if ask.Auto {
-		manual, err := h.projectManualMergeOnly(it.ID)
-		if err != nil || manual {
-			return err
-		}
-		house, ok := h.houseMerge()
-		if !ok {
-			return nil
-		}
-		ask.House = house
-	}
-	check := it
-	check.Merging = nil
-	v := factory.MergeGate(check, ask)
-	if !v.OK {
-		if run.By == "" {
-			// An auto-merge the gate does not pass yet simply waits: nothing
-			// was asked, so nothing is refused.
-			return nil
-		}
+	run := *m
+	if failed := m.Recheck(it, m.Commit); failed != nil {
 		err := h.config.Store.Update(it.ID, func(cur *factory.Item) error {
-			if cur.Merging == nil || cur.Merging.State != factory.MergeAsked {
+			if cur.Merging == nil || *cur.Merging != run {
 				return nil
 			}
 			cp := *cur.Merging
-			cp.State, cp.Why, cp.UndoUntil = factory.MergeFailed, v.Why, time.Time{}
+			cp.State, cp.Why, cp.UndoUntil = factory.MergeFailed, failed.Error(), time.Time{}
 			cur.Merging = &cp
 			return nil
 		})
@@ -187,35 +159,22 @@ func (h *Handler) sendMerge(doors *lease.Doors, it factory.Item, now time.Time) 
 			return err
 		}
 		if h.config.Record != nil {
-			_, _ = h.config.Record.Append(ctx, record.Event{Kind: record.MergeRefused, Job: it.ID, Handle: run.By, Detail: v.Why})
+			_, _ = h.config.Record.Append(ctx, record.Event{Kind: record.MergeRefused, Job: it.ID, Handle: run.By, Commit: run.Commit, Detail: run.Target() + " · " + failed.Error()})
 		}
 		return nil
 	}
-	run.Rule, run.RuleName, run.Commit = v.Rule, v.RuleName, v.Commit
+	// Keep the original authorization immutable, including its reviewed head.
 	if err := doors.Merge(it.ID, run); err != nil {
 		return err
 	}
 	if h.config.Record != nil {
-		_, _ = h.config.Record.Append(ctx, record.Event{Kind: record.MergeQueued, Job: it.ID, Handle: run.By, Detail: v.Rule})
+		_, _ = h.config.Record.Append(ctx, record.Event{Kind: record.MergeQueued, Job: it.ID, Handle: run.By, Detail: run.Target(), Commit: run.Commit})
 	}
 	return nil
 }
 
-// houseMerge is the factory's merge conditions ([factory.HouseRules.Merge]).
-// RULES THAT CANNOT BE READ HOLD EVERY AUTOMATIC MERGE (ok false): a
-// condition the operator set must never vanish for want of a read.
-func (h *Handler) houseMerge() (*factory.MergeConditions, bool) {
-	house, err := h.config.Store.HouseRules()
-	if err != nil {
-		return nil, false
-	}
-	return house.Merge, true
-}
-
-// pinnedMerge is the merge settings of the job's own pipeline file
-// ([Handler.jobPipeline]: the one its first start decided), pinned on the job
-// when its proof is approved. A pipeline that cannot be read pins nothing,
-// which is auto-merge off.
+// pinnedMerge keeps only the method from a legacy pipeline. Its auto and
+// named rule settings never supply permission, even on older jobs.
 func (h *Handler) pinnedMerge(r *http.Request, it factory.Item) *factory.MergePolicy {
 	if it.Autonomy == factory.AutonomyAuto || it.Autonomy == factory.AutonomyManual {
 		return nil
@@ -234,9 +193,9 @@ func (h *Handler) pinnedMerge(r *http.Request, it factory.Item) *factory.MergePo
 		}
 		recipe = f.Recipe()
 	}
-	if recipe.Merge.IsZero() {
+	p := factory.MergePolicy{Method: recipe.Merge.Method}
+	if p.IsZero() {
 		return nil
 	}
-	p := recipe.Merge
 	return &p
 }
