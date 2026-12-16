@@ -1,7 +1,72 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
+  "definitions": {
+    "secretEnv": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[A-Z_][A-Z0-9_]*$": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key"
+          ],
+          "properties": {
+            "key": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string"
+            },
+            "optional": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    }
+  },
   "properties": {
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      }
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "org": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
     "codeaf": {
       "type": "object",
       "properties": {
@@ -14,6 +79,9 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "secretEnv": {
+          "$ref": "#/definitions/secretEnv"
         },
         "nodeSelector": {
           "type": "object",
@@ -42,6 +110,9 @@
             "type": "string"
           }
         },
+        "secretEnv": {
+          "$ref": "#/definitions/secretEnv"
+        },
         "nodeSelector": {
           "type": "object",
           "additionalProperties": {
@@ -69,6 +140,9 @@
             "type": "string"
           }
         },
+        "secretEnv": {
+          "$ref": "#/definitions/secretEnv"
+        },
         "nodeSelector": {
           "type": "object",
           "additionalProperties": {
@@ -95,6 +169,9 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "secretEnv": {
+          "$ref": "#/definitions/secretEnv"
         },
         "nodeSelector": {
           "type": "object",
@@ -203,6 +280,9 @@
             "type": "string"
           }
         },
+        "secretEnv": {
+          "$ref": "#/definitions/secretEnv"
+        },
         "multiInstance": {
           "type": "boolean"
         },
@@ -241,6 +321,9 @@
             "type": "string"
           }
         },
+        "secretEnv": {
+          "$ref": "#/definitions/secretEnv"
+        },
         "nodeSelector": {
           "type": "object",
           "additionalProperties": {
@@ -267,6 +350,9 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "secretEnv": {
+          "$ref": "#/definitions/secretEnv"
         },
         "nodeSelector": {
           "type": "object",
@@ -309,6 +395,15 @@
     "stub": {
       "type": "object",
       "properties": {
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "secretEnv": {
+          "$ref": "#/definitions/secretEnv"
+        },
         "nodeSelector": {
           "type": "object",
           "additionalProperties": {

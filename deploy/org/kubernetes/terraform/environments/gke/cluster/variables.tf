@@ -88,6 +88,10 @@ variable "reserve_ingress_ips" {
   type    = bool
   default = true
 }
+variable "org_enabled" {
+  type    = bool
+  default = true
+}
 variable "backup_enabled" {
   type    = bool
   default = false

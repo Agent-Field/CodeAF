@@ -1,8 +1,9 @@
 data "google_project" "target" { project_id = var.project_id }
 locals {
-  region       = join("-", slice(split("-", var.zone), 0, length(split("-", var.zone)) - 1))
-  labels       = { app = "codeaf-org", env = var.env, owner = var.owner }
-  runner_label = { "codeaf.dev/pool" = "runner" }
+  region          = join("-", slice(split("-", var.zone), 0, length(split("-", var.zone)) - 1))
+  labels          = { app = "codeaf-org", env = var.env, owner = var.owner }
+  runner_label    = { "codeaf.dev/pool" = "runner" }
+  ingress_ip_keys = var.reserve_ingress_ips && var.org_enabled ? toset(["codeaf", "relay"]) : toset([])
 }
 resource "google_compute_network" "org" {
   project                 = var.project_id
@@ -201,10 +202,10 @@ resource "google_billing_budget" "org" {
   depends_on = [google_compute_network.org]
 }
 
-# Stable public addresses for the two HTTPS hostnames, so DNS can point at them before the
+# Stable public addresses for the HTTPS hostnames, so DNS can point at them before the
 # Ingresses exist and keeps pointing at them across reinstalls.
 resource "google_compute_global_address" "ingress" {
-  for_each    = var.reserve_ingress_ips ? toset(["codeaf", "relay"]) : toset([])
+  for_each    = local.ingress_ip_keys
   project     = var.project_id
   name        = "${var.name}-${each.key}"
   description = "codeaf-org ${each.key} ingress env=${var.env} owner=${var.owner}"

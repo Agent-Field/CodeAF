@@ -1,7 +1,22 @@
 {{- if .Values.networkPolicy.enabled -}}
 {{- $root := . -}}
 {{/* Directed edges from the service inventory; replies are allowed by connection tracking. */}}
-{{- $edges := dict "agentfield" (dict "pr-af" 8007 "swe-af" 8005) "codeaf" (dict "sessionhost" 8790 "relay" 8788 "modelstub" 8890 "gitstub" 8891) "runner" (dict "agentfield" 8080 "codeaf" 8787) "swe-af" (dict "agentfield" 8080 "codeaf" 8787) "pr-af" (dict "agentfield" 8080 "codeaf" 8787) "sessionhost" (dict "codeaf" 8787) "relay" dict "modelstub" dict "gitstub" dict -}}
+{{- $agentfieldTargets := dict -}}
+{{- if $root.Values.org.enabled -}}
+{{- $_ := set $agentfieldTargets "pr-af" 8007 -}}
+{{- $_ := set $agentfieldTargets "swe-af" 8005 -}}
+{{- end -}}
+{{- $edges := dict "agentfield" $agentfieldTargets -}}
+{{- if $root.Values.org.enabled -}}
+{{- $_ := set $edges "codeaf" (dict "sessionhost" 8790 "relay" 8788 "modelstub" 8890 "gitstub" 8891) -}}
+{{- $_ := set $edges "runner" (dict "agentfield" 8080 "codeaf" 8787) -}}
+{{- $_ := set $edges "swe-af" (dict "agentfield" 8080 "codeaf" 8787) -}}
+{{- $_ := set $edges "pr-af" (dict "agentfield" 8080 "codeaf" 8787) -}}
+{{- $_ := set $edges "sessionhost" (dict "codeaf" 8787) -}}
+{{- $_ := set $edges "relay" dict -}}
+{{- $_ := set $edges "modelstub" dict -}}
+{{- $_ := set $edges "gitstub" dict -}}
+{{- end -}}
 {{- range $name, $targets := $edges }}
 ---
 apiVersion: networking.k8s.io/v1

@@ -85,7 +85,12 @@ variable "monthly_budget_usd" {
   }
 }
 variable "reserve_ingress_ips" {
-  description = "Reserve global static IPs named <name>-codeaf and <name>-relay for the two Ingresses."
+  description = "Reserve global static IPs named <name>-codeaf and <name>-relay when org_enabled is true."
+  type        = bool
+  default     = true
+}
+variable "org_enabled" {
+  description = "When false (AgentField-only mode), omit codeaf and relay static ingress IPs."
   type        = bool
   default     = true
 }
