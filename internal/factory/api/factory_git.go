@@ -67,4 +67,11 @@ type FactoryGitAccess struct {
 	// to GitURL and as the bearer to APIURL.
 	Password string `json:"password"`
 	Repo     string `json:"repo"`
+	// AuthorName and AuthorEmail are who the job's commits are by: the
+	// job's person, the same identity the job's own steps commit under.
+	// A node that commits for the job commits as them, not as its image's
+	// default Git configuration. They are empty only for a job with no
+	// person, and the fallback is codeaf, as for the job's own steps.
+	AuthorName  string `json:"author_name,omitempty"`
+	AuthorEmail string `json:"author_email,omitempty"`
 }
