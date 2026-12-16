@@ -212,10 +212,17 @@ file added to it, which was not tried here. Port 443 on the host must be free. `
 
 ## GitHub App
 
-Use the shared Agent-Field GitHub App. There is no App to create or private key to manage.
+The organization signs people in and reads repositories through a GitHub App. There are two ways:
+
+- **The shared Agent-Field GitHub App**, when Agent-Field has given you its client ID, URL slug and display name.
+  There is no App to create or private key to manage. The steps follow.
+- **Your own GitHub App**, the usual choice for a company that wants its own bot identity and settings, or has no
+  shared App values: see [Advanced setup with your own GitHub App](#advanced-setup-with-your-own-github-app).
+
+For the shared App:
 
 1. Set `CODEAF_GITHUB_CLIENT_ID`, `CODEAF_GITHUB_APP_SLUG` and `CODEAF_GITHUB_APP_NAME` in the server's
-   `.env` to the published client ID, URL slug and display name. Leave the App ID, key and host token empty.
+   `.env` to the client ID, URL slug and display name Agent-Field gave you. Leave the App ID, key and host token empty.
    The slug is required for shared App mode. It tells the server at startup to retire earlier all-repository
    sign-ins. Without it, migration waits for a verified GitHub App sign-in. Leave it unset for OAuth.
    Restart with `docker compose up -d codeaf`.
