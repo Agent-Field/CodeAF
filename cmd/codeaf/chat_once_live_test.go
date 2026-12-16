@@ -220,6 +220,12 @@ func TestChatOnceJSONEnvelope(t *testing.T) {
 	if got := strings.TrimSpace(withApproval.String()); got != `{"ok":true,"stop":"done","answer":"ok","model":"m","approval_mode":"allow","approval_source":"project","spend_usd":0,"tokens":{"in":0,"out":0}}` {
 		t.Fatalf("approval envelope: %s", got)
 	}
+	if got := onceApprovalLine(session.ApprovalResolution{Posture: session.PostureAsk, Source: session.ApprovalSourceDefault}); got != "approvals: ask (default)" {
+		t.Fatalf("default approval line = %q, want %q", got, "approvals: ask (default)")
+	}
+	if got := onceApprovalLine(session.ApprovalResolution{Posture: session.PostureAllow}); got != "approvals: allow" {
+		t.Fatalf("unknown-source approval line = %q, want %q", got, "approvals: allow")
+	}
 }
 
 // A QUESTION ON A LIVE RUN REACHES THE PERSON, THROUGH THE REAL SESSION

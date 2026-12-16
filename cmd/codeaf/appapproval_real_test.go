@@ -145,16 +145,16 @@ func TestAppApprovalFollowsTheRepositoryRealEngine(t *testing.T) {
 	}
 	h.restart()
 	opened := h.readAgent("agents.open", map[string]string{"id": h.agent})
-	if a := opened.Approval; a == nil || a.Posture != session.PostureAllow || a.Source != appwire.ApprovalFromProject || a.Follows != session.PostureAllow || a.ProjectFile != projectFile {
-		t.Fatalf("a chat in an allow repository = %+v, want source=%q project_file=%q", opened.Approval, appwire.ApprovalFromProject, projectFile)
+	if a := opened.Approval; a == nil || a.Posture != session.PostureAllow || a.Source != appwire.ApprovalFromSettings || a.Follows != session.PostureAllow || a.ProjectFile != projectFile {
+		t.Fatalf("a chat in an allow repository = %+v, want source=%q project_file=%q", opened.Approval, appwire.ApprovalFromSettings, projectFile)
 	}
 	got := h.readAgent("agents.set_approval_posture", map[string]string{"id": h.agent, "posture": "ask"})
 	if a := got.Approval; a == nil || a.Posture != session.PostureAsk || a.Source != appwire.ApprovalFromChat || a.Follows != session.PostureAllow || a.ProjectFile != "" {
 		t.Fatalf("ask in an allow repository = %+v", got.Approval)
 	}
 	got = h.readAgent("agents.set_approval_posture", map[string]string{"id": h.agent, "posture": "auto"})
-	if a := got.Approval; a == nil || a.Posture != session.PostureAllow || a.Source != appwire.ApprovalFromProject || a.ProjectFile != projectFile {
-		t.Fatalf("auto in an allow repository = %+v, want source=%q project_file=%q", got.Approval, appwire.ApprovalFromProject, projectFile)
+	if a := got.Approval; a == nil || a.Posture != session.PostureAllow || a.Source != appwire.ApprovalFromSettings || a.ProjectFile != projectFile {
+		t.Fatalf("auto in an allow repository = %+v, want source=%q project_file=%q", got.Approval, appwire.ApprovalFromSettings, projectFile)
 	}
 }
 

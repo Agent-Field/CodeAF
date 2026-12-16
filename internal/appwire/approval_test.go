@@ -142,14 +142,14 @@ func TestTheSchemaNamesTheApprovalWords(t *testing.T) {
 		}
 	}
 	sources, _ := doc.Defs["AgentApproval"].Properties["source"]["enum"].([]any)
-	hasProject := false
-	for _, s := range sources {
-		if s == ApprovalFromProject {
-			hasProject = true
-		}
+	wantSources := []string{ApprovalFromSettings, ApprovalFromChat}
+	if len(sources) != len(wantSources) {
+		t.Fatalf("AgentApproval.source enum = %v, want closed legacy vocabulary %v", sources, wantSources)
 	}
-	if !hasProject {
-		t.Errorf("AgentApproval.source enum = %v, want %q", sources, ApprovalFromProject)
+	for i, want := range wantSources {
+		if sources[i] != want {
+			t.Errorf("AgentApproval.source enum[%d] = %v, want %q (full: %v)", i, sources[i], want, sources)
+		}
 	}
 	if got := doc.Defs["AgentApproval"].Properties["project_file"]["type"]; got != "string" {
 		t.Errorf("AgentApproval.project_file type = %v, want string", got)

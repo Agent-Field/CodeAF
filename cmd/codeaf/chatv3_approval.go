@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"os"
 	"sync"
 
 	"github.com/Agent-Field/codeaf/internal/approval"
@@ -101,18 +103,31 @@ func (g *v3ApprovalGate) Build(posture string) (*approval.Policy, bool, error) {
 	return g.policy, guardian, nil
 }
 
+// ProfileReadError reports the profile path error when the user's profile
+// config file cannot be read, matching [v3ApprovalRowsAt]'s fail-safe law.
+func (g *v3ApprovalGate) ProfileReadError() string {
+	_, err := config.ReadProfileApprovalConfig(g.profileDir)
+	if err == nil {
+		return ""
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) && pathErr.Path == config.BudgetConfigPath(g.profileDir) {
+		return err.Error()
+	}
+	return ""
+}
+
 // StandingResolution is the rows as they stand, said in the ladder's words,
 // together with which layer (project, profile or default) answered. An
-// unreadable mode row reads as the strictest answer it could be, which is
-// internal/config's own law for that row and the one direction a garbled
-// setting may be wrong in.
+// unreadable or malformed profile never allows a project file or guardian to
+// report a permissive posture, matching [v3ApprovalRowsAt]'s enforcement.
 func (g *v3ApprovalGate) StandingResolution() session.ApprovalResolution {
+	if _, err := config.ReadProfileApprovalConfig(g.profileDir); err != nil {
+		return session.ApprovalResolution{Posture: session.PostureAsk}
+	}
 	res, err := config.ResolveToolApprovalMode(g.workspace, g.profileDir, g.headless)
 	if err != nil {
-		res = config.ToolApprovalResolution{
-			Mode:   string(approval.ActionPrompt),
-			Source: config.ApprovalModeFromDefault,
-		}
+		return session.ApprovalResolution{Posture: session.PostureAsk}
 	}
 	out := session.ApprovalResolution{Source: res.Source}
 	if res.Source == config.ApprovalModeFromProject {

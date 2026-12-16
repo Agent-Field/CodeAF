@@ -249,6 +249,13 @@ type onceEnvelope struct {
 	envelopeUsage
 }
 
+func onceUsageDelta(before, after session.Usage) envelopeUsage {
+	return envelopeUsage{
+		SpendUSD: after.CostUSD - before.CostUSD,
+		Tokens:   envelopeTokens{In: after.Input - before.Input, Out: after.Output - before.Output},
+	}
+}
+
 func writeOnceEnvelope(w io.Writer, answer, model string, approval session.ApprovalResolution, usage envelopeUsage, failure error) {
 	env := onceEnvelope{
 		OK:             failure == nil,
@@ -284,8 +291,10 @@ func onceApprovalLine(res session.ApprovalResolution) string {
 		return "approvals: " + res.Posture + " (conversation)"
 	case session.ApprovalSourceProfile:
 		return "approvals: " + res.Posture + " (profile)"
-	default:
+	case session.ApprovalSourceDefault:
 		return "approvals: " + res.Posture + " (default)"
+	default:
+		return "approvals: " + res.Posture
 	}
 }
 

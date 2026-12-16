@@ -1237,7 +1237,7 @@ func hostSessions(client *remote.Client) []tui3.Session {
 // spending, with nobody attached. Interrupt is a frame and travels, so it is
 // what actually reaches the turn; the cancel stays because it is what unblocks
 // this side if the link is already gone.
-func runHostOnce(agent *remote.Agent, text string) error {
+func runHostOnce(agent *remote.Agent, text string) (onceErr error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var leaving atomic.Bool
@@ -1257,15 +1257,37 @@ func runHostOnce(agent *remote.Agent, text string) error {
 	}, nil)
 	defer stopLeaving()
 
-	if line := onceApprovalLine(agent.ResolvedApproval()); line != "" {
+	resolvedApproval := agent.ResolvedApproval()
+	if line := onceApprovalLine(resolvedApproval); line != "" {
 		fmt.Fprintln(os.Stderr, line)
 	}
+	usageBefore := agent.Usage()
+	var reply io.Writer = os.Stdout
+	var answer *lockedWriter
+	var onceFailure error
+	if chatOnceLive.json {
+		answer = &lockedWriter{}
+		reply = answer
+	}
+	defer func() {
+		if answer == nil {
+			return
+		}
+		failure := onceFailure
+		if failure == nil {
+			failure = onceErr
+		}
+		writeOnceEnvelope(os.Stdout, answer.String(), agent.Model(), resolvedApproval, onceUsageDelta(usageBefore, agent.Usage()), failure)
+	}()
+
 	events, err := countedAgent(agent).Submit(ctx, text)
 	if err != nil {
+		onceFailure = err
 		return reported(err)
 	}
-	failure := drainOnceEvents(events, os.Stdout, os.Stderr)
+	failure := drainOnceEvents(events, reply, os.Stderr)
 	_ = agent.Close()
+	onceFailure = failure
 	return reported(failure)
 }
 

@@ -14,48 +14,107 @@ import (
 func TestApprovalGateRejectsUnreadableProfiles(t *testing.T) {
 	for _, broken := range []string{"malformed", "unreadable"} {
 		for _, posture := range []string{"", session.PostureAllow} {
-			t.Run(broken+"/"+posture, func(t *testing.T) {
-				profile := v3Profile(t, map[string]any{
-					config.KeyToolApprovalMode: "prompt",
-					config.KeyToolApprovals:    "write:deny",
-					config.KeyBashApprovals:    "deny git status",
-				})
-				gate := &v3ApprovalGate{workspace: t.TempDir(), profileDir: profile}
-				first, _, err := gate.Build(posture)
-				if err != nil {
-					t.Fatal(err)
+			for _, projectAllow := range []bool{false, true} {
+				name := broken + "/" + posture
+				if projectAllow {
+					name += "/project-allow"
 				}
-				path := filepath.Join(profile, "config.json")
-				if broken == "malformed" {
-					err = os.WriteFile(path, []byte(`{"tools.approvalMode":`), 0o600)
-				} else {
-					// A directory is unreadable as JSON even when tests run as root.
-					if err = os.Rename(path, path+".saved"); err == nil {
-						err = os.Mkdir(path, 0o700)
-					}
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				policy, _, err := gate.Build(posture)
-				if broken == "malformed" {
-					if err == nil || policy != nil {
-						t.Fatalf("%s profile produced policy %+v, error %v; want a failed build", broken, policy, err)
-					}
-				} else {
-					if err != nil || policy == nil {
-						t.Fatalf("unreadable profile must keep interactive startup available: %v", err)
-					}
-					for _, tool := range []string{"write", "read", "manual", "use_service", "unknown"} {
-						if got := policy.Check(tool, nil); got.Action != approval.ActionPrompt {
-							t.Errorf("%s = %s; want prompt", tool, got.Action)
+				t.Run(name, func(t *testing.T) {
+					profile := v3Profile(t, map[string]any{
+						config.KeyToolApprovalMode: "prompt",
+						config.KeyToolApprovals:    "write:deny",
+						config.KeyBashApprovals:    "deny git status",
+					})
+					workspace := t.TempDir()
+					if projectAllow {
+						projectFile := config.ProjectConfigPath(workspace)
+						if err := os.MkdirAll(filepath.Dir(projectFile), 0o755); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.WriteFile(projectFile, []byte(`{"tools.approvalMode":"allow"}`), 0o600); err != nil {
+							t.Fatal(err)
 						}
 					}
-				}
-				if first.Check("write", json.RawMessage(`{"path":"example.go"}`)).Action != approval.ActionDeny {
-					t.Fatal("rebuild changed the immutable previous policy")
-				}
-			})
+					gate := &v3ApprovalGate{workspace: workspace, profileDir: profile}
+					first, _, err := gate.Build(posture)
+					if err != nil {
+						t.Fatal(err)
+					}
+					agent, err := session.New(session.Config{
+						Workspace:       workspace,
+						Model:           "test/model",
+						APIKey:          "fixture",
+						BaseURL:         "http://127.0.0.1:1",
+						ApprovalGate:    gate,
+						ApprovalPolicy:  first,
+						ApprovalPosture: posture,
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer func() { _ = agent.Close() }()
+					path := filepath.Join(profile, "config.json")
+					if broken == "malformed" {
+						err = os.WriteFile(path, []byte(`{"tools.approvalMode":`), 0o600)
+					} else {
+						// A directory is unreadable as JSON even when tests run as root.
+						if err = os.Rename(path, path+".saved"); err == nil {
+							err = os.Mkdir(path, 0o700)
+						}
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					policy, _, err := gate.Build(posture)
+					if broken == "malformed" {
+						if err == nil || policy != nil {
+							t.Fatalf("%s profile produced policy %+v, error %v; want a failed build", broken, policy, err)
+						}
+						if got := gate.StandingResolution(); got != (session.ApprovalResolution{Posture: session.PostureAsk}) {
+							t.Fatalf("malformed profile standing resolution = %+v, want ask with no project attribution", got)
+						}
+					} else {
+						if err != nil || policy == nil {
+							t.Fatalf("unreadable profile must keep interactive startup available: %v", err)
+						}
+						for _, tool := range []string{"write", "read", "manual", "use_service", "unknown"} {
+							if got := policy.Check(tool, nil); got.Action != approval.ActionPrompt {
+								t.Errorf("%s = %s; want prompt", tool, got.Action)
+							}
+						}
+						if got := gate.StandingResolution(); got != (session.ApprovalResolution{Posture: session.PostureAsk}) {
+							t.Fatalf("unreadable profile standing resolution = %+v, want ask", got)
+						}
+						// An agent already running when the profile became unreadable must also report ask.
+						if got := agent.ResolvedApproval(); got != (session.ApprovalResolution{Posture: session.PostureAsk}) {
+							t.Fatalf("live agent resolved approval = %+v, want ask matching enforced policy", got)
+						}
+						if got := agent.StandingApproval(); got != (session.ApprovalResolution{Posture: session.PostureAsk}) {
+							t.Fatalf("live agent standing approval = %+v, want ask matching enforced policy", got)
+						}
+						// An agent started with the unreadable policy (including --yolo) must report ask.
+						started, err := session.New(session.Config{
+							Workspace:       workspace,
+							Model:           "test/model",
+							APIKey:          "fixture",
+							BaseURL:         "http://127.0.0.1:1",
+							ApprovalGate:    gate,
+							ApprovalPolicy:  policy,
+							ApprovalPosture: posture,
+						})
+						if err != nil {
+							t.Fatal(err)
+						}
+						defer func() { _ = started.Close() }()
+						if got := started.ResolvedApproval(); got != (session.ApprovalResolution{Posture: session.PostureAsk}) {
+							t.Fatalf("started agent resolved approval = %+v, want ask matching enforced policy", got)
+						}
+					}
+					if first.Check("write", json.RawMessage(`{"path":"example.go"}`)).Action != approval.ActionDeny {
+						t.Fatal("rebuild changed the immutable previous policy")
+					}
+				})
+			}
 		}
 	}
 }

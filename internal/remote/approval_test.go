@@ -155,3 +155,48 @@ func TestApprovalOriginCrossesTheHostConnection(t *testing.T) {
 		t.Fatalf("after set auto = %+v, want %+v", got, wantProject)
 	}
 }
+
+type countingStandingAgent struct {
+	*postureAgent
+	calls       int
+	resolutions []session.ApprovalResolution
+}
+
+func (a *countingStandingAgent) StandingApproval() session.ApprovalResolution {
+	idx := a.calls
+	a.calls++
+	if idx >= len(a.resolutions) {
+		idx = len(a.resolutions) - 1
+	}
+	return a.resolutions[idx]
+}
+
+func TestWelcomeResolvesStandingApprovalOnce(t *testing.T) {
+	first := session.ApprovalResolution{
+		Posture: session.PostureAllow,
+		Source:  session.ApprovalSourceProject,
+		File:    "/srv/repo/.codeaf/config.json",
+	}
+	second := session.ApprovalResolution{
+		Posture: session.PostureAsk,
+		Source:  session.ApprovalSourceProfile,
+		File:    "",
+	}
+	far := &countingStandingAgent{
+		postureAgent: &postureAgent{fakeAgent: &fakeAgent{}, standing: session.PostureAllow, gate: true},
+		resolutions:  []session.ApprovalResolution{first, second},
+	}
+	loop, err := Loopback(Hello{Version: Version}, Options{Boot: func(Hello) (*Engine, error) {
+		return &Engine{Agent: far, SessionFile: "/srv/session.jsonl"}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loop.Close()
+	if far.calls != 1 {
+		t.Fatalf("StandingApproval called %d times while building welcome, want 1", far.calls)
+	}
+	if got := loop.Client.Agent().StandingApproval(); got != first {
+		t.Fatalf("welcome standing = %+v, want consistent first resolution %+v", got, first)
+	}
+}

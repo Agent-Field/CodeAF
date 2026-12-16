@@ -3125,9 +3125,7 @@ func runChatV3Once(ctx context.Context, cfg session.Config, workspace, text, lev
 		if failure == nil {
 			failure = onceErr
 		}
-		used := agent.Usage()
-		usage := envelopeUsage{SpendUSD: used.CostUSD - usageBefore.CostUSD,
-			Tokens: envelopeTokens{In: used.Input - usageBefore.Input, Out: used.Output - usageBefore.Output}}
+		usage := onceUsageDelta(usageBefore, agent.Usage())
 		writeOnceEnvelope(os.Stdout, answer.String(), cfg.Model, resolvedApproval, usage, failure)
 	}()
 	// --events' LAST COPY WAITS FOR THE RECORD TO BE CLOSED. Closing the

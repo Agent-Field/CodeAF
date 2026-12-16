@@ -1503,6 +1503,7 @@ func (sess *Session) welcomeLocked(s *server) Welcome {
 		users = &count
 	}
 	_, workAdmission := sess.agent.(interface{ CheckWork() error })
+	standing := standingApprovalResolution(sess.agent)
 	return Welcome{
 		ClientTools:                sess.engine.ClientTools != nil,
 		WorkAdmission:              workAdmission,
@@ -1585,9 +1586,9 @@ func (sess *Session) welcomeLocked(s *server) Welcome {
 		// AND THE TWO FACTS ABOUT THE INSTALL THE DRAFT READS, carried once
 		// (effort.go's [installEffort], approval.go's [standingApproval]).
 		DefaultEffort:          installEffort(sess.agent),
-		StandingApproval:       standingApprovalResolution(sess.agent).Posture,
-		StandingApprovalSource: standingApprovalResolution(sess.agent).Source,
-		StandingApprovalFile:   standingApprovalResolution(sess.agent).File,
+		StandingApproval:       standing.Posture,
+		StandingApprovalSource: standing.Source,
+		StandingApprovalFile:   standing.File,
 		TaskSettle:       taskSettleKnown(sess.agent),
 		// Whether this conversation's news reaches the surface at all, asked the
 		// way the newsroom files it ([Session.fileNews]): an engine that cannot

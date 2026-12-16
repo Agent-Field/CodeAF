@@ -127,11 +127,17 @@ func (a *Agent) ApprovalPosture() string {
 // ResolvedApproval is the posture the gate is actually standing at together
 // with which layer decided it: the conversation's own word, else the launch
 // flag (`--yolo`), else the settings rows (project file, profile or default).
+// When the effective policy carries a ProfileReadError, human approval is
+// required for every call regardless of flags, conversation overrides or
+// project config, so this reports ask with no misleading source attribution.
 //
 // `auto` RESOLVES THROUGH TO THE ROWS and never reads as a word of its own: a
 // conversation handed back to the rows is running at whatever they say, and
 // that is the fact a person standing at the chip needs.
 func (a *Agent) ResolvedApproval() ApprovalResolution {
+	if a.profileReadErrorActive() {
+		return ApprovalResolution{Posture: PostureAsk}
+	}
 	a.mu.Lock()
 	stored := a.approvalPosture
 	a.mu.Unlock()
@@ -159,6 +165,9 @@ func (a *Agent) ResolvedApprovalPosture() string {
 // conversation's own stored word, because a pin made in one conversation is not
 // a fact about the next one.
 func (a *Agent) StandingApproval() ApprovalResolution {
+	if a.profileReadErrorActive() {
+		return ApprovalResolution{Posture: PostureAsk}
+	}
 	if a.config.ApprovalPosture != "" {
 		return ApprovalResolution{Posture: a.config.ApprovalPosture, Source: ApprovalSourceFlag}
 	}
@@ -166,6 +175,27 @@ func (a *Agent) StandingApproval() ApprovalResolution {
 		return gateStandingResolution(a.config.ApprovalGate)
 	}
 	return ApprovalResolution{}
+}
+
+// profileReadErrorActive reports whether the effective policy currently forces
+// human approval because the profile config file could not be read.
+func (a *Agent) profileReadErrorActive() bool {
+	if a.approvalReadParent != nil && a.approvalReadParent.profileReadErrorActive() {
+		return true
+	}
+	if a.approvalParent != nil {
+		return a.approvalParent.profileReadErrorActive()
+	}
+	a.mu.Lock()
+	policy := a.approvalPolicyLocked()
+	a.mu.Unlock()
+	if policy != nil && policy.ProfileReadError != "" {
+		return true
+	}
+	if gate, ok := a.config.ApprovalGate.(interface{ ProfileReadError() string }); ok && gate.ProfileReadError() != "" {
+		return true
+	}
+	return false
 }
 
 // StandingApprovalPosture is the posture a conversation NOBODY has touched

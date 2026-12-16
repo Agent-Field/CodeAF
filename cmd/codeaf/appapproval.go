@@ -25,8 +25,8 @@ type appApprovalDial interface {
 
 // appApprovalOf is what the Agent view says about a held conversation's gate:
 // the resolved posture, "chat" when this conversation's own meta.json keeps a
-// word other than auto, "project" (with project_file) when the repository's
-// config file answered the row, else "settings", plus what it would follow
+// word other than auto, else "settings" (with project_file populated only when
+// the repository's config file answered the row), plus what it would follow
 // without a chat override. Nil when the conversation has no gate.
 func appApprovalOf(conv any, transcript string) *appwire.AgentApproval {
 	dial, ok := conv.(appApprovalDial)
@@ -52,7 +52,6 @@ func appApprovalOf(conv any, transcript string) *appwire.AgentApproval {
 	case res.Source == session.ApprovalSourceConversation:
 		source = appwire.ApprovalFromChat
 	case res.Source == session.ApprovalSourceProject:
-		source = appwire.ApprovalFromProject
 		projectFile = res.File
 	}
 	// WHAT IT FOLLOWS IS THE GATE'S OWN STANDING, which reads the repository's
@@ -62,7 +61,7 @@ func appApprovalOf(conv any, transcript string) *appwire.AgentApproval {
 	if standing, ok := conv.(interface{ StandingApprovalPosture() string }); ok {
 		follows = standing.StandingApprovalPosture()
 	}
-	if follows == "" && (source == appwire.ApprovalFromSettings || source == appwire.ApprovalFromProject) {
+	if follows == "" && source == appwire.ApprovalFromSettings {
 		follows = res.Posture
 	}
 	return &appwire.AgentApproval{

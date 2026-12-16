@@ -341,3 +341,70 @@ func TestResolvedApprovalReportsWhichLayerDecided(t *testing.T) {
 		t.Fatalf("bare resolved = %+v, want empty", got)
 	}
 }
+
+type unreadableApprovalGate struct {
+	*fakeOriginGate
+	readErr string
+}
+
+func (g *unreadableApprovalGate) Build(posture string) (*approval.Policy, bool, error) {
+	if g.readErr != "" {
+		return &approval.Policy{ProfileReadError: g.readErr}, false, nil
+	}
+	return g.fakeOriginGate.Build(posture)
+}
+
+func (g *unreadableApprovalGate) ProfileReadError() string { return g.readErr }
+
+func TestResolvedApprovalAccountsForProfileReadError(t *testing.T) {
+	projectFile := "/repo/.codeaf/config.json"
+	projectGate := &fakeOriginGate{
+		fakeApprovalGate: &fakeApprovalGate{standing: PostureAllow},
+		resolution:       ApprovalResolution{Posture: PostureAllow, Source: ApprovalSourceProject, File: projectFile},
+	}
+
+	// Unreadable profile policy overrides --yolo flag and project allow.
+	flagged, _ := newTestAgent(t, &scriptedCompleter{}, func(config *Config) {
+		config.SessionFile = filepath.Join(t.TempDir(), "session.jsonl")
+		config.ApprovalGate = projectGate
+		config.ApprovalPosture = PostureAllow
+		config.ApprovalPolicy = &approval.Policy{ProfileReadError: "open config.json: permission denied"}
+	})
+	if got := flagged.ResolvedApproval(); got != (ApprovalResolution{Posture: PostureAsk}) {
+		t.Fatalf("flagged with ProfileReadError: resolved = %+v, want ask with no misleading source", got)
+	}
+	if got := flagged.StandingApproval(); got != (ApprovalResolution{Posture: PostureAsk}) {
+		t.Fatalf("flagged with ProfileReadError: standing = %+v, want ask with no misleading source", got)
+	}
+
+	// Conversation override also reports ask when the effective policy carries ProfileReadError.
+	liveGate := &unreadableApprovalGate{fakeOriginGate: projectGate, readErr: "open config.json: is a directory"}
+	convDir := t.TempDir()
+	conv, _ := newTestAgent(t, &scriptedCompleter{}, func(config *Config) {
+		config.SessionFile = filepath.Join(convDir, "session.jsonl")
+		config.Place = Place{Dir: convDir}
+		config.ApprovalGate = liveGate
+	})
+	if err := conv.SetApprovalPosture(PostureAllow); err != nil {
+		t.Fatalf("SetApprovalPosture: %v", err)
+	}
+	if got := conv.ResolvedApproval(); got != (ApprovalResolution{Posture: PostureAsk}) {
+		t.Fatalf("conversation allow with ProfileReadError: resolved = %+v, want ask", got)
+	}
+
+	// Profile becoming unreadable after startup overrides a previously built allow policy.
+	laterGate := &unreadableApprovalGate{fakeOriginGate: projectGate}
+	later, _ := newTestAgent(t, &scriptedCompleter{}, func(config *Config) {
+		config.SessionFile = filepath.Join(t.TempDir(), "session.jsonl")
+		config.ApprovalGate = laterGate
+		config.ApprovalPosture = PostureAllow
+		config.ApprovalPolicy = &approval.Policy{Default: approval.ActionAllow}
+	})
+	laterGate.readErr = "open config.json: is a directory"
+	if got := later.ResolvedApproval(); got != (ApprovalResolution{Posture: PostureAsk}) {
+		t.Fatalf("gate reporting ProfileReadError after launch: resolved = %+v, want ask", got)
+	}
+	if got := later.StandingApproval(); got != (ApprovalResolution{Posture: PostureAsk}) {
+		t.Fatalf("gate reporting ProfileReadError after launch: standing = %+v, want ask", got)
+	}
+}
