@@ -14,7 +14,7 @@ import (
 // them nothing the organization grants to members: no Org visibility, no "*"
 // shares, no teams. They see what is shared with them by name. And whatever a
 // route would allow a signed-in person, a guest reaches only the routes of the
-// projects themselves (guestPathAllowed); everything else is refused here,
+// projects themselves (guestRouteAllowed); everything else is refused here,
 // before any handler runs. A person who is also a member by another link is a
 // member, not a guest.
 
@@ -26,9 +26,9 @@ func (h *Handler) isGuest(handle string) bool {
 	if handle == "" {
 		return false
 	}
-	// Guest rows are few; the member list is read only for a guest joiner.
+	// Revoking a counted link stops new joins. Only removing the person ends their join.
 	for _, tok := range h.tokenRows() {
-		if tok.Invite == nil || !tok.Invite.Guest || tok.Revoked {
+		if tok.Invite == nil || !tok.Invite.Guest {
 			continue
 		}
 		for _, j := range tok.Members() {
@@ -40,17 +40,23 @@ func (h *Handler) isGuest(handle string) bool {
 	return false
 }
 
-// guestPathAllowed is the whole of what a guest may ask for: who they are,
-// the project list (filtered by what is shared with them), and a project's
-// own routes, whose handlers check the project's shares.
-func guestPathAllowed(method, p string) bool {
+// Match the registered pattern so a collection operation cannot stand in for
+// a project id. The project handlers check the shares on that project.
+func (h *Handler) guestRouteAllowed(r *http.Request) bool {
+	_, pattern := h.mux.Handler(r)
+	p := strings.TrimPrefix(pattern, r.Method+" ")
+	method := r.Method
 	switch {
 	case p == "/v1/about", p == "/v1/me", strings.HasPrefix(p, "/v1/me/"):
 		return true
-	case p == "/v1/workstreams" && method == http.MethodGet:
+	case p == "/v1/workstreams", p == "/v1/workstreams/chat-counts":
+		return method == http.MethodGet
+	case p == "/v1/workstreams/{id}/requests":
+		return false
+	case p == "/v1/workstreams/{id}", strings.HasPrefix(p, "/v1/workstreams/{id}/"):
 		return true
-	case strings.HasPrefix(p, "/v1/workstreams/"), strings.HasPrefix(p, "/v1/searchref/workstreams/"):
-		return true
+	case p == "/v1/searchref/workstreams/{id}", strings.HasPrefix(p, "/v1/searchref/workstreams/{id}/"):
+		return method == http.MethodGet
 	}
 	return false
 }

@@ -485,6 +485,10 @@ func (h *Handler) importWorkstream(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "a workstream moves in as someone's; sign in first")
 		return
 	}
+	if !v.Member {
+		h.fail(w, http.StatusForbidden, guestRefusal)
+		return
+	}
 	body.FromLocalID = strings.TrimSpace(body.FromLocalID)
 	if body.FromLocalID == "" {
 		h.fail(w, http.StatusUnprocessableEntity, "from_local_id is required")

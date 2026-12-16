@@ -785,7 +785,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, teamHandleRefusal)
 		return
 	}
-	if session, ok := h.credential(r); ok && session.profile != nil && !worker && !guestPathAllowed(r.Method, path.Clean(r.URL.Path)) && h.isGuest(session.profile.Handle) {
+	if session, ok := h.credential(r); ok && session.profile != nil && !worker && !h.guestRouteAllowed(r) && h.isGuest(session.profile.Handle) {
 		h.fail(w, http.StatusForbidden, guestRefusal)
 		return
 	}
