@@ -1,13 +1,26 @@
 kubeconfig_path = "/path/to/organization-kubeconfig"
 kube_context    = "organization-cluster"
-storage_class   = "YOUR-RWO-STORAGE-CLASS"
-public_url      = "https://org.example.com"
-relay_url       = "https://relay.example.com"
-trusted_proxies = "10.0.0.0/8" # Replace with your ingress proxy source CIDRs; narrow to what you trust.
-expose = {
-  type = "ingress"
-  ingress = { className = "nginx", tlsSecret = "org-tls" }
-  codeaf = { host = "org.example.com" }
-  relay  = { host = "relay.example.com" }
-}
-# Set TF_VAR_provider_keys privately, or create an existing Secret with the module option.
+
+# Recommended: use the same values file as plain Helm (docs/install.md, Step 3). Give an absolute path:
+# a relative one is read from this folder when you run terraform -chdir=... .
+values_files = ["/path/to/my-org-values.yaml"]
+
+# By default Terraform creates namespace "codeaf-org" and generates its own Secret (set TF_VAR_provider_keys
+# privately). If you created them yourself (Steps 1.1 and 2, scripts/create-secret.sh), uncomment:
+# namespace            = "codeaf-org"
+# manage_namespace     = false
+# existing_secret_name = "codeaf-org"
+
+# Without a values file, set the fields here instead. Do not set them as well as values_files: the values file wins
+# where both set a value, but maps such as expose.ingress.annotations merge, so a stale annotation here would stay.
+# storage_class   = "YOUR-RWO-STORAGE-CLASS"
+# public_url      = "https://org.example.com"
+# relay_url       = "https://relay.example.com"
+# trusted_proxies = "10.0.0.0/8" # Replace with your ingress proxy source CIDRs; narrow to what you trust.
+# expose = {
+#   type    = "ingress"
+#   ingress = { className = "traefik", annotations = { "cert-manager.io/cluster-issuer" = "letsencrypt-prod" } }
+#   codeaf  = { host = "org.example.com", tlsSecret = "codeaf-org-tls" }
+#   relay   = { host = "relay.example.com", tlsSecret = "codeaf-relay-tls" }
+# }
+# overrides = { tag = "0123456789ab" }

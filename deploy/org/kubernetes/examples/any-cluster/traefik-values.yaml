@@ -1,0 +1,8 @@
+# Helm values for the official Traefik chart (traefik/traefik).
+# Traefik defaults websecure readTimeout to 60s and idleTimeout to 180s.
+# Active event streams send keepalives every 20s and can survive the defaults,
+# but raising both to 3600s protects quiet connections and slow uploads.
+# Check any load balancer in front of Traefik separately.
+additionalArguments:
+  - "--entryPoints.websecure.transport.respondingTimeouts.readTimeout=3600s"
+  - "--entryPoints.websecure.transport.respondingTimeouts.idleTimeout=3600s"

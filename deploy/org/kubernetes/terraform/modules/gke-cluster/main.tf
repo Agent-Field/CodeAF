@@ -115,8 +115,8 @@ resource "google_container_node_pool" "org" {
   }
   depends_on = [google_project_iam_member.nodes]
 }
-# Factory runners: a factory step runs only under the whole fence (Landlock and user namespaces; README "Runners
-# and the fence"). COS has no Landlock, so runners get their own Ubuntu pool. The taint keeps every other pod off it,
+# Factory runners: a factory step runs only under the whole fence (Landlock and user namespaces; docs/runners.md).
+# COS has no Landlock, so runners get their own Ubuntu pool. The taint keeps every other pod off it,
 # and the label is what the chart's runner.nodeSelector names (output runner_placement).
 resource "google_container_node_pool" "runner" {
   count      = var.runner_pool.enabled ? 1 : 0

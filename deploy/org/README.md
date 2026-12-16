@@ -21,10 +21,12 @@ walkthrough for running one yourself.
 
 ## Kubernetes and Terraform
 
-For isolated pods on a local k3d cluster, GKE, or an existing cluster on another cloud,
-use [the Kubernetes operator guide](kubernetes/README.md). It installs the published
-images with one Helm chart through Terraform, starts locally with the scripted model,
-and keeps cloud creation separate from application installation.
+For isolated pods on any Kubernetes cluster, start with [the Kubernetes guide](kubernetes/README.md).
+One Helm chart installs the published images on an existing cluster with plain Helm, Terraform, or
+raw YAML ([install on any cluster](kubernetes/docs/install.md)), with provider guides for
+[Amazon EKS](kubernetes/docs/aws-eks.md), [Azure AKS](kubernetes/docs/azure-aks.md),
+[Google GKE](kubernetes/docs/google-gke.md) (two-stage Terraform), and a keyless
+[local k3d trial](kubernetes/docs/local.md).
 
 ## What it runs
 

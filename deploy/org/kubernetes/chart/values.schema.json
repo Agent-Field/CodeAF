@@ -26,6 +26,20 @@
           "items": {
             "type": "object"
           }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
         }
       }
     },
@@ -53,6 +67,20 @@
           "items": {
             "type": "object"
           }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
         }
       }
     },
@@ -80,6 +108,20 @@
           "items": {
             "type": "object"
           }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
         }
       }
     },
@@ -107,6 +149,20 @@
           "items": {
             "type": "object"
           }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
         },
         "seccompProfile": {
           "type": "object",
@@ -225,6 +281,20 @@
           "items": {
             "type": "object"
           }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
         }
       }
     },
@@ -252,6 +322,20 @@
           "items": {
             "type": "object"
           }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
         }
       }
     },
@@ -279,6 +363,20 @@
           "items": {
             "type": "object"
           }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
         }
       }
     },
@@ -292,6 +390,38 @@
             "loadBalancer",
             "ingress"
           ]
+        },
+        "codeaf": {
+          "type": "object",
+          "properties": {
+            "tlsSecret": {
+              "type": "string"
+            }
+          }
+        },
+        "relay": {
+          "type": "object",
+          "properties": {
+            "tlsSecret": {
+              "type": "string"
+            }
+          }
+        },
+        "agentfield": {
+          "type": "object",
+          "properties": {
+            "tlsSecret": {
+              "type": "string"
+            }
+          }
+        },
+        "ingress": {
+          "type": "object",
+          "properties": {
+            "tlsSecret": {
+              "type": "string"
+            }
+          }
         }
       }
     },
@@ -320,6 +450,20 @@
           "items": {
             "type": "object"
           }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
         }
       }
     }
