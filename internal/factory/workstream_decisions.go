@@ -555,7 +555,12 @@ func BypassesPendingDecision(t WorkstreamTask, p TaskPatch) bool {
 		// routes a new question for another decider to a separate Ask.
 		return leavesPause || p.ClearAsk || askToDecider(t, p).Ask != nil
 	}
-	return leavesPause && slices.ContainsFunc(t.Asks, func(ask TaskAsk) bool { return ask.Against != nil })
+	// Newer tasks keep the conflict among Asks. A question in the owner's slot
+	// that reuses its id would be found first and answered in its place.
+	own := askToDecider(t, p).Ask
+	return slices.ContainsFunc(t.Asks, func(ask TaskAsk) bool {
+		return ask.Against != nil && (leavesPause || own != nil && own.ID == ask.ID)
+	})
 }
 
 // RaiseConflict pauses t on the conflict Ask for decision d: the task waits

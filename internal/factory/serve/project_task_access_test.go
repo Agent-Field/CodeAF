@@ -224,6 +224,35 @@ func TestBotCanAskAnotherMemberWhileTheOwnerDecidesAConflict(t *testing.T) {
 	}
 }
 
+func TestBotCannotShadowAnotherMembersPendingDecision(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	var ws api.Workstream
+	o.do(t, "owner", "GET", path, -1, nil, 200, &ws)
+	owner, other := ws.Owner.ID, ws.Shares[0].ID
+	o.do(t, other, "PATCH", path, ws.Rev, api.WorkstreamPatch{Decisions: &[]api.WorkstreamDecision{{Text: "Keep the current price"}}}, 200, &ws)
+	bot := o.contractBot(t, owner, "Launch helper", "")
+
+	task := o.task(t, owner, path, api.TaskCreate{Title: "Announce a price change", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	taskURL := path + "/tasks/" + task.ID
+	// The decision is another member's, so its question sits among Asks.
+	conflict := factory.ConflictAsk(task, ws.Decisions[0], "The price would change.", afiBy, o.now)
+	var paused api.WorkstreamTask
+	o.do(t, owner, "PATCH", taskURL, task.Rev, map[string]any{"add_ask": conflict}, 200, &paused)
+	if paused.State != factory.TaskNeeds || len(paused.Asks) != 1 || paused.Asks[0].Against == nil {
+		t.Fatalf("expected %s's decision among Asks, got %s %+v", other, paused.State, paused.Asks)
+	}
+	// An owner's question with the conflict's id would be answered in its place.
+	shadow := factory.TaskAsk{ID: paused.Asks[0].ID, Title: "Confirm date?"}
+	w := o.botDo(t, bot.Token, "PATCH", taskURL, paused.Rev, map[string]any{"ask": shadow}, 403, nil)
+	assertBotRefusal(t, w, "pending decision")
+
+	var updated api.WorkstreamTask
+	o.botDo(t, bot.Token, "PATCH", taskURL, paused.Rev, map[string]any{"ask": factory.TaskAsk{Title: "Confirm date?"}}, 200, &updated)
+	if updated.State != factory.TaskNeeds || len(updated.Asks) != 1 || updated.Asks[0].ID != paused.Asks[0].ID {
+		t.Fatalf("a separate owner question changed the pause: %s %+v", updated.State, updated.Asks)
+	}
+}
+
 func TestProjectTaskViewPreservesCrewDoerShape(t *testing.T) {
 	for _, mode := range []string{api.FactoryTeam, api.FactorySolo} {
 		t.Run(mode, func(t *testing.T) {
