@@ -147,6 +147,10 @@ func TestH2AdoptionDoesNotRunWithEitherOverrideSet(t *testing.T) {
 func TestH2FailedAdoptionLogsOnceAndPreservesFallback(t *testing.T) {
 	login := t.TempDir()
 	setTestLogin(t, login)
+	// resolve reads the environment ungated, so either spelling of an
+	// inherited override would answer for the root this test is asking about.
+	t.Setenv(EnvVar, "")
+	t.Setenv(env.Legacy(EnvVar), "")
 	if err := os.Mkdir(legacyUnder(login), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -165,6 +169,9 @@ func TestH2FailedAdoptionLogsOnceAndPreservesFallback(t *testing.T) {
 func TestARegularFileAtTheCurrentNameDoesNotHideFormerState(t *testing.T) {
 	login := t.TempDir()
 	setTestLogin(t, login)
+	// Same as above: the ungated read must see no override in either spelling.
+	t.Setenv(EnvVar, "")
+	t.Setenv(env.Legacy(EnvVar), "")
 	current := DefaultUnder(login)
 	if err := os.WriteFile(current, []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
