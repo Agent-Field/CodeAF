@@ -655,6 +655,9 @@ func (h *Handler) openFactoryModel(ceiling float64) (*factoryModel, error) {
 				if completer == nil {
 					return nil, errors.New(modelNotAnswer)
 				}
+				if provider.RoleFrom(ctx) == lanes.RoleLeafUnattended {
+					ctx = provider.WithPatientRateLimits(ctx)
+				}
 				call.called = true
 				return completer.CompleteWithMessages(ctx, messages, opts...)
 			})

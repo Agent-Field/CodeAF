@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
+	"github.com/Agent-Field/codeaf/internal/lane/control"
 )
 
 // rateLimitedUntil answers 429 for the first `limit` requests and then answers
@@ -413,5 +415,130 @@ func TestTheOneKnobBuysTimeAndNeverASecondSend(t *testing.T) {
 	if limit := 4*(1+len(relaxRungs)) + 1; len(sends) > limit {
 		t.Fatalf("three times the patience made %d sends over four machines, bound %d: %v",
 			len(sends), limit, sends)
+	}
+}
+
+func TestWithUnwatchedStretchesDeadlineWithoutChangingRouting(t *testing.T) {
+	t.Cleanup(func() { lanes.UsePatience(1) })
+	beforePin := CurrentLanePin()
+	beforePerson := PersonAtTheDoor()
+	t.Cleanup(func() {
+		SetLanePin(beforePin)
+		SetPersonAtTheDoor(beforePerson)
+	})
+	SetPersonAtTheDoor(false)
+
+	// 1. GiveUpFor stretches roles below the unattended floor without shortening
+	//    or multiplying roles that are already at or above it.
+	unwatchedCtx := WithUnwatched(context.Background())
+	if !Unwatched(unwatchedCtx) {
+		t.Fatal("WithUnwatched must mark Unwatched(ctx) true")
+	}
+	if !PatientRateLimits(unwatchedCtx) {
+		t.Fatal("WithUnwatched must turn on PatientRateLimits(ctx)")
+	}
+	if Unwatched(context.Background()) {
+		t.Fatal("plain context must not read as Unwatched")
+	}
+	// Explicit opt-out of patient rate limits must be honoured in either order.
+	if PatientRateLimits(WithoutPatientRateLimits(unwatchedCtx)) {
+		t.Fatal("WithoutPatientRateLimits(WithUnwatched) must disable patient rate limits")
+	}
+	if PatientRateLimits(WithUnwatched(WithoutPatientRateLimits(context.Background()))) {
+		t.Fatal("WithUnwatched(WithoutPatientRateLimits) must preserve opt-out of patient rate limits")
+	}
+
+	unattended := lanes.RoleLeafUnattended.GiveUp()
+	for _, tc := range []struct {
+		role lanes.Role
+		want time.Duration
+	}{
+		{lanes.RoleTalk, unattended},
+		{lanes.RoleLeafAttached, unattended},
+		{lanes.RoleTool, unattended},
+		{lanes.RoleJudge, unattended},
+		{lanes.RoleLeafUnattended, unattended},
+		{lanes.RoleMemory, lanes.RoleMemory.GiveUp()},
+		{lanes.RoleAuxiliary, lanes.RoleAuxiliary.GiveUp()},
+		{lanes.RoleStanding, lanes.RoleStanding.GiveUp()},
+		{lanes.RoleDesign, lanes.RoleDesign.GiveUp()},
+		{lanes.RoleMedia, lanes.RoleMedia.GiveUp()},
+		{lanes.RoleProbe, lanes.Stretch(lanes.RoleProbe.GiveUp(), lanes.RoleLeafUnattended.Facts().Patience/lanes.RoleTalk.Facts().Patience)},
+	} {
+		if got := GiveUpFor(unwatchedCtx, tc.role); got != tc.want {
+			t.Errorf("GiveUpFor(unwatched, %s) = %s, want %s", tc.role, got, tc.want)
+		}
+		if got := GiveUpFor(context.Background(), tc.role); got != tc.role.GiveUp() {
+			t.Errorf("GiveUpFor(watched, %s) = %s, want %s", tc.role, got, tc.role.GiveUp())
+		}
+	}
+
+	// Scales with response.attempts (lane.UsePatience).
+	lanes.UsePatience(2)
+	if got, want := GiveUpFor(unwatchedCtx, lanes.RoleTalk), 2*unattended; got != want {
+		t.Fatalf("GiveUpFor(unwatched, RoleTalk) with 2x attempts = %s, want %s", got, want)
+	}
+	if got, want := GiveUpFor(unwatchedCtx, lanes.RoleStanding), lanes.RoleStanding.GiveUp(); got != want {
+		t.Fatalf("GiveUpFor(unwatched, RoleStanding) with 2x attempts = %s, want %s", got, want)
+	}
+	lanes.UsePatience(1)
+
+	// 2. On an actual RoleTalk call under WithUnwatched:
+	//    - dispatch plan deadline stretches to the unattended figure (4m30s)
+	//    - role, lambda, ceiling, and explicit talk pin demand stay unchanged.
+	kept := watchedPlan(t)
+	pool := &scriptedPool{
+		roster: []string{"Alpha", "Beta"},
+		script: map[string]int{"Alpha": http.StatusTooManyRequests, "Beta": http.StatusTooManyRequests},
+	}
+	client := poolClient(t, "unwatched-talk", pool)
+	client.config.Routing = StaticRouting(RoutingSimple)
+	client.wait = func(_ context.Context, _ time.Duration) error { return nil }
+	SetLanePin(LanePin{Lane: "Alpha"})
+
+	ctx := WithUnwatched(WithRole(context.Background(), lanes.RoleTalk))
+	if got := RoleFrom(ctx); got != lanes.RoleTalk {
+		t.Fatalf("RoleFrom(WithUnwatched(RoleTalk)) = %q, want %q", got, lanes.RoleTalk)
+	}
+	// Routing pin check: under simple routing, RoleTalk still carries the pin.
+	req := &ai.Request{Model: "test/unwatched-talk", Messages: userMessages("hello")}
+	choice, made := client.drawLaneChoice(knobsFrom(ctx), "test/unwatched-talk", req)
+	if !made || !choice.Pinned || len(choice.Only) != 1 || choice.Only[0] != "Alpha" {
+		t.Fatalf("unwatched RoleTalk pin choice = %+v (made=%v), want Pinned=true Only=[Alpha]", choice, made)
+	}
+	// Plan built via planFor keeps RoleTalk's role/lambda/ceiling while stretching Deadline.
+	plan := client.planFor(ctx, choice, "test/unwatched-talk", 0)
+	if plan.Role != string(lanes.RoleTalk) {
+		t.Fatalf("plan.Role = %q, want %q", plan.Role, lanes.RoleTalk)
+	}
+	if plan.Lambda != lanes.RoleTalk.Lambda() {
+		t.Fatalf("plan.Lambda = %v, want %v (RoleTalk)", plan.Lambda, lanes.RoleTalk.Lambda())
+	}
+	if plan.Ceiling != lanes.RoleTalk.Ceiling() {
+		t.Fatalf("plan.Ceiling = %s, want %s (RoleTalk)", plan.Ceiling, lanes.RoleTalk.Ceiling())
+	}
+	if window := plan.Deadline.Sub(plan.Began).Round(time.Second); window != unattended {
+		t.Fatalf("planFor deadline window = %s, want %s", window, unattended)
+	}
+	// End-to-end send through CompleteWithMessages runs under the stretched deadline too.
+	SetLanePin(LanePin{})
+	client.config.Routing = nil
+	callCtx := WithUnwatched(WithRole(WithLaneChoice(context.Background(), lanes.Choice{Order: pool.roster}), lanes.RoleTalk))
+	if _, err := client.CompleteWithMessages(callCtx, userMessages("hello")); err == nil {
+		t.Fatal("all-429 pool should fail")
+	}
+	if window := kept.Deadline.Sub(kept.Began).Round(time.Second); window != unattended {
+		t.Fatalf("dispatched unwatched RoleTalk deadline window = %s, want %s", window, unattended)
+	}
+	if kept.Role != string(lanes.RoleTalk) {
+		t.Fatalf("dispatched unwatched RoleTalk plan.Role = %q, want %q", kept.Role, lanes.RoleTalk)
+	}
+	if kept.Lambda != lanes.RoleTalk.Lambda() {
+		t.Fatalf("dispatched unwatched RoleTalk plan.Lambda = %v, want %v", kept.Lambda, lanes.RoleTalk.Lambda())
+	}
+	// Zero-deadline plan passed into dispatchPlan also gets stretched via GiveUpFor.
+	zeroPlan := client.dispatchPlan(withCallPlan(callCtx, control.Plan{Began: dispatchNow()}), &ai.Request{}, callKnobs{})
+	if window := zeroPlan.Deadline.Sub(zeroPlan.Began).Round(time.Second); window != unattended {
+		t.Fatalf("zero-deadline dispatchPlan window = %s, want %s", window, unattended)
 	}
 }

@@ -421,6 +421,7 @@ func openChatV3(name string, args []string, pickSession bool) error {
 		// headless fork below. The seed carries the fact into the boot
 		// launch, the seam's /new and /resume, and the hosted shape.
 		Interactive: strings.TrimSpace(*once) == "",
+		Headless:    strings.TrimSpace(*once) != "",
 		NoCompact:   *noCompact,
 		Yolo:        *yolo,
 		OneModel:    *oneModel,
@@ -446,6 +447,7 @@ func openChatV3(name string, args []string, pickSession bool) error {
 		// neither of them is a gate that quietly opens because the terminal
 		// happens to be a pipe.
 		cfg.AskConsent = false
+		cfg.Headless = true
 		// AND ITS COMMANDS ARE FENCED to the folder it runs in (fence.go):
 		// nobody watches them, so the jail holds what a person would have.
 		fence, err := unattendedFence(workspace, settings.ProfileDir)
@@ -849,6 +851,9 @@ type v3Options struct {
 	// leave it unset, keeping the unattended goal owner (internal/session's
 	// principal.go reads it beside the budget).
 	Interactive bool
+	// Headless marks an explicit single-run headless launch (`codeaf chat --once`,
+	// direct or via an engine hello with Headless set).
+	Headless bool
 	// OneModel settles every text call this session makes onto the session
 	// model. It is a MEASUREMENT POSTURE rather than a preference: a run whose
 	// spend and quality are being attributed to one model cannot have a tier
@@ -1325,6 +1330,7 @@ func v3ConfigFor(proc *v3Process, opts v3Options, workspace string, place sessio
 	// never a second policy.
 	cfg.Unattended = opts.Yolo
 	cfg.Interactive = opts.Interactive
+	cfg.Headless = opts.Headless
 	if !opts.Interactive {
 		gate := &v3ApprovalGate{workspace: cfg.Workspace, profileDir: settings.ProfileDir, headless: true}
 		cfg.ApprovalGate = gate

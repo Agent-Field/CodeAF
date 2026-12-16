@@ -1215,7 +1215,7 @@ func (a *Agent) runTurn(ctx context.Context, hub *eventHub, user userMessage) (f
 				a.journalFailedCall(ctx, model, "", errEmptyAnswer, emptyReplies+1, a.requestEstimate())
 				emptyReplies++
 				if emptyUntil.IsZero() {
-					emptyUntil = turnNow().Add(a.giveUpOn(model))
+					emptyUntil = turnNow().Add(a.giveUpOnCtx(ctx, model))
 				}
 				// AND IT GOES THROUGH THE SAME VERDICT ROAD AS EVERY OTHER FAILED
 				// CALL, SAYING SO. This was the second retry road in the turn: the
@@ -2055,7 +2055,7 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 	// published where the limits are resolved) — so somebody who asks for more
 	// patience gets more time rather than more identical requests, and this loop
 	// has exactly one bound again.
-	deadline := turnNow().Add(a.giveUpOn(model))
+	deadline := turnNow().Add(a.giveUpOnCtx(ctx, model))
 	// moveOn is THE BUDGET IS SPENT, SO THE MODEL MOVES, and it is a closure
 	// because two roads reach it: a verdict that says hop, and a wait that would
 	// outlast the deadline (below). Asking the same weights again is the one
@@ -2083,7 +2083,7 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 		a.rideModel(next)
 		rung = a.effortFor(model)
 		cuts, rerouted, oneMachine, waitingSince = 0, false, true, time.Time{}
-		deadline, owed, unpaid = turnNow().Add(a.giveUpOn(next)), 0, 0
+		deadline, owed, unpaid = turnNow().Add(a.giveUpOnCtx(ctx, next)), 0, 0
 	}
 	// takeTheModel is THE ONE PLACE THIS STEP CHANGES MODEL, and `root` is the
 	// only thing that differs between the two roads into it — which is a fact
@@ -2752,11 +2752,21 @@ func roundWait(d time.Duration) string {
 // giveUp is how long one model may spend answering this agent's turn: the
 // role's own measured patience ([lane.Role.GiveUp]) with the person's own
 // factor already on it (`response.attempts`, published where the limits are
-// resolved — taxonomy_boundary.go). It is asked through the limits so the
-// factor is resolved before the first request of the first turn goes out.
+// resolved — taxonomy_boundary.go), stretched to the unattended floor when the
+// session is unwatched. It is asked through the limits so the factor is
+// resolved before the first request of the first turn goes out.
 func (a *Agent) giveUp() time.Duration {
+	return a.giveUpWith(context.Background())
+}
+
+// giveUpWith is [Agent.giveUp] reading unwatched patience from either this
+// agent's config or the turn's context ([provider.WithUnwatched]).
+func (a *Agent) giveUpWith(ctx context.Context) time.Duration {
 	a.failureLimits()
-	return a.laneRole().GiveUp()
+	if a.config.unwatched() {
+		ctx = provider.WithUnwatched(ctx)
+	}
+	return provider.GiveUpFor(ctx, a.laneRole())
 }
 
 // giveUpOn is [Agent.giveUp] for the model the turn is about to ask, with the
@@ -2773,8 +2783,15 @@ func (a *Agent) giveUp() time.Duration {
 // under `auto` multiplies by one, which is [lanes.Stretch]'s identity, so nothing
 // about a hosted turn moves.
 func (a *Agent) giveUpOn(model string) time.Duration {
+	return a.giveUpOnCtx(context.Background(), model)
+}
+
+// giveUpOnCtx is [Agent.giveUpOn] carrying the turn's context so callers that
+// stamp [provider.WithUnwatched] on the run context (such as non-terminal
+// `codeaf do` workers) agree with the transport's give-up deadline.
+func (a *Agent) giveUpOnCtx(ctx context.Context, model string) time.Duration {
 	a.refreshResponsePatience()
-	return lanes.Stretch(a.giveUp(), a.endpointPatience(model))
+	return lanes.Stretch(a.giveUpWith(ctx), a.endpointPatience(model))
 }
 
 // emptyReplyNotice is the dim line for a 200 that carried nothing. It says what

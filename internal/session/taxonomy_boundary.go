@@ -51,12 +51,10 @@ import (
 func (a *Agent) failureLimits() taxonomy.Limits {
 	a.limitsOnce.Do(func() {
 		a.limits = config.ResponseLimitsAt(a.config.ProfileDir).Floored()
-		// AND RESOLVING THEM PUBLISHES THE PERSON'S PATIENCE, because this is the
-		// one place in the build that reads `response.attempts` and the two
-		// places that build a deadline cannot read a profile at all (lane's
-		// [lane.UsePatience], and internal/provider's dispatcher under it). It is
-		// stated here rather than hidden inside the resolver so that "who told
-		// the deadline how patient to be" has one answer and one line.
+		// AND RESOLVING THEM PUBLISHES THE PERSON'S PATIENCE, so a session that
+		// resolves its own profile still wins over the startup figure installed
+		// by [config.InstallLaneRows] (lane's [lane.UsePatience], and
+		// internal/provider's dispatcher under it).
 		lanes.UsePatience(a.limits.Patience)
 	})
 	return a.limits

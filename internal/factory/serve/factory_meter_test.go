@@ -13,6 +13,7 @@ import (
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/provider/modelapi"
 )
@@ -535,5 +536,36 @@ func TestANamedAdministratorsFactorySpendNamesOnlyRepositoriesTheyCouldOpen(t *t
 	var mine api.FactorySpend
 	if read("mia", "?by=repo", &mine); mine.Scope != "mine" || !reflect.DeepEqual(keys(mine.Rows), []string{"acme/payroll", "acme/web"}) {
 		t.Fatalf("a member's own spend by repository = %v with scope %q", keys(mine.Rows), mine.Scope)
+	}
+}
+
+func TestFactoryModelDoorPassesPatientRateLimits(t *testing.T) {
+	rg := newFactoryRig(t)
+	var gotRole lanes.Role
+	var gotPatient bool
+	inner := rg.cfg.FactoryMeter.CompleterFor
+	rg.cfg.FactoryMeter.CompleterFor = func(upstream, key string) func(string) modelapi.Completer {
+		base := inner(upstream, key)
+		return func(model string) modelapi.Completer {
+			c := base(model)
+			return hostedModelCompleter(func(ctx context.Context, messages []ai.Message, opts ...ai.Option) (*ai.Response, error) {
+				gotRole = provider.RoleFrom(ctx)
+				gotPatient = provider.PatientRateLimits(ctx)
+				return c.CompleteWithMessages(ctx, messages, opts...)
+			})
+		}
+	}
+	restartAccessOrg(t, rg.wsOrg)
+
+	access := rg.grant(t, api.FactoryModelGrant{Job: 99, Step: "build", Role: "worker", Repo: "acme/api",
+		StartedBy: "abir", Team: "Platform", Services: []string{"swe-af"}, BudgetUSD: 1})
+	if w := rg.call(access.Token, 100); w.Code != http.StatusOK {
+		t.Fatalf("call = %d %s", w.Code, w.Body)
+	}
+	if gotRole != lanes.RoleLeafUnattended {
+		t.Fatalf("factory model door role = %q, want %q", gotRole, lanes.RoleLeafUnattended)
+	}
+	if !gotPatient {
+		t.Fatal("factory model door must pass WithPatientRateLimits for RoleLeafUnattended")
 	}
 }

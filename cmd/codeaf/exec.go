@@ -154,7 +154,7 @@ func runExec(args []string) error {
 	}
 	ctx = settings.Context(ctx, prompt)
 	// The whole tool loop shares one model and reports its verdict at landing.
-	execCtx := provider.WithCall(typedDoorContext(settings.ExecContext(ctx)), provider.ClassExecLeaf)
+	execCtx := provider.WithCall(leafDoorContext(settings.ExecContext(ctx)), provider.ClassExecLeaf)
 	var events *eventFile
 	if *eventsPath != "" {
 		events, err = openEventFile(*eventsPath, exec.TranscriptFrom(execCtx))
@@ -675,14 +675,43 @@ const execNodeKey = "task-1"
 // them reaches this function. So there is no env var or flag to key on and
 // none is invented: arriving here IS the fact that a person typed the command.
 //
+// typedDoorIsTerminal reports whether a person is sitting at this command's
+// terminal. It is a var only so tests can exercise both terminal and
+// non-terminal doors without spawning a pty.
+var typedDoorIsTerminal = func() bool { return stdinIsTerminal(os.Stdin) }
+
 // IT SAYS THE FACT TWICE BECAUSE TWO THINGS READ IT: the leaf this door runs
-// itself takes the role off its context, and everything `codeaf do` runs
+// itself takes the role off its context, and everything a typed command runs
 // through the session's own executor — its planning pass, its nodes — takes
 // the fact from the process-wide latch (internal/provider's readByAPerson and
 // internal/session's someoneIsWatching), which no context reaches.
+//
+// `codeaf plan new` uses typedDoorContext directly so planning keeps its
+// watched 90-second turn behaviour regardless of stdin. `codeaf exec` and
+// `codeaf do` use [leafDoorContext] so non-terminal runs carry unwatched
+// patience while keeping RoleLeafAttached and PersonAtTheDoor unchanged.
 func typedDoorContext(ctx context.Context) context.Context {
 	provider.SetPersonAtTheDoor(true)
 	return provider.WithRole(ctx, lanes.RoleLeafAttached)
+}
+
+// leafDoorContext is [typedDoorContext] for leaf commands (`codeaf exec` and
+// `codeaf do`) that run unattended when nobody is at the terminal. Without a
+// terminal it stamps [provider.WithUnwatched] so calls stretch their give-up
+// deadline to the unattended floor and wait out sole-road rate limits, while
+// leaving the role ([lanes.RoleLeafAttached]) and PersonAtTheDoor untouched.
+func leafDoorContext(ctx context.Context) context.Context {
+	return unwatchedWithoutTerminal(typedDoorContext(ctx))
+}
+
+// unwatchedWithoutTerminal stamps [provider.WithUnwatched] when nobody is at
+// the terminal and leaves ctx alone otherwise: the patience half of
+// [leafDoorContext], for a road (do's run engine) that never took the typed door.
+func unwatchedWithoutTerminal(ctx context.Context) context.Context {
+	if !typedDoorIsTerminal() {
+		ctx = provider.WithUnwatched(ctx)
+	}
+	return ctx
 }
 
 func execTask(prompt, system, root string) exec.Task {
