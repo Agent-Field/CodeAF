@@ -101,27 +101,45 @@ func (g *v3ApprovalGate) Build(posture string) (*approval.Policy, bool, error) {
 	return g.policy, guardian, nil
 }
 
-// Standing is the rows as they stand, said in the ladder's words. An unreadable
-// mode row reads as the strictest answer it could be, which is internal/config's
-// own law for that row and the one direction a garbled setting may be wrong in.
-func (g *v3ApprovalGate) Standing() string {
-	mode, err := config.ProjectStringAt(g.workspace, g.profileDir, config.KeyToolApprovalMode)
-	if g.headless {
-		mode, err = config.HeadlessToolApprovalModeAt(g.workspace, g.profileDir)
-	}
+// StandingResolution is the rows as they stand, said in the ladder's words,
+// together with which layer (project, profile or default) answered. An
+// unreadable mode row reads as the strictest answer it could be, which is
+// internal/config's own law for that row and the one direction a garbled
+// setting may be wrong in.
+func (g *v3ApprovalGate) StandingResolution() session.ApprovalResolution {
+	res, err := config.ResolveToolApprovalMode(g.workspace, g.profileDir, g.headless)
 	if err != nil {
-		mode = string(approval.ActionPrompt)
+		res = config.ToolApprovalResolution{
+			Mode:   string(approval.ActionPrompt),
+			Source: config.ApprovalModeFromDefault,
+		}
 	}
-	switch mode {
+	out := session.ApprovalResolution{Source: res.Source}
+	if res.Source == config.ApprovalModeFromProject {
+		out.File = res.File
+	}
+	switch res.Mode {
 	case string(approval.ActionAllow):
-		return session.PostureAllow
+		out.Posture = session.PostureAllow
+		return out
 	case string(approval.ActionDeny):
-		return session.PostureDeny
+		out.Posture = session.PostureDeny
+		return out
 	}
 	if config.GuardianEnabledAt(g.profileDir) {
-		return session.PostureGuardian
+		out.Posture = session.PostureGuardian
+		if out.Source == session.ApprovalSourceDefault {
+			out.Source = session.ApprovalSourceProfile
+		}
+		return out
 	}
-	return session.PostureAsk
+	out.Posture = session.PostureAsk
+	return out
+}
+
+// Standing is the rows as they stand, said in the ladder's words.
+func (g *v3ApprovalGate) Standing() string {
+	return g.StandingResolution().Posture
 }
 
 // The consent card's door back to disk: where "always" is written down.

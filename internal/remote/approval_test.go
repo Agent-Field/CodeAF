@@ -97,3 +97,61 @@ func TestAnEngineWithoutThePostureDoorAdvertisesNoneAndTakesNothing(t *testing.T
 
 // The actual engine, rather than only a fixture, must expose the door.
 var _ approvalDoor = (*session.Agent)(nil)
+
+type originPostureAgent struct {
+	*postureAgent
+	standingRes session.ApprovalResolution
+}
+
+func (a *originPostureAgent) StandingApproval() session.ApprovalResolution {
+	return a.standingRes
+}
+
+func (a *originPostureAgent) StandingApprovalPosture() string {
+	return a.standingRes.Posture
+}
+
+func (a *originPostureAgent) ResolvedApproval() session.ApprovalResolution {
+	if a.stored != "" && a.stored != session.PostureAuto {
+		return session.ApprovalResolution{Posture: a.stored, Source: session.ApprovalSourceConversation}
+	}
+	return a.standingRes
+}
+
+func TestApprovalOriginCrossesTheHostConnection(t *testing.T) {
+	wantProject := session.ApprovalResolution{
+		Posture: session.PostureAllow,
+		Source:  session.ApprovalSourceProject,
+		File:    "/srv/repo/.codeaf/config.json",
+	}
+	far := &originPostureAgent{
+		postureAgent: &postureAgent{fakeAgent: &fakeAgent{}, standing: session.PostureAllow, gate: true},
+		standingRes:  wantProject,
+	}
+	loop, err := Loopback(Hello{Version: Version}, Options{Boot: func(Hello) (*Engine, error) {
+		return &Engine{Agent: far, SessionFile: "/srv/session.jsonl"}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loop.Close()
+	agent := loop.Client.Agent()
+	if got := agent.ResolvedApproval(); got != wantProject {
+		t.Fatalf("initial resolved = %+v, want %+v", got, wantProject)
+	}
+	if got := agent.StandingApproval(); got != wantProject {
+		t.Fatalf("standing = %+v, want %+v", got, wantProject)
+	}
+	if err := agent.SetApprovalPosture(session.PostureAsk); err != nil {
+		t.Fatalf("set ask: %v", err)
+	}
+	if got := agent.ResolvedApproval(); got != (session.ApprovalResolution{Posture: session.PostureAsk, Source: session.ApprovalSourceConversation}) {
+		t.Fatalf("after set ask = %+v, want ask from conversation", got)
+	}
+	if err := agent.SetApprovalPosture(session.PostureAuto); err != nil {
+		t.Fatalf("set auto: %v", err)
+	}
+	if got := agent.ResolvedApproval(); got != wantProject {
+		t.Fatalf("after set auto = %+v, want %+v", got, wantProject)
+	}
+}

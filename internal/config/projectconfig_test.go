@@ -530,3 +530,71 @@ func TestAListOfNamesIsTextOrAListAndNothingElse(t *testing.T) {
 		t.Fatal("an empty layer answered a list")
 	}
 }
+
+func TestResolveToolApprovalModeReportsWhichLayerAnswered(t *testing.T) {
+	profile := profileDirWith(t, map[string]any{KeyToolApprovalMode: "prompt"})
+
+	// Project file overrides profile and reports its own path for both modes.
+	project := t.TempDir()
+	writeProjectFile(t, project, []byte(`{"tools.approvalMode": "allow"}`))
+	for _, headless := range []bool{false, true} {
+		got, err := ResolveToolApprovalMode(project, profile, headless)
+		if err != nil {
+			t.Fatalf("headless=%t project resolve: %v", headless, err)
+		}
+		if got.Mode != "allow" || got.Source != ApprovalModeFromProject || got.File != ProjectConfigPath(project) {
+			t.Fatalf("headless=%t project = %+v, want mode=allow source=%q file=%q", headless, got, ApprovalModeFromProject, ProjectConfigPath(project))
+		}
+	}
+
+	// Legacy project file fallback also reports the actual file path that answered.
+	legacyDir := t.TempDir()
+	legacyPath := filepath.Join(legacyDir, legacyProjectConfigDir, ProjectConfigFile)
+	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyPath, []byte(`{"tools.approvalMode": "deny"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ResolveToolApprovalMode(legacyDir, profile, true)
+	if err != nil {
+		t.Fatalf("legacy project resolve: %v", err)
+	}
+	if got.Mode != "deny" || got.Source != ApprovalModeFromProject || got.File != legacyPath {
+		t.Fatalf("legacy project = %+v, want mode=deny source=%q file=%q", got, ApprovalModeFromProject, legacyPath)
+	}
+
+	// No project file: profile answers.
+	bare := t.TempDir()
+	got, err = ResolveToolApprovalMode(bare, profile, true)
+	if err != nil {
+		t.Fatalf("profile resolve: %v", err)
+	}
+	if got.Mode != "prompt" || got.Source != ApprovalModeFromProfile || got.File != BudgetConfigPath(profile) {
+		t.Fatalf("profile = %+v, want mode=prompt source=%q file=%q", got, ApprovalModeFromProfile, BudgetConfigPath(profile))
+	}
+
+	// Neither project nor profile: built-in default answers.
+	emptyProfile := t.TempDir()
+	got, err = ResolveToolApprovalMode(bare, emptyProfile, false)
+	if err != nil {
+		t.Fatalf("interactive default resolve: %v", err)
+	}
+	if got.Mode != DefaultToolApprovalMode || got.Source != ApprovalModeFromDefault || got.File != "" {
+		t.Fatalf("interactive default = %+v, want mode=%q source=%q file=\"\"", got, DefaultToolApprovalMode, ApprovalModeFromDefault)
+	}
+	got, err = ResolveToolApprovalMode(bare, emptyProfile, true)
+	if err != nil {
+		t.Fatalf("headless default resolve: %v", err)
+	}
+	if got.Mode != "prompt" || got.Source != ApprovalModeFromDefault || got.File != "" {
+		t.Fatalf("headless default = %+v, want mode=prompt source=%q file=\"\"", got, ApprovalModeFromDefault)
+	}
+
+	// Invalid value in project file still fails naming the file.
+	broken := t.TempDir()
+	writeProjectFile(t, broken, []byte(`{"tools.approvalMode": "maybe"}`))
+	if _, err := ResolveToolApprovalMode(broken, emptyProfile, true); err == nil || !strings.Contains(err.Error(), ProjectConfigPath(broken)) {
+		t.Fatalf("invalid project mode = %v, want error naming project file", err)
+	}
+}

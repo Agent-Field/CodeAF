@@ -1257,6 +1257,9 @@ func runHostOnce(agent *remote.Agent, text string) error {
 	}, nil)
 	defer stopLeaving()
 
+	if line := onceApprovalLine(agent.ResolvedApproval()); line != "" {
+		fmt.Fprintln(os.Stderr, line)
+	}
 	events, err := countedAgent(agent).Submit(ctx, text)
 	if err != nil {
 		return reported(err)

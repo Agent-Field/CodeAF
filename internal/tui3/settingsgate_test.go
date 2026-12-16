@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/config"
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // ── THE GATE ROWS, AND THE BADGE THAT CLAIMS WHAT THEY SAY ──────────────────
@@ -280,5 +281,87 @@ func TestStatusSaysNothingAboutAGateItWasNeverToldAbout(t *testing.T) {
 	a.slash("/status --json")
 	if _, ok := statusObject(t, a)["approvals"]; ok {
 		t.Fatalf("the object grew an approvals key over an unknown posture:\n%s", lastNote(t, a))
+	}
+}
+
+type approvalSourceAgent struct {
+	*approvalAgent
+	resolution session.ApprovalResolution
+}
+
+func (a *approvalSourceAgent) ResolvedApproval() session.ApprovalResolution { return a.resolution }
+
+func TestStatusNamesApprovalSourceWhenSetByProjectOrFlag(t *testing.T) {
+	cases := []struct {
+		name     string
+		res      session.ApprovalResolution
+		wantLine string
+		wantChip string
+	}{
+		{
+			name: "project file",
+			res: session.ApprovalResolution{
+				Posture: session.PostureAllow,
+				Source:  session.ApprovalSourceProject,
+				File:    "/tmp/example/.codeaf/config.json",
+			},
+			wantLine: "allow (this project's .codeaf/config.json)",
+			wantChip: glyphPermTool + " " + approvalYoloWord,
+		},
+		{
+			name: "yolo flag",
+			res: session.ApprovalResolution{
+				Posture: session.PostureAllow,
+				Source:  session.ApprovalSourceFlag,
+			},
+			wantLine: "allow (--yolo)",
+			wantChip: glyphPermTool + " " + approvalYoloWord,
+		},
+		{
+			name: "profile",
+			res: session.ApprovalResolution{
+				Posture: session.PostureAsk,
+				Source:  session.ApprovalSourceProfile,
+			},
+			wantLine: "ask",
+			wantChip: glyphPermTool + " " + approvalAsksWord,
+		},
+		{
+			name: "default",
+			res: session.ApprovalResolution{
+				Posture: session.PostureAllow,
+				Source:  session.ApprovalSourceDefault,
+			},
+			wantLine: "allow",
+			wantChip: glyphPermTool + " " + approvalYoloWord,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := &approvalSourceAgent{
+				approvalAgent: &approvalAgent{
+					fakeAgent: &fakeAgent{model: "m"},
+					standing:  tc.res.Posture,
+					door:      true,
+				},
+				resolution: tc.res,
+			}
+			a := newTestApp(agent)
+			a.slash("/status")
+			text := lastNote(t, a)
+			if got := noteFact(text, "approvals"); got != tc.wantLine {
+				t.Fatalf("/status approvals = %q, want %q\n%s", got, tc.wantLine, text)
+			}
+			if got := deckValue(a.deckItems(), deckSegWords[segYolo]); got != tc.wantLine {
+				t.Fatalf("deck approvals = %q, want %q", got, tc.wantLine)
+			}
+			a.slash("/status --json")
+			if got := statusObject(t, a)["approvals"]; got != tc.wantLine {
+				t.Fatalf("/status --json approvals = %q, want %q", got, tc.wantLine)
+			}
+			if got := a.approvalChipText(); got != tc.wantChip {
+				t.Fatalf("seam chip = %q, want %q", got, tc.wantChip)
+			}
+		})
 	}
 }

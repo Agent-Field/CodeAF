@@ -126,6 +126,7 @@ func TestTheSchemaNamesTheApprovalWords(t *testing.T) {
 	var doc struct {
 		Defs map[string]struct {
 			Properties map[string]map[string]any `json:"properties"`
+			Required   []string                  `json:"required"`
 		} `json:"$defs"`
 	}
 	if err := json.Unmarshal(out, &doc); err != nil {
@@ -138,6 +139,24 @@ func TestTheSchemaNamesTheApprovalWords(t *testing.T) {
 	} {
 		if doc.Defs[want.def].Properties[want.field]["enum"] == nil {
 			t.Errorf("%s.%s names no words", want.def, want.field)
+		}
+	}
+	sources, _ := doc.Defs["AgentApproval"].Properties["source"]["enum"].([]any)
+	hasProject := false
+	for _, s := range sources {
+		if s == ApprovalFromProject {
+			hasProject = true
+		}
+	}
+	if !hasProject {
+		t.Errorf("AgentApproval.source enum = %v, want %q", sources, ApprovalFromProject)
+	}
+	if got := doc.Defs["AgentApproval"].Properties["project_file"]["type"]; got != "string" {
+		t.Errorf("AgentApproval.project_file type = %v, want string", got)
+	}
+	for _, req := range doc.Defs["AgentApproval"].Required {
+		if req == "project_file" {
+			t.Error("AgentApproval.project_file must stay optional for older desktops")
 		}
 	}
 }

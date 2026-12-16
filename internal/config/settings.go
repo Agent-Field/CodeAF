@@ -4144,20 +4144,11 @@ func toolApprovalMode(values map[string]json.RawMessage, fallback string) string
 // HeadlessToolApprovalModeAt requires an explicit setting to open an unwatched gate.
 // Invalid saved values retain the ordinary reader's conservative fallback.
 func HeadlessToolApprovalModeAt(workspace, profileDir string) (string, error) {
-	project, err := LoadProjectConfig(workspace)
+	res, err := ResolveToolApprovalMode(workspace, profileDir, true)
 	if err != nil {
 		return "", err
 	}
-	if _, found, err := project.String(KeyToolApprovalMode); err != nil {
-		return "", err
-	} else if found {
-		return project.ResolveString(profileDir, KeyToolApprovalMode)
-	}
-	values, err := ReadProfileApprovalConfig(profileDir)
-	if err != nil {
-		return "", err
-	}
-	return toolApprovalMode(values, "prompt"), nil
+	return res.Mode, nil
 }
 
 // GuardianAt resolves whether a small model answers a tool prompt before the

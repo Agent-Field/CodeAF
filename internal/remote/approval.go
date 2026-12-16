@@ -3,6 +3,9 @@ package remote
 import (
 	"encoding/json"
 	"errors"
+	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // ── THE CONVERSATION'S POSTURE ON THE TOOL GATE, ACROSS THE WIRE ────────────
@@ -52,13 +55,44 @@ func standingApproval(agent any) string {
 	return door.StandingApprovalPosture()
 }
 
+// standingApprovalResolution is the far install's standing posture and source,
+// read once at the door for [Welcome.StandingApproval] and its origin fields.
+func standingApprovalResolution(agent any) session.ApprovalResolution {
+	if door, ok := agent.(interface{ StandingApproval() session.ApprovalResolution }); ok {
+		return door.StandingApproval()
+	}
+	return session.ApprovalResolution{Posture: standingApproval(agent)}
+}
+
 // ApprovalDial answers for THE MACHINE AT THE OTHER END, off what it said at
 // the door.
 func (a *Agent) ApprovalDial() bool { return a.c.Welcome().Approval }
 
+// StandingApproval is the far install's standing posture and origin as the
+// welcome carried them — a memory read, on [Agent.DefaultEffort]'s terms.
+func (a *Agent) StandingApproval() session.ApprovalResolution {
+	w := a.c.Welcome()
+	return session.ApprovalResolution{
+		Posture: w.StandingApproval,
+		Source:  w.StandingApprovalSource,
+		File:    w.StandingApprovalFile,
+	}
+}
+
 // StandingApprovalPosture is the far install's standing word as the welcome
 // carried it — a memory read, on [Agent.DefaultEffort]'s terms.
 func (a *Agent) StandingApprovalPosture() string { return a.c.Welcome().StandingApproval }
+
+// ResolvedApproval is the posture and source the far gate is standing at.
+// IT IS A MEMORY READ, for [Agent.ResolvedApprovalPosture]'s reason.
+func (a *Agent) ResolvedApproval() session.ApprovalResolution {
+	f := a.c.facts.read()
+	return session.ApprovalResolution{
+		Posture: f.Approval,
+		Source:  f.ApprovalSource,
+		File:    f.ApprovalFile,
+	}
+}
 
 // ResolvedApprovalPosture is the posture the far gate is standing at. IT IS A
 // MEMORY READ, for [Agent.ResolvedEffort]'s reason: the seam draws it on every
@@ -78,6 +112,7 @@ func (a *Agent) SetApprovalPosture(posture string) error {
 	if !a.ApprovalDial() {
 		return errors.New("the engine this conversation runs on has no dial onto what runs without asking; update it and reconnect")
 	}
+	revBefore := a.c.facts.revision()
 	payload, err := a.c.call(nil, MethodSetApproval, posture)
 	if err != nil {
 		return err
@@ -87,7 +122,16 @@ func (a *Agent) SetApprovalPosture(posture string) error {
 	if refusal != "" {
 		return errors.New(refusal)
 	}
-	a.c.facts.setApproval(a.farResolvedApproval())
+	resolved := a.farResolvedApproval()
+	res := session.ApprovalResolution{Posture: resolved}
+	if strings.ToLower(strings.TrimSpace(posture)) == session.PostureAuto {
+		w := a.c.Welcome()
+		res.Source = w.StandingApprovalSource
+		res.File = w.StandingApprovalFile
+	} else {
+		res.Source = session.ApprovalSourceConversation
+	}
+	a.c.facts.setApproval(revBefore, res)
 	return nil
 }
 

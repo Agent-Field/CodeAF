@@ -269,14 +269,18 @@ type Agent struct {
 // AgentApproval is the gate a conversation stands at. Posture is the resolved
 // word (internal/session's approvalposture.go): ask, guardian, allow, or deny.
 // Source says who decided it: "settings" when the conversation follows
-// Settings, "chat" when it was set in this conversation.
+// Settings, "project" when the workspace's project config answered the row, or
+// "chat" when it was set in this conversation.
 type AgentApproval struct {
 	Posture string `json:"posture" enum:"ask,guardian,allow,deny"`
-	Source  string `json:"source" enum:"settings,chat"`
+	Source  string `json:"source" enum:"settings,chat,project"`
 	// Follows is what this chat stands at when it follows (auto): its
 	// repository's approval mode where one is set, else Settings. A pick equal
 	// to it is auto; any other is the chat's own.
 	Follows string `json:"follows,omitempty" enum:"ask,guardian,allow,deny"`
+	// ProjectFile is the repository config file path that answered the approval
+	// mode when Source is "project"; absent otherwise.
+	ProjectFile string `json:"project_file,omitempty"`
 }
 
 // AppApprovalPosture is a posture the app may set on a conversation, spelled
@@ -289,10 +293,11 @@ func AppApprovalPosture(word string) (string, bool) {
 	return "", false
 }
 
-// The two answers to who decided a conversation's posture.
+// The answers to who decided a conversation's posture.
 const (
 	ApprovalFromSettings = "settings"
 	ApprovalFromChat     = "chat"
+	ApprovalFromProject  = "project"
 )
 
 // Task is one node of an agent's task graph.

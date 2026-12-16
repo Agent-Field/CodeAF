@@ -258,3 +258,86 @@ func TestTheStandingPostureIgnoresThisConversationsOwnPin(t *testing.T) {
 		t.Fatalf("a session with no door stands at %q, want nothing", got)
 	}
 }
+
+type fakeOriginGate struct {
+	*fakeApprovalGate
+	resolution ApprovalResolution
+}
+
+func (g *fakeOriginGate) Standing() string { return g.resolution.Posture }
+
+func (g *fakeOriginGate) StandingResolution() ApprovalResolution { return g.resolution }
+
+func TestResolvedApprovalReportsWhichLayerDecided(t *testing.T) {
+	projectFile := "/repo/.codeaf/config.json"
+	projectGate := &fakeOriginGate{
+		fakeApprovalGate: &fakeApprovalGate{standing: PostureAllow},
+		resolution:       ApprovalResolution{Posture: PostureAllow, Source: ApprovalSourceProject, File: projectFile},
+	}
+
+	// Project file answers when untouched and no flag was passed.
+	dir := t.TempDir()
+	agent, _ := newTestAgent(t, &scriptedCompleter{}, func(config *Config) {
+		config.SessionFile = filepath.Join(dir, "session.jsonl")
+		config.Place = Place{Dir: dir}
+		config.ApprovalGate = projectGate
+	})
+	if got := agent.ResolvedApproval(); got != projectGate.resolution {
+		t.Fatalf("project resolved = %+v, want %+v", got, projectGate.resolution)
+	}
+
+	// Conversation override replaces project source, while standing still reports project.
+	if err := agent.SetApprovalPosture(PostureAsk); err != nil {
+		t.Fatalf("set ask: %v", err)
+	}
+	if got := agent.ResolvedApproval(); got != (ApprovalResolution{Posture: PostureAsk, Source: ApprovalSourceConversation}) {
+		t.Fatalf("conversation resolved = %+v, want ask from conversation", got)
+	}
+	if got := agent.StandingApproval(); got != projectGate.resolution {
+		t.Fatalf("standing after conversation pin = %+v, want %+v", got, projectGate.resolution)
+	}
+
+	// Auto hands back to the project file.
+	if err := agent.SetApprovalPosture(PostureAuto); err != nil {
+		t.Fatalf("set auto: %v", err)
+	}
+	if got := agent.ResolvedApproval(); got != projectGate.resolution {
+		t.Fatalf("after auto resolved = %+v, want %+v", got, projectGate.resolution)
+	}
+
+	// Flag (--yolo) wins over standing when untouched; auto hands back to standing.
+	flaggedDir := t.TempDir()
+	flagged, _ := newTestAgent(t, &scriptedCompleter{}, func(config *Config) {
+		config.SessionFile = filepath.Join(flaggedDir, "session.jsonl")
+		config.Place = Place{Dir: flaggedDir}
+		config.ApprovalGate = projectGate
+		config.ApprovalPosture = PostureAllow
+	})
+	wantFlag := ApprovalResolution{Posture: PostureAllow, Source: ApprovalSourceFlag}
+	if got := flagged.ResolvedApproval(); got != wantFlag {
+		t.Fatalf("flagged resolved = %+v, want %+v", got, wantFlag)
+	}
+	if got := flagged.StandingApproval(); got != wantFlag {
+		t.Fatalf("flagged standing = %+v, want %+v", got, wantFlag)
+	}
+	if err := flagged.SetApprovalPosture(PostureAuto); err != nil {
+		t.Fatalf("flagged auto: %v", err)
+	}
+	if got := flagged.ResolvedApproval(); got != projectGate.resolution {
+		t.Fatalf("flagged after auto = %+v, want %+v", got, projectGate.resolution)
+	}
+
+	// Plain gate without ApprovalOriginGate falls back to default source.
+	plain, _ := newTestAgent(t, &scriptedCompleter{}, func(config *Config) {
+		config.ApprovalGate = &fakeApprovalGate{standing: PostureAsk}
+	})
+	if got := plain.ResolvedApproval(); got != (ApprovalResolution{Posture: PostureAsk, Source: ApprovalSourceDefault}) {
+		t.Fatalf("plain gate resolved = %+v, want ask from default", got)
+	}
+
+	// Bare agent with no gate reports empty resolution.
+	bare, _ := newTestAgent(t, &scriptedCompleter{}, nil)
+	if got := bare.ResolvedApproval(); got != (ApprovalResolution{}) {
+		t.Fatalf("bare resolved = %+v, want empty", got)
+	}
+}

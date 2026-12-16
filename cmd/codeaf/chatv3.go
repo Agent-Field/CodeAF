@@ -3109,6 +3109,10 @@ func runChatV3Once(ctx context.Context, cfg session.Config, workspace, text, lev
 		return reported(err)
 	}
 	agent.SetReasoning(level)
+	resolvedApproval := agent.ResolvedApproval()
+	if line := onceApprovalLine(resolvedApproval); line != "" {
+		fmt.Fprintln(os.Stderr, line)
+	}
 	live := chatOnceLive
 	usageBefore := agent.Usage()
 	var answer *lockedWriter
@@ -3124,7 +3128,7 @@ func runChatV3Once(ctx context.Context, cfg session.Config, workspace, text, lev
 		used := agent.Usage()
 		usage := envelopeUsage{SpendUSD: used.CostUSD - usageBefore.CostUSD,
 			Tokens: envelopeTokens{In: used.Input - usageBefore.Input, Out: used.Output - usageBefore.Output}}
-		writeOnceEnvelope(os.Stdout, answer.String(), cfg.Model, usage, failure)
+		writeOnceEnvelope(os.Stdout, answer.String(), cfg.Model, resolvedApproval, usage, failure)
 	}()
 	// --events' LAST COPY WAITS FOR THE RECORD TO BE CLOSED. Closing the
 	// agent and the usage ledger still writes lines — a background helper's

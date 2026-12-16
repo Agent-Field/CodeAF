@@ -91,6 +91,11 @@ type Facts struct {
 	// rides the photograph for Thinking's reason: the approvals chip beside the
 	// rung is drawn on every frame (internal/tui3's approvalchip.go).
 	Approval string `json:"approval,omitempty"`
+	// ApprovalSource is which layer decided [Approval]: flag, conversation,
+	// project, profile or default. ApprovalFile is the project config file path
+	// when ApprovalSource is project.
+	ApprovalSource string `json:"approval_source,omitempty"`
+	ApprovalFile   string `json:"approval_file,omitempty"`
 	// Places is the folders this conversation is about, newest first
 	// ([Agent.Places]) — the person's own attachments among them, told apart by
 	// [PlaceRef.Arrival].
@@ -217,7 +222,12 @@ func FactsOf(source FactSource) Facts {
 		facts.Thinking = door.ResolvedEffort()
 	}
 	// AND THE GATE'S POSTURE, on the same terms.
-	if door, ok := source.(interface{ ResolvedApprovalPosture() string }); ok {
+	if door, ok := source.(interface{ ResolvedApproval() ApprovalResolution }); ok {
+		res := door.ResolvedApproval()
+		facts.Approval = res.Posture
+		facts.ApprovalSource = res.Source
+		facts.ApprovalFile = res.File
+	} else if door, ok := source.(interface{ ResolvedApprovalPosture() string }); ok {
 		facts.Approval = door.ResolvedApprovalPosture()
 	}
 	// AND THE SKILLS PUT IN FRONT BY HAND, on the same terms. Absence is

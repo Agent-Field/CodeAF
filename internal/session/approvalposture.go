@@ -75,6 +75,23 @@ var ApprovalWheel = []string{PostureAsk, PostureGuardian, PostureAllow}
 // ApprovalPostures is every word the door takes, the wheel first.
 var ApprovalPostures = []string{PostureAsk, PostureGuardian, PostureAllow, PostureDeny, PostureAuto}
 
+// ApprovalSource values name which layer decided the active approval posture.
+const (
+	ApprovalSourceFlag         = "flag"
+	ApprovalSourceConversation = "conversation"
+	ApprovalSourceProject      = "project"
+	ApprovalSourceProfile      = "profile"
+	ApprovalSourceDefault      = "default"
+)
+
+// ApprovalResolution is the resolved posture together with which layer decided
+// it and the project config file path when [ApprovalSourceProject] answered.
+type ApprovalResolution struct {
+	Posture string `json:"posture,omitempty"`
+	Source  string `json:"source,omitempty"`
+	File    string `json:"file,omitempty"`
+}
+
 // ApprovalGate is the door onto the settings rows, handed in by whoever built
 // the session (cmd/codeaf's chatv3_approval.go).
 type ApprovalGate interface {
@@ -84,6 +101,12 @@ type ApprovalGate interface {
 	// Standing is the posture the rows as they stand amount to, in the ladder's
 	// own words — what an untouched conversation on this install is running at.
 	Standing() string
+}
+
+// ApprovalOriginGate is an optional extension of [ApprovalGate] that reports
+// which layer (project, profile or default) answered [ApprovalGate.Standing].
+type ApprovalOriginGate interface {
+	StandingResolution() ApprovalResolution
 }
 
 // errNoApprovalDial is what a session with no door onto its gate answers.
@@ -101,26 +124,48 @@ func (a *Agent) ApprovalPosture() string {
 	return a.approvalPosture
 }
 
-// ResolvedApprovalPosture is the posture the gate is actually standing at,
-// whichever scope decided it: the conversation's own word, else the launch's
-// (`--yolo`), else the settings rows as they stand. It is what a surface draws.
+// ResolvedApproval is the posture the gate is actually standing at together
+// with which layer decided it: the conversation's own word, else the launch
+// flag (`--yolo`), else the settings rows (project file, profile or default).
 //
 // `auto` RESOLVES THROUGH TO THE ROWS and never reads as a word of its own: a
 // conversation handed back to the rows is running at whatever they say, and
 // that is the fact a person standing at the chip needs.
-func (a *Agent) ResolvedApprovalPosture() string {
+func (a *Agent) ResolvedApproval() ApprovalResolution {
 	a.mu.Lock()
 	stored := a.approvalPosture
 	a.mu.Unlock()
 	switch {
 	case stored != "" && stored != PostureAuto:
-		return stored
+		return ApprovalResolution{Posture: stored, Source: ApprovalSourceConversation}
 	case stored == "" && a.config.ApprovalPosture != "":
-		return a.config.ApprovalPosture
+		return ApprovalResolution{Posture: a.config.ApprovalPosture, Source: ApprovalSourceFlag}
 	case a.config.ApprovalGate != nil:
-		return a.config.ApprovalGate.Standing()
+		return gateStandingResolution(a.config.ApprovalGate)
 	}
-	return ""
+	return ApprovalResolution{}
+}
+
+// ResolvedApprovalPosture is the posture the gate is actually standing at,
+// whichever scope decided it: the conversation's own word, else the launch's
+// (`--yolo`), else the settings rows as they stand. It is what a surface draws.
+func (a *Agent) ResolvedApprovalPosture() string {
+	return a.ResolvedApproval().Posture
+}
+
+// StandingApproval is the posture and source a conversation NOBODY has touched
+// would open at on this install: the launch's word (`--yolo`) where one was
+// given, else the settings rows as they stand. It deliberately ignores this
+// conversation's own stored word, because a pin made in one conversation is not
+// a fact about the next one.
+func (a *Agent) StandingApproval() ApprovalResolution {
+	if a.config.ApprovalPosture != "" {
+		return ApprovalResolution{Posture: a.config.ApprovalPosture, Source: ApprovalSourceFlag}
+	}
+	if a.config.ApprovalGate != nil {
+		return gateStandingResolution(a.config.ApprovalGate)
+	}
+	return ApprovalResolution{}
 }
 
 // StandingApprovalPosture is the posture a conversation NOBODY has touched
@@ -132,13 +177,20 @@ func (a *Agent) ResolvedApprovalPosture() string {
 // made in one conversation is not a fact about the next one. "" is a session
 // with no door.
 func (a *Agent) StandingApprovalPosture() string {
-	if a.config.ApprovalPosture != "" {
-		return a.config.ApprovalPosture
+	return a.StandingApproval().Posture
+}
+
+func gateStandingResolution(gate ApprovalGate) ApprovalResolution {
+	if origin, ok := gate.(ApprovalOriginGate); ok {
+		res := origin.StandingResolution()
+		if res.Posture != "" {
+			return res
+		}
 	}
-	if a.config.ApprovalGate != nil {
-		return a.config.ApprovalGate.Standing()
+	if standing := gate.Standing(); standing != "" {
+		return ApprovalResolution{Posture: standing, Source: ApprovalSourceDefault}
 	}
-	return ""
+	return ApprovalResolution{}
 }
 
 // SetApprovalPosture moves this conversation's gate to one posture and writes

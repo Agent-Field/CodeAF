@@ -1584,8 +1584,10 @@ func (sess *Session) welcomeLocked(s *server) Welcome {
 		Approval: approvalKnown(sess.agent),
 		// AND THE TWO FACTS ABOUT THE INSTALL THE DRAFT READS, carried once
 		// (effort.go's [installEffort], approval.go's [standingApproval]).
-		DefaultEffort:    installEffort(sess.agent),
-		StandingApproval: standingApproval(sess.agent),
+		DefaultEffort:          installEffort(sess.agent),
+		StandingApproval:       standingApprovalResolution(sess.agent).Posture,
+		StandingApprovalSource: standingApprovalResolution(sess.agent).Source,
+		StandingApprovalFile:   standingApprovalResolution(sess.agent).File,
 		TaskSettle:       taskSettleKnown(sess.agent),
 		// Whether this conversation's news reaches the surface at all, asked the
 		// way the newsroom files it ([Session.fileNews]): an engine that cannot

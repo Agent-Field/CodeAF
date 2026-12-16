@@ -1466,8 +1466,10 @@ type Welcome struct {
 	// frame. An empty DefaultEffort means auto when Effort is true; Effort
 	// itself distinguishes an engine without the control. An empty
 	// StandingApproval means there is no gate and draws no approval cell.
-	DefaultEffort    string `json:"defaultEffort,omitempty"`
-	StandingApproval string `json:"standingApproval,omitempty"`
+	DefaultEffort          string `json:"defaultEffort,omitempty"`
+	StandingApproval       string `json:"standingApproval,omitempty"`
+	StandingApprovalSource string `json:"standingApprovalSource,omitempty"`
+	StandingApprovalFile   string `json:"standingApprovalFile,omitempty"`
 
 	// Folders says this engine CAN HOLD THE FOLDERS A CONVERSATION IS ABOUT —
 	// that its agent answers [MethodPlacesRefer] and [MethodPlacesRemove] rather
