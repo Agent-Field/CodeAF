@@ -38,7 +38,8 @@ func (h *Handler) memberList() []api.Member {
 	for _, tok := range h.tokenRows() {
 		// An invite ended by Remove from <organization> (closeInvitesOf) no longer makes its joiner a member: the
 		// person removed is gone from People, while the row keeps counting its use so the link never reopens.
-		if tok.Invite != nil && tok.Revoked {
+		// Closing a guest link leaves its joiners guests until EndMember marks them removed.
+		if tok.Invite != nil && tok.Revoked && !tok.Invite.Guest {
 			continue
 		}
 		for _, joiner := range tok.Members() {

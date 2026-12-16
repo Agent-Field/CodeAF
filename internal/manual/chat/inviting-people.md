@@ -6,6 +6,12 @@
 
 An invite is a link that works for **7 days** for one person. The person lands in the team and in exactly those workstreams the moment they join, and sees no other workstream unless someone shares it with them. A workstream inside another one takes its parent's people, so inviting someone to it puts them on the parent.
 
+## What can a project guest do after joining?
+
+A guest works in the projects shared with them, with the permissions each project gives them. Only organization members can import workstreams, list where requests can go, or send a request into a workstream.
+
+Closing the link after a guest joins does not remove them: they keep the shared projects and stay a guest unless they also join as a member. To take them out, remove them in People.
+
 ## What happens if I invite the same name or address twice?
 
 With a name alone, each invitation creates a separate one-use link. Two people can share a name and both use their own links.

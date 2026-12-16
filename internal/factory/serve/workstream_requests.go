@@ -41,6 +41,10 @@ func (h *Handler) requestableWorkstreams(w http.ResponseWriter, r *http.Request)
 	if h.failed(w, err) {
 		return
 	}
+	if !v.Member {
+		h.fail(w, http.StatusForbidden, guestRefusal)
+		return
+	}
 	all, err := h.config.Store.Workstreams()
 	if h.failed(w, err) {
 		return
@@ -91,6 +95,10 @@ func (h *Handler) requestIntoWorkstream(w http.ResponseWriter, r *http.Request) 
 	}
 	v, err := h.wsViewer(r)
 	if h.failed(w, err) {
+		return
+	}
+	if !v.Member {
+		h.fail(w, http.StatusForbidden, guestRefusal)
 		return
 	}
 	ws, ok, err := h.config.Store.Workstream(r.PathValue("id"))
