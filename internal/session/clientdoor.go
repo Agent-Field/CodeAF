@@ -290,14 +290,17 @@ func newProviderClient(config Config, model string) (*provider.Client, error) {
 	return client, nil
 }
 
-// installSessionClient is the construction-time write of the completer every
-// request from this agent crosses. Keeping the field behind this file means no
-// caller can hand the raw conversation adapter to code that later pins another
-// account's model onto it.
+// unwatched reports a session nobody is reading as it runs: a factory step or
+// a headless launch, never an interactive one. Its calls carry
+// [provider.WithUnwatched].
 func (c Config) unwatched() bool {
 	return !c.Interactive && (c.Unattended || c.Headless)
 }
 
+// installSessionClient is the construction-time write of the completer every
+// request from this agent crosses. Keeping the field behind this file means no
+// caller can hand the raw conversation adapter to code that later pins another
+// account's model onto it.
 func (a *Agent) installSessionClient(client Completer, config Config) {
 	a.client = sessionCompleter{
 		inner:    client,
