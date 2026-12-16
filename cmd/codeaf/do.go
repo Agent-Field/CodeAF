@@ -338,7 +338,10 @@ func runDo(args []string) error {
 	workspace := flags.String("dir", "", "the directory to work in, edited in place (default: the current directory)")
 	shorthandFlag(flags, "w", "dir")
 	wall := wallFlag{wall: defaultDoWall}
-	flags.Var(&wall, "timeout", "hard wall, as a duration such as 15m or 2h (a bare number is seconds, kept for one release)")
+	// The default is not restated in the sentence: the flag table prints it
+	// itself from the flag's own DefValue, and two spellings of one figure drift.
+	flags.Var(&wall, "timeout", "hard wall, as a duration such as 15m or 2h (a bare number is seconds, kept for one release); "+
+		"env "+doTimeoutEnv+" when this is not given")
 	asJSON := flags.Bool("json", false, jsonFlagHelp)
 	yesSpend := flags.Bool("yes-spend", false, yesSpendFlagHelp)
 	model := flags.String("model", "", modelFlagHelp)
@@ -371,6 +374,9 @@ func runDo(args []string) error {
 	debug := flags.Bool("debug", false, debugFlagHelp())
 	if err := parseCommandFlags(flags, reorder(flags, args)); err != nil {
 		return err
+	}
+	if err := applyDoEnv(flags, env.Value, &wall); err != nil {
+		return refuseDoBeforeRun(*asJSON, "", err)
 	}
 	if err := waitTaskLaunch(*runStore); err != nil {
 		return refuseDoBeforeRun(*asJSON, "", err)
@@ -417,6 +423,39 @@ func runDo(args []string) error {
 		contextFill: *contextFill, completionReserve: *completionReserve, slots: slots,
 		stdout: os.Stdout, stderr: os.Stderr,
 	})
+}
+
+// doTimeoutEnv is the one wall `codeaf do` takes from the environment, for the
+// reason the three exec walls do (exec.go, applyExecEnv): a harness that
+// reaches for do passes the task and the workspace and nothing else, and the
+// wall belongs to the campaign rather than to the errand. It stands in for
+// --timeout only, which is why it is named here and not in a table: the door
+// has one wall, and a one-row table is a shape with nothing to generalise over.
+const doTimeoutEnv = "CODEAF_DO_TIMEOUT"
+
+// applyDoEnv fills in the wall the caller did not type, from CODEAF_DO_TIMEOUT.
+//
+// Typed means typed, exactly as in [applyExecEnv]: flag.Visit reports only the
+// flags that actually appeared on the command line, so `--timeout 15m` is
+// honoured as a decision even though 15m is also the default. The value is
+// read by the wall's own [wallFlag.Set] — the one parser the flag and
+// CODEAF_EXEC_TIMEOUT already use (wall.go) — so `2m` and `150` mean the same
+// thing everywhere a wall is written, and a value that is not a wall, or is
+// zero or below, is refused here naming the variable rather than shrugging:
+// a harness that believes it capped a run because of a typo measures the wrong
+// thing all night.
+func applyDoEnv(flags *flag.FlagSet, getenv func(string) string, wall *wallFlag) error {
+	if typedFlags(flags)["timeout"] {
+		return nil
+	}
+	raw := strings.TrimSpace(getenv(doTimeoutEnv))
+	if raw == "" {
+		return nil
+	}
+	if err := wall.Set(raw); err != nil {
+		return fmt.Errorf("%s: %q is not a duration or number of seconds", doTimeoutEnv, raw)
+	}
+	return nil
 }
 
 // Once flags parse, a JSON caller always receives the shared envelope, even

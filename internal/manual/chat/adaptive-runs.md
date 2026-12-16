@@ -148,7 +148,7 @@ Run `codeaf do "<task>"` for one job without the screen. These options control t
 | `--db <path>` | work in this durable store instead of a private one (older engine only) |
 | `--keep` | keep the store instead of deleting it on the way out |
 | `-w <dir>` | the directory to work in, edited in place, never committed — the current directory by default |
-| `--timeout` | a hard wall on the whole run |
+| `--timeout` | a hard wall on the whole run; when it is not passed, `CODEAF_DO_TIMEOUT` sets it (a duration or a bare number of seconds), and unset it is `15m` |
 | `--json` | print one machine-readable object instead of the deliverable |
 | `--yes-spend` | spend past today's limit and the plan price without stopping |
 | `--slots <n>` | how many workers may run at once for this run; `0` is no limit. Unset, it is your `task.parallel` setting, which is no limit out of the box |
@@ -1018,6 +1018,14 @@ as 15m or 2h, or a number of seconds`. Zero or less — `-timeout 0`, `-timeout 
 `-timeout -5m` — comes back as `must be positive`. Both name the flag you typed, so there
 is nothing to hunt for.
 
+**The wall can come from the environment instead.** When `-timeout` is not passed,
+`CODEAF_DO_TIMEOUT` sets it, read exactly like `CODEAF_EXEC_TIMEOUT` is for `codeaf exec`:
+a duration (`CODEAF_DO_TIMEOUT=2m`) or a bare number of seconds (`CODEAF_DO_TIMEOUT=150`).
+A `-timeout` you typed always wins; unset, the wall stays `15m`. A value that is not a wall
+— `later`, `-1` — stops the run before it starts and names `CODEAF_DO_TIMEOUT`. It is there
+so a harness can set the wall once for a campaign instead of on every call; `codeaf help env`
+lists it beside the `exec` walls.
+
 It is a wall and not a schedule: the length of rope at which a wedged run is more useful
 dead. The wall also reaches the work itself instead of leaving every worker at fifteen
 minutes; *Why a two-hour run no longer gives a leaf only fifteen minutes* is the exact rule.
@@ -1852,7 +1860,8 @@ the same command timed out 3 times, so it was stopped rather than run again: go 
 
 Three timeouts from *different* commands do not end anything, and a command that fails
 quickly with a non-zero exit does not count, however often it fails. The command's own
-timeout is unchanged: `t` still defaults to 60 seconds. This rule does not make any
+timeout is a separate limit: `t` defaults to 120 seconds, and a worker can ask for up to
+600. This rule does not make any
 individual command give up sooner; it stops one command from being started again after
 that command has already reached its timeout three times in the round.
 

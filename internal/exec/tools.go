@@ -50,7 +50,23 @@ import (
 //	web    the only capability a shell genuinely lacks. urls is plural because
 //	       research is search-once-then-read-several, and batching that turns
 //	       five round-trips into one.
-const maxCommandSeconds = 120
+//
+// commandCeilingSeconds is the most a foreground sh call may ask for, and
+// defaultCommandSeconds is what it runs under when the model names no usable
+// `t`. The ceiling is the chat engine's own: bare.BashCeilingSeconds (which
+// internal/session.BashCeilingSeconds re-exports) is 600, and these must agree.
+// It is typed here rather than imported because bare imports this package
+// (bare/streaming.go), so an import would be a cycle; a test in each package
+// pins its own copy. The default is deliberately shorter than the ceiling — a
+// call that never returns should cost two minutes, not ten — while a build or
+// test suite that needs longer gets it by asking.
+//
+// Background jobs take a different path (backgroundDuration in jobs.go) with
+// its own default and cap, so neither figure here touches them.
+const (
+	commandCeilingSeconds = 600
+	defaultCommandSeconds = 120
+)
 
 // The four bounds on what one tool result may cost, stated as the fractions of
 // the leaf's observation window they have always secretly been.
@@ -818,7 +834,7 @@ func (t *Toolbox) Definitions() []ai.ToolDefinition {
 	definitions := []ai.ToolDefinition{
 		define("sh", "Run a shell command in the workspace. Use it to read, list, search, and inspect. cmd is one command string (chain with && and pipes), or an array of commands run in order, stopping at the first failure. For INDEPENDENT commands, prefer separate sh calls in the same turn — they run at the same time. For servers, builds over a minute, or watch loops, set bg:true and use the job tool — do not block on them.", map[string]any{
 			"cmd": prop("string", "shell command, or an array of commands run serially"),
-			"t":   prop("integer", "timeout seconds; default 60, or 900 with bg"),
+			"t":   prop("integer", "timeout seconds; default "+strconv.Itoa(defaultCommandSeconds)+", at most "+strconv.Itoa(commandCeilingSeconds)+", or 900 with bg"),
 			"bg":  prop("boolean", "start as a background job"),
 		}, "cmd"),
 		define("job", "Check or wait on background jobs. Prefer one wait over repeated checks. Compose monitors from bg shell loops (e.g. bg: until curl -s :8080/health; do sleep 1; done — then wait on it). Kill servers when done testing; anything still running dies with the leaf. To keep a server running after the task, use keep — never nohup.", map[string]any{
@@ -1554,10 +1570,7 @@ func (t *Toolbox) sh(ctx context.Context, args map[string]any) Result {
 		// started, and a compressor with no way back is not one we can offer.
 		return t.startBackground(ctx, command, args)
 	}
-	seconds := intArg(args, "t", 60)
-	if seconds <= 0 || seconds > maxCommandSeconds {
-		seconds = maxCommandSeconds
-	}
+	seconds := shTimeoutSeconds(args)
 	// A command writes files, and until this line nothing in the product knew
 	// it. The registry behind Outcome.Artifacts was populated by write and edit
 	// alone, so a chart rendered by a script under this tool was invisible to
@@ -1583,6 +1596,18 @@ func (t *Toolbox) sh(ctx context.Context, args map[string]any) Result {
 		}
 	}
 	return t.runShell(ctx, command, seconds, "").result(seconds)
+}
+
+// shTimeoutSeconds is the bound a foreground sh call runs under: the default
+// when the model names no usable `t`, the ceiling when it asks for more. A
+// figure at or under the ceiling is honoured as given. It is a function so a
+// test can prove the bound without waiting minutes for a command to die.
+func shTimeoutSeconds(args map[string]any) int {
+	seconds := intArg(args, "t", defaultCommandSeconds)
+	if seconds <= 0 || seconds > commandCeilingSeconds {
+		return commandCeilingSeconds
+	}
+	return seconds
 }
 
 // shellRun is one command's whole outcome, kept separate from the Result it

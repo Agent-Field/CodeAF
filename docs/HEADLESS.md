@@ -40,7 +40,7 @@ work done.
 | `--db path` | a private temp store, deleted on exit | Work in this durable store instead. This is how state survives across runs. |
 | `--keep` | off | Keep the private store instead of deleting it; the path is printed to stderr. |
 | `--continue id` | none | Carry on a kept run (one that did not finish, or was kept with `--keep`): `id` is the part of the `record kept at` folder name after `codeaf-do-`, an unambiguous start of it, or the folder path. Words after it are this round's finding; the assignment is unchanged. Works in `--dir`. Run engine only. |
-| `--timeout D` | `15m` | Hard wall, as a duration with a unit: `5m`, `2h`, `90s`. A bare number is still read as seconds for one release, so `--timeout 900` keeps working. A wall, not a schedule — the length of rope at which a wedged run is more useful dead. |
+| `--timeout D` | `15m`, or `CODEAF_DO_TIMEOUT` | Hard wall, as a duration with a unit: `5m`, `2h`, `90s`. A bare number is still read as seconds for one release, so `--timeout 900` keeps working. When the flag is not passed, `CODEAF_DO_TIMEOUT` sets it, read the same way; unset, it is `15m`. A wall, not a schedule — the length of rope at which a wedged run is more useful dead. |
 | `--json` | off | Print one machine-readable object instead of the prose deliverable. |
 | `--yes-spend` | off | Spend past today's limit and past the plan-price question, without stopping to ask. The same flag with the same one sentence on `codeaf plan run`. Equivalent to `CODEAF_PREAUTHORIZE_SPEND=1`. It does not lift the per-task limit (`/crew cap task`, $5 unless set). |
 | `--model slug` | the ladder below | The worker for this run — a one-task pin. |
@@ -471,6 +471,12 @@ threading them onto every call:
 | `CODEAF_EXEC_BUDGET` | `--token-budget` | tokens |
 | `CODEAF_EXEC_TIMEOUT` | `--timeout` | a duration, or a bare number of seconds |
 
+`codeaf do` has the same fallback for its one wall, read the same way:
+
+| Variable | Flag it stands in for | Units |
+| --- | --- | --- |
+| `CODEAF_DO_TIMEOUT` | `--timeout` | a duration, or a bare number of seconds |
+
 **A flag that was typed always wins** — including `--max-turns 200`, which is a
 decision even though 200 is also the default. A variable that is set but is not
 a number stops the run and names itself, rather than being silently dropped: a
@@ -832,6 +838,7 @@ The full list is `codeaf help env`. What matters headless:
 | `CODEAF_EXEC_TURNS` | unset | `codeaf exec` only: the turn cap when `--max-turns` was not passed. |
 | `CODEAF_EXEC_BUDGET` | unset | `codeaf exec` only: the token budget when `--token-budget` was not passed. |
 | `CODEAF_EXEC_TIMEOUT` | unset | `codeaf exec` only: the wall when `--timeout` was not passed, as a duration or a bare number of seconds. A typed flag always wins over all three; see section 2. |
+| `CODEAF_DO_TIMEOUT` | unset | `codeaf do` only: the wall when `--timeout` was not passed, as a duration or a bare number of seconds, read exactly like `CODEAF_EXEC_TIMEOUT`. Unset, the wall is `15m`. A typed flag always wins; see section 1. |
 | `CODEAF_EXIT_CODES` | unset | `legacy` restores `codeaf exec`'s old 2/3/4/5/6 exit codes for one release and changes nothing else. |
 | `CODEAF_ATTRIBUTION` | `on` | `off` (`0`, `false`) stops codeaf from adding `Assisted-by` and `Co-Authored-By` trailers to commits and tells the worker not to add AI attribution lines to commits, pull requests, issues or comments. `CODEAF_ATTRIBUTION_MODEL=off` hides only the model name while keeping attribution on. |
 

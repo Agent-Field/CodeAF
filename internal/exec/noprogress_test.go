@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -304,5 +305,204 @@ func TestProgressGuardGracePeriod(t *testing.T) {
 	// guard was already concluded.
 	if v := g.observe([]ai.ToolCall{sameCall}, []Result{sameResult}, 0, 0); v != progressTerminate {
 		t.Fatalf("first post-conclude observe = %d, want terminate (repeat re-trigger)", v)
+	}
+}
+
+// userText is the plain text of a user-role message, for asserting what the
+// leaf was told.
+func userText(message ai.Message) string {
+	var out strings.Builder
+	for _, part := range message.Content {
+		out.WriteString(part.Text)
+	}
+	return out.String()
+}
+
+// failedRead is one sh call with its own arguments answering one error.
+func failedRead(id, file, message string) ([]ai.ToolCall, []Result) {
+	return []ai.ToolCall{call(id, "sh", fmt.Sprintf(`{"cmd":"cat %s"}`, file))},
+		[]Result{{Content: message, IsError: true}}
+}
+
+// THE SAME ERROR ON CALLS THAT DIFFER. The chat engine already has this signal
+// (internal/session/looped.go, "THE SAME ERROR THREE TIMES IN THE TURN"): a
+// model that is stuck varies the call and the failure does not move. Three
+// occurrences of one error text, from calls whose signatures differ, fire the
+// conclude directive; a fourth ends the run through the existing stop.
+func TestProgressGuardSameErrorOnVariedCallsConcludes(t *testing.T) {
+	g := newProgressGuard()
+	const failure = "cat: missing.txt: No such file or directory\n"
+	observe := func(index int) progressVerdict {
+		calls, results := failedRead(fmt.Sprintf("r%d", index), fmt.Sprintf("%c.txt", 'a'+index), failure)
+		return g.observe(calls, results, 0, 0)
+	}
+	for i := range 2 {
+		if v := observe(i); v != progressContinue {
+			t.Fatalf("occurrence %d = %d, want continue", i+1, v)
+		}
+	}
+	if v := observe(2); v != progressConclude {
+		t.Fatalf("third occurrence = %d, want conclude", v)
+	}
+	if !strings.Contains(g.noProgressReason(), "the same error") {
+		t.Fatalf("reason %q does not name the repeated error", g.noProgressReason())
+	}
+	g.markConcluded()
+	if v := observe(3); v != progressTerminate {
+		t.Fatalf("fourth occurrence = %d, want terminate", v)
+	}
+}
+
+// The same signal, counted the way a repeated call is counted when the
+// directive was already injected: a fourth occurrence ends the leaf with the
+// existing no-progress stop rather than a new one.
+func TestNoProgressGuardFiresOnSameErrorFromVariedCalls(t *testing.T) {
+	space := workspace(t)
+	// Four commands that differ in their text and in their signature but
+	// print the same failure, in the same order the leaf would try them.
+	commands := []string{
+		"cat missing.txt",
+		"cd . && cat missing.txt",
+		"true; cat missing.txt",
+		": ; cat missing.txt",
+	}
+	turns := make([][]ai.ToolCall, len(commands)+4)
+	for i, command := range commands {
+		turns[i] = []ai.ToolCall{call(fmt.Sprintf("r%d", i), "sh", fmt.Sprintf(`{"cmd":%q}`, command))}
+	}
+	// Anything past the fourth is the leaf ignoring the stop; the guard must
+	// never get there.
+	for i := len(commands); i < len(turns); i++ {
+		turns[i] = []ai.ToolCall{call(fmt.Sprintf("x%d", i), "sh", `{"cmd":"cat missing.txt"}`)}
+	}
+	client := &scriptedCompleter{turns: turns}
+	linear := NewLinear(client, space, nil, 100, 1_000_000, time.Minute)
+	outcome, err := linear.Run(context.Background(), Task{NodeID: 1, Brief: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Stop != StopNoProgress || outcome.Exhausted != StopNoProgress {
+		t.Fatalf("stop = %s / exhausted = %q, want %s (turns=%d)", outcome.Stop, outcome.Exhausted, StopNoProgress, outcome.Turns)
+	}
+	if outcome.Turns != len(commands) {
+		t.Fatalf("ran %d turns, want the stop on the fourth occurrence", outcome.Turns)
+	}
+	// The directive went in between the third and the fourth call: the fourth
+	// turn's messages carry it.
+	saw := false
+	for _, message := range client.seen[len(commands)-1] {
+		if message.Role == "user" && strings.Contains(userText(message), noProgressConcludeDirective) {
+			saw = true
+		}
+	}
+	if !saw {
+		t.Fatal("the conclude directive was never shown to the model before the stop")
+	}
+}
+
+// DIFFERENT FAILURES ARE PROGRESS. A leaf failing its way through different
+// approaches is learning each time, and the counter must stay empty.
+func TestProgressGuardDifferentErrorsDoNotCount(t *testing.T) {
+	g := newProgressGuard()
+	for i := range 2 * sameErrorRepeatCap {
+		calls, results := failedRead(fmt.Sprintf("r%d", i), fmt.Sprintf("%c.txt", 'a'+i),
+			fmt.Sprintf("cat: file%d.txt: No such file or directory\n", i))
+		if v := g.observe(calls, results, 0, 0); v != progressContinue {
+			t.Fatalf("distinct failure %d = %d, want continue", i+1, v)
+		}
+	}
+}
+
+// A SUCCESS IS FORWARD PROGRESS AND EMPTIES THE COUNT. One call that answers
+// the question the failing calls were asking is evidence the leaf is working,
+// and the chat engine's hysteresis law accepts it immediately: the next
+// same-error streak starts from nothing.
+func TestProgressGuardSuccessResetsSameErrorCount(t *testing.T) {
+	g := newProgressGuard()
+	const failure = "cat: missing.txt: No such file or directory\n"
+	observe := func(index int) progressVerdict {
+		calls, results := failedRead(fmt.Sprintf("r%d", index), fmt.Sprintf("%c.txt", 'a'+index), failure)
+		return g.observe(calls, results, 0, 0)
+	}
+	for i := range sameErrorRepeatCap - 1 {
+		if v := observe(i); v != progressContinue {
+			t.Fatalf("occurrence %d = %d, want continue", i+1, v)
+		}
+	}
+	// A successful, different call: the leaf moved forward.
+	ok := call("ok", "sh", `{"cmd":"cat present.txt"}`)
+	if v := g.observe([]ai.ToolCall{ok}, []Result{{Content: "content\n"}}, 0, 0); v != progressContinue {
+		t.Fatalf("success = %d, want continue", v)
+	}
+	for i := range sameErrorRepeatCap - 1 {
+		if v := observe(sameErrorRepeatCap + i); v != progressContinue {
+			t.Fatalf("post-reset occurrence %d = %d, want continue — the success did not reset the count", i+1, v)
+		}
+	}
+	if v := observe(2 * sameErrorRepeatCap); v != progressConclude {
+		t.Fatalf("third post-reset occurrence = %d, want conclude", v)
+	}
+}
+
+// THE ERROR TEXT IS NORMALISED THE WAY THE CHAT ENGINE NORMALISES IT. The
+// same failure re-run is the same failure however the shell wrapped its lines
+// and whatever a background job's elapsed time was at the foot of the result.
+func TestProgressGuardSameErrorIgnoresWrappingAndJobReport(t *testing.T) {
+	g := newProgressGuard()
+	bodies := []string{
+		"cat: missing.txt: No such file or directory\n",
+		"  cat: missing.txt:\n     No such file or directory  \n",
+		"cat: missing.txt: No such file or directory\n\n[job 1 · running 4s · last: still going]\n",
+	}
+	for i, body := range bodies {
+		calls, results := failedRead(fmt.Sprintf("r%d", i), fmt.Sprintf("%c.txt", 'a'+i), body)
+		want := progressContinue
+		if i == len(bodies)-1 {
+			want = progressConclude
+		}
+		if v := g.observe(calls, results, 0, 0); v != want {
+			t.Fatalf("occurrence %d = %d, want %d", i+1, v, want)
+		}
+	}
+}
+
+// THE REPEAT SIGNAL KEEPS ITS OWN CASE. The same call failing with the same
+// error again and again is not the same-error signal's to judge: it adds
+// nothing to that count, and the leaf is left to the signals that already own
+// a repeated call.
+func TestProgressGuardSameCallSameErrorIsNotTheVariedCallSignal(t *testing.T) {
+	g := newProgressGuard()
+	const failure = "cat: missing.txt: No such file or directory\n"
+	calls, results := failedRead("r0", "a.txt", failure)
+	for i := range 2 * sameErrorRepeatCap {
+		g.observe(calls, results, 0, 0)
+		if got := g.sameErrorCount(); got != 1 {
+			t.Fatalf("same-error count = %d after %d identical failing calls, want 1: the repeat signal owns this case", got, i+1)
+		}
+	}
+	if g.concluded {
+		t.Fatal("an identical failing call concluded the leaf through the same-error signal")
+	}
+}
+
+// A failure counts from a call that DIFFERS from the one before it, so the
+// order matters: a, a, b, b counts two, and the third distinct step concludes.
+func TestProgressGuardSameErrorCountsDistinctConsecutiveCalls(t *testing.T) {
+	g := newProgressGuard()
+	const failure = "cat: missing.txt: No such file or directory\n"
+	step := func(id, file string) progressVerdict {
+		calls, results := failedRead(id, file, failure)
+		return g.observe(calls, results, 0, 0)
+	}
+	for i, file := range []string{"a.txt", "a.txt", "b.txt", "b.txt"} {
+		if v := step(fmt.Sprintf("r%d", i), file); v != progressContinue {
+			t.Fatalf("step %d = %d, want continue", i+1, v)
+		}
+	}
+	if got := g.sameErrorCount(); got != 2 {
+		t.Fatalf("same-error count = %d after a,a,b,b, want 2", got)
+	}
+	if v := step("r4", "c.txt"); v != progressConclude {
+		t.Fatalf("third distinct step = %d, want conclude", v)
 	}
 }
