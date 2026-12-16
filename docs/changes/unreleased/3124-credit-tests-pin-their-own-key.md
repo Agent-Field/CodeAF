@@ -1,7 +1,7 @@
 ---
 kind: internal
 title: Credit fixtures pin every key-ladder environment input against exported credentials
-pr: 1489
+pr: 3124
 surface: [build]
 invalidates: []
 ---
