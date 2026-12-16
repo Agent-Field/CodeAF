@@ -14,7 +14,7 @@ One release in its own namespace (`codeaf-org` by default) runs these pods. The
 - `codeaf`: the organization server. People join it from the WorkAF desktop app.
 - `relay`: the organization's relay, so members' computers can pair and open each other's chats.
 - `agentfield`: the AgentField control plane that routes factory work.
-- `runner-0` and `runner-1`: the factory runners, where a job's steps run.
+- `runner-0`: the factory runner, where a job's steps run. Raise `runner.replicas` for more runners.
 - `swe-af` and `pr-af`: the reasoner nodes that build an issue into a pull request and review it.
 - `sessionhost` for hosted chats: off by default ([below](#chart-values)). It needs nodes with Landlock ABI 6
   (Linux 6.12 or newer, Landlock enabled), which GKE's current node images do not offer. While it is off, members'
@@ -32,8 +32,8 @@ You need:
   and a `GH_TOKEN` that can read your private repositories, for PR-AF's reviews.
 - **Tools:** Terraform 1.6 or newer (or OpenTofu), kubectl and Helm, plus your cloud's CLI.
 
-A team of a few people runs comfortably on the GKE defaults: one autoscaling e2-standard-4 pool (1 to 3 nodes)
-for the organization, and a separate e2-standard-4 runner pool (1 to 2 nodes). See [GCP costs](#gcp-costs-and-guardrails).
+A team of a few people runs comfortably on the GKE defaults (one autoscaling e2-standard-4 pool, 1 to 3 nodes) plus
+the runner pool step 3 turns on (e2-standard-4, 1 to 2 nodes). See [GCP costs](#gcp-costs-and-guardrails).
 
 ## Your own organization on GKE, step by step
 
