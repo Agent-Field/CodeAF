@@ -18,10 +18,12 @@ import (
 //
 // A person holding a reference they may not read can ask for access. THE
 // ASKER LEARNS NOTHING: every ask is answered 202 {sent: true}, whether the
-// item exists, is already theirs to read, or is sealed; only a real sealed
-// item keeps the ask. Whoever may share the item reads the ask, with the
-// item's title, and grants through the grants route. A person's own space is
-// never asked for. Asking never grants anything.
+// item exists, is already theirs to read, or is sealed. The ask is kept for a
+// sealed item, a missing id and another person's space alike, so the asker's
+// own list (mine) cannot tell them apart; only a real sealed item that is not
+// a person's space reaches anyone. Whoever may share that item reads the ask,
+// with the item's title, and grants through the grants route. Asking never
+// grants anything.
 
 var errAskGone = errors.New("that ask is not open")
 
@@ -53,7 +55,7 @@ func (h *Handler) addAccessAsk(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
-	if !found || can(v, res.item, acl.VerbView) {
+	if found && !res.space && can(v, res.item, acl.VerbView) {
 		h.write(w, http.StatusAccepted, sent)
 		return
 	}
@@ -87,8 +89,10 @@ func (h *Handler) addAccessAsk(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusAccepted, sent)
 }
 
-// listAccessAsks answers the asks the caller may decide and their own. An ask
-// whose item left, or whose asker can now read it, is no longer listed.
+// listAccessAsks answers the asks the caller may decide and their own. Their
+// own list names only what they sent (kind and id), for a real, missing or
+// space id alike, and drops an ask once they can read its item. An ask whose
+// item left, is a person's space, or whose asker can now read it reaches no one.
 func (h *Handler) listAccessAsks(w http.ResponseWriter, r *http.Request) {
 	v, ok := h.accessViewer(w, r)
 	if !ok {
@@ -106,15 +110,21 @@ func (h *Handler) listAccessAsks(w http.ResponseWriter, r *http.Request) {
 	nameOf := h.personNames()
 	out := api.AccessAskList{ForYou: []api.AccessAskRow{}, Mine: []api.AccessAskMine{}}
 	for _, a := range asks {
-		at := a.At.UTC().Format(time.RFC3339Nano)
-		if a.By == v.Handle {
-			out.Mine = append(out.Mine, api.AccessAskMine{ID: a.ID, Kind: a.Kind, Resource: a.Resource, At: at})
-			continue
-		}
 		res, found, err := h.lookupAccessResource(a.Kind, a.Resource)
-		if err != nil || !found || !can(v, res.item, acl.VerbShare) {
+		if a.By == v.Handle {
+			if err == nil && found && !res.space && can(v, res.item, acl.VerbView) {
+				continue
+			}
+			out.Mine = append(out.Mine, api.AccessAskMine{ID: a.ID, Kind: a.Kind, Resource: a.Resource, At: a.At.UTC().Format(time.RFC3339Nano)})
 			continue
 		}
+		if err != nil || !found || res.space || !can(v, res.item, acl.VerbShare) {
+			continue
+		}
+		if can(h.viewerWith(a.By, v.acc), res.item, acl.VerbView) {
+			continue
+		}
+		at := a.At.UTC().Format(time.RFC3339Nano)
 		row := api.AccessAskRow{ID: a.ID, Kind: a.Kind, Resource: a.Resource, Title: res.label, By: a.By, Note: a.Note, At: at}
 		if name := nameOf(a.By); name != a.By {
 			row.ByName = name
@@ -143,7 +153,7 @@ func (h *Handler) closeAccessAsk(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			if !ok || !can(v, res.item, acl.VerbShare) {
+			if !ok || res.space || !can(v, res.item, acl.VerbShare) {
 				return errAskGone
 			}
 		}
