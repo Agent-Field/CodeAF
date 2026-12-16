@@ -40,6 +40,8 @@ type accessResource struct {
 	// sourceClosed says the resource is a hosted chat whose content the source
 	// rule closes to the reader, who manages it all the same (hosted_canvas.go).
 	sourceClosed bool
+	// space is true when the underlying workstream is a person's My space.
+	space bool
 	// added says when each of its own shares was added and by whom, when the
 	// item kept it ("person:<handle>" keys; a workstream's PeopleAdded), so
 	// its history covers shares, not only grants (C2).
@@ -93,7 +95,7 @@ func workstreamResource(ws factory.OrgWorkstream) accessResource {
 	}
 	creator := acl.Principal{Kind: "person", ID: ws.CreatedBy}
 	return accessResource{item: workstreamItem(ws), ref: Ref{Kind: kind, ID: ws.ID}, label: ws.Name,
-		createdBy: &creator, createdAt: &ws.CreatedAt, added: ws.PeopleAdded, addedBy: ws.PeopleAddedBy}
+		createdBy: &creator, createdAt: &ws.CreatedAt, space: ws.Space, added: ws.PeopleAdded, addedBy: ws.PeopleAddedBy}
 }
 
 // canvasResource is a canvas seen as a resource, inheriting what its

@@ -365,6 +365,7 @@ func (h *Handler) revokePerson(handle string, leaving bool) error {
 	if err != nil {
 		return err
 	}
+	h.closePersonDocs(handle)
 	if leaving && h.config.Store != nil {
 		if err := h.config.Store.ClearPersonRole(handle); err != nil {
 			return err

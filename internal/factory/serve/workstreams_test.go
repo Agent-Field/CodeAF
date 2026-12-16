@@ -354,7 +354,7 @@ func TestGoAheadOnOrgWorkstreamNeedsWriteAccess(t *testing.T) {
 		o.do(t, who, "PUT", "/v1/policy", -1, api.PolicyPut{Group: group, Stopped: true, Allowances: []factory.Allowance{}}, status, nil)
 	}
 	put("mia", webhook.ID, 200)
-	put("santosh", brand.ID, 403)
+	put("santosh", brand.ID, 404)
 	put("owner", launch.ID, 403)
 	put("abir", "some-desk-group", 200)
 	var ws api.Workstream
@@ -392,6 +392,32 @@ func TestGoAheadReadOnOrgWorkstreamNeedsSight(t *testing.T) {
 	if gone.Error == "" || hidden.Error != gone.Error {
 		t.Fatalf("a hidden workstream's policy said %q where the workstream says %q", hidden.Error, gone.Error)
 	}
+}
+
+// PUT /v1/policy ANSWERS 404 FOR ANY WORKSTREAM THE CALLER CANNOT SEE, EXISTING
+// OR NOT: a private workstream and a nonexistent ws_ id give the same 404,
+// while a visible view-only workstream still answers 403 and legitimate updates
+// succeed.
+func TestGoAheadPutHidesUnseenAndMissingWorkstreams(t *testing.T) {
+	o := newWSOrg(t)
+	priv := o.create(t, "abir", api.WorkstreamNew{Name: "Secret", Private: true})
+	var privErr, missingErr struct {
+		Error string `json:"error"`
+	}
+	o.do(t, "santosh", "PUT", "/v1/policy", -1, api.PolicyPut{Group: priv.ID, Allowances: []factory.Allowance{}}, 404, &privErr)
+	o.do(t, "santosh", "PUT", "/v1/policy", -1, api.PolicyPut{Group: "ws_nonexistent_000000", Allowances: []factory.Allowance{}}, 404, &missingErr)
+	if privErr.Error == "" || privErr.Error != missingErr.Error {
+		t.Fatalf("put policy hidden=%q missing=%q; want identical 404 error", privErr.Error, missingErr.Error)
+	}
+	o.do(t, "owner", "PUT", "/v1/policy", -1, api.PolicyPut{Group: priv.ID, Allowances: []factory.Allowance{}}, 404, nil)
+	o.do(t, "owner", "PUT", "/v1/policy", -1, api.PolicyPut{Group: "ws_nonexistent_000000", Allowances: []factory.Allowance{}}, 404, nil)
+
+	// Legitimate updates: owner of priv writes it; view-only member gets 403;
+	// ordinary non-workstream groups keep working.
+	o.do(t, "abir", "PUT", "/v1/policy", -1, api.PolicyPut{Group: priv.ID, Allowances: []factory.Allowance{}}, 200, nil)
+	o.do(t, "abir", "PUT", "/v1/workstreams/"+priv.ID+"/shares", -1, sharesPut(factory.Share{Kind: "person", ID: "mia", Role: "view"}), 200, nil)
+	o.do(t, "mia", "PUT", "/v1/policy", -1, api.PolicyPut{Group: priv.ID, Allowances: []factory.Allowance{}}, 403, nil)
+	o.do(t, "santosh", "PUT", "/v1/policy", -1, api.PolicyPut{Group: "desk-group", Allowances: []factory.Allowance{}}, 200, nil)
 }
 
 // A WORKSTREAM MADE WITH NO PAGES STARTS WITH THE DESK'S OVERVIEW, so a client

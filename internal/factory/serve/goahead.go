@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -155,11 +156,17 @@ func (h *Handler) policy(w http.ResponseWriter, r *http.Request) {
 	}
 	// A go-ahead for an organization workstream spends that workstream's
 	// budget, so approving one needs edit on it, the operator's included.
+	// A workstream the caller cannot see — existing or not — answers 404,
+	// matching GET /v1/policy so PUT does not reveal private ids.
 	// WHO KEEPS IT IS THE WORKSTREAM'S ACCESS, NOT WHOEVER SAVED FIRST: on a
 	// team's workstream the first teammate to approve must not lock out the
 	// rest, so the first-writer rule below is for other groups only.
-	orgWorkstream, allowed, err := h.orgWorkstreamWrite(r, group)
+	orgWorkstream, see, allowed, err := h.orgWorkstreamAccess(r, group)
 	if h.failed(w, err) {
+		return
+	}
+	if strings.HasPrefix(group, workstreamIDPrefix) && h.workstreamsMatter() && (!orgWorkstream || !see) {
+		h.fail(w, http.StatusNotFound, errWorkstreamGone.Error())
 		return
 	}
 	if orgWorkstream && !allowed {
