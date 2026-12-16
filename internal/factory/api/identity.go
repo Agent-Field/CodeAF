@@ -27,8 +27,10 @@ type Me struct {
 	CodeafVersion string  `json:"codeaf_version"`
 	Contract      int     `json:"contract"`
 	Profile
-	Mode      string   `json:"mode"`
-	Operator  bool     `json:"operator"`
+	Mode     string `json:"mode"`
+	Operator bool   `json:"operator"`
+	// Role is this caller's organization role: "owner", "admin", "member" or "guest".
+	Role      string   `json:"role,omitempty"`
 	Runners   []Runner `json:"runners"`
 	SessionID string   `json:"session_id"`
 	// RunnerSessionBinding means a runner may attach with this session as its authority.

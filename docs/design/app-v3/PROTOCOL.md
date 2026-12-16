@@ -919,6 +919,8 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_create_local` | `in.OrgCreateLocalParams` | `OrgCreateLocalResult` |
 | `factory.org_recover_owner` | `{factory}` | `Empty` |
 | `factory.org_profile` | `in.OrgConn` | `OrgProfile` |
+| `factory.org_addons` | `in.OrgConn` | `OrgAddons` |
+| `factory.org_addon_code` | `in.OrgAddonCodeParams` | `OrgAddonCode` |
 | `factory.org_factory_attach` | `in.OrgFactoryAttachParams` | `OrgProfile` |
 | `factory.org_profile_set` | `in.OrgProfileSetParams` | `OrgProfile` |
 | `factory.org_profile_appearance` | `in.OrgConn` | `json.RawMessage` |

@@ -140,6 +140,36 @@ tokens, use the operator's routes, or touch a person's stored keys.
 Starting a hosted chat requires the organization's policy to allow agents to create things and the bot's scope to hold
 `run`, which the default `edit` and `full` roles include and `view` and `comment` leave out.
 
+## Add-ons
+
+An organization can run operator-configured add-on web apps alongside the organization server so signed-in members can
+discover them and open them signed in without the add-on ever seeing a member's organization session token.
+
+Configure add-ons with `CODEAF_ORG_ADDONS` (a JSON list) or `org_addons` in the server's `config.yaml`; the environment
+variable wins when set:
+
+```sh
+CODEAF_ORG_ADDONS='[{"id":"example","name":"Example","icon":"shield","url":"https://example.internal"}]'
+CODEAF_ORG_ADDON_TOKEN='<shared bearer secret>'
+```
+
+At startup the server checks each entry and skips invalid ones with one log line each: `id` must match
+`^[a-z0-9][a-z0-9-]{0,31}$` and be unique, `name` must be 1 to 40 characters, `url` must be an absolute `https://`
+address (`http://` is accepted only for `localhost`, `127.0.0.1` and `::1`), and `icon` is an optional short
+identifier. `CODEAF_ORG_ADDON_TOKEN` must be at least 32 characters; shorter values disable redeem with a startup log
+line.
+
+- **Discovery.** When at least one valid add-on is configured, `GET /v1/features` includes `org_addons` and `GET /v1/org`
+  includes `"addons"` for signed-in members (including named administrators and the owner). Guests, bots and
+  unauthenticated `GET /v1/about` never list add-ons.
+- **Sign-in handoff.** A signed-in member requests a single-use, 60-second code via `POST /v1/addons/{id}/code`, which
+  returns `{"code","expires_in","origin"}`. Codes are stored only as hashes, bound to the add-on id, member handle and
+  live session, and capped per person (oldest evicted first). The add-on server redeems the code via
+  `POST /v1/addons/redeem` with `Authorization: Bearer <CODEAF_ORG_ADDON_TOKEN>` and `{"addon_id","code"}` to receive
+  `{"handle","name","avatar_url","role","teams"}`. Redeeming consumes the code and fails if the code is unknown,
+  expired, minted for another add-on, or belongs to a revoked session. If `CODEAF_ORG_ADDON_TOKEN` is unset, redeem
+  answers `503`.
+
 ## The hosting policy
 
 The organization's policy (`GET` and `PUT /v1/org/policy`; only the operator changes it) has a `hosting` section:

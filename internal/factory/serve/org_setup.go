@@ -139,6 +139,7 @@ func (h *Handler) getOrgProfile(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	p.Addons = h.orgAddonsFor(r)
 	h.write(w, http.StatusOK, p)
 }
 

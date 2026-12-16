@@ -211,6 +211,12 @@ type Config struct {
 	// RelayURL is the address of the relay this organization runs for its members' computers (`relay_url` in the host config),
 	// empty when it runs none. GET /v1/org tells it to anyone signed in; it is never used by the server itself.
 	RelayURL string
+	// OrgAddons are the operator-configured add-on web apps announced on GET /v1/org
+	// to signed-in members. Invalid entries are skipped at startup.
+	OrgAddons []api.OrgAddon
+	// OrgAddonToken is the shared bearer secret add-on servers present to
+	// POST /v1/addons/redeem. When empty, redeem returns 503.
+	OrgAddonToken string
 	// GitHubHTTPClient permits a fake transport while keeping production URLs fixed.
 	GitHubHTTPClient *http.Client
 	// ActsClient, when set, is the GitHub client public acts are carried out
@@ -426,6 +432,13 @@ type Handler struct {
 	canvasFrames canvasFrames
 	// docs is the organization's live documents (docs.go).
 	docs docService
+	// addons holds the validated organization add-ons and single-use handoff codes (org_addons.go).
+	addons         []api.OrgAddon
+	addonsByID     map[string]registeredAddon
+	addonToken     string
+	addonCodes     addonCodeStore
+	addonGuardOnce sync.Once
+	addonGuard     *addonRedeemGuard
 }
 
 // New binds the seam's reads and verbs; absent doors refuse rather than panic.
@@ -537,6 +550,8 @@ func New(seam factory.Seam, config Config) *Handler {
 	// Settles the task runs a restart cut off, and those that went quiet.
 	h.startTaskSweep()
 	h.orgSetupRoutes()
+	h.initOrgAddons()
+	h.orgAddonRoutes()
 	h.chatRoutes()
 	h.accessRoutes()
 	h.hostedRoutes()
@@ -733,6 +748,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Over plain HTTP the header means nothing and is not sent.
 	if secureRequest(r) {
 		w.Header().Set("Strict-Transport-Security", h.hsts())
+	}
+	// An add-on server redeems a one-time handoff code with its own shared
+	// bearer secret rather than a member session (org_addons.go).
+	if r.URL.Path == addonRedeemPath {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			h.fail(w, http.StatusMethodNotAllowed, "this endpoint accepts POST")
+			return
+		}
+		h.redeemAddonCode(w, r)
+		return
 	}
 	if secret := bearer(r); !worker && strings.HasPrefix(secret, botTokenPrefix) {
 		var ok bool
@@ -1401,6 +1427,10 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	body.Mode, body.Operator = h.mode(), h.isOperator(r)
 	if body.Mode == api.FactoryTeam && h.operatorLogin(r) == "" {
 		body.Operator = false
+	}
+	body.Role = h.personRoleWord(r, handle)
+	if body.Operator && body.Role == roleMember {
+		body.Role = roleOwner
 	}
 	body.Runners, err = h.runnerList(r, handle)
 	if h.failed(w, err) {

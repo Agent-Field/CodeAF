@@ -40,6 +40,8 @@ type OrgProfile struct {
 	ByHand      bool   `json:"by_hand,omitempty"`
 	// Relay is the address of the relay the organization runs for its members' computers, when it runs one.
 	Relay string `json:"relay,omitempty"`
+	// Addons are the web applications the organization announces to its signed-in members.
+	Addons []OrgAddon `json:"addons,omitempty"`
 }
 
 // OrgProfileSetParams is "Start your organization": a name and a line.
