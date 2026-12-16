@@ -16,11 +16,16 @@ class SmokeIdentityTest(unittest.TestCase):
                 spec.loader.exec_module(smoke)
                 ids = ['swe-planner', 'pr-af', identity]
                 def af(method, path, *args, **kwargs):
-                    return (200, {'runs': [{}]} if 'workflow-runs' in path else {'execution_id': 'fixture'})
+                    if 'workflow-runs' in path:
+                        return (200, {'runs': [{}]})
+                    if method == 'GET' and path.startswith('/api/v1/executions/'):
+                        return (200, {'status': 'running'})  # PR-AF took the review up
+                    return (200, {'execution_id': 'fixture'})
                 with patch.object(smoke, 'node_ids', return_value=(200, ids)), \
                      patch.object(smoke, 'http', return_value=(200, {})), \
                      patch.object(smoke, 'af', side_effect=af), \
                      patch.object(smoke, 'wait_until', side_effect=lambda predicate, *args: predicate()), \
+                     patch.object(smoke.time, 'sleep', lambda seconds: None), \
                      contextlib.redirect_stdout(io.StringIO()):
                     smoke.control()
                     smoke.after()
