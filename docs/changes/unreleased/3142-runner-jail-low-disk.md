@@ -1,7 +1,7 @@
 ---
 kind: fixed
 title: A runner removes old job folders when its disk runs low, not only after 14 days
-pr: 9999
+pr: 3142
 surface: [engine]
 invalidates:
   - "A fenced job's state folder under the codeaf home's jail folder was removed only when its tmp had not been touched for 14 days; it is now also removed, least recently used first, when the disk is under a fifth free (at most 20 GB), until 30% (at most 30 GB) is free, and a folder used within the last six hours is never removed."
