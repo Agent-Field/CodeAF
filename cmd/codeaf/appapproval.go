@@ -34,7 +34,9 @@ func appApprovalOf(conv any, transcript string) *appwire.AgentApproval {
 		return nil
 	}
 	var res session.ApprovalResolution
-	if resolver, ok := conv.(interface{ ResolvedApproval() session.ApprovalResolution }); ok {
+	if resolver, ok := conv.(interface {
+		ResolvedApproval() session.ApprovalResolution
+	}); ok {
 		res = resolver.ResolvedApproval()
 	}
 	if res.Posture == "" {

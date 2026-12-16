@@ -58,7 +58,9 @@ func standingApproval(agent any) string {
 // standingApprovalResolution is the far install's standing posture and source,
 // read once at the door for [Welcome.StandingApproval] and its origin fields.
 func standingApprovalResolution(agent any) session.ApprovalResolution {
-	if door, ok := agent.(interface{ StandingApproval() session.ApprovalResolution }); ok {
+	if door, ok := agent.(interface {
+		StandingApproval() session.ApprovalResolution
+	}); ok {
 		return door.StandingApproval()
 	}
 	return session.ApprovalResolution{Posture: standingApproval(agent)}

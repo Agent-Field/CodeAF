@@ -1589,7 +1589,7 @@ func (sess *Session) welcomeLocked(s *server) Welcome {
 		StandingApproval:       standing.Posture,
 		StandingApprovalSource: standing.Source,
 		StandingApprovalFile:   standing.File,
-		TaskSettle:       taskSettleKnown(sess.agent),
+		TaskSettle:             taskSettleKnown(sess.agent),
 		// Whether this conversation's news reaches the surface at all, asked the
 		// way the newsroom files it ([Session.fileNews]): an engine that cannot
 		// name its conversation fans nothing out, and says so here.
