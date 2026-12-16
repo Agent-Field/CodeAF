@@ -106,6 +106,12 @@ func TestBuildExecEnvelopeJSONShape(t *testing.T) {
 	if _, ok := fields["usage"]; !ok {
 		t.Fatalf("the old usage object went away in one release:\n%s", encoded)
 	}
+	// The cached share of the prompt is on the exec envelope as it is on every
+	// other verb, so a caller can see what the provider served from its cache.
+	tokens, ok := fields["tokens"].(map[string]any)
+	if !ok || tokens["in"] != float64(30) || tokens["out"] != float64(12) || tokens["cached"] != float64(4) {
+		t.Fatalf("tokens = %v; want 30 in, 12 out and 4 cached\n%s", fields["tokens"], encoded)
+	}
 }
 
 func TestBuildExecEnvelopeToleratesNilOutcome(t *testing.T) {

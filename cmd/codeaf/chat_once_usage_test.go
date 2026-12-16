@@ -47,10 +47,10 @@ func TestChatOnceEnvelopeAccountsForOnlyThisInvocation(t *testing.T) {
 				calls.Add(1)
 				w.Header().Set("Content-Type", "text/event-stream")
 				if fail && n == 1 {
-					fmt.Fprint(w, `data: {"id":"paid","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"read-1","type":"function","function":{"name":"read","arguments":"{\"path\":\"receipt.txt\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":100,"completion_tokens":20,"cost":0.125}}`+"\n\ndata: [DONE]\n\n")
+					fmt.Fprint(w, `data: {"id":"paid","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"read-1","type":"function","function":{"name":"read","arguments":"{\"path\":\"receipt.txt\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":100,"completion_tokens":20,"cost":0.125,"prompt_tokens_details":{"cached_tokens":60}}}`+"\n\ndata: [DONE]\n\n")
 					return
 				}
-				fmt.Fprint(w, `data: {"id":"paid","choices":[{"index":0,"delta":{"role":"assistant","content":"The answer is ready."},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":20,"cost":0.125}}`+"\n\ndata: [DONE]\n\n")
+				fmt.Fprint(w, `data: {"id":"paid","choices":[{"index":0,"delta":{"role":"assistant","content":"The answer is ready."},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":20,"cost":0.125,"prompt_tokens_details":{"cached_tokens":60}}}`+"\n\ndata: [DONE]\n\n")
 			}))
 			t.Cleanup(model.Close)
 			file, err := appMint(workspace)
@@ -90,6 +90,12 @@ func TestChatOnceEnvelopeAccountsForOnlyThisInvocation(t *testing.T) {
 				}
 				if n == 0 || got.Tokens.In != int(n)*100 || got.Tokens.Out != int(n)*20 || *got.Spend != float64(n)*0.125 {
 					t.Fatalf("invocation %d accounting=%+v spend=%v; %d paid calls", i+1, got.Tokens, *got.Spend, n)
+				}
+				// The cached share rides the envelope beside `in`: the fixture
+				// reports 60 of each call's 100 prompt tokens from the cache,
+				// and the envelope carries that delta for this invocation alone.
+				if got.Tokens.Cached != int(n)*60 {
+					t.Fatalf("invocation %d tokens.cached=%d, want %d; envelope=%s", i+1, got.Tokens.Cached, int(n)*60, out)
 				}
 				if fail {
 					if got.OK || got.Stop != "error" || got.Error == "" {

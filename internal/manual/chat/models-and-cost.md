@@ -4452,7 +4452,8 @@ what those nodes should be. They always add up to `spend`.
 On the default run road, the door makes no separate planning calls: structuring and
 checks belong to the run's nodes. Its whole bill is `spend_work`, with zero
 `spend_overhead`. `tokens.in` and `tokens.out` are the input and output totals from all
-those calls, including calls in a run that stopped short.
+those calls, including calls in a run that stopped short; `tokens.cached` is the share
+of `in` the provider served from its prompt cache.
 
 **The amount is every model call the run made.** The default run road settles the
 workers' reports after they stop, including structuring and checks. With

@@ -369,11 +369,16 @@ type envelopeUsage struct {
 	Tokens envelopeTokens `json:"tokens"`
 }
 
-// envelopeTokens is the token half of the bill. Two numbers, because those are
-// the two a caller comparing runs actually divides by.
+// envelopeTokens is the token half of the bill. `in` and `out` are the two a
+// caller comparing runs actually divides by; `cached` is the share of `in` the
+// provider served from its prompt cache — a PART of `in`, never added to it —
+// because a benchmark that reads cost per run needs to see what the cache
+// saved. It is present at zero like its siblings, so a caller reading one
+// object shape across the verbs cannot mistake an old binary for a cheap run.
 type envelopeTokens struct {
-	In  int `json:"in"`
-	Out int `json:"out"`
+	In     int `json:"in"`
+	Out    int `json:"out"`
+	Cached int `json:"cached"`
 }
 
 // MarshalJSON writes the contract, then the old spellings underneath it.
@@ -409,14 +414,19 @@ func (e resultEnvelope) MarshalJSON() ([]byte, error) {
 // result type, and that mapping is the only place a verb's private shape and
 // the public contract meet.
 type runResult struct {
-	Stop      stopReason
-	Answer    string
-	Files     []string
-	Error     string
-	SpendUSD  float64
-	TokensIn  int
-	TokensOut int
-	Seconds   float64
+	Stop     stopReason
+	Answer   string
+	Files    []string
+	Error    string
+	SpendUSD float64
+	// TokensCached is the share of TokensIn the provider served from its prompt
+	// cache: a part of TokensIn and never a fourth sum. Every verb fills it,
+	// with zero where the provider reported no cache split, so the envelope
+	// key is present on every run.
+	TokensIn     int
+	TokensOut    int
+	TokensCached int
+	Seconds      float64
 	// CoreDoneSeconds is `do`'s fact: when its gate first found the requested
 	// work done, read off the journal. `exec` and `run` have no delivery gate
 	// and leave it zero, which omits the key.
@@ -471,7 +481,7 @@ func buildResultEnvelope(result runResult) resultEnvelope {
 		Files:  files,
 		Error:  result.Error,
 		envelopeUsage: envelopeUsage{SpendUSD: result.SpendUSD,
-			Tokens: envelopeTokens{In: result.TokensIn, Out: result.TokensOut}},
+			Tokens: envelopeTokens{In: result.TokensIn, Out: result.TokensOut, Cached: result.TokensCached}},
 		Seconds:         result.Seconds,
 		CoreDoneSeconds: result.CoreDoneSeconds,
 		Model:           result.Model,

@@ -442,6 +442,7 @@ type receiptWire struct {
 		TokensCompletion       *int     `json:"tokens_completion"`
 		NativeTokensPrompt     *int     `json:"native_tokens_prompt"`
 		NativeTokensCompletion *int     `json:"native_tokens_completion"`
+		NativeTokensCached     *int     `json:"native_tokens_cached"`
 	} `json:"data"`
 }
 
@@ -527,6 +528,7 @@ func (c *Client) readReceiptAt(ctx context.Context, ref, base string) receiptRea
 		presence = [2]bool{wire.Data.NativeTokensPrompt != nil, wire.Data.NativeTokensCompletion != nil}
 		billed.PromptTokens = valueOrZero(wire.Data.NativeTokensPrompt)
 		billed.CompletionTokens = valueOrZero(wire.Data.NativeTokensCompletion)
+		billed.CachedTokens = valueOrZero(wire.Data.NativeTokensCached)
 	}
 	financial := costFrom(wire.Data.TotalCost)
 	if billed.Empty() {

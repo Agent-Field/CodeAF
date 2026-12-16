@@ -253,7 +253,7 @@ type onceEnvelope struct {
 func onceUsageDelta(before, after session.Usage) envelopeUsage {
 	return envelopeUsage{
 		SpendUSD: after.CostUSD - before.CostUSD,
-		Tokens:   envelopeTokens{In: after.Input - before.Input, Out: after.Output - before.Output},
+		Tokens:   envelopeTokens{In: after.Input - before.Input, Out: after.Output - before.Output, Cached: after.CacheRead - before.CacheRead},
 	}
 }
 

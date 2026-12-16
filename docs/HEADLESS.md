@@ -246,7 +246,7 @@ task — this happened, and `blocked_on` exists so it cannot happen again.
   "files": ["/abs/path/to/any/file/it/made"],
   "error": "",
   "spend_usd": 0.0731,
-  "tokens": {"in": 18422, "out": 1130},
+  "tokens": {"in": 18422, "out": 1130, "cached": 15300},
   "seconds": 184.2,
   "model": "deepseek/deepseek-v4-flash",
   "steps": 6,
@@ -269,7 +269,7 @@ task — this happened, and `blocked_on` exists so it cannot happen again.
 | `verdict` | On `codeaf do`, what left the work where `kept_branch` names it, in the task record's own words: `failed` for a node the store settled failed or cancelled, `unverified` for one that ran and then nothing could say the work holds. On `codeaf exec` and `codeaf run`, the same two words for a run whose landing waits on the pool's judge: `unverified` on every run that left a pending landing (both doors' ordinary end — nobody has judged it yet), `failed` on a run that broke with nothing to show — `exec` never started or broke with no text and no artifacts, the condition that suppresses the landing; `run` could not be made to happen at all. It is not a second `stop`: `stop` names why this process ended, `verdict` names what the work's own record says became of it. Absent on a run that settled whole, and present even when a folder workspace names no branch. |
 | `checklist` | On `codeaf do`, one whole, unclipped `{behaviour, state, why}` row for every acceptance point. `state` is exactly `answered`, `not answered` or `not reached`; the key is present when the settled root has a checklist. Split jobs can keep their checklists on child rows and omit this key. |
 | `spend_usd` | Dollars **this run** cost — measured as the delta of today's spend across the run, not a per-call estimate. |
-| `tokens` | `{"in": …, "out": …}`. |
+| `tokens` | `{"in": …, "out": …, "cached": …}`. `cached` is the share of `in` the provider served from its prompt cache — a part of `in`, never added to it — on every verb; `0` when the provider reported none. |
 | `seconds` | Wall clock. |
 | `model` | The model the work ran on. |
 | `steps` | How many pieces of work ran. A saved program does not count them and reports `0`. |
@@ -498,7 +498,7 @@ whole; it never has to strip anything out of it.
   "files": ["/abs/path/to/any/file/it/wrote"],
   "error": "",
   "spend_usd": 0.0731,
-  "tokens": {"in": 48213, "out": 3110},
+  "tokens": {"in": 48213, "out": 3110, "cached": 40100},
   "seconds": 184.2,
   "model": "deepseek/deepseek-v4-flash",
   "steps": 9,
@@ -522,7 +522,7 @@ wrote two readers and the second one was written wrong.
 | `rounds` | `exec` does not plan and cannot grow: always `0`. |
 | `seconds` | Wall clock. This is what `elapsed_ms` was, in seconds. |
 | `files` | The files the run wrote as work product, in stable order. The harness's own records — traces, job logs — are deliberately not listed. Always a list, never `null`. This is what `artifacts` was. |
-| `tokens`, `spend_usd` | What `usage` carried, split into the two facts a campaign actually reports. |
+| `tokens`, `spend_usd` | What `usage` carried, split into the facts a campaign actually reports: prompt and completion tokens, the cached share of the prompt (`tokens.cached`), and dollars. |
 | `error` | Empty unless `stop` is `error`. A run cut off by `--token-budget`, `--max-turns` or `--timeout` that produced text is a run that produced an answer, so it publishes the answer and no `error`. |
 | `incomplete` | Present only when a limit cut the run short: the reason, in the same words stderr carried. The same field `codeaf run` carries, with the same meaning. |
 

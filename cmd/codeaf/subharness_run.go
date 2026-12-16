@@ -535,7 +535,7 @@ func (run subharnessRun) sayEnvelope(stop stopReason, result exec.RunResult, inc
 	// answer.
 	envelope := buildResultEnvelope(runResult{
 		Stop: stop, Answer: answer, Files: files,
-		SpendUSD: spend.CostUSD, TokensIn: spend.Input, TokensOut: spend.Output,
+		SpendUSD: spend.CostUSD, TokensIn: spend.Input, TokensOut: spend.Output, TokensCached: spend.CacheRead,
 		Seconds: seconds, Model: run.model,
 		KeptBranch: keptBranchIn(run.workspace),
 		Verdict:    string(session.TaskUnverified),
@@ -580,7 +580,7 @@ func (run subharnessRun) sayFailedEnvelope(err error) error {
 	// answer, in case something did land there before the door refused.
 	envelope := buildResultEnvelope(runResult{
 		Stop: stopError, Error: plainWords(err.Error()),
-		SpendUSD: spend.CostUSD, TokensIn: spend.Input, TokensOut: spend.Output,
+		SpendUSD: spend.CostUSD, TokensIn: spend.Input, TokensOut: spend.Output, TokensCached: spend.CacheRead,
 		Seconds: seconds, Model: run.model,
 		KeptBranch: keptBranchIn(run.workspace),
 		Verdict:    string(session.TaskFailed),

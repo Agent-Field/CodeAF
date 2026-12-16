@@ -83,3 +83,27 @@ func TestExecLeavesNoUsageRowWhenNothingWasSpent(t *testing.T) {
 		t.Fatalf("runs that spent nothing left %d usage rows: %+v", len(rows), rows)
 	}
 }
+
+// TestRecordExecUsageKeepsCacheRead pins the one figure the ledger was
+// dropping: the share of the prompt the provider served from its cache. The
+// envelope and the ledger are built from the same outcome, so a run whose
+// provider reported 700 cached tokens leaves a row that says `cache_read` 700 —
+// and `Input` stays the whole prompt, because cached is a part of it.
+func TestRecordExecUsageKeepsCacheRead(t *testing.T) {
+	t.Setenv(homepkg.EnvVar, t.TempDir())
+
+	recordExecUsage("test/model", &exec.Outcome{Usage: exec.Usage{
+		PromptTokens: 1000, CompletionTokens: 50, CachedTokens: 700, Cost: 0.01, Calls: 1,
+	}}, "run-root", "workspace")
+
+	rows := readExecUsageRows(t)
+	if len(rows) != 1 {
+		t.Fatalf("one exec run left %d usage rows, want exactly 1: %+v", len(rows), rows)
+	}
+	if rows[0].CacheRead != 700 {
+		t.Fatalf("the row holds cache_read %d, want the run's own 700", rows[0].CacheRead)
+	}
+	if rows[0].Input != 1000 {
+		t.Fatalf("the row holds %d input tokens, want the whole prompt of 1000 with cached beside it", rows[0].Input)
+	}
+}

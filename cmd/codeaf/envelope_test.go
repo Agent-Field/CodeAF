@@ -415,3 +415,61 @@ func TestTheEnvelopeNamesItsRunAndCountsItsCallsAndRounds(t *testing.T) {
 			fields["redispatches"])
 	}
 }
+
+// `tokens.cached` IS THE THIRD NUMBER A CALLER DIVIDES BY. It is the share of
+// `in` the provider billed from its prompt cache — a PART of `in`, never added
+// to it — and a benchmark comparing runs reads it off every verb's envelope,
+// so it rides the one struct every builder fills rather than each verb's own
+// extras. It is a plain key, present at zero like `in` and `out`, because a
+// caller reading one object shape across the three doors must not have to tell
+// an absent key from an old binary.
+func TestEnvelopeTokensCached(t *testing.T) {
+	envelope := buildResultEnvelope(runResult{
+		Stop: stopDone, Answer: "the answer", TokensIn: 1000, TokensOut: 50, TokensCached: 700,
+	})
+	encoded, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tokens struct {
+		Tokens map[string]float64 `json:"tokens"`
+	}
+	if err := json.Unmarshal(encoded, &tokens); err != nil {
+		t.Fatal(err)
+	}
+	if tokens.Tokens["cached"] != 700 {
+		t.Fatalf("tokens.cached = %v, want 700: %s", tokens.Tokens["cached"], encoded)
+	}
+	// Cached is a part of `in`, not a fourth sum: `in` is what the provider
+	// counted as prompt and stays exactly what it reported.
+	if tokens.Tokens["in"] != 1000 || tokens.Tokens["out"] != 50 {
+		t.Fatalf("tokens = %v, want in=1000 out=50 with cached beside them, not added in", tokens.Tokens)
+	}
+
+	// THE ZERO IS THE KEY, NOT ITS ABSENCE. A run whose provider reported no
+	// cache still carries the key, for the reason `in` and `out` do.
+	bare := decodeEnvelopeTokens(t, buildResultEnvelope(runResult{Stop: stopDone}))
+	if _, present := bare["cached"]; !present {
+		t.Fatal("a run with no cached tokens omits tokens.cached; the key must be present at zero")
+	}
+	if bare["cached"] != float64(0) {
+		t.Fatalf("tokens.cached = %v on a run that cached nothing, want 0", bare["cached"])
+	}
+}
+
+// decodeEnvelopeTokens is the `tokens` object off one encoded envelope, for the
+// tests that read it the way a caller does.
+func decodeEnvelopeTokens(t *testing.T, envelope resultEnvelope) map[string]any {
+	t.Helper()
+	encoded, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields struct {
+		Tokens map[string]any `json:"tokens"`
+	}
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	return fields.Tokens
+}

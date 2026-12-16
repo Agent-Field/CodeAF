@@ -677,6 +677,7 @@ type delegateMeter struct {
 	onCharge     func(session.RunCharge)
 	tokensIn     atomic.Int64
 	tokensOut    atomic.Int64
+	tokensCached atomic.Int64
 }
 
 // bank books one charge in all four places.
@@ -699,6 +700,7 @@ type delegateMeter struct {
 func (m *delegateMeter) bank(charge modelapi.Charge) {
 	m.tokensIn.Add(int64(charge.TokensIn))
 	m.tokensOut.Add(int64(charge.TokensOut))
+	m.tokensCached.Add(int64(charge.Cached))
 	if m.onCharge != nil {
 		m.onCharge(session.RunCharge{
 			Model: charge.Model, TokensIn: charge.TokensIn, TokensOut: charge.TokensOut,
@@ -710,7 +712,7 @@ func (m *delegateMeter) bank(charge modelapi.Charge) {
 		m.unstored(charge, err)
 	}
 	line := m.stamp(session.UsageLine{
-		Model: charge.Model, ModelRequested: charge.Requested, Calls: 1, Input: charge.TokensIn, Output: charge.TokensOut, USD: charge.CostUSD,
+		Model: charge.Model, ModelRequested: charge.Requested, Calls: 1, Input: charge.TokensIn, Output: charge.TokensOut, CacheRead: charge.Cached, USD: charge.CostUSD,
 		Reconciled: charge.Late,
 	})
 	session.RecordUsage(m.ledgerPath(), session.TagUsage(line, roles.RoleWorker, session.SeatWorker))
@@ -948,7 +950,7 @@ func (w *DelegateWorker) Run(ctx context.Context, task plandb.Task) (Report, err
 	// read just below and the conversation's books while all three are open.
 	_ = api.Close()
 
-	report := Report{Steps: sink.steps, USD: api.Spent(), TokensIn: int(meter.tokensIn.Load()), TokensOut: int(meter.tokensOut.Load())}
+	report := Report{Steps: sink.steps, USD: api.Spent(), TokensIn: int(meter.tokensIn.Load()), TokensOut: int(meter.tokensOut.Load()), TokensCached: int(meter.tokensCached.Load())}
 	if sink.lastErr != nil {
 		end(sink.steps, "the record failed: "+sink.lastErr.Error(), "")
 		return report, sink.lastErr
