@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 func accessRequest(h *Handler, method, path, token string, cookie *http.Cookie, tlsConnection bool) *httptest.ResponseRecorder {
@@ -119,7 +120,10 @@ func TestAccessRevokesAllSessionsAndKeepsBearerAccess(t *testing.T) {
 	if first.Value == second.Value {
 		t.Fatal("different sign-ins share a session id")
 	}
-	if w := accessRequest(h, "POST", "/v1/access/revoke-sessions", "", first, false); w.Code != http.StatusUnauthorized || len(h.sessions.ids) != 2 {
+	// A dashboard cookie is a valid credential, but not the operator's: the
+	// refusal is by permission, and no session is ended. A caller with no
+	// credential at all is still answered 401 by the gate (phase_test.go).
+	if w := accessRequest(h, "POST", "/v1/access/revoke-sessions", "", first, false); w.Code != http.StatusForbidden || len(h.sessions.ids) != 2 {
 		t.Fatalf("cookie-only revoke = %d with sessions %v", w.Code, h.sessions.ids)
 	}
 	r := httptest.NewRequest("POST", "/v1/access/revoke-sessions", nil)
@@ -145,5 +149,40 @@ func TestAccessRevokesAllSessionsAndKeepsBearerAccess(t *testing.T) {
 	}
 	if w := accessRequest(h, "POST", "/access", "test-secret", nil, false); w.Code != http.StatusSeeOther {
 		t.Fatalf("sign in after revocation = %d", w.Code)
+	}
+}
+
+// A signed-in person who is not the operator is refused by permission, not by
+// sign-in: 403 like every other owner-only route, where 401 would tell the
+// client its valid session has ended. A caller with no token still gets 401,
+// and neither refusal ends a session.
+func TestAccessRevokeSessionsRefusesNonOperatorWith403(t *testing.T) {
+	f, g := linkFixture(t)
+	f.request(t, "POST", "/v1/access/revoke-sessions", "no-such-token", nil, 401, nil)
+	signed := signInHandle(t, f.h, g, &f.now, "priya", "operator-secret")
+	sessions := func() int {
+		t.Helper()
+		var directory api.People
+		f.request(t, "GET", "/v1/people", "operator-secret", nil, 200, &directory)
+		for _, p := range directory.People {
+			if p.Login == "priya" {
+				return len(p.Sessions)
+			}
+		}
+		t.Fatalf("priya is not in the directory: %+v", directory.People)
+		return 0
+	}
+	if sessions() != 1 {
+		t.Fatalf("priya's sessions before: %d", sessions())
+	}
+	f.request(t, "POST", "/v1/access/revoke-sessions", signed, nil, 403, nil)
+	f.request(t, "POST", "/v1/access/revoke-sessions", "no-such-token", nil, 401, nil)
+	f.request(t, "GET", "/v1/me", signed, nil, 200, nil)
+	if got := len(f.h.sessions.ids); got != 1 || sessions() != 1 {
+		t.Fatalf("a refusal ended sessions: %d stored, %d listed", got, sessions())
+	}
+	f.request(t, "POST", "/v1/access/revoke-sessions", "operator-secret", nil, 200, nil)
+	if len(f.h.sessions.ids) != 0 {
+		t.Fatalf("operator revoke left sessions: %v", f.h.sessions.ids)
 	}
 }

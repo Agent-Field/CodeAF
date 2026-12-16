@@ -514,10 +514,11 @@ func (h *Handler) accessPage(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) revokeSessions(w http.ResponseWriter, r *http.Request) {
 	// A browser cookie grants dashboard access, not permission to sign out
-	// every browser. The local command sends the service's bearer token.
-	// A minted access-token row still cannot do this.
-	if !h.isOperator(r) {
-		h.fail(w, http.StatusUnauthorized, "a bearer access token is required to revoke sessions")
+	// every browser: only the operator may. The local command sends the
+	// service's bearer token. A minted access-token row still cannot do this.
+	// ServeHTTP has already answered a caller with no valid token, so the
+	// refusal here is a permission, not a sign-in, failure.
+	if !h.requireOperator(w, r) {
 		return
 	}
 	handles := map[string]bool{}

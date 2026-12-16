@@ -278,6 +278,12 @@ func (h *Handler) operatorRevokePerson(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "person handle must be a GitHub handle")
 		return
 	}
+	// The organization is claimed in the owner's name: without their account
+	// no one reaches an owner-only route, so they are removed only by the host.
+	if handle == factory.NormalizeHandle(h.operatorLogin(r)) {
+		h.fail(w, http.StatusUnprocessableEntity, "the organization's owner cannot be removed")
+		return
+	}
 	heir, ok := h.workstreamHeir(w, r, handle)
 	if !ok {
 		return
