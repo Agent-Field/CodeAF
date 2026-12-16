@@ -311,6 +311,11 @@ func TestUsageDeepSeekCacheHitFallback(t *testing.T) {
 		{"canonical nesting wins", `{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":40},"prompt_cache_hit_tokens":90}`, 40},
 		{"anthropic field wins", `{"input_tokens":12,"cache_read_input_tokens":3,"prompt_cache_hit_tokens":9}`, 3},
 		{"explicit zero is kept", `{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0},"prompt_cache_hit_tokens":90}`, 0},
+		{"a null anthropic field does not block the fallback", `{"prompt_tokens":100,"completion_tokens":20,"cache_read_input_tokens":null,"prompt_cache_hit_tokens":90}`, 90},
+		{"an empty details object does not block the fallback", `{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{},"prompt_cache_hit_tokens":90}`, 90},
+		{"details without cached_tokens does not block the fallback", `{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"audio_tokens":0},"prompt_cache_hit_tokens":90}`, 90},
+		{"a null cached_tokens does not block the fallback", `{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":null},"prompt_cache_hit_tokens":90}`, 90},
+		{"a real zero anthropic field still wins", `{"input_tokens":12,"cache_read_input_tokens":0,"prompt_cache_hit_tokens":9}`, 0},
 		{"absent everywhere stays zero", `{"prompt_tokens":100,"completion_tokens":20}`, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

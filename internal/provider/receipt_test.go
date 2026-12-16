@@ -996,7 +996,10 @@ func TestAReceiptCarriesNativeCachedTokens(t *testing.T) {
 		case "native":
 			fmt.Fprint(w, `{"data":{"total_cost":0.07,"native_tokens_prompt":100,"native_tokens_completion":6,"native_tokens_cached":90}}`)
 		case "normalised":
-			fmt.Fprint(w, `{"data":{"total_cost":0.07,"tokens_prompt":100,"tokens_completion":6}}`)
+			// The normalised counts take precedence over any native ones beside
+			// them: the native prompt count would be the other dialect and the
+			// two must not be mixed into a cached share larger than the prompt.
+			fmt.Fprint(w, `{"data":{"total_cost":0.07,"tokens_prompt":100,"tokens_completion":6,"native_tokens_cached":90}}`)
 		default:
 			http.NotFound(w, r)
 		}

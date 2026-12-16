@@ -3892,14 +3892,15 @@ func runErrand(request doRequest, seats config.Seats) (outcome headlessOutcome, 
 // at the door, so the whole bill is work and overhead stays zero.
 func runErrandOutcome(summary runengine.Summary, workspace string, bound runSpend) headlessOutcome {
 	outcome := headlessOutcome{
-		Artifacts: []string{},
-		Nodes:     summary.Nodes,
-		Seconds:   summary.Seconds,
-		Spend:     summary.USD,
-		SpendWork: summary.USD,
-		workspace: workspace,
-		tokensIn:  summary.TokensIn,
-		tokensOut: summary.TokensOut,
+		Artifacts:    []string{},
+		Nodes:        summary.Nodes,
+		Seconds:      summary.Seconds,
+		Spend:        summary.USD,
+		SpendWork:    summary.USD,
+		workspace:    workspace,
+		tokensIn:     summary.TokensIn,
+		tokensOut:    summary.TokensOut,
+		tokensCached: summary.TokensCached,
 	}
 	switch summary.Outcome {
 	case runengine.OutcomeDone:

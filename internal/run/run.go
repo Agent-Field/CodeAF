@@ -138,11 +138,12 @@ type Supervisor struct {
 	// and drain is its only reader: every road out of Run waits on it before
 	// answering, so the store, the working copy and the process are the
 	// caller's alone the moment the run is over.
-	workers   sync.WaitGroup
-	inFlight  int
-	spent     float64
-	tokensIn  int
-	tokensOut int
+	workers      sync.WaitGroup
+	inFlight     int
+	spent        float64
+	tokensIn     int
+	tokensOut    int
+	tokensCached int
 	// onSpend receives the reconciled cumulative run spend whenever it rises.
 	// It observes the same account Summary.USD reads, so live readings and the
 	// final receipt can be folded by a caller without counting a dollar twice.
@@ -831,6 +832,7 @@ func (s *Supervisor) settleSpend(ret workerReturn) {
 	}
 	s.tokensIn += ret.report.TokensIn
 	s.tokensOut += ret.report.TokensOut
+	s.tokensCached += ret.report.TokensCached
 	s.forgetLive(ret.task.ID)
 	// A RETURN THAT REACHES THE LIMIT ENDS ITS PEERS, the same as a live reading
 	// that reaches it ([reachCostLimit] says why this is one place and not two).
@@ -2016,7 +2018,10 @@ type Summary struct {
 	USD       float64
 	TokensIn  int
 	TokensOut int
-	Seconds   float64
+	// TokensCached is the share of TokensIn served from the provider's prompt
+	// cache, as each worker's usage reported it.
+	TokensCached int
+	Seconds      float64
 }
 
 // endRootOn writes the run's own ending on its root task when the run ended on
@@ -2113,19 +2118,20 @@ func Start(ctx context.Context, spec Spec) (Outcome, Summary) {
 		result = root.Result
 	}
 	return outcome, Summary{
-		Outcome:   outcome,
-		Result:    result,
-		Failure:   supervisor.rootFailure,
-		Limit:     supervisor.limitHit,
-		Program:   supervisor.rootProgram,
-		Verdict:   supervisor.rootVerdict,
-		Cut:       supervisor.cutIDs(),
-		Nodes:     supervisor.nodes,
-		Steps:     supervisor.steps,
-		USD:       supervisor.spent,
-		TokensIn:  supervisor.tokensIn,
-		TokensOut: supervisor.tokensOut,
-		Seconds:   time.Since(started).Seconds(),
+		Outcome:      outcome,
+		Result:       result,
+		Failure:      supervisor.rootFailure,
+		Limit:        supervisor.limitHit,
+		Program:      supervisor.rootProgram,
+		Verdict:      supervisor.rootVerdict,
+		Cut:          supervisor.cutIDs(),
+		Nodes:        supervisor.nodes,
+		Steps:        supervisor.steps,
+		USD:          supervisor.spent,
+		TokensIn:     supervisor.tokensIn,
+		TokensOut:    supervisor.tokensOut,
+		TokensCached: supervisor.tokensCached,
+		Seconds:      time.Since(started).Seconds(),
 	}
 }
 

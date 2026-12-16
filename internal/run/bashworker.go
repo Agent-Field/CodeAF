@@ -238,7 +238,7 @@ func (w *BashWorker) Run(ctx context.Context, task plandb.Task) (rep Report, run
 	defer func() {
 		used := settledWorkerUsage(agent, &receipts)
 		observeStorageProof(ctx, agent.TaskStorageQuiescent())
-		rep.USD, rep.TokensIn, rep.TokensOut = used.CostUSD, used.Input, used.Output
+		rep.USD, rep.TokensIn, rep.TokensOut, rep.TokensCached = used.CostUSD, used.Input, used.Output, used.CacheRead
 		w.recordSpend(task.ID, used, agent.AnsweredUsage(), agent.Answers())
 	}()
 	runCtx, stop := context.WithCancel(provider.WithReceiptPending(ctx, receipts.owe))

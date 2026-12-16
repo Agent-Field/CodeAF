@@ -22,7 +22,7 @@ func TestDoRunOutcomeKeepsSpendTokensAndWorkspaceOnEveryEnding(t *testing.T) {
 	} {
 		t.Run(string(ending), func(t *testing.T) {
 			summary := runengine.Summary{
-				Outcome: ending, USD: 0.125, TokensIn: 1234, TokensOut: 56,
+				Outcome: ending, USD: 0.125, TokensIn: 1234, TokensOut: 56, TokensCached: 700,
 				Nodes: 3, Seconds: 4.5, Result: "  hello  ", Failure: "a call failed",
 			}
 			outcome := runErrandOutcome(summary, workspace, runSpend{})
@@ -44,10 +44,10 @@ func TestDoRunOutcomeKeepsSpendTokensAndWorkspaceOnEveryEnding(t *testing.T) {
 			if tokens["in"] != float64(summary.TokensIn) || tokens["out"] != float64(summary.TokensOut) {
 				t.Errorf("tokens = %v; want %d in and %d out", tokens, summary.TokensIn, summary.TokensOut)
 			}
-			// `cached` is the key every verb carries now: present on the run
-			// road even at zero, because the run engine reports no cache split.
-			if cached, present := tokens["cached"]; !present || cached != float64(0) {
-				t.Errorf("tokens.cached = %v (present=%t); want the key at 0 on the run road", cached, present)
+			// `cached` is the share of `in` the provider served from its prompt
+			// cache, on the run road as on every other road.
+			if cached := tokens["cached"]; cached != float64(summary.TokensCached) {
+				t.Errorf("tokens.cached = %v; want %d", cached, summary.TokensCached)
 			}
 		})
 	}
@@ -63,7 +63,7 @@ func TestDoRunJSONAccountsForPaidCallsInItsProject(t *testing.T) {
 	err := doErrand(doRequest{
 		task: "write out.txt and say what you did", workspace: workspace, asJSON: true,
 		timeout: time.Minute, slots: bound(1), stdout: &stdout, stderr: &stderr,
-		newBeltCompleter: func(string) session.Completer { return finishingSeat(0.001) },
+		newBeltCompleter: func(string) session.Completer { return finishingSeatWithCache(0.001, 60) },
 	})
 	if err != nil {
 		t.Fatalf("paid run did not finish: %v\n%s", err, stderr.String())
@@ -77,10 +77,17 @@ func TestDoRunJSONAccountsForPaidCallsInItsProject(t *testing.T) {
 		t.Errorf("workspace = %v; want %q", fields["workspace"], workspace)
 	}
 	// Every scripted response costs the same amount and reports 100 input
-	// tokens and 20 output tokens, so the bill determines exact call totals.
+	// tokens, 60 of them served from the prompt cache, and 20 output tokens,
+	// so the bill determines exact call totals.
 	calls := math.Round(spend / 0.001)
 	tokens := fields["tokens"].(map[string]any)
 	if tokens["in"] != calls*100 || tokens["out"] != calls*20 {
 		t.Errorf("tokens = %v; want totals for %v paid calls", tokens, calls)
+	}
+	// THE CACHE SHARE REACHES THE DEFAULT ROAD'S RECEIPT. The run engine, not
+	// the legacy graph road, is what `codeaf do` runs by default, so a caller
+	// reading tokens.cached here must see what the workers' usage reported.
+	if tokens["cached"] != calls*60 {
+		t.Errorf("tokens.cached = %v; want %v, the cached share of %v paid calls", tokens["cached"], calls*60, calls)
 	}
 }
