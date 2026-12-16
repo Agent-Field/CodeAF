@@ -33,6 +33,8 @@ import (
 	"time"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/lane"
+	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -83,7 +85,11 @@ type recordedReplacementSeat struct {
 	results  []string
 }
 
-func (s *recordedReplacementSeat) CompleteWithMessages(_ context.Context, messages []ai.Message, _ ...ai.Option) (*ai.Response, error) {
+func (s *recordedReplacementSeat) CompleteWithMessages(ctx context.Context, messages []ai.Message, _ ...ai.Option) (*ai.Response, error) {
+	// A slow command can trigger a caption while the worker is still waiting for its result.
+	if provider.RoleFrom(ctx) == lane.RoleAuxiliary {
+		return beltTextReply(""), nil
+	}
 	if s.seen > 0 {
 		s.results = append(s.results, lastToolResult(messages))
 	}
@@ -98,6 +104,28 @@ func (s *recordedReplacementSeat) CompleteWithMessages(_ context.Context, messag
 	}
 	s.seen++
 	return beltToolReply(beltFinish(beltAnswer)), nil
+}
+
+func TestRecordedReplacementSeatKeepsWorkerCommandsAcrossCaptions(t *testing.T) {
+	seat := &recordedReplacementSeat{commands: []string{"touch add.py", "touch test_add.py"}}
+	callsFor := func(role lane.Role) []ai.ToolCall {
+		t.Helper()
+		reply, err := seat.CompleteWithMessages(provider.WithRole(t.Context(), role), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply.Choices[0].Message.ToolCalls
+	}
+
+	if calls := callsFor(lane.RoleLeafUnattended); len(calls) != 1 || !strings.Contains(calls[0].Function.Arguments, "touch add.py") {
+		t.Fatalf("first worker call = %v", calls)
+	}
+	if calls := callsFor(lane.RoleAuxiliary); len(calls) != 0 || len(seat.results) != 0 {
+		t.Fatalf("caption took a worker action or recorded a result: calls=%v results=%q", calls, seat.results)
+	}
+	if calls := callsFor(lane.RoleLeafUnattended); len(calls) != 1 || !strings.Contains(calls[0].Function.Arguments, "touch test_add.py") {
+		t.Fatalf("second worker call = %v", calls)
+	}
 }
 
 // lastToolResult is the text of the newest tool message: what the belt said

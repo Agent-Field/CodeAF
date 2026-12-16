@@ -129,6 +129,15 @@ func TestProjectTaskConflictOnlyDescribesReadableDecisions(t *testing.T) {
 					}
 				}
 				for _, who := range []string{"abir", "santosh"} {
+					// Reporting a failure raises an owner question. It must not
+					// replace a conflict, even one this agent cannot read.
+					if ownAsk {
+						agent := &agentDoor{h: o.h, id: ws.ID, asker: who}
+						update := json.RawMessage(`{"task":"` + task.ID + `","state":"failed"}`)
+						if _, err := agent.Work(t.Context(), "ws_task_update", update); err == nil || !strings.Contains(err.Error(), "decision") {
+							t.Fatalf("agent replacing a pending decision: %v", err)
+						}
+					}
 					readable := who == "santosh" || decision.From.Task == jobs[0].ID
 					ask := task.Ask
 					if ask == nil {
@@ -172,6 +181,75 @@ func TestProjectTaskConflictOnlyDescribesReadableDecisions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestBotCanAskAnotherMemberWhileTheOwnerDecidesAConflict(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	var ws api.Workstream
+	o.do(t, "owner", "GET", path, -1, nil, 200, &ws)
+	owner, other := ws.Owner.ID, ws.Shares[0].ID
+	o.do(t, owner, "PATCH", path, ws.Rev, api.WorkstreamPatch{Decisions: &[]api.WorkstreamDecision{{Text: "Keep the current price"}}}, 200, &ws)
+	bot := o.contractBot(t, owner, "Launch helper", "")
+
+	for _, field := range []string{"ask", "add_ask"} {
+		t.Run(field, func(t *testing.T) {
+			task := o.task(t, owner, path, api.TaskCreate{Title: "Announce a price change", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+			taskURL := path + "/tasks/" + task.ID
+			// Older tasks keep the decision in the owner's question slot.
+			conflict := factory.ConflictAsk(task, ws.Decisions[0], "The price would change.", afiBy, o.now)
+			var paused, updated api.WorkstreamTask
+			o.do(t, owner, "PATCH", taskURL, task.Rev, map[string]any{"ask": conflict}, 200, &paused)
+			if paused.Ask == nil || paused.Ask.Against == nil || paused.State != factory.TaskNeeds {
+				t.Fatal("expected the owner to have a pending decision")
+			}
+			for _, replace := range []any{
+				nil,
+				factory.TaskAsk{Title: "Confirm date?", Decider: &factory.PersonRef{ID: owner}},
+				factory.TaskAsk{ID: paused.Ask.ID, Title: "Confirm date?", Decider: &factory.PersonRef{ID: other}},
+			} {
+				w := o.botDo(t, bot.Token, "PATCH", taskURL, paused.Rev, map[string]any{"ask": replace}, 403, nil)
+				assertBotRefusal(t, w, "pending decision")
+			}
+
+			question := factory.TaskAsk{Title: "Confirm date?", Decider: &factory.PersonRef{ID: other}}
+			o.botDo(t, bot.Token, "PATCH", taskURL, paused.Rev, map[string]any{field: question}, 200, &updated)
+			if updated.State != factory.TaskNeeds || !reflect.DeepEqual(updated.Ask, paused.Ask) {
+				t.Fatalf("the bot changed the pause: %s, %+v", updated.State, updated.Ask)
+			}
+			if len(updated.Asks) != 1 || updated.Asks[0].Title != question.Title || updated.Asks[0].Decider == nil || updated.Asks[0].Decider.ID != other {
+				t.Fatalf("expected a separate question for the other member, got %+v", updated.Asks)
+			}
+		})
+	}
+}
+
+func TestBotCannotShadowAnotherMembersPendingDecision(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	var ws api.Workstream
+	o.do(t, "owner", "GET", path, -1, nil, 200, &ws)
+	owner, other := ws.Owner.ID, ws.Shares[0].ID
+	o.do(t, other, "PATCH", path, ws.Rev, api.WorkstreamPatch{Decisions: &[]api.WorkstreamDecision{{Text: "Keep the current price"}}}, 200, &ws)
+	bot := o.contractBot(t, owner, "Launch helper", "")
+
+	task := o.task(t, owner, path, api.TaskCreate{Title: "Announce a price change", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	taskURL := path + "/tasks/" + task.ID
+	// The decision is another member's, so its question sits among Asks.
+	conflict := factory.ConflictAsk(task, ws.Decisions[0], "The price would change.", afiBy, o.now)
+	var paused api.WorkstreamTask
+	o.do(t, owner, "PATCH", taskURL, task.Rev, map[string]any{"add_ask": conflict}, 200, &paused)
+	if paused.State != factory.TaskNeeds || len(paused.Asks) != 1 || paused.Asks[0].Against == nil {
+		t.Fatalf("expected %s's decision among Asks, got %s %+v", other, paused.State, paused.Asks)
+	}
+	// An owner's question with the conflict's id would be answered in its place.
+	shadow := factory.TaskAsk{ID: paused.Asks[0].ID, Title: "Confirm date?"}
+	w := o.botDo(t, bot.Token, "PATCH", taskURL, paused.Rev, map[string]any{"ask": shadow}, 403, nil)
+	assertBotRefusal(t, w, "pending decision")
+
+	var updated api.WorkstreamTask
+	o.botDo(t, bot.Token, "PATCH", taskURL, paused.Rev, map[string]any{"ask": factory.TaskAsk{Title: "Confirm date?"}}, 200, &updated)
+	if updated.State != factory.TaskNeeds || len(updated.Asks) != 1 || updated.Asks[0].ID != paused.Asks[0].ID {
+		t.Fatalf("a separate owner question changed the pause: %s %+v", updated.State, updated.Asks)
 	}
 }
 

@@ -710,6 +710,10 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if t.Rev != rev {
 			return store.ErrTaskStale
 		}
+		// Check the stored questions, including any hidden from this agent.
+		if byAgent && factory.BypassesPendingDecision(t, p) {
+			return factory.TaskRefused("wait for the pending decision before changing this task's state or replacing its question")
+		}
 		if t.RetryActive && p.State != nil && *p.State == factory.TaskRunning && !byAfi {
 			return errTaskBusy
 		}

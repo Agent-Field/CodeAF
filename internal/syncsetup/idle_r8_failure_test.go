@@ -16,6 +16,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/cell/celltest"
 	"github.com/Agent-Field/codeaf/internal/cellstore"
+	cellstoretest "github.com/Agent-Field/codeaf/internal/cellstore/celltest"
 	"github.com/Agent-Field/codeaf/internal/chatlist"
 	"github.com/Agent-Field/codeaf/internal/directory"
 	"github.com/Agent-Field/codeaf/internal/directory/directorytest"
@@ -103,7 +104,7 @@ func r8IdleDrive(t *testing.T) (*Drive, *r8ReleaseDirectory) {
 	d.cell, d.batcher.Driving.Cell = c, c
 	d.sync.Store = blobstore.NewMemory()
 	bin := celltest.Engine(t)
-	d.engine = cellstore.Engine{Binary: bin, DataRoot: t.TempDir(), Transport: cellstore.Spawn{Binary: bin}}
+	d.engine = cellstore.Engine{Binary: bin, DataRoot: cellstoretest.EngineDir(t), Transport: cellstore.Spawn{Binary: bin}}
 	d.files, err = d.sync.files(d.engine, d.cell)
 	mustNil(t, err)
 	sealed, err := d.engine.Seal(t.Context(), d.cell, cellstore.TurnInfo{})
