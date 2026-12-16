@@ -1,6 +1,9 @@
 package appwire
 
-import "context"
+import (
+	"context"
+	"net/http"
+)
 
 // ── HOW AN ORGANIZATION READS GITHUB ────────────────────────────────────────
 //
@@ -31,13 +34,15 @@ type FactoryGitHubApp struct {
 
 // FactoryGitHubStatus is factory.github_status's answer.
 type FactoryGitHubStatus struct {
-	Factory      string            `json:"factory"`
-	Login        string            `json:"login,omitempty"`
-	Via          string            `json:"via,omitempty"`
-	PollingEvery string            `json:"polling_every,omitempty"`
-	GrantedBy    string            `json:"granted_by,omitempty"`
-	GrantedAt    string            `json:"granted_at,omitempty"`
-	App          *FactoryGitHubApp `json:"app,omitempty"`
+	CanChangeReader  bool              `json:"can_change_reader,omitempty"`
+	ServerPublishing string            `json:"server_publishing,omitempty"`
+	Factory          string            `json:"factory"`
+	Login            string            `json:"login,omitempty"`
+	Via              string            `json:"via,omitempty"`
+	PollingEvery     string            `json:"polling_every,omitempty"`
+	GrantedBy        string            `json:"granted_by,omitempty"`
+	GrantedAt        string            `json:"granted_at,omitempty"`
+	App              *FactoryGitHubApp `json:"app,omitempty"`
 }
 
 // FactoryGitHubStatusReader is the engine's half of factory.github_status.
@@ -51,6 +56,9 @@ func withFactoryGitHubStatusFeature(hello Hello, e Engine) Hello {
 	}
 	if _, ok := e.(FactoryGitHubStatusReader); ok {
 		hello = withFeature(hello, FeatureFactoryGitHubStatus)
+		if _, ok := e.(publishingAccountReader); ok {
+			hello = withFeature(hello, "factory.github_accounts")
+		}
 	}
 	return hello
 }
@@ -72,5 +80,40 @@ func init() {
 			return nil, err
 		}
 		return &out, nil
+	})
+}
+
+type PublishingAccount struct {
+	State string `json:"state"`
+	Login string `json:"login,omitempty"`
+}
+type publishingAccountReader interface {
+	PublishingAccount(context.Context, string) (PublishingAccount, error)
+}
+type githubReaderParams struct {
+	OrgConn
+	Enabled *bool `json:"enabled"`
+}
+
+func init() {
+	methods["factory.github_reader"] = orgMethod[githubReaderParams, Empty]("factory.github_reader", func(p githubReaderParams) (OrgRequest, error) {
+		if p.Enabled == nil {
+			return OrgRequest{}, Errorf(CodeBadParams, "enabled is required")
+		}
+		return OrgRequest{Method: http.MethodPut, Path: "/v1/github/reader", Body: map[string]bool{"enabled": *p.Enabled}}, nil
+	})
+	methods["factory.publishing_account"] = typed(func(e Engine, p OrgConn) (*PublishingAccount, error) {
+		f, ok := e.(publishingAccountReader)
+		if !ok {
+			return nil, Errorf(CodeUnknownMethod, "this engine cannot check the publishing account")
+		}
+		id, err := factoryID(p.Connection)
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := factoryCall()
+		defer cancel()
+		status, err := f.PublishingAccount(ctx, id)
+		return &status, err
 	})
 }

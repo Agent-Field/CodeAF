@@ -1,5 +1,19 @@
 # The factory
 
+## Personal runner fallback in an organization
+
+In Settings, open Factory and then Runners. Turn on “Use this computer
+for my jobs when no organization runner is online” to let your own jobs
+use this computer. Leave it off to wait for an organization runner.
+When an eligible organization runner is online but busy, new jobs queue
+there. A job with a checkout already on one computer stays on that computer.
+
+The choice applies to this organization, computer and sign-in. WorkAF
+can restore it on relaunch while the sign-in remains valid. Signing out
+or losing access stops it. Other members cannot run their jobs on your
+computer. An operator can set `organization_runners_only: true`
+in the team factory configuration to allow only the server runner.
+
 ## factory repository list refresh, saved repositories and available_read_at
 
 The factory saves the last complete GitHub repository list across a restart.
@@ -2086,3 +2100,45 @@ Started shows the first recorded step or external execution in local time.
 It excludes the time spent waiting in the queue. Restarting a job leaves this
 time in place. Opened is the issue's creation time. Older jobs may lack
 execution timestamps.
+
+## Factory setup, GitHub connected but cannot publish, and the runner account
+
+In Factory setup and All jobs, check both Runner and GitHub. A busy organization
+runner queues work. If no runner is online, open Set up runner. To check which
+GitHub account is missing, use Manage GitHub or Settings › Connectors.
+
+The organization’s GitHub connection imports issues. A personal runner publishes
+using the GitHub login on its computer. Check that login on the computer doing
+the work. When the organization's server runs the job it uses the starter's
+GitHub access there. Sign in to the organization with GitHub, or add GitHub
+under Your keys if offered. A working login does not guarantee write permission
+to every repository.
+
+Changing the organization reader requires an operator who can reconnect it.
+For a server-managed connection ask the administrator. Disconnecting the
+organization reader pauses imports and leaves personal sign-ins intact.
+Disconnecting this computer’s login affects other agents that use it too.
+Check again after reconnecting. A status check does not retry a job or publish.
+
+## Ask Afi about a job, steer a step and follow recovery in Run history
+
+Open the job’s Chat. Ask reads its current status and available step evidence.
+A question cannot approve a step. Use Steer to send instructions to an available
+manager or step. A link to a discussed job in All chats opens that same job.
+The questions and read-only answers in this window are temporary.
+
+The team service coordinates recovery even when Chat is closed. In Auto,
+when verification reports actionable findings after Write, Afi can send the
+work back to Write once for that step. If the same blocker returns, check
+the findings and decide how to proceed. Other advisory checks retain their
+usual Auto policy. Interrupted steps have a separate limit of three automatic
+retries. Run history records the decision and subsequent steps. Pauses,
+takeover, job permissions and spending limits still apply. Only a person
+can raise the budget or confirm a merge.
+
+## Home notifications for Work and Factory
+
+The Home count combines unread requests for you. Open For you to reach
+the matching job or task. Opening a request marks that request as read.
+Running jobs and recent outcomes appear under Today’s Updates. Routine
+progress and incoming issues do not increase the count.

@@ -537,6 +537,9 @@ func withFactoryFeature(hello Hello, e Engine) Hello {
 		if _, ok := e.(FactoryRunnerJoiner); ok {
 			hello = withFeature(hello, FeatureFactoryRunnerJoinCommand)
 		}
+		if _, ok := e.(FactoryRunnerFallbackKeeper); ok {
+			hello = withFeature(hello, FeatureFactoryRunnerFallback)
+		}
 		if _, ok := e.(FactoryRunnerRegistrar); ok {
 			hello = withFeature(hello, FeatureFactoryRunnerRegister)
 		}

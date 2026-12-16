@@ -54,6 +54,8 @@ type JobFolders interface {
 // Config is supplied by the host so the handler never reads a person's home
 // or guesses the published address from a client-controlled Host header.
 type Config struct {
+	// OrganizationRunnersOnly disallows team members' own workers.
+	OrganizationRunnersOnly bool
 	// OrgRecallModel resolves the configured organization model and text rates.
 	OrgRecallModel OrgRecallModel
 	Push           phonepush.Sender
@@ -495,6 +497,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.read("/v1/repos/{owner}/{repo}/facts", h.repoFacts)
 	h.route("/v1/repos/{owner}/{repo}/branch-prefix", map[string]http.HandlerFunc{http.MethodPut: h.setRepoBranchPrefix})
 	h.read("/v1/github", h.github)
+	h.route("/v1/github/reader", map[string]http.HandlerFunc{http.MethodPut: h.setGitHubReader})
 	h.route("/v1/github/grant", map[string]http.HandlerFunc{http.MethodPut: h.grantGitHub})
 	h.route("/v1/github/poll", map[string]http.HandlerFunc{http.MethodPost: h.pollGitHub})
 	h.read("/v1/about", h.about)
@@ -1354,15 +1357,18 @@ func (h *Handler) github(w http.ResponseWriter, r *http.Request) {
 	if h.config.PollingEvery > 0 {
 		every = h.config.PollingEvery.String()
 	}
+	canChange, serverPublishing := h.githubAccountFacts(r, grant)
 	h.write(w, http.StatusOK, struct {
-		Factory      api.Factory    `json:"factory"`
-		Login        string         `json:"login"`
-		Via          string         `json:"via"`
-		PollingEvery string         `json:"polling_every,omitempty"`
-		GrantedBy    string         `json:"granted_by,omitempty"`
-		GrantedAt    *time.Time     `json:"granted_at,omitempty"`
-		App          *githubAppView `json:"app,omitempty"`
-	}{h.factory, link.Login, link.Via, every, grant.Login, grantedAt, app})
+		Factory          api.Factory    `json:"factory"`
+		Login            string         `json:"login"`
+		Via              string         `json:"via"`
+		CanChangeReader  bool           `json:"can_change_reader,omitempty"`
+		ServerPublishing string         `json:"server_publishing,omitempty"`
+		PollingEvery     string         `json:"polling_every,omitempty"`
+		GrantedBy        string         `json:"granted_by,omitempty"`
+		GrantedAt        *time.Time     `json:"granted_at,omitempty"`
+		App              *githubAppView `json:"app,omitempty"`
+	}{h.factory, link.Login, link.Via, canChange, serverPublishing, every, grant.Login, grantedAt, app})
 }
 
 // githubAppView is the organization's GitHub App as GET /v1/github says it:
@@ -1396,6 +1402,10 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	body := h.meBody(profile, session.id)
 	if token := bearer(r); token != "" && h.workers != nil && h.workers.desk != nil {
 		body.RunnerSessionBinding = h.workerSessionLive(registeredWorker{ParentSession: sessionHash(token), Worker: lease.Worker{Handle: profileHandle(session)}})
+		if h.mode() == api.FactoryTeam {
+			body.RunnerSessionBinding = body.RunnerSessionBinding && !h.config.OrganizationRunnersOnly
+			body.PersonalFallback = body.RunnerSessionBinding
+		}
 	}
 	// Only a credential that carries a GitHub-verified profile is a sign-in; a
 	// script token, access-link secret or legacy dashboard session is not.

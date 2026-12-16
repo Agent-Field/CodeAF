@@ -618,3 +618,32 @@ func followReviewKey(pr *PullRequest) string {
 	review.CheckRuns, review.Checks, review.Conflict = nil, PRChecks{}, false
 	return followEvent(&review, "")
 }
+
+// TeamManagerCanHelp limits an unattended organization turn to a new,
+// actionable verification stop. A transient runner loss is already handled
+// by PlanStepRecovery. Never turn a failed test into a public approval.
+func TeamManagerCanHelp(it Item) bool {
+	return ManagedFindings(it) && it.Stream.Phases[it.Stream.Cur].State == PhaseWaiting &&
+		ManagerStop(it) == StopRounds && ManagerDecides(it, DecideSendBack) == nil
+}
+
+// ManagedFindings is also checked by a leased runner before automatic
+// acceptance. Only a server advertising a manager can request a handoff.
+// The server rechecks the actual stop and authority under the lease lock.
+func ManagedFindings(it Item) bool {
+	s := it.Stream
+	if !Automatic(it) || it.Manual || !IsIssueJob(it) || it.RefusesWrite() || s == nil || s.Paused ||
+		it.Publishing || it.Merging != nil || it.Recovery != nil || it.Failure != nil ||
+		it.Cap <= JobLifetimeSpent(it) || it.DoneHow != "" || StoppedByPerson(it) {
+		return false
+	}
+	i := s.Cur
+	if i <= 0 || i >= len(s.Phases) || i >= len(it.Stages) {
+		return false
+	}
+	p, stage := s.Phases[i], it.Stages[i]
+	prev := PreviousWork(s.Phases, i)
+	return prev >= 0 && s.Phases[prev].Kind == StageChat && strings.EqualFold(s.Phases[prev].Name, "write") &&
+		stage.On && p.Name == stage.Name && VerifiesWork(stage) && stage.Kind != StagePost &&
+		p.Result != nil && p.Result.Findings > 0 && p.Result.ExecutionBlocked == "" && (p.Verification == nil || p.Verification.State != "incomplete")
+}

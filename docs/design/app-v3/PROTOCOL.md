@@ -1220,7 +1220,9 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.repos` | `in.FactoryRef` | `FactoryRepos` |
 | `factory.repos_refresh` | `in.FactoryRef` | `FactoryRepos` |
 | `factory.revoke_sessions` | `in.FactoryAdminParams` | `FactoryAdminDone` |
-| `factory.github_status` | `in.FactoryRef` | `FactoryGitHubStatus`: the factory's `GET /v1/github` for the caller, with `app` (account, selection, manage_url, problem) when its server reads GitHub through a GitHub App (hello `factory.github_status`) |
+| `factory.publishing_account` | `in.OrgConn` | `PublishingAccount` checks this runner profile. It returns a verified login or missing, expired, denied or unavailable. |
+| `factory.github_reader` | `{connection, enabled}` | `Empty` after the operator connects or disconnects the organization's repository reader when `can_change_reader` is true. Both methods require `factory.github_accounts`. |
+| `factory.github_status` | `in.FactoryRef` | `FactoryGitHubStatus`: the factory's `GET /v1/github` for the caller, with `app` (account, selection, manage_url, problem) when its server reads GitHub through a GitHub App (hello `factory.github_status`). Optional `can_change_reader` is true only for an operator who can restore this reader. While the organization runner is online, `server_publishing` reports the signed-in member's access (`available`, `missing`, `expired` or `unavailable`). |
 | `factory.rules` | `in.FactoryRef` | `FactoryRules` |
 | `factory.rules_set` | `in.FactoryRulesSetParams` | `FactoryRules` |
 | `factory.routes` | `in.FactoryRef` | `FactoryRoutes` |
@@ -1229,6 +1231,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.runner_slots` | `in.FactoryRunnerSlotsParams` | `FactoryRunnerSlotsDone` |
 | `factory.runner_org` | `in.FactoryRunnerOrgParams` | `FactoryRunnerOrgDone` |
 | `factory.runners` | `in.FactoryRef` | `Runners` |
+| `factory.runner_fallback` | `in.FactoryRunnerFallbackParams` | `FactoryRunnerFallback` |
 | `factory.runner_register` | `in.FactoryRef` | `FactoryRunnerRegistration` |
 | `factory.scout` | `in.FactoryScoutParams` | `ScoutLook` |
 | `factory.session_restore` | `in.FactorySessionRestoreParams` | `FactorySessionRestored` |
@@ -8183,6 +8186,13 @@ a codeaf project, page or result; the engine does not bind meetings to work.
   `online_runners` and `runners_need_provider`. Repository availability is
   only known as of the successful read time and when the request can prove
   the saved forge identity and grant. Runner counts use saved registry facts.
+- `factory.runner_fallback {factory, enabled?}` returns `{enabled, allowed}`.
+  Omit enabled to read. True authorizes this computer for the signed-in
+  member's own jobs while no eligible organization runner is online.
+  A full organization computer queues jobs. False removes local consent.
+  Only a restored sign-in on the same computer can reuse consent.
+  The `factory.runners` reply may include aggregate `organization_state`
+  (`idle`, `busy` or `offline`) without exposing other members' machines.
 - `factory.runner_register {factory}` starts this computer's ordinary
   runner under the held Factory sign-in and returns `{state: "starting"}`.
   Confirm registration with `factory.runners`. Registration requires a

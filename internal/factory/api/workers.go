@@ -58,6 +58,13 @@ const WorkerBindSessionHeader = "X-Codeaf-Worker-Bind-Session"
 // RunnerSessionPath is the passive liveness read for an app runner's parent.
 const RunnerSessionPath = "/v1/runner/session"
 
+// RunnerReleasePath ends app registrations for the calling session on one computer.
+const RunnerReleasePath = "/v1/runner/release"
+
+type RunnerRelease struct {
+	Machine string `json:"machine"`
+}
+
 // RunnerSession confirms the device session without recording activity.
 type RunnerSession struct {
 	Factory   Factory `json:"factory"`
@@ -563,9 +570,11 @@ func ToWorkerState(d WorkerDone) (factory.State, bool) {
 // WorkerPull is the worker's only execution door; the lease identifies a
 // particular hold, distinct from the job that may run again later.
 type WorkerPull struct {
-	Factory Factory     `json:"factory"`
-	Lease   WorkerLease `json:"lease"`
-	Job     Job         `json:"job"`
+	// A team service can resolve actionable verification findings once.
+	ManageFindings bool        `json:"manage_findings,omitempty"`
+	Factory        Factory     `json:"factory"`
+	Lease          WorkerLease `json:"lease"`
+	Job            Job         `json:"job"`
 	// Signals are verbs left for the job before it was pulled (a recheck).
 	Signals []WorkerSignal `json:"signals,omitempty"`
 }

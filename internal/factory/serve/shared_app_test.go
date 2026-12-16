@@ -837,3 +837,122 @@ func TestOwnAppRenewalIgnoresMalformedGrant(t *testing.T) {
 		t.Fatal("operator renewal failed", err)
 	}
 }
+
+func TestReaderDisconnectIsSeparateAndDurable(t *testing.T) {
+	f, g := sharedFixture(t, `{"installations":[]}`)
+	owner := signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+	path := gh.GrantPath(f.cfg.TokensPath)
+	set := func(enabled bool) {
+		f.request(t, "PUT", "/v1/github/reader", owner, map[string]any{"enabled": enabled}, 200, nil)
+	}
+	checkCapability := func() {
+		t.Helper()
+		var view struct {
+			CanChange bool `json:"can_change_reader"`
+		}
+		f.request(t, "GET", "/v1/github", owner, nil, 200, &view)
+		if !view.CanChange {
+			t.Fatal("verified App operator cannot change the organization reader")
+		}
+	}
+	checkCapability()
+	set(false)
+	// Signing in again may refresh the member identity, but only an
+	// explicit Connect can re-enable the shared reader.
+	owner = signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+	for range 2 {
+		checkCapability()
+		grant, err := gh.LoadReadGrant(path)
+		if err != nil || !grant.Disconnected || grant.Token != "" || grant.Refresh != "" {
+			t.Fatal("reader restored or retained a token", err)
+		}
+	}
+	set(true)
+	grant, err := gh.LoadReadGrant(path)
+	if err != nil || grant.Login != "owner" || grant.Token == "" || grant.Disconnected {
+		t.Fatal("explicit reconnect did not restore verified reader", err)
+	}
+}
+
+func TestReaderChangesRequireReversibleOperatorSession(t *testing.T) {
+	f, g := sharedFixture(t, `{"installations":[]}`)
+	owner := signInHandle(t, f.h, g, &f.now, "owner", f.cfg.AccessToken)
+	path := gh.GrantPath(f.cfg.TokensPath)
+	check := func() {
+		t.Helper()
+		before, err := gh.LoadReadGrant(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var view struct {
+			CanChange bool `json:"can_change_reader"`
+		}
+		f.request(t, "GET", "/v1/github", owner, nil, 200, &view)
+		if view.CanChange {
+			t.Fatal("offered irreversible change")
+		}
+		for _, enabled := range []bool{false, true} {
+			f.request(t, "PUT", "/v1/github/reader", owner, map[string]any{"enabled": enabled}, 409, nil)
+		}
+		if after, err := gh.LoadReadGrant(path); err != nil || after != before {
+			t.Fatal("refusal changed reader", err)
+		}
+	}
+	t.Setenv("GH_TOKEN", "managed")
+	check()
+	t.Setenv("GH_TOKEN", "")
+	f.h.config.GitHubClientID = ""
+	check()
+	f.h.config.GitHubClientID = "client"
+	if err := gh.SaveReadGrant(path, gh.ReadGrant{Login: "owner", Token: "explicit", GrantedAt: f.now}); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
+
+func TestServerPublishingBelongsToSignedInMember(t *testing.T) {
+	o := newServerRunnerOrg(t)
+	calls := 0
+	old := memberGitHubHook
+	t.Cleanup(func() { memberGitHubHook = old })
+	memberGitHubHook = func(handle string) (string, error) {
+		calls++
+		switch handle {
+		case "abir":
+			return "private-member-key", nil
+		case "santosh":
+			return "", errGitHubExpired
+		case "owner":
+			return "", errors.New("private-member-error")
+		default:
+			return "", nil
+		}
+	}
+	check := func(who, want string) {
+		t.Helper()
+		var view struct {
+			ServerPublishing string `json:"server_publishing"`
+			CanChange        bool   `json:"can_change_reader"`
+		}
+		raw := o.request(t, "GET", "/v1/github", o.tokens[who], nil, 200, &view)
+		if view.ServerPublishing != want || view.CanChange || strings.Contains(raw, "private-member") {
+			t.Fatalf("%s got %q, want %q, unexpected access or disclosed private details", who, view.ServerPublishing, want)
+		}
+	}
+	key := sessionHash(o.tokens["abir"])
+	before := o.h.sessions.ids[key]
+	o.now = o.now.Add(2 * time.Minute)
+	check("abir", "")
+	if calls != 0 {
+		t.Fatal("looked up a member credential without a service runner")
+	}
+	o.attachServerRunner(t, testRunnerToken, 201)
+	check("abir", "available")
+	if after := o.h.sessions.ids[key]; !after.lastSeen.Equal(before.lastSeen) || !after.expires.Equal(before.expires) {
+		t.Fatal("background GitHub check extended a visit")
+	}
+	check("mia", "missing")
+	check("santosh", "expired")
+	check("owner", "unavailable")
+	o.request(t, "PUT", "/v1/github/reader", o.tokens["mia"], map[string]any{"enabled": false}, 403, nil)
+}

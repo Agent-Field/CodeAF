@@ -17,6 +17,8 @@ import (
 
 // ReadGrant is an app-provided credential kept separately from every write credential.
 type ReadGrant struct {
+	// An explicit disconnect must not fall back to the host profile after restart.
+	Disconnected   bool      `json:"disconnected,omitempty"`
 	ClientID       string    `json:"client_id,omitempty"`
 	SessionID      string    `json:"session_id,omitempty"`
 	Refresh        string    `json:"refresh_token,omitempty"`
@@ -72,6 +74,12 @@ func LoadReadGrant(path string) (ReadGrant, error) {
 	err = json.Unmarshal(body, &grant)
 	if err != nil {
 		return ReadGrant{}, errInvalidGrant
+	}
+	if grant.Disconnected {
+		if grant != (ReadGrant{Disconnected: true}) {
+			return ReadGrant{}, errInvalidGrant
+		}
+		return grant, nil
 	}
 	if grant.ClientID != "" && (envelope.Sealed == nil || grant.SessionID == "" || !grant.Expired && (grant.Refresh == "" || grant.Expires.IsZero())) {
 		return ReadGrant{}, errInvalidGrant
@@ -203,6 +211,9 @@ func ReadCredentialAt(ctx context.Context, profileDir, path string, client http.
 	}
 	if err != nil {
 		return ReadGrant{}, "", err
+	}
+	if grant.Disconnected {
+		return ReadGrant{}, "", nil
 	}
 	if grant.Token != "" {
 		return grant, "grant", nil

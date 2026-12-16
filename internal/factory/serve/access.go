@@ -169,7 +169,10 @@ func (h *Handler) liveSession(r *http.Request, credential string) (accessSession
 }
 
 func (h *Handler) liveSessionHash(r *http.Request, key string) (accessSession, bool) {
-	return h.readSessionHash(r, key, true)
+	// Background GitHub status checks may renew access without extending
+	// the member's visit or recording activity.
+	visit := r.Method != http.MethodGet || r.URL.Path != "/v1/github"
+	return h.readSessionHash(r, key, visit)
 }
 
 func (h *Handler) readSessionHash(r *http.Request, key string, visit bool) (accessSession, bool) {

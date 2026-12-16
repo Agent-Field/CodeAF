@@ -112,9 +112,12 @@ type Worker struct {
 	Handle          string
 	TakesUnassigned map[string]bool
 	// Team refuses unassigned work even when an older client offers consent.
-	Team  bool
-	Solo  bool
-	Slots int
+	// PreferOrganization is decided by the service on this pull, never by
+	// a worker. An existing checkout must still be serviced on its machine.
+	PreferOrganization bool `json:"-"`
+	Team               bool
+	Solo               bool
+	Slots              int
 	// Slot is which of its runner's slots this worker is, one-based; zero
 	// when the worker never said. A lease it takes records it.
 	Slot int
@@ -718,6 +721,9 @@ func eligible(it factory.Item, worker Worker) bool {
 	// the personal runners' consented rule below.
 	if ServerRunner(worker) {
 		return it.Person() != ""
+	}
+	if worker.Team && worker.PreferOrganization && it.WorktreeMachine == "" {
+		return false
 	}
 	if owner := it.Person(); owner != "" {
 		return owner == worker.Handle

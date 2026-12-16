@@ -1628,10 +1628,13 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			}
 			// ACCEPT IS HEARD ONLY WHERE IT IS OFFERED ([factory.AcceptableStep]):
 			// anywhere else the question is asked again, never read as a stop.
-			acceptable, auto := false, false
+			acceptable, auto, managed := false, false, false
 			if cur, getErr := lp.r.opts.Store.Get(c.id); getErr == nil {
 				acceptable = factory.AcceptableStep(cur, i)
 				auto = factory.Automatic(cur)
+				if _, ok := lp.r.managers.Load(c.id); ok {
+					managed = factory.ManagedFindings(cur)
+				}
 			}
 			// IN AUTO, CHECKS ADVISE (owner, 2026-12-16). A verifying step that
 			// ends short is taken as it stands, its shortfall carried to the
@@ -1641,7 +1644,9 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			// finish) is still asked about below. So is a Write that left no
 			// change: going on with none ends in a public comment on the issue,
 			// which the person decides.
-			if acceptable && auto && factory.VerifiesWork(st) && st.Kind != factory.StagePost {
+			// A team manager can first send actionable findings back to
+			// Write. Keep ordinary advisory checks on the original path.
+			if !managed && acceptable && auto && factory.VerifiesWork(st) && st.Kind != factory.StagePost {
 				return lp.accept(c, i, name, "Auto: "+factory.StuckReason(q), factory.AcceptedByAuto)
 			}
 			q += " · " + stepChoices(back, acceptable)
@@ -3938,4 +3943,14 @@ func (lp *floorLoop) driveRemote(c *loopCtl) {
 		return nil
 	})
 	lp.emit(c.id, "", EventLanded, "done")
+}
+
+// SetManager binds this worker lease to a team server that manages findings.
+// It gives the runner no authority to answer the question itself.
+func (r *Runner) SetManager(id int, enabled bool) {
+	if enabled {
+		r.managers.Store(id, true)
+	} else {
+		r.managers.Delete(id)
+	}
 }

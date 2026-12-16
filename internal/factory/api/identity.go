@@ -33,6 +33,9 @@ type Me struct {
 	SessionID string   `json:"session_id"`
 	// RunnerSessionBinding means a runner may attach with this session as its authority.
 	RunnerSessionBinding bool `json:"runner_session_binding,omitempty"`
+	// PersonalFallback is advertised only for a valid team session on a
+	// server that enforces organization-first dispatch.
+	PersonalFallback bool `json:"personal_fallback,omitempty"`
 	// GitHubSignedIn is asserted only by the serving factory, and only when the
 	// authenticated credential carries a GitHub-verified profile; a password
 	// or passkey person is false, and SignInKind says they signed in. A session_ or

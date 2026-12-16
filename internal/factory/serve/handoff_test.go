@@ -16,6 +16,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
+	"github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/stated"
 )
@@ -656,4 +657,114 @@ func TestAPressThatReadTheShownStateIsNotStale(t *testing.T) {
 	if w := stopRequest(f.h, "POST", fmt.Sprintf("/v1/jobs/%d/control", it.ID), stale); w.Code != http.StatusConflict {
 		t.Fatalf("a press on a state the job was never in: %d %s", w.Code, w.Body)
 	}
+}
+
+func TestTeamManagerWithChatClosed(t *testing.T) {
+	f := newStopFloor(t, false)
+	f.h.config.Mode = api.FactoryTeam
+	f.st.AskMainAgent(factory.TeamManagerCanHelp)
+	stop := func(it *factory.Item) {
+		it.Tier = factory.TierCollab
+		stopsOutOfRounds(it)
+	}
+	it := f.stopped(factory.AutonomyAuto, stop)
+	if _, held := factory.HandedOver(it); !held {
+		t.Fatal("new stop was not handed off")
+	}
+	f.pass()
+	f.pass()
+	moved := f.job(it.ID)
+	if moved.State != factory.StateQueued || moved.Stream.Cur != 0 || moved.Handoff == nil || moved.Handoff.Rounds["test"] != 1 {
+		t.Fatalf("manager did not send back once: %s %d %+v", moved.State, moved.Stream.Cur, moved.Handoff)
+	}
+	if !strings.Contains(strings.Join(logTexts(moved), " "), "2 findings") {
+		t.Fatal("missing reason in Run history", logTexts(moved))
+	}
+	if err := f.st.Update(it.ID, func(next *factory.Item) error {
+		next.Stream.Cur = 1
+		next.Stream.Phases[0].State = factory.PhaseDone
+		stop(next)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.pass()
+	if again := f.job(it.ID); again.State != factory.StateNeedsYou || !strings.Contains(strings.Join(logTexts(again), " "), "Inspect") {
+		t.Fatal("repeated blocker must stay with the person", again.State, logTexts(again))
+	}
+	for _, change := range []func(*factory.Item){
+		func(i *factory.Item) { i.Cap = 0 },
+		func(i *factory.Item) { i.Manual = true },
+		func(i *factory.Item) { i.Autonomy = factory.AutonomyManual },
+		func(i *factory.Item) { i.Stream.Paused = true },
+		func(i *factory.Item) { i.Tier = factory.TierStranger },
+		func(i *factory.Item) { i.QKind = factory.QKindApprove },
+	} {
+		next := stopJob(factory.AutonomyAuto)
+		stop(&next)
+		change(&next)
+		if factory.TeamManagerCanHelp(next) {
+			t.Fatal("manager crossed a human boundary")
+		}
+	}
+}
+
+func TestTeamManagerLosesToPerson(t *testing.T) {
+	f := newStopFloor(t, false)
+	f.h.config.Mode = api.FactoryTeam
+	f.st.AskMainAgent(factory.TeamManagerCanHelp)
+	it := f.stopped(factory.AutonomyAuto, func(it *factory.Item) {
+		it.Tier = factory.TierCollab
+		stopsOutOfRounds(it)
+	})
+	hd := *it.Handoff
+	doors := lease.NewDoors(f.h.workers.desk)
+	if err := doors.Answer(it.ID, true, factory.ChoiceTryOnceMore); err != nil {
+		t.Fatal(err)
+	}
+	if err := doors.ManageVerification(it.ID, hd); err == nil {
+		t.Fatal("a stale manager response advanced a person's answer")
+	}
+	if got := f.job(it.ID); got.Stream.Cur != 1 || got.State != factory.StateQueued {
+		t.Fatal("person's retry was replaced", got.State, got.Stream.Cur)
+	}
+}
+
+func TestTeamManagerGetsActualAutoFindings(t *testing.T) {
+	f := newStopFloor(t, false)
+	f.h.config.Mode = api.FactoryTeam
+	f.st.AskMainAgent(factory.TeamManagerCanHelp)
+	it := stopJob(factory.AutonomyAuto)
+	it.Stream, it.State, it.Tier = nil, factory.StateNew, factory.TierCollab
+	it.Stages[1].Max = 1
+	it.Stages[1].Until = factory.UntilClean
+	id, err := f.st.Add(context.Background(), it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := run.New(run.Options{Store: f.st, RepoDir: func(string) string { return f.st.Root() },
+		Exec: map[factory.StageKind]run.Executor{factory.StageChat: run.ExecutorFunc(func(_ context.Context, j run.Job) (factory.StageResult, error) {
+			if j.Stage.Name == "write" {
+				return factory.StageResult{Done: true}, nil
+			}
+			return factory.StageResult{Findings: 2, Output: "Fix the incorrect default."}, nil
+		})}})
+	r.SetManager(id, true)
+	if err := r.Launch(id); err != nil {
+		t.Fatal(err)
+	}
+	defer r.Withdraw(id)
+	for end := time.Now().Add(4 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		got := f.job(id)
+		if _, held := factory.HandedOver(got); held {
+			r.Withdraw(id)
+			f.pass()
+			if moved := f.job(id); moved.Stream.Cur != 0 || moved.State != factory.StateQueued {
+				t.Fatal("not queued for Write", moved.State, logTexts(moved))
+			}
+			return
+		}
+	}
+	got := f.job(id)
+	t.Fatal("findings skipped manager", got.State, got.Question, logTexts(got))
 }

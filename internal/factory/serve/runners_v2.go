@@ -171,7 +171,7 @@ func (h *Handler) runnersDirectory(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		owners = append(owners, row.Owner)
 	}
-	h.write(w, http.StatusOK, api.Runners{Factory: h.factory, Runners: rows, People: h.signedInPeople(owners), SlotsPolicy: api.CurrentRunnerSlotsPolicy()})
+	h.write(w, http.StatusOK, api.Runners{OrganizationState: h.organizationRunnerState(r), Factory: h.factory, Runners: rows, People: h.signedInPeople(owners), SlotsPolicy: api.CurrentRunnerSlotsPolicy()})
 }
 
 func (h *Handler) runnerPresence(w http.ResponseWriter, r *http.Request) {

@@ -10,6 +10,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	gh "github.com/Agent-Field/codeaf/internal/factory/github"
+	"github.com/Agent-Field/codeaf/internal/factory/lease"
 )
 
 // setupReadiness projects saved facts under the passive request's one caller.
@@ -77,7 +78,7 @@ func (h *Handler) readinessRunnerCounts(owners []string) (online, need int) {
 	h.workers.mu.RLock()
 	defer h.workers.mu.RUnlock()
 	for _, row := range h.workers.credentials {
-		if owners == nil || slices.Contains(owners, factory.NormalizeHandle(row.Worker.Handle)) {
+		if owners == nil || len(owners) > 0 && lease.ServerRunner(row.Worker) || slices.Contains(owners, factory.NormalizeHandle(row.Worker.Handle)) {
 			old, exists := latest[row.Worker.Machine]
 			if !exists || row.Last.After(old.Last) {
 				latest[row.Worker.Machine] = row

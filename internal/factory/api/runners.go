@@ -117,8 +117,10 @@ func RunnerNeedReason(need string) string {
 
 // Runners is the factory directory; it contains no execution credentials.
 type Runners struct {
-	Factory Factory  `json:"factory"`
-	Runners []Runner `json:"runners"`
+	// Members need availability, never names, checkouts or job details.
+	OrganizationState string   `json:"organization_state,omitempty"`
+	Factory           Factory  `json:"factory"`
+	Runners           []Runner `json:"runners"`
 	// People holds the signed-in GitHub name and photo of each owner listed in
 	// Runners. A handle with no verified profile is absent, never blank.
 	People map[string]factory.PersonSummary `json:"people,omitempty"`

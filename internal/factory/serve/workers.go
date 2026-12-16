@@ -137,6 +137,7 @@ func (h *Handler) workerRoutes() {
 	h.workers = svc
 	h.markPassiveReadWithCredential(http.MethodGet, api.RunnerSessionPath, h.runnerSessionCredential)
 	h.read(api.RunnerSessionPath, h.runnerSession)
+	h.route(api.RunnerReleasePath, map[string]http.HandlerFunc{http.MethodPost: h.releasePersonalRunner})
 	h.route("/v1/workers/attach", map[string]http.HandlerFunc{http.MethodPost: h.attachWorker})
 	h.read("/v1/workers/pull", h.pullWorker)
 	h.route("/v1/workers/leases/{lease}/stop-after-step", map[string]http.HandlerFunc{http.MethodGet: h.workerStopAfterStep})
@@ -320,6 +321,10 @@ func (h *Handler) attachWorker(w http.ResponseWriter, r *http.Request) {
 		r.Header.Del(api.WorkerBindSessionHeader)
 	} else if body.Handle == factory.ServerRunnerHandle {
 		h.fail(w, http.StatusForbidden, "only the organization's server runner attaches under that name")
+		return
+	}
+	if !server && h.mode() == api.FactoryTeam && h.config.OrganizationRunnersOnly {
+		h.fail(w, http.StatusForbidden, "this organization only allows organization runners")
 		return
 	}
 	local := h.attachLocal(r)
@@ -592,7 +597,8 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		}
 		// The next request renews presence. Re-read a shortened policy on
 		// notification, but never extend the original request's heartbeat.
-		deadline := began.Add(min(h.workers.wait, h.runnerOfflineAfter()/2))
+		offlineAfter := h.runnerOfflineAfter()
+		deadline := began.Add(min(h.workers.wait, offlineAfter/2))
 		if !time.Now().Before(deadline) {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -611,6 +617,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		var access map[string]bool
 		var accessErr error
 		needSnapshot := lease.ServerRunner(worker)
+		snapshotTaken := false
 	recheck:
 		if !time.Now().Before(deadline) || ctx.Err() != nil {
 			w.WriteHeader(http.StatusNoContent)
@@ -634,6 +641,20 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			h.workerSessionRefused(w, err)
 			return
 		}
+		if worker.Team && !lease.ServerRunner(worker) {
+			if h.config.OrganizationRunnersOnly {
+				h.workers.mu.RUnlock()
+				h.fail(w, http.StatusForbidden, "this organization only allows organization runners")
+				return
+			}
+			// A full organization machine is still online. Only fresh,
+			// unpinned jobs wait for it. Snapshot GitHub availability outside
+			// both worker and session locks, then recheck before reserving.
+			if h.organizationOnlineLocked(offlineAfter) {
+				needSnapshot = !snapshotTaken
+				worker.PreferOrganization = accessErr != nil || access[worker.Handle]
+			}
+		}
 		worker.Slots = h.workers.machineSlotsLocked(h.mode(), worker)
 		worker.Owners = h.workers.machinePoolLocked(h.mode(), worker)
 		worker.QuotedRetry = r.Header.Get(api.QuotedRetryHeader) == "1"
@@ -647,8 +668,8 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 		floor, idle := h.idleFloor()
 		worker.ReviewedMerge = r.Header.Get(api.WorkerMergeReviewHeader) == "1"
 		worker.ModelQuote = r.Header.Get(api.WorkerModelQuoteHeader) == "1"
-		look := idleLook{floor: floor, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned), modelQuote: worker.ModelQuote, quotedRetry: worker.QuotedRetry, reviewedMerge: worker.ReviewedMerge}
-		if idle && h.workers.lookedIdle(worker.ID, look) {
+		look := idleLook{floor: floor, preferOrganization: worker.PreferOrganization, slots: worker.Slots, takes: fmt.Sprint(worker.TakesUnassigned), modelQuote: worker.ModelQuote, quotedRetry: worker.QuotedRetry, reviewedMerge: worker.ReviewedMerge}
+		if (!needSnapshot || lease.ServerRunner(worker)) && idle && h.workers.lookedIdle(worker.ID, look) {
 			h.workers.mu.RUnlock()
 			wait.Reset(time.Until(deadline))
 			select {
@@ -670,7 +691,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			// pull. Capacity and credentials must be checked again afterwards.
 			h.workers.mu.RUnlock()
 			access, accessErr = h.workers.githubAccess()
-			needSnapshot = false
+			needSnapshot, snapshotTaken = false, true
 			goto recheck
 		}
 		orgCapErr := h.checkOrgMonthlyCap(0)
@@ -775,6 +796,7 @@ var pullLooks atomic.Int64
 // idleLook is what a look that found nothing read: the floor's files, the
 // worker's slots, consent to unassigned work and quote enforcement capabilities.
 type idleLook struct {
+	preferOrganization                     bool
 	floor, takes                           string
 	slots                                  int
 	modelQuote, quotedRetry, reviewedMerge bool
@@ -878,7 +900,10 @@ func (h *Handler) pulled(w http.ResponseWriter, r *http.Request, held lease.Leas
 	// step's whole report: they are how a resumed chat stage finds its
 	// conversation again, and how the steps after it hear what came before.
 	h.presentWorkerJob(r, &job)
-	h.write(w, http.StatusOK, api.WorkerPull{Factory: h.factory, Lease: workerLease(held), Job: job, Signals: wireSignals(signals)})
+	h.write(w, http.StatusOK, api.WorkerPull{
+		Factory: h.factory, Lease: workerLease(held), Job: job, Signals: wireSignals(signals),
+		ManageFindings: h.config.Mode == api.FactoryTeam && h.config.Stopped == nil,
+	})
 }
 
 func wireSignals(in []lease.Signal) []api.WorkerSignal {

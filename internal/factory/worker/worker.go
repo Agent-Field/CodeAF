@@ -397,6 +397,10 @@ func (o Options) work(ctx context.Context, w *client.WorkerClient, pulled api.Wo
 		return w.CheckPublish(readCtx, pulled.Lease.ID)
 	})
 	defer o.Runner.SetPublishCheck(it.ID, nil)
+	if pulled.ManageFindings {
+		o.Runner.SetManager(it.ID, true)
+		defer o.Runner.SetManager(it.ID, false)
+	}
 	if pulled.Lease.ThreadOnly {
 		j.sent = it
 		// A STOP THAT LANDED WITH NO RUNNER HOLDING THE JOB IS CARRIED HERE:
