@@ -39,9 +39,16 @@ func (s scope) profile() string {
 }
 
 // runtimePlumbing is what a process needs to start and run at all.
+//
+// SIGNALS REACH EVERY PROCESS IN THE SAME SANDBOX, never one outside it. With
+// (target self) alone a process could not signal the children it started: job
+// 13's tests failed on PermissionError from os.kill of the pager they had
+// spawned (click's test_echo_via_pager), on the base as on the change
+// (owner's call, 2026-12-16). A process the call did not start, the person's
+// terminal among them, stays out of reach.
 const runtimePlumbing = `(allow process-exec*)
 (allow process-fork)
-(allow signal (target self))
+(allow signal (target same-sandbox))
 (allow sysctl-read)
 (allow mach-lookup)
 (allow ipc-posix-shm*)`

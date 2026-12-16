@@ -192,6 +192,16 @@ func parseStageResult(args json.RawMessage) (factory.StageResult, string) {
 		Notes:    cleanNames(parsed.Notes),
 		Output:   strings.TrimSpace(parsed.Output),
 	}
+	// A NOTE THAT SAYS WHAT WAS NOT CHECKED HERE IS ALSO A LIMITATION
+	// ([factory.LimitationPrefix]): it costs the schema nothing, and the
+	// steps after this one still read it as a note.
+	for _, note := range result.Notes {
+		if limit, ok := strings.CutPrefix(note, factory.LimitationPrefix); ok {
+			if limit = oneLine(limit); limit != "" {
+				result.Limitations = append(result.Limitations, limit)
+			}
+		}
+	}
 	for _, c := range parsed.Claims {
 		text := oneLine(c.Text)
 		if text == "" {

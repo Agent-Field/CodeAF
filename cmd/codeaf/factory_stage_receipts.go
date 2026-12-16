@@ -151,6 +151,7 @@ func (c *stageConversation) collectExecutionEvidence(fresh, requireAnyCheck bool
 	unmeasuredCall := map[string]bool{}
 	diagnosticOnly := map[string]bool{}
 	ownedCommand := map[string]bool{}
+	ranOutside := map[string]string{}
 	checks = verification.Resolve(checks, state, fresh)
 	latest, superseded := verification.RequiredChecks(checks, state, fresh)
 	for _, check := range checks {
@@ -290,6 +291,12 @@ func (c *stageConversation) collectExecutionEvidence(fresh, requireAnyCheck bool
 		if reason != "" {
 			receipt["reason"] = reason
 		}
+		if elsewhere, outside := verification.RanOutside(cmd, c.dir); outside {
+			// A run in another folder, the base's worktree among them, is
+			// not this step's check ([verification.RanOutside]).
+			receipt["scope"] = "ran outside the job's checkout, in " + elsewhere + "; not a requirement of this step"
+			ranOutside[cmd] = elsewhere
+		}
 		interrupted := outcome == "refused" || outcome == "cancelled" || outcome == "timed out"
 		if !interrupted && observed[cmd] && (outcome != "started" || observedCall[row.ToolCallID]) && (verification.PresentationOnly(cmd) || (status == "ok" && !started && observedCall[row.ToolCallID])) {
 			// The pipeline may have failed while its check passed. Keep the
@@ -382,6 +389,12 @@ func (c *stageConversation) collectExecutionEvidence(fresh, requireAnyCheck bool
 	}
 	for command, outcome := range lastOutcome {
 		if diagnosticOnly[command] && !ownedCommand[command] {
+			continue
+		}
+		if elsewhere, outside := ranOutside[command]; outside && !ownedCommand[command] {
+			if outcome != "passed" {
+				notes = append(notes, "Diagnostic check retained outside job requirements: "+verification.OwedCommand(command)+" · "+outcome+" · ran in "+elsewhere)
+			}
 			continue
 		}
 		if outcome == "refused" || outcome == "cancelled" || outcome == "timed out" || outcome == "started" || (outcome == "completed" && !observed[command]) {

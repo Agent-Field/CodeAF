@@ -280,6 +280,11 @@ func (w *Workdirs) For(it factory.Item, checkout string) (string, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.listed(checkout, dir) {
+		// A FOLDER THAT LEFT ITS BRANCH IS PUT BACK OR REFUSED before a round
+		// or the landing reads it (onbranch.go).
+		if err := w.keepOnBranch(it, dir); err != nil {
+			return "", err
+		}
 		// A new run can have a fresh stream but still reuse this worktree.
 		// Restore its actual branch record before briefs or publishing use it.
 		if w.Log != nil {

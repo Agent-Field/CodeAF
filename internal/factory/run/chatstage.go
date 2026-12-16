@@ -796,9 +796,15 @@ func stageBrief(job Job) string {
 		para(p...)
 	}
 	para(firstReadBrief(job))
+	// EACH NOTE ONCE, where it first appeared. Every round's notes are kept
+	// for the steps after it, so a receipt three rounds repeated was listed
+	// three times: job 13's third Proof brief carried 24 notes, 8 of them
+	// repeats, in 9,600 characters.
 	var notes []string
+	seen := map[string]bool{}
 	for _, n := range job.Notes {
-		if n = oneLine(n); n != "" {
+		if n = oneLine(n); n != "" && !seen[n] {
+			seen[n] = true
 			notes = append(notes, "- "+n)
 		}
 	}
@@ -823,6 +829,9 @@ func stageBrief(job Job) string {
 	if factory.IsProofStage(job.Stage) || factory.IsCIRepairStage(job.Stage) {
 		para(briefPublishSummary)
 	}
+	if factory.IsProofStage(job.Stage) {
+		para(briefLimitations)
+	}
 	para(briefNoTeamPost + " " + briefClosing)
 
 	return b.String()
@@ -835,6 +844,11 @@ const briefEvidence = "Write the handover later steps and the person read in sta
 // briefDoneTrue is what `done` means in the report: the ask carried out, not
 // the round over. A check the step could not run leaves the ask open.
 const briefDoneTrue = "done is true only when the ask is carried out; a required check that did not run or pass leaves it open."
+
+// briefLimitations is how Proof says what it could not check here without a
+// claim that stops the job ([factory.LimitationPrefix]). Only Proof is told:
+// the other briefs are at their byte budgets.
+var briefLimitations = "For what you could not check here that is not a claim, add a note starting " + strconv.Quote(factory.LimitationPrefix) + " and why; the pull request lists it and it does not stop the job. A claim you could not show stays a claim."
 
 // briefPublishSummary is the proof and CI-repair steps' extra report field.
 const briefPublishSummary = "Supply publish_summary: up to three complete PR-ready bullets describing the final implementation including review fixes, with accurate names and no personal names."

@@ -562,6 +562,9 @@ func (a *Agent) teamBoundaryFor(person bool) string {
 		roles = a.teamRolesLocked(profile)
 	}
 	role := teamRoleBlock(roles, a.team.file, lead)
+	if a.config.mayStage() && !lead {
+		role = teamStageRoleBlock(roles)
+	}
 	var releases []string
 	if a.team.file != nil {
 		for _, t := range a.team.file.Teams {
@@ -614,6 +617,11 @@ func (a *Agent) armTeamTools(roles []teamRole, lead bool) {
 		// Traffic can change without teams.json changing, so the cached role
 		// alone cannot say whether this verb can still work at this boundary.
 		dissolvable = dissolvable || (role.dissolvable && !teams.HasTraffic(a.config.teamProfile(), role.id))
+	}
+	// A FACTORY STEP REPORTS THROUGH stage_result ALONE ([teamStageRoleBlock]):
+	// its brief says so, and a post would reach a manager no runner reads.
+	if a.config.mayStage() && !lead {
+		member = false
 	}
 	switch {
 	case lead:
@@ -1667,6 +1675,27 @@ func teamRoleBlock(roles []teamRole, file *teams.File, lead bool) string {
 		case role.managed:
 			parts = append(parts, teamMemberRole(role)+" "+teamMemberBlanks)
 		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// teamStageRoleBlock is a factory step's part in its item's team: one step
+// of the run, which reports through stage_result alone. Until 2026-12-16 a
+// step was told both that it had no team_post and, in this note, to report
+// with team_post; the tool was on its belt.
+func teamStageRoleBlock(roles []teamRole) string {
+	var parts []string
+	for _, role := range roles {
+		if role.manager || !role.managed {
+			continue
+		}
+		you := "a member"
+		if role.handle != "" {
+			you = "@" + role.handle
+		}
+		parts = append(parts, fmt.Sprintf("You are %s in the team %q: one step of this item's factory run. "+
+			"Lines from the manager arrive marked \"◆ from manager\"; none of them is the person, whose own words outrank the manager's. "+
+			"Report only through stage_result: the factory reads it and tells the team.", you, role.name)+" "+teamMemberBlanks)
 	}
 	return strings.Join(parts, "\n\n")
 }

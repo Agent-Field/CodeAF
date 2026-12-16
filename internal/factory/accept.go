@@ -28,7 +28,18 @@ const ChoiceAcceptManager = "accept as manager"
 const (
 	AcceptedByOwner   = "owner"
 	AcceptedByManager = "manager"
+	// AcceptedByAuto is Auto's own acceptance: in Auto a verifying step that
+	// ends short is taken as it stands and the job goes on, its shortfall
+	// listed on the pull request (the owner's decision, 2026-12-16: checks
+	// advise in Auto; a repository's CI and the person's merge are the gates).
+	// It binds as the owner's does, because Auto is the mode the person chose,
+	// and is recorded as its own so nobody reads it as the person's word.
+	AcceptedByAuto = "auto"
 )
+
+// bindingAcceptance says an acceptance by holds without a person's
+// reapproval: the owner's, or Auto's.
+func bindingAcceptance(by string) bool { return by == AcceptedByOwner || by == AcceptedByAuto }
 
 // AcceptedByOf is who an accept answer's words say took the step.
 func AcceptedByOf(words string) string {
@@ -67,9 +78,10 @@ const unresolvedCheckPrefix = "Unresolved verification command failed:"
 
 // OffersAccept says whether the person may accept the step the job waits on.
 // Only a step that judges the work and reported what it found can be
-// accepted: Test, Review and Proof, before anything is published. A step
-// that makes the work (plan, write), one that never reported, a check the
-// machine could not finish, and everything after publish cannot.
+// accepted: Test, Review and Proof, before anything is published, and a
+// Write that left no change ([WriteUnchanged]). A step that makes the work
+// otherwise, one that never reported, a check the machine could not finish,
+// and everything after publish cannot.
 func OffersAccept(it Item) bool {
 	if StoppedByPerson(it) || it.State != StateNeedsYou || it.QKind != QKindOutOfAttempts || it.Stream == nil ||
 		it.Stream.Cur < 0 || it.Stream.Cur >= len(it.Stream.Phases) || it.Stream.Phases[it.Stream.Cur].State != PhaseWaiting {
@@ -102,13 +114,66 @@ func AcceptableStep(it Item, i int) bool {
 		}
 		until = strings.TrimSpace(st.Until)
 	}
+	r := ph.Result
 	switch until {
 	case UntilGreen, UntilNoNewFailures, UntilClean, UntilProven:
+	case "", UntilDone:
+		// A WRITE THAT LEFT NO CHANGE CAN GO ON WITH NONE. Until 2026-12-16 its
+		// only answers were another round, which finds the same checkout, or a
+		// stop (factory-playground#1, job 36). Taken as it stands, the steps
+		// after it check that nothing was needed, and a run that changed
+		// nothing ends with a comment on the issue, not a pull request.
+		return strings.HasPrefix(strings.TrimSpace(r.Output), WriteUnchanged)
 	default:
 		return false
 	}
-	r := ph.Result
 	return r.Done || r.Findings > 0 || len(r.Claims) > 0 || len(unresolvedChecks(r.Notes)) > 0
+}
+
+// WriteUnchanged is the first line of a write round that left the checkout
+// as the run found it (internal/factory/run's change.go writes it).
+const WriteUnchanged = "the checkout has no change from where the run began"
+
+// SameChecksWaiting ends the note of a step stopped because another round
+// found the same checks failing on the unchanged checkout (its name opens it).
+const SameChecksWaiting = " is waiting because the same checks failed on the unchanged checkout"
+
+// RetryCannotHelp says that step i, stopped out of rounds, cannot get further
+// by another round, so taking it as it stands is the answer that works: its
+// Write left no change, its checks failed the same on an unchanged checkout,
+// or every claim it did not show is one this environment can never show
+// ([Claim.CannotShow]). Only a step that may be accepted ([AcceptableStep]).
+// A surface recommends Accept for it rather than another paid round
+// (playground jobs 13 and 36, 2026-12-16).
+func RetryCannotHelp(it Item, i int) bool {
+	if !AcceptableStep(it, i) {
+		return false
+	}
+	ph := it.Stream.Phases[i]
+	if strings.HasPrefix(strings.TrimSpace(ph.Result.Output), WriteUnchanged) || strings.HasSuffix(strings.TrimSpace(ph.Note), SameChecksWaiting) {
+		return true
+	}
+	unshown := 0
+	for _, cl := range ph.Result.Claims {
+		if cl.OK {
+			continue
+		}
+		if strings.TrimSpace(cl.CannotShow) == "" {
+			return false
+		}
+		unshown++
+	}
+	return unshown > 0
+}
+
+// VerifiesWork says a step is judged on what it leaves (until green, no new
+// failures, clean or proven) rather than on doing its ask.
+func VerifiesWork(st Stage) bool {
+	switch strings.TrimSpace(st.Until) {
+	case UntilGreen, UntilNoNewFailures, UntilClean, UntilProven:
+		return true
+	}
+	return false
 }
 
 // OutOfAttemptChoices are the answers this job's stuck step takes, with
@@ -126,7 +191,8 @@ func OutOfAttemptChoices(it Item) []string {
 // [AcceptStep] writes one, and it holds only while the step stays done on
 // that round ([acceptanceOf]).
 type StepAcceptance struct {
-	// By is who accepted: [AcceptedByOwner] or [AcceptedByManager].
+	// By is who accepted: [AcceptedByOwner], [AcceptedByManager] or
+	// [AcceptedByAuto].
 	By string `json:",omitempty"`
 	// Handle is the owner's handle when the acceptance was written by a
 	// door that knows the caller ([ReapproveStep]).
@@ -261,9 +327,10 @@ func checkCwd(words string) (string, bool) {
 }
 
 // ownersAcceptanceOf is the step's acceptance while it holds and only when
-// the owner took it ([AcceptedByOwner]).
+// it binds: the owner took it ([AcceptedByOwner]), or Auto did
+// ([AcceptedByAuto]).
 func ownersAcceptanceOf(ph Phase) *StepAcceptance {
-	if a := acceptanceOf(ph); a != nil && a.By == AcceptedByOwner {
+	if a := acceptanceOf(ph); a != nil && bindingAcceptance(a.By) {
 		return a
 	}
 	return nil
@@ -460,7 +527,7 @@ func legacyAcceptance(it Item, i int) bool {
 	}
 	if ph.Accepted != nil {
 		a := acceptanceOf(ph)
-		return a != nil && a.By != AcceptedByOwner && !(a.By == AcceptedByManager && acceptsUnshownProof(it, ph))
+		return a != nil && !bindingAcceptance(a.By) && !(a.By == AcceptedByManager && acceptsUnshownProof(it, ph))
 	}
 	return len(acceptedNotes(ph.Result.Notes)) > 0
 }
@@ -594,7 +661,7 @@ func findingAcceptedBy(it Item, kind string, cl Claim) string {
 	}
 	ph := it.Stream.Phases[last]
 	a := acceptanceOf(ph)
-	if a == nil || (a.By != AcceptedByOwner && !(a.By == AcceptedByManager && acceptsUnshownProof(it, ph))) {
+	if a == nil || (!bindingAcceptance(a.By) && !(a.By == AcceptedByManager && acceptsUnshownProof(it, ph))) {
 		return ""
 	}
 	return a.By

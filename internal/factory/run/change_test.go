@@ -217,7 +217,9 @@ func TestAWriteThatLeavesTheCheckoutUnchangedIsNotDone(t *testing.T) {
 	if writes.Load() != 2 || tests.Load() != 0 {
 		t.Fatalf("write ran %d rounds and test ran %d times", writes.Load(), tests.Load())
 	}
-	q := "write is not done after 2 rounds: the checkout has no change from where the run began · try again, send it back, or stop the job?"
+	// Since 2026-12-16 a Write with no change may go on with none
+	// (TestAWriteWithNoChangeCanGoOnWithNone).
+	q := "write is not done after 2 rounds: the checkout has no change from where the run began · try again, send it back, accept it as it stands, or stop the job?"
 	if it.Question != q || !strings.HasPrefix(second, "the checkout has no change from where the run began\n") {
 		t.Fatalf("question %q, round 2 read %q", it.Question, second)
 	}

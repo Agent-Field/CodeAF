@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 var reportedTestTotals = regexp.MustCompile(`(?i)\b(?:all\s+)?[0-9]+\+?\s+(?:(?:named|retrieval|package)\s+)*(?:tests?|outcomes?)\s+(?:pass(?:ed)?|are\s+passing)\b`)
@@ -101,7 +103,7 @@ func PublishBody(it Item, trailer string) string {
 	for _, claim := range it.Proof {
 		if text, by := publicationSentence(claim.Text), findingAcceptedBy(it, OverrideProof, claim); text != "" && !acceptedClaims[text] && by != "" {
 			acceptedClaims[text] = true
-			fmt.Fprintf(&b, "- Unproven claim accepted by the %s: %s\n", by, text)
+			fmt.Fprintf(&b, "- Unproven claim %s: %s\n", acceptedByWords(by), text)
 		}
 	}
 	seen := map[string]bool{}
@@ -114,6 +116,9 @@ func PublishBody(it Item, trailer string) string {
 		if len(seen) >= 3 {
 			break
 		}
+	}
+	for _, limit := range Limitations(it) {
+		fmt.Fprintf(&b, "- Not checked here: %s\n", limit)
 	}
 	claims := append(append([]Claim(nil), it.Proof...), it.Policy...)
 	shown := 0
@@ -199,4 +204,63 @@ func SkippedValidation(it Item) string {
 		fmt.Fprintf(&b, "- Published anyway by %s at %s; skipped checks remain unmeasured.\n", person, it.PublishAnyway.At.UTC().Format("2006-01-02T15:04:05Z"))
 	}
 	return b.String()
+}
+
+// acceptedByWords says who took an unproven claim as it stands, as the pull
+// request reads it: `accepted by the owner`, `accepted by the manager`, or
+// `accepted in Auto mode`.
+func acceptedByWords(by string) string {
+	if by == AcceptedByAuto {
+		return "accepted in Auto mode"
+	}
+	return "accepted by the " + by
+}
+
+// LimitationPrefix opens a step's note that says what it could not check
+// here, and why ([StageResult.Limitations]).
+const LimitationPrefix = "Not checked here:"
+
+// limitationsMost bounds the limitations a PR lists.
+const limitationsMost = 5
+
+// Limitations are what the job's steps said they could not check here
+// ([StageResult.Limitations]), each once, in the order first said, at most
+// [limitationsMost]. A step that ran again says what it could not check
+// again, so only each step's latest result counts.
+func Limitations(it Item) []string {
+	if it.Stream == nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, ph := range it.Stream.Phases {
+		if ph.State == PhaseSkipped || ph.Result == nil {
+			continue
+		}
+		for _, limit := range ph.Result.Limitations {
+			text := publicationSentence(limit)
+			key := strings.ToLower(strings.TrimRight(text, ".!? "))
+			if key == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, asSentence(text))
+			if len(out) == limitationsMost {
+				return out
+			}
+		}
+	}
+	return out
+}
+
+// asSentence opens text with a capital and closes it with a full stop when it
+// has neither.
+func asSentence(text string) string {
+	if r, size := utf8.DecodeRuneInString(text); unicode.IsLower(r) {
+		text = string(unicode.ToUpper(r)) + text[size:]
+	}
+	if !strings.HasSuffix(text, ".") && !strings.HasSuffix(text, "!") && !strings.HasSuffix(text, "?") {
+		text += "."
+	}
+	return text
 }

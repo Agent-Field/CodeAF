@@ -208,19 +208,22 @@ type StepReport struct {
 
 // StepResult preserves the evidence that later steps need after a restart.
 type StepResult struct {
-	VerificationFailureKey string                  `json:"verification_failure_key,omitempty"`
-	Files                  []string                `json:"files,omitzero"`
-	PublishSummary         []string                `json:"publish_summary,omitempty"`
-	Repair                 *factory.CIRepairResult `json:"repair,omitempty"`
-	Tests                  *factory.TestCounts     `json:"tests,omitempty"`
-	Done                   bool                    `json:"done"`
-	Findings               int                     `json:"findings,omitempty"`
-	Claims                 []Claim                 `json:"claims,omitempty"`
-	Output                 string                  `json:"output,omitempty"`
-	Exit                   int                     `json:"exit,omitempty"`
-	Notes                  []string                `json:"notes,omitempty"`
-	Cost                   float64                 `json:"cost,omitempty"`
-	Chat                   string                  `json:"chat,omitempty"`
+	VerificationFailureKey string   `json:"verification_failure_key,omitempty"`
+	Files                  []string `json:"files,omitzero"`
+	PublishSummary         []string `json:"publish_summary,omitempty"`
+	// Limitations are sent only to a factory that admits them
+	// ([ReportAdmits.Limitations]).
+	Limitations []string                `json:"limitations,omitempty"`
+	Repair      *factory.CIRepairResult `json:"repair,omitempty"`
+	Tests       *factory.TestCounts     `json:"tests,omitempty"`
+	Done        bool                    `json:"done"`
+	Findings    int                     `json:"findings,omitempty"`
+	Claims      []Claim                 `json:"claims,omitempty"`
+	Output      string                  `json:"output,omitempty"`
+	Exit        int                     `json:"exit,omitempty"`
+	Notes       []string                `json:"notes,omitempty"`
+	Cost        float64                 `json:"cost,omitempty"`
+	Chat        string                  `json:"chat,omitempty"`
 
 	// Cases is each test the step's command named ([factory.TestCase]), sent
 	// only to a factory that admits them ([ReportAdmits.TestCases]).
@@ -239,13 +242,13 @@ type StepResult struct {
 // ([ReportAdmits.FailureSummaries]). A field added here is
 // one a factory older than it refuses a worker's whole report for.
 func stepResultWire(r factory.StageResult) *StepResult {
-	return &StepResult{VerificationFailureKey: r.VerificationFailureKey, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Tests: r.Tests, Cases: factory.CloneTestCases(r.Cases), Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, fromClaim),
+	return &StepResult{VerificationFailureKey: r.VerificationFailureKey, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Limitations: r.Limitations, Tests: r.Tests, Cases: factory.CloneTestCases(r.Cases), Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, fromClaim),
 		Output: r.Output, Exit: r.Exit, Notes: r.Notes, Cost: r.Spent, Chat: r.Chat}
 }
 
 // stageResultItem is [stepResultWire] read back.
 func stageResultItem(r StepResult) factory.StageResult {
-	return factory.StageResult{VerificationFailureKey: r.VerificationFailureKey, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Tests: r.Tests, Cases: factory.CloneTestCases(r.Cases), Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, toClaim),
+	return factory.StageResult{VerificationFailureKey: r.VerificationFailureKey, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Limitations: r.Limitations, Tests: r.Tests, Cases: factory.CloneTestCases(r.Cases), Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, toClaim),
 		Output: r.Output, Exit: r.Exit, Notes: r.Notes, Spent: r.Cost, Chat: r.Chat}
 }
 
@@ -267,6 +270,7 @@ func WorkerJob(it factory.Item) Job {
 	j.StepChecks, j.TestCases, j.StepConversations = true, true, true
 	j.StepMessages = true
 	j.ClaimFiles = true
+	j.Limitations = true
 	j.RoundModelCosts = true
 	j.CopyTests = true
 	// The scopes are a reader's; a runner never reruns a step itself.
@@ -385,11 +389,13 @@ type ReportAdmits struct {
 	// ClaimFiles is [Job.ClaimFiles]: claims' evidence files, whose bytes
 	// the worker hands over before the report that names them.
 	ClaimFiles bool
+	// Limitations is [Job.Limitations]: what a step could not check here.
+	Limitations bool
 }
 
 // ReportAdmits reads the admissions off a pulled job.
 func (j Job) ReportAdmits() ReportAdmits {
-	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases, StepConversations: j.StepConversations, RoundModelCosts: j.RoundModelCosts, StepMessages: j.StepMessages, CopyTests: j.CopyTests, ClaimFiles: j.ClaimFiles}
+	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases, StepConversations: j.StepConversations, RoundModelCosts: j.RoundModelCosts, StepMessages: j.StepMessages, CopyTests: j.CopyTests, ClaimFiles: j.ClaimFiles, Limitations: j.Limitations}
 }
 
 // FromRunReport is the worker's half of the same boundary: what its runner
@@ -460,6 +466,19 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		for i := range out.Pipeline {
 			if res := out.Pipeline[i].Report; res != nil {
 				withoutClaimFiles(res.Claims)
+			}
+		}
+	}
+	if !admit.Limitations {
+		// Keep the established result body for strict older factories.
+		for i := range out.Steps {
+			if res := out.Steps[i].Result; res != nil {
+				res.Limitations = nil
+			}
+		}
+		for i := range out.Pipeline {
+			if res := out.Pipeline[i].Report; res != nil {
+				res.Limitations = nil
 			}
 		}
 	}

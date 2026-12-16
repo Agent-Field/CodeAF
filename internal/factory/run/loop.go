@@ -683,6 +683,8 @@ func (lp *floorLoop) drive(c *loopCtl) {
 		lp.driveRemote(c)
 		return
 	}
+	// A JOB ITS COMPUTER CANNOT PUBLISH IS TOLD SO NOW (github_ready.go).
+	lp.warnGitHub(c)
 	// THE FIRST STAGE RUNS FIRST, with the item's stages as they stand. No
 	// manager turn comes before it (Options says why, at ShapeWait).
 	if lp.r.opts.Talk != nil {
@@ -1615,7 +1617,7 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			}
 			note, why := stepShort(name, st, round, res)
 			if sameFailedChecks {
-				note, why = name+" is waiting because the same checks failed on the unchanged checkout", "see the step results for the failed checks"
+				note, why = name+factory.SameChecksWaiting, "see the step results for the failed checks"
 			}
 			if stall != "" {
 				why = strings.TrimPrefix(why+"; "+stall, "; ")
@@ -1626,9 +1628,21 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			}
 			// ACCEPT IS HEARD ONLY WHERE IT IS OFFERED ([factory.AcceptableStep]):
 			// anywhere else the question is asked again, never read as a stop.
-			acceptable := false
+			acceptable, auto := false, false
 			if cur, getErr := lp.r.opts.Store.Get(c.id); getErr == nil {
 				acceptable = factory.AcceptableStep(cur, i)
+				auto = factory.Automatic(cur)
+			}
+			// IN AUTO, CHECKS ADVISE (owner, 2026-12-16). A verifying step that
+			// ends short is taken as it stands, its shortfall carried to the
+			// pull request, and the job goes on; a repository's CI and the
+			// person's merge are the gates. A step that cannot be accepted (one
+			// that makes the work, one whose checks the machine could not
+			// finish) is still asked about below. So is a Write that left no
+			// change: going on with none ends in a public comment on the issue,
+			// which the person decides.
+			if acceptable && auto && factory.VerifiesWork(st) && st.Kind != factory.StagePost {
+				return lp.accept(c, i, name, "Auto: "+factory.StuckReason(q), factory.AcceptedByAuto)
 			}
 			q += " · " + stepChoices(back, acceptable)
 			if st.Kind == factory.StagePost {
@@ -2636,7 +2650,15 @@ func (lp *floorLoop) land(c *loopCtl) {
 				lp.failStop(c, "land", err)
 				return
 			}
-			if dir, err := lp.r.opts.Workdir(it); err == nil {
+			dir, dirErr := lp.r.opts.Workdir(it)
+			// A FOLDER OFF ITS BRANCH IS NEVER COMMITTED: the commit would land
+			// on a detached HEAD and the branch would not hold the work.
+			var offBranch OffBranch
+			if errors.As(dirErr, &offBranch) {
+				lp.failStop(c, "land", dirErr)
+				return
+			}
+			if err := dirErr; err == nil {
 				fresh, readErr := lp.r.opts.Store.Get(c.id)
 				if readErr == nil {
 					readErr = lp.r.allowWrite(c.ctx, fresh, factory.Stage{Name: "land", Kind: factory.StageCheck})

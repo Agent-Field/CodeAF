@@ -143,3 +143,63 @@ func TestAnAcceptedNoteNamesNobodyAndTheOldSpellingStillReads(t *testing.T) {
 		t.Error("an unresolved check reads as accepted")
 	}
 }
+
+// A step's limitations are not claims: they never stop the job, and the PR
+// lists each once for its reviewer.
+func TestLimitationsReachThePRAndNeverStopTheStep(t *testing.T) {
+	proof, _ := ShippedStage("proof")
+	write, _ := ShippedStage("write")
+	res := StageResult{Done: true, Limitations: []string{"No iPhone here to measure frame rate", "the sandbox refuses the pager's kill"}}
+	if !Met(write, res) {
+		t.Fatal("a write with limitations is not met")
+	}
+	it := Item{ID: 1, Num: 4, Kind: KindIssue, Title: "Bounce slider", Stages: []Stage{write, proof},
+		Stream: &Stream{Phases: []Phase{
+			{Name: "write", State: PhaseDone, Result: &res},
+			{Name: "proof", State: PhaseDone, Result: &StageResult{Done: true, Limitations: []string{"no iphone here to measure frame rate."}}},
+		}}}
+	body := PublishBody(it, "")
+	for _, want := range []string{"- Not checked here: No iPhone here to measure frame rate.", "- Not checked here: The sandbox refuses the pager's kill."} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("the PR lacks %q:\n%s", want, body)
+		}
+	}
+	if n := strings.Count(strings.ToLower(body), "measure frame rate"); n != 1 {
+		t.Fatalf("a limitation two steps said is listed %d times:\n%s", n, body)
+	}
+}
+
+// Where another round cannot get further, Accept is the answer that works:
+// a Write with no change, the same checks failing on an unchanged checkout,
+// or claims this environment can never show. A step that can still get
+// further, or that cannot be accepted, gets no such pick.
+func TestRetryCannotHelpOnlyWhereAnotherRoundCannotGetFurther(t *testing.T) {
+	write, _ := ShippedStage("write")
+	test, _ := ShippedStage("test")
+	proof, _ := ShippedStage("proof")
+	stuck := func(st Stage, ph Phase) Item {
+		ph.Name, ph.State = st.Name, PhaseWaiting
+		return Item{ID: 1, Num: 1, Kind: KindIssue, Stages: []Stage{st}, Stream: &Stream{Phases: []Phase{ph}}}
+	}
+	cases := map[string]struct {
+		it   Item
+		want bool
+	}{
+		"a write with no change":   {stuck(write, Phase{Result: &StageResult{Output: WriteUnchanged + "\nIf none is needed…"}}), true},
+		"a write half done":        {stuck(write, Phase{Result: &StageResult{Output: "half way"}}), false},
+		"the same checks failed":   {stuck(test, Phase{Note: "test" + SameChecksWaiting, Result: &StageResult{Output: "1 failed", Notes: []string{unresolvedCheckPrefix + " make test · failed"}}}), true},
+		"checks that may pass":     {stuck(test, Phase{Note: "test is out of rounds", Result: &StageResult{Output: "1 failed", Notes: []string{unresolvedCheckPrefix + " make test · failed"}}}), false},
+		"claims never showable":    {stuck(proof, Phase{Result: &StageResult{Claims: []Claim{{Text: "a", OK: true}, {Text: "60 fps", CannotShow: "no iPhone here"}}}}), true},
+		"a claim a retry may show": {stuck(proof, Phase{Result: &StageResult{Claims: []Claim{{Text: "60 fps", CannotShow: "no iPhone here"}, {Text: "renders"}}}}), false},
+	}
+	for name, tc := range cases {
+		if got := RetryCannotHelp(tc.it, 0); got != tc.want {
+			t.Errorf("%s: RetryCannotHelp = %v, want %v", name, got, tc.want)
+		}
+	}
+	published := stuck(write, Phase{Result: &StageResult{Output: WriteUnchanged}})
+	published.PullRequest = &PullRequest{Number: 3}
+	if RetryCannotHelp(published, 0) {
+		t.Error("a step that cannot be accepted was picked for accepting")
+	}
+}

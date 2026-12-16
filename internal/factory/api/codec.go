@@ -356,9 +356,15 @@ func needsYou(it factory.Item) *NeedsYou {
 	case factory.NeedsOutOfAttempts:
 		ny.BackTo = stuckBackTo(it)
 		ny.UnshownClaims = stuckUnshown(it)
+		if it.Stream != nil && factory.RetryCannotHelp(it, it.Stream.Cur) {
+			ny.Pick = PickAccept
+		}
 	}
 	return ny
 }
+
+// PickAccept is [NeedsYou.Pick] for taking the stuck step as it stands.
+const PickAccept = "accept"
 
 // stuckBackTo is, on a step that stopped short, the finished step before it
 // that could take the work back ([factory.PreviousWork]), "" when there is none:
@@ -1846,7 +1852,9 @@ func acceptedPass(a factory.StepAcceptance) *StepPassed {
 	switch a.By {
 	case factory.AcceptedByOwner:
 		by = factory.PassedByPerson
-	case factory.AcceptedByManager:
+	case factory.AcceptedByManager, factory.AcceptedByAuto:
+		// AUTO PASSES AS THE MANAGER DOES: Auto's plan approval already reads
+		// "passed by the manager", and its acceptance names Auto in Why.
 		by = factory.PassedByManager
 	default:
 		return nil

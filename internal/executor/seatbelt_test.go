@@ -38,3 +38,16 @@ func TestProfileQuotesPaths(t *testing.T) {
 		t.Fatalf("path not escaped:\n%s", p)
 	}
 }
+
+// A call may signal the processes it started (a runner's timeout, a server it
+// stops) and no other: the rule names its own sandbox, never all targets.
+func TestProfileSignalsOnlyItsOwnSandbox(t *testing.T) {
+	for _, p := range []string{scope{root: "/w", tmp: "/t"}.profile(), fenceProfile(&Fence{Root: "/w", Tmp: "/t", Cache: "/c"})} {
+		if !strings.Contains(p, "(allow signal (target same-sandbox))") {
+			t.Errorf("profile cannot signal its own children:\n%s", p)
+		}
+		if strings.Contains(p, "(allow signal)") || strings.Contains(p, "(target others)") {
+			t.Errorf("profile signals outside its sandbox:\n%s", p)
+		}
+	}
+}

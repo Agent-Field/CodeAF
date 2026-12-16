@@ -1,6 +1,8 @@
 package run
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -65,12 +67,15 @@ func TestTheStageBriefKeepsItsLoadBearingRules(t *testing.T) {
 	checks := map[string][]string{
 		"test": {"Run each required command on its own in the foreground in the job checkout", "Do not change unrelated code to make a check pass", // S04
 			"go test -json -count=1", "leave any new or unverified failure unresolved", "do not work around it"}, // S05
-		"proof":  {"Supply publish_summary: up to three complete PR-ready bullets", "no personal names", "claims made so far; confirm or correct each in your own claims, rather than inventing new ones:", "every claim needs its evidence"}, // S31, S20, S23
-		"review": {"findings counts only what is still wrong once this round's own fixes are in"},                                                                                                                                             // S23
-		"plan":   {briefPlanWrite, briefPlanFiles},                                                                                                                                                                                            // S17
+		"proof":  {"Supply publish_summary: up to three complete PR-ready bullets", "no personal names", `add a note starting "Not checked here:"`, "A claim you could not show stays a claim.", "claims made so far; confirm or correct each in your own claims, rather than inventing new ones:", "every claim needs its evidence"}, // S31, S20, S23
+		"review": {"findings counts only what is still wrong once this round's own fixes are in"},                                                                                                                                                                                                                                     // S23
+		"plan":   {briefPlanWrite, briefPlanFiles},                                                                                                                                                                                                                                                                                    // S17
 	}
 	for step, wants := range checks {
 		job := pinnedJob(step)
+		if step == "test" {
+			job.Dir = goModuleDir(t)
+		}
 		if step == "proof" {
 			job.Prior = append(job.Prior, factory.StageResult{Done: true, Claims: []factory.Claim{{Text: "refunds count once", OK: true, Evidence: "go test ok"}}})
 			job.PriorNames = append(job.PriorNames, "write")
@@ -124,5 +129,48 @@ func TestTheStageBriefsFixedWordsStayWithinBudget(t *testing.T) {
 		if len(brief) > most {
 			t.Errorf("%s brief with an empty item is %d bytes, budget %d", step, len(brief), most)
 		}
+	}
+}
+
+// goModuleDir is a checkout that is a Go module, whose Test brief names the
+// Go comparison the factory itself also runs.
+func goModuleDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module acme/shop\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// TestAnotherLanguagesTestBriefComparesWithTheBaseWithoutGo: a checkout that
+// is not a Go module is told the same comparison in its own commands, and no
+// Go command (job 36's Python repository was told how to run go test).
+func TestAnotherLanguagesTestBriefComparesWithTheBaseWithoutGo(t *testing.T) {
+	job := pinnedJob("test")
+	job.Dir = t.TempDir()
+	brief := stageBrief(job)
+	for _, want := range []string{"run the same command from the same repository-relative directory in a separate clean worktree at the pinned base commit " + job.Item.ChangeBase,
+		"leave any new or unverified failure unresolved", "do not work around it", "do not prove it again"} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("the brief lost %q", want)
+		}
+	}
+	if strings.Contains(brief, "go test") {
+		t.Error("a repository that is not a Go module was told to run go test")
+	}
+}
+
+// Job 13's third Proof brief listed the same receipts three times over.
+func TestTheBriefListsEachNoteOnce(t *testing.T) {
+	job := pinnedJob("proof")
+	receipt := `Command receipt: {"command":"make test","outcome":"failed"}`
+	job.Notes = []string{"keep the CSV header unchanged", receipt, "  " + receipt + " ", receipt, "keep the CSV header unchanged"}
+	brief := stageBrief(job)
+	if n := strings.Count(brief, receipt); n != 1 {
+		t.Fatalf("the receipt is listed %d times:\n%s", n, brief)
+	}
+	if !strings.Contains(brief, "notes:\n- keep the CSV header unchanged\n- "+receipt) {
+		t.Fatalf("the notes lost their first-seen order:\n%s", brief)
 	}
 }

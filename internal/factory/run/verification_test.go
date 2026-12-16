@@ -54,6 +54,7 @@ func TestBaselineReproducedFailureRemainsVisibleInSuccessfulTest(t *testing.T) {
 	job := reviewJob()
 	job.Item.Kind, job.Item.ChangeBase = factory.KindIssue, pin
 	job.Stage = factory.Stage{Name: "test", Kind: factory.StageChat, Until: factory.UntilNoNewFailures}
+	job.Dir = goModuleDir(t)
 	result, err := NewChatExecutor(maker).Run(context.Background(), job)
 	if err != nil || !factory.Met(job.Stage, result) || !strings.HasPrefix(result.Output, existing) {
 		t.Fatalf("Test result = %+v, %v", result, err)

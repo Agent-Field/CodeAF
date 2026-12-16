@@ -632,6 +632,11 @@ type Job struct {
 	// at /v1/workers/{lease}/claim-files/{id}. A factory older than it decodes
 	// reports strictly and refuses the whole one that carries them.
 	ClaimFiles bool `json:"claim_files,omitempty"`
+	// Limitations advertises, on worker admission only, that this factory
+	// reads a step result's limitations ([factory.StageResult.Limitations]).
+	// A factory older than it decodes reports strictly and refuses the whole
+	// one that carries them.
+	Limitations bool `json:"limitations,omitempty"`
 	// RoundModelCosts advertises, on worker admission only, that this factory
 	// reads a step's round_model_costs in a worker's report
 	// ([factory.Phase.RoundModelCosts]). A factory older than it decodes
@@ -997,6 +1002,10 @@ type NeedsYou struct {
 	// stuck step's last round did not show, in its order; absent when it
 	// reported none unshown. The question's words name the first few.
 	UnshownClaims []string `json:"unshown_claims,omitempty"`
+	// Pick is, on an out_of_rounds wait, the answer the factory expects to
+	// work: "accept" when another round cannot get further
+	// ([factory.RetryCannotHelp]); absent when a retry may.
+	Pick string `json:"pick,omitempty"`
 }
 
 // NeedsQuestion is the ask on a needs-you kind that is a question.

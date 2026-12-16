@@ -18,7 +18,10 @@ import (
 // sayWriteUnchanged is why a write round that reported done is not done. It
 // is the first line of that round's output, so the next round's brief and the
 // question a person reads after the last round both say it.
-const sayWriteUnchanged = "the checkout has no change from where the run began"
+const sayWriteUnchanged = factory.WriteUnchanged
+
+// sayWriteNoneNeeded is what a write round that left no change is told next.
+const sayWriteNoneNeeded = "Make the change in the checkout. If none is needed, report done: false and say why in output: the person can then go on with no change."
 
 // unchangedWrite holds back a write round that reported done while the
 // checkout has no change from the run's base. The write step is the one that
@@ -27,15 +30,24 @@ const sayWriteUnchanged = "the checkout has no change from where the run began"
 // other step may finish without a change, and a checkout that cannot be read
 // is never a reason to hold a round back.
 func unchangedWrite(st factory.Stage, job Job, res factory.StageResult) factory.StageResult {
-	if !res.Done || job.dirErr != nil || !strings.EqualFold(stageLabel(st), writeStep) {
+	if job.dirErr != nil || res.Checkpoint || !strings.EqualFold(stageLabel(st), writeStep) {
+		return res
+	}
+	if strings.HasPrefix(strings.TrimSpace(res.Output), sayWriteUnchanged) {
 		return res
 	}
 	change, err := readChange(job.Dir, job.Item.ChangeBase)
 	if err != nil || len(change.Files) > 0 {
 		return res
 	}
-	res.Done, res.Exit = false, 1
-	res.Output = sayWriteUnchanged + "\nMake the change in the checkout, or report done: false with why none is needed.\n" + res.Output
+	// A ROUND THAT SAYS NONE IS NEEDED IS MARKED TOO, not only one that said
+	// done: the mark is what lets the person go on with no change
+	// ([factory.AcceptableStep]).
+	if res.Done {
+		res.Exit = 1
+	}
+	res.Done = false
+	res.Output = sayWriteUnchanged + "\n" + sayWriteNoneNeeded + "\n" + res.Output
 	return res
 }
 
@@ -51,6 +63,19 @@ func changeBase(dir string, it factory.Item) (string, error) {
 	branch, err := git.Run(dir, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err != nil {
 		branch = ""
+	}
+	branch = strings.TrimSpace(branch)
+	// A DETACHED HEAD IS NEVER TAKEN AS THE START. The pin lives on the
+	// branch, and a folder that left it ([Workdirs.keepOnBranch]) may hold the
+	// earlier run's committed work at HEAD: pinning that would make the run's
+	// own change read as none (factory-playground#1, job 36).
+	if branch == "" && !isPull(it) {
+		if _, err := git.Run(dir, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+			// Not a checkout at all (a folder repo, or no commit yet): no base,
+			// as before.
+			return "", nil
+		}
+		return "", fmt.Errorf("the folder of %s is not on its branch, so the commit its run started from cannot be read", it.Ref())
 	}
 	key := "branch." + branch + ".codeaf-change-base"
 	if branch != "" {
