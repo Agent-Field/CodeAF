@@ -1009,10 +1009,10 @@ func (st *factoryMeterState) jobHeld(job int) float64 {
 	return st.held["job:"+strconv.Itoa(job)]
 }
 
-// syncBudget updates a live grant's job budget after the server raises it or
-// admits a fresh hosted retry, clearing a stale job-budget cap without
-// invalidating the runner's active tokens.
-func (st *factoryMeterState) syncBudget(job int, budgetUSD float64, clearAnyCap bool) {
+// syncBudget updates a live grant's job budget from the store's current Cap
+// after a budget raise or hosted retry admission, clearing a stale job-budget
+// cap without invalidating the runner's active tokens or reverting a newer raise.
+func (st *factoryMeterState) syncBudget(src *store.Store, job int, clearAnyCap bool) {
 	if st == nil {
 		return
 	}
@@ -1022,8 +1022,19 @@ func (st *factoryMeterState) syncBudget(job int, budgetUSD float64, clearAnyCap 
 	if g == nil {
 		return
 	}
+	if src == nil {
+		src = st.keep
+	}
+	if src == nil {
+		return
+	}
+	cur, _, err := src.GetReadOnly(job)
+	if err != nil {
+		log.Printf("factory model: job %d: could not read budget for grant sync: %v", job, err)
+		return
+	}
 	oldBudget := g.BudgetUSD
-	g.BudgetUSD = max(budgetUSD, 0)
+	g.BudgetUSD = max(cur.Cap, 0)
 	if clearAnyCap || (g.limit == api.FactoryLimitJob && g.BudgetUSD > oldBudget) {
 		g.capped, g.limit, g.quote = "", "", 0
 	}

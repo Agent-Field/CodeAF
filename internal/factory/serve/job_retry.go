@@ -234,11 +234,11 @@ func (h *Handler) jobRetry(estimate, proof bool) jobAction {
 		}
 		if committed {
 			delete(quotes.items, body.QuoteID)
-			if route.hosted && h.config.FactoryMeter != nil {
-				h.config.FactoryMeter.state.syncBudget(it.ID, it.Cap, true)
-			}
 		}
 		quotes.Unlock()
+		if committed && route.hosted && h.config.FactoryMeter != nil {
+			h.config.FactoryMeter.state.syncBudget(h.config.Store, it.ID, true)
+		}
 		if proof && err == nil && h.config.Record != nil {
 			// The note and quote are already durable on the job. Failure of
 			// the secondary audit append cannot undo the paid queue write.
@@ -303,7 +303,7 @@ func (h *Handler) jobRunHistory(it factory.Item) (ranHosted, ranDirect bool, err
 			ranDirect = true
 		}
 	}
-	if h.config.Store != nil {
+	if h.config.Store != nil && it.ID > 0 {
 		billed, serr := h.config.Store.FactoryJobSpend(it.ID)
 		if serr != nil {
 			return false, false, serr
@@ -352,12 +352,11 @@ func (h *Handler) jobRetryRoute(it factory.Item) (retryRoute, string) {
 		return retryRoute{}, factoryLimitCheck
 	}
 	switch {
+	case ranDirect && !ranHosted:
+		return retryRoute{}, ""
 	case liveHosted && liveDirect:
 		return retryRoute{}, "Both an organization runner and a personal runner can take this job. Pause or disconnect one runner and try again."
 	case liveHosted:
-		if ranDirect && !ranHosted {
-			return retryRoute{}, "This job ran on a personal runner. Reconnect that runner and try again."
-		}
 		if len(hostedModels) > 1 {
 			return retryRoute{}, "The organization's runners disagree on their model. Give them the same model and try again."
 		}
@@ -377,8 +376,6 @@ func (h *Handler) jobRetryRoute(it factory.Item) (retryRoute, string) {
 		return retryRoute{}, ""
 	case ranHosted:
 		return retryRoute{}, "No organization runner is online for this job. Wait for a runner and try again."
-	case ranDirect:
-		return retryRoute{}, ""
 	default:
 		return retryRoute{}, "No eligible runner is online for this job. Connect a runner and try again."
 	}

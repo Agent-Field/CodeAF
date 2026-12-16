@@ -8,4 +8,4 @@ invalidates:
   - "Send back on a landed proof used to be offered on hosted runners too; hosted Send back is now refused with a clear message while direct OpenRouter runners keep quoted Try again and Send back unchanged."
 ---
 
-Hosted Try again checks the job's remaining budget conservatively against both the job's books and the model door's ledger, refuses with budget-raise guidance when no room is left, clears legacy pre-upgrade stale quotes (both failed and queued) on a fresh Try again, and syncs live door grants when the budget is raised or a retry is admitted.
+Hosted Try again checks the job's remaining budget conservatively against both the job's books and the model door's ledger, refuses with budget-raise guidance when no room is left, clears legacy pre-upgrade stale quotes (both failed and queued) on a fresh Try again, keeps Start now chat handoffs runnable on hosted runners inside the approved job cap with no provider quote, and syncs live door grants from the job's current stored budget when the budget is raised or a retry is admitted.

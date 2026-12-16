@@ -605,8 +605,10 @@ Try again refuses until only one route applies.
 
 **Send back** for a landed proof is not available on the organization's hosted runners
 yet; the server says "Sending a proof back isn't available on the organization's
-runners yet. Try again works." Direct OpenRouter runners keep quoted Try again and
-Send back unchanged.
+runners yet. Try again works." A **Start now** chat hand-off routed to a hosted runner
+also omits the separate provider quote and runs inside the approved job budget at the
+model door. Direct OpenRouter runners keep quoted Try again, Send back and Start now
+hand-offs unchanged.
 
 ## Auto exceptions and critical approvals
 

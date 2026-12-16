@@ -947,7 +947,7 @@ func (h *Handler) raiseBudget(w http.ResponseWriter, r *http.Request, it factory
 	// Wake the read-only poll; its fresh snapshot releases spending-owned work.
 	_ = h.config.Store.NudgePoll()
 	if fc := h.config.FactoryMeter; fc != nil {
-		fc.state.syncBudget(it.ID, body.Budget, false)
+		fc.state.syncBudget(h.config.Store, it.ID, false)
 	}
 	// The runner hears the new cap before the continue, so it carries on
 	// under the cap the person chose and never doubles the old one.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
@@ -175,10 +176,13 @@ func TestHostedTryAgainRefusesWhenBudgetExhaustedAndResumesAfterRaise(t *testing
 func TestDirectRunnerKeepsQuotedRetryAndAmbiguousRouteRefuses(t *testing.T) {
 	o := newHostedRetryOrg(t, 0.05, nil)
 	server := attachOrgRunner(t, o, 1)
-	var direct api.WorkerAttached
+	var direct, direct2 api.WorkerAttached
 	o.request(t, "POST", "/v1/workers/attach", o.tokens["abir"], api.WorkerAttach{
-		Name: "abir mac", Machine: "abir-mac", Handle: "abir", Slots: 2,
+		Name: "abir mac", Machine: "abir-mac", Handle: "abir", Slots: 2, Slot: 1,
 	}, 201, &direct)
+	o.request(t, "POST", "/v1/workers/attach", o.tokens["abir"], api.WorkerAttach{
+		Name: "abir mac", Machine: "abir-mac", Handle: "abir", Slots: 2, Slot: 2,
+	}, 201, &direct2)
 
 	ambig := createFailedChatJob(t, o, 2.0, 0, "")
 	av := readJob(t, o, ambig.ID)
@@ -187,6 +191,45 @@ func TestDirectRunnerKeepsQuotedRetryAndAmbiguousRouteRefuses(t *testing.T) {
 		api.JobRetry{Rev: &arev, Model: "test/retry", CapUSD: 0.2}, 409, nil)
 	if !strings.Contains(msg, "Both an organization runner and a personal runner") || readJob(t, o, ambig.ID).Version != av.Version {
 		t.Fatalf("ambiguous refusal = %q", msg)
+	}
+
+	// Mixed history (personal receipt plus door spend) still refuses when both runners are online.
+	mixed := createFailedChatJob(t, o, 2.0, 0, "")
+	if err := o.st.Update(mixed.ID, func(it *factory.Item) error {
+		it.ReportReceipts = []factory.WorkerReportReceipt{{Digest: "m1", Handle: "abir"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.st.AddFactoryCall(store.FactoryCall{
+		At: o.h.clock().UTC().Format("2006-01-02T15:04:05Z"), Job: mixed.ID, Repo: "acme/api",
+		Model: "org/one-model", StartedBy: "abir", Service: FactoryRunner, CostUSD: 0.10, Key: "mixed-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mv := readJob(t, o, mixed.ID)
+	mrev := mv.Version
+	msg = o.request(t, "POST", fmt.Sprintf("/v1/jobs/%d/retry/estimate", mixed.ID), o.tokens["abir"],
+		api.JobRetry{Rev: &mrev, Model: "test/retry", CapUSD: 0.2}, 409, nil)
+	if !strings.Contains(msg, "Both an organization runner and a personal runner") || readJob(t, o, mixed.ID).Version != mv.Version {
+		t.Fatalf("mixed-history refusal = %q", msg)
+	}
+
+	// A job that only ever ran on a personal runner routes direct even with an org runner online.
+	personalOnly := createFailedChatJob(t, o, 4.0, 0, "")
+	if err := o.st.Update(personalOnly.ID, func(it *factory.Item) error {
+		it.ReportReceipts = []factory.WorkerReportReceipt{{Digest: "p1", Handle: "abir"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pv := readJob(t, o, personalOnly.ID)
+	pest := approveRetry(t, o, personalOnly.ID, pv.Version, "test/retry", 0.2)
+	pullWorker(t, o, server.Credential, 204, nil)
+	var pulled api.WorkerPull
+	pullWorker(t, o, direct.Credential, 200, &pulled)
+	if pulled.Lease.Job != personalOnly.ID || pulled.Job.ModelQuote == nil || pulled.Job.ModelQuote.ID != pest.QuoteID {
+		t.Fatalf("personal-only pull = job=%d quote=%+v", pulled.Lease.Job, pulled.Job.ModelQuote)
 	}
 
 	job := createFailedChatJob(t, o, 4.0, 0, "abir-mac")
@@ -201,8 +244,7 @@ func TestDirectRunnerKeepsQuotedRetryAndAmbiguousRouteRefuses(t *testing.T) {
 		t.Fatalf("direct retry quote=%+v cap=%g retryModel=%q", saved.ModelQuote, saved.Cap, saved.Stream.Phases[1].RetryModel)
 	}
 	pullWorker(t, o, server.Credential, 204, nil)
-	var pulled api.WorkerPull
-	pullWorker(t, o, direct.Credential, 200, &pulled)
+	pullWorker(t, o, direct2.Credential, 200, &pulled)
 	if pulled.Lease.Job != job.ID || pulled.Job.ModelQuote == nil || pulled.Job.ModelQuote.ID != est.QuoteID {
 		t.Fatalf("direct pull = job=%d quote=%+v", pulled.Lease.Job, pulled.Job.ModelQuote)
 	}
@@ -322,4 +364,104 @@ func TestHostedSendBackIsRefusedWithoutStateChange(t *testing.T) {
 	if !dv.Can.ProofSendBack || est.QuoteID == "" {
 		t.Fatalf("direct proof ProofSendBack=%v quote=%q", dv.Can.ProofSendBack, est.QuoteID)
 	}
+}
+
+func TestHostedRetryLateBudgetSyncKeepsRaisedBudget(t *testing.T) {
+	o := newHostedRetryOrg(t, 0.05, nil)
+	attachOrgRunner(t, o, 1)
+	it := createFailedChatJob(t, o, 2.0, 0.50, "org-runner")
+
+	o.request(t, "POST", api.FactoryModelAccessPath, testRunnerToken, api.FactoryModelGrant{
+		Job: it.ID, Repo: "acme/api", StartedBy: "abir", BudgetUSD: 2.0, Services: []string{FactoryRunner},
+	}, 200, nil)
+	o.h.factoryCapped([]api.FactoryModelGrant{{Job: it.ID}}, factoryLimit{kind: api.FactoryLimitJob, words: "capped"}, 0)
+
+	approveRetry(t, o, it.ID, readJob(t, o, it.ID).Version, "org/one-model", 0.25)
+	o.do(t, "abir", "POST", fmt.Sprintf("/v1/jobs/%d/raise_budget", it.ID), -1, map[string]any{"budget": 5.0}, 200, nil)
+	// Simulate the retry's sync (and an earlier raise's sync) landing after the raise committed.
+	o.h.config.FactoryMeter.state.syncBudget(o.st, it.ID, true)
+	o.h.config.FactoryMeter.state.syncBudget(o.st, it.ID, false)
+
+	var state api.FactoryModelGrantState
+	o.request(t, "GET", fmt.Sprintf("%s/%d", api.FactoryModelAccessPath, it.ID), testRunnerToken, nil, 200, &state)
+	if state.State != api.FactoryGrantOpen || state.BudgetUSD != 5.0 {
+		t.Fatalf("grant after late sync = state=%q budget=%g; want open, 5.0", state.State, state.BudgetUSD)
+	}
+}
+
+func TestHostedStartNowHandoffOmitsQuoteAndDirectKeepsIt(t *testing.T) {
+	handoff := func(t *testing.T, o *wsOrg, clientID string) (api.ChatHandoffQuote, api.JobCreated) {
+		t.Helper()
+		real := factory.LocalSeam(o.st, o.h.clock(), factory.WithRunner(lease.NewDoors(o.h.workers.desk)))
+		o.h.seam.NewJob, o.h.seam.Launch, o.h.seam.NewJobQueued = real.NewJob, real.Launch, real.NewJobQueued
+		assignee := "abir"
+		body := api.NewJob{
+			Repo: "acme/api", Title: "Handoff", Text: "Continue from chat",
+			Source: "hand-off", FromRef: &factory.SourceRef{Kind: "agent", ID: "chat", Title: "Prior chat"},
+			Assignee: &assignee, Start: "now",
+		}
+		post := func(path string, p api.NewJob, want int, out any) {
+			raw, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(raw)))
+			r.RemoteAddr = "192.0.2.1:1234"
+			r.Header.Set("Authorization", "Bearer "+o.tokens["abir"])
+			r.Header.Set(api.JobCreateClientIDHeader, clientID)
+			w := httptest.NewRecorder()
+			o.h.ServeHTTP(w, r)
+			if w.Code != want {
+				t.Fatalf("POST %s = %d %s; want %d", path, w.Code, w.Body, want)
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var q api.ChatHandoffQuote
+		post(api.ChatHandoffQuotePath, body, http.StatusOK, &q)
+		body.HandoffQuote = q.ID
+		var created api.JobCreated
+		post("/v1/jobs", body, http.StatusCreated, &created)
+		return q, created
+	}
+
+	// Only an org runner online: omit ModelQuote so the server runner pulls it under draft.Cap at the door.
+	hosted := newHostedRetryOrg(t, 0.05, nil)
+	server := attachOrgRunner(t, hosted, 1)
+	hq, hmade := handoff(t, hosted, "6713e10a-fb0b-443e-b9b1-2b3f15cb4c53")
+	hitem, err := hosted.st.Get(hmade.ID)
+	if err != nil || hitem.State != factory.StateQueued || hitem.Cap != hq.CapUSD || hitem.Cap <= 0 || hitem.ModelQuote != nil {
+		t.Fatalf("hosted handoff = state=%s cap=%g quote=%+v err=%v", hitem.State, hitem.Cap, hitem.ModelQuote, err)
+	}
+	var pulled api.WorkerPull
+	pullWorker(t, hosted, server.Credential, 200, &pulled)
+	if pulled.Lease.Job != hmade.ID || pulled.Job.ModelQuote != nil {
+		t.Fatalf("hosted handoff pull = job=%d quote=%+v", pulled.Lease.Job, pulled.Job.ModelQuote)
+	}
+
+	// Only a personal direct runner online: keep the handoff ModelQuote unchanged.
+	directOrg := newHostedRetryOrg(t, 0.05, nil)
+	var direct api.WorkerAttached
+	directOrg.request(t, "POST", "/v1/workers/attach", directOrg.tokens["abir"], api.WorkerAttach{
+		Name: "abir mac", Machine: "abir-mac", Handle: "abir", Slots: 2,
+	}, 201, &direct)
+	dq, dmade := handoff(t, directOrg, "100c9875-444f-4ac5-acf5-d3b6d665988c")
+	ditem, err := directOrg.st.Get(dmade.ID)
+	if err != nil || ditem.ModelQuote == nil || ditem.ModelQuote.ID != dq.ID || ditem.ModelQuote.USD != dq.CapUSD {
+		t.Fatalf("direct handoff = quote=%+v err=%v", ditem.ModelQuote, err)
+	}
+	pullWorker(t, directOrg, direct.Credential, 200, &pulled)
+	if pulled.Lease.Job != dmade.ID || pulled.Job.ModelQuote == nil || pulled.Job.ModelQuote.ID != dq.ID {
+		t.Fatalf("direct handoff pull = job=%d quote=%+v", pulled.Lease.Job, pulled.Job.ModelQuote)
+	}
+
+	// Ambiguous (both runners online): keep today's quote rather than guess.
+	ambigServer := attachOrgRunner(t, directOrg, 1)
+	aq, amade := handoff(t, directOrg, "1db2bf2a-c137-4c1e-b82f-d61eef2a9d03")
+	aitem, err := directOrg.st.Get(amade.ID)
+	if err != nil || aitem.ModelQuote == nil || aitem.ModelQuote.ID != aq.ID {
+		t.Fatalf("ambiguous handoff = quote=%+v err=%v", aitem.ModelQuote, err)
+	}
+	pullWorker(t, directOrg, ambigServer.Credential, 204, nil)
 }
