@@ -33,13 +33,13 @@ func (h *Handler) personRole(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusNotFound, "this server keeps no member roles")
 		return
 	}
-	if !h.isMember(handle) {
-		h.fail(w, http.StatusNotFound, "that person is not in this organization")
-		return
-	}
 	actor, ok := h.roleAdministrator(r)
 	if !ok {
 		h.fail(w, http.StatusForbidden, "only a signed-in administrator can change a member's role")
+		return
+	}
+	if !h.isMember(handle) {
+		h.fail(w, http.StatusNotFound, "that person is not in this organization")
 		return
 	}
 	if handle == factory.NormalizeHandle(h.operatorLogin(r)) {

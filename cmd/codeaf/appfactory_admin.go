@@ -263,8 +263,8 @@ func (b *appBackend) FactoryRevokeSessions(ctx context.Context, p appwire.Factor
 	if err != nil {
 		return appwire.FactoryAdminDone{}, err
 	}
-	// THE FACTORY ANSWERS A NON-OPERATOR WITH 401, which reads as "signed out",
-	// so the refusal is made here, in words, before anything is sent.
+	// A NON-OPERATOR IS REFUSED HERE, in words, before anything is sent. The
+	// factory refuses them too (403), but its words are generic.
 	if !who.me.Operator {
 		return appwire.FactoryAdminDone{}, appwire.Errorf(appwire.CodeForbidden, "only the operator can sign everyone out")
 	}
