@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/approval"
@@ -70,8 +72,16 @@ func TestApprovalGateRejectsUnreadableProfiles(t *testing.T) {
 						if err == nil || policy != nil {
 							t.Fatalf("%s profile produced policy %+v, error %v; want a failed build", broken, policy, err)
 						}
-						if got := gate.StandingResolution(); got != (session.ApprovalResolution{Posture: session.PostureAsk}) {
-							t.Fatalf("malformed profile standing resolution = %+v, want ask with no project attribution", got)
+						wantStanding := session.ApprovalResolution{Posture: session.PostureAsk}
+						if projectAllow {
+							wantStanding = session.ApprovalResolution{
+								Posture: session.PostureAllow,
+								Source:  session.ApprovalSourceProject,
+								File:    config.ProjectConfigPath(workspace),
+							}
+						}
+						if got := gate.StandingResolution(); got != wantStanding {
+							t.Fatalf("malformed profile standing resolution = %+v, want %+v", got, wantStanding)
 						}
 					} else {
 						if err != nil || policy == nil {
@@ -116,6 +126,89 @@ func TestApprovalGateRejectsUnreadableProfiles(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestMalformedProfileMidSessionRetainsLastGoodPolicy(t *testing.T) {
+	profile := v3Profile(t, map[string]any{
+		config.KeyToolApprovalMode: "prompt",
+		config.KeyBashApprovals:    "deny git status",
+	})
+	workspace := t.TempDir()
+	projectFile := config.ProjectConfigPath(workspace)
+	if err := os.MkdirAll(filepath.Dir(projectFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(projectFile, []byte(`{"tools.approvalMode":"allow"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gate := &v3ApprovalGate{workspace: workspace, profileDir: profile}
+	first, _, err := gate.Build("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := session.New(session.Config{
+		Workspace:      workspace,
+		Model:          "test/model",
+		APIKey:         "fixture",
+		BaseURL:        "http://127.0.0.1:1",
+		ApprovalGate:   gate,
+		ApprovalPolicy: first,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = agent.Close() }()
+
+	// Corrupt the profile JSON mid-session (not a path error).
+	if err := os.WriteFile(filepath.Join(profile, "config.json"), []byte(`{"tools.approvalMode":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.RebuildApprovalGate(); err == nil {
+		t.Fatal("RebuildApprovalGate succeeded on malformed profile, want error")
+	}
+	if got := gate.ProfileReadError(); got != "" {
+		t.Fatalf("ProfileReadError on malformed JSON = %q, want empty", got)
+	}
+	want := session.ApprovalResolution{
+		Posture: session.PostureAllow,
+		Source:  session.ApprovalSourceProject,
+		File:    projectFile,
+	}
+	if got := gate.StandingResolution(); got != want {
+		t.Fatalf("StandingResolution = %+v, want %+v matching retained policy", got, want)
+	}
+	if got := agent.ResolvedApproval(); got != want {
+		t.Fatalf("ResolvedApproval = %+v, want %+v matching retained policy", got, want)
+	}
+	if got := agent.StandingApproval(); got != want {
+		t.Fatalf("StandingApproval = %+v, want %+v matching retained policy", got, want)
+	}
+
+	// Enforcement retains the last good policy rather than failing closed to ask-everything:
+	// an ordinary command runs and the previously banked deny rule still denies git status.
+	runBash := func(cmd string) string {
+		t.Helper()
+		events, err := agent.SubmitBash(context.Background(), "! "+cmd)
+		if err != nil {
+			t.Fatalf("SubmitBash(%q): %v", cmd, err)
+		}
+		var out string
+		for ev := range events {
+			if ev.Output != "" {
+				out += ev.Output
+			}
+			if ev.Err != nil {
+				out += ev.Err.Error()
+			}
+		}
+		return out
+	}
+	if got := runBash("echo retained-ok"); !strings.Contains(got, "retained-ok") {
+		t.Fatalf("SubmitBash(echo) = %q, want retained-ok from retained policy", got)
+	}
+	if got := runBash("git status"); !strings.Contains(got, "denied by approval rule") {
+		t.Fatalf("SubmitBash(git status) = %q, want retained deny rule", got)
 	}
 }
 

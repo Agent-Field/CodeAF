@@ -101,6 +101,7 @@ var _ approvalDoor = (*session.Agent)(nil)
 type originPostureAgent struct {
 	*postureAgent
 	standingRes session.ApprovalResolution
+	autoRes     session.ApprovalResolution
 }
 
 func (a *originPostureAgent) StandingApproval() session.ApprovalResolution {
@@ -111,49 +112,120 @@ func (a *originPostureAgent) StandingApprovalPosture() string {
 	return a.standingRes.Posture
 }
 
+func (a *originPostureAgent) ResolvedApprovalPosture() string {
+	return a.ResolvedApproval().Posture
+}
+
 func (a *originPostureAgent) ResolvedApproval() session.ApprovalResolution {
 	if a.stored != "" && a.stored != session.PostureAuto {
 		return session.ApprovalResolution{Posture: a.stored, Source: session.ApprovalSourceConversation}
+	}
+	if a.stored == session.PostureAuto && a.autoRes.Posture != "" {
+		return a.autoRes
 	}
 	return a.standingRes
 }
 
 func TestApprovalOriginCrossesTheHostConnection(t *testing.T) {
-	wantProject := session.ApprovalResolution{
-		Posture: session.PostureAllow,
-		Source:  session.ApprovalSourceProject,
-		File:    "/srv/repo/.codeaf/config.json",
-	}
-	far := &originPostureAgent{
-		postureAgent: &postureAgent{fakeAgent: &fakeAgent{}, standing: session.PostureAllow, gate: true},
-		standingRes:  wantProject,
-	}
-	loop, err := Loopback(Hello{Version: Version}, Options{Boot: func(Hello) (*Engine, error) {
-		return &Engine{Agent: far, SessionFile: "/srv/session.jsonl"}, nil
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer loop.Close()
-	agent := loop.Client.Agent()
-	if got := agent.ResolvedApproval(); got != wantProject {
-		t.Fatalf("initial resolved = %+v, want %+v", got, wantProject)
-	}
-	if got := agent.StandingApproval(); got != wantProject {
-		t.Fatalf("standing = %+v, want %+v", got, wantProject)
-	}
-	if err := agent.SetApprovalPosture(session.PostureAsk); err != nil {
-		t.Fatalf("set ask: %v", err)
-	}
-	if got := agent.ResolvedApproval(); got != (session.ApprovalResolution{Posture: session.PostureAsk, Source: session.ApprovalSourceConversation}) {
-		t.Fatalf("after set ask = %+v, want ask from conversation", got)
-	}
-	if err := agent.SetApprovalPosture(session.PostureAuto); err != nil {
-		t.Fatalf("set auto: %v", err)
-	}
-	if got := agent.ResolvedApproval(); got != wantProject {
-		t.Fatalf("after set auto = %+v, want %+v", got, wantProject)
-	}
+	t.Run("project", func(t *testing.T) {
+		wantProject := session.ApprovalResolution{
+			Posture: session.PostureAllow,
+			Source:  session.ApprovalSourceProject,
+			File:    "/srv/repo/.codeaf/config.json",
+		}
+		far := &originPostureAgent{
+			postureAgent: &postureAgent{fakeAgent: &fakeAgent{}, standing: session.PostureAllow, gate: true},
+			standingRes:  wantProject,
+		}
+		loop, err := Loopback(Hello{Version: Version}, Options{Boot: func(Hello) (*Engine, error) {
+			return &Engine{Agent: far, SessionFile: "/srv/session.jsonl"}, nil
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer loop.Close()
+		agent := loop.Client.Agent()
+		if got := agent.ResolvedApproval(); got != wantProject {
+			t.Fatalf("initial resolved = %+v, want %+v", got, wantProject)
+		}
+		if got := agent.StandingApproval(); got != wantProject {
+			t.Fatalf("standing = %+v, want %+v", got, wantProject)
+		}
+		if err := agent.SetApprovalPosture(session.PostureAsk); err != nil {
+			t.Fatalf("set ask: %v", err)
+		}
+		if got := agent.ResolvedApproval(); got != (session.ApprovalResolution{Posture: session.PostureAsk, Source: session.ApprovalSourceConversation}) {
+			t.Fatalf("after set ask = %+v, want ask from conversation", got)
+		}
+		if err := agent.SetApprovalPosture(session.PostureAuto); err != nil {
+			t.Fatalf("set auto: %v", err)
+		}
+		if got := agent.ResolvedApproval(); got != wantProject {
+			t.Fatalf("after set auto = %+v, want %+v", got, wantProject)
+		}
+	})
+
+	t.Run("yolo to auto", func(t *testing.T) {
+		wantFlag := session.ApprovalResolution{
+			Posture: session.PostureAllow,
+			Source:  session.ApprovalSourceFlag,
+		}
+		wantRows := session.ApprovalResolution{
+			Posture: session.PostureAsk,
+			Source:  session.ApprovalSourceDefault,
+		}
+		far := &originPostureAgent{
+			postureAgent: &postureAgent{fakeAgent: &fakeAgent{}, standing: session.PostureAllow, gate: true},
+			standingRes:  wantFlag,
+			autoRes:      wantRows,
+		}
+		loop, err := Loopback(Hello{Version: Version}, Options{Boot: func(Hello) (*Engine, error) {
+			return &Engine{Agent: far, SessionFile: "/srv/session.jsonl"}, nil
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer loop.Close()
+		agent := loop.Client.Agent()
+		if got := agent.ResolvedApproval(); got != wantFlag {
+			t.Fatalf("initial resolved = %+v, want %+v", got, wantFlag)
+		}
+		if got := agent.StandingApproval(); got != wantFlag {
+			t.Fatalf("standing = %+v, want %+v", got, wantFlag)
+		}
+		if err := agent.SetApprovalPosture(session.PostureAuto); err != nil {
+			t.Fatalf("set auto: %v", err)
+		}
+		if got := agent.ResolvedApproval(); got != wantRows {
+			t.Fatalf("after set auto = %+v, want %+v (not --yolo)", got, wantRows)
+		}
+	})
+
+	t.Run("yolo to auto before facts push", func(t *testing.T) {
+		client, eng := newEngineStating(t, func(w *Welcome) {
+			w.Approval = true
+			w.StandingApproval = session.PostureAllow
+			w.StandingApprovalSource = session.ApprovalSourceFlag
+			w.Facts = &FactsPush{
+				Rev: 1,
+				Facts: session.Facts{
+					Model:          "a/b",
+					Approval:       session.PostureAllow,
+					ApprovalSource: session.ApprovalSourceFlag,
+				},
+			}
+		})
+		eng.answers[MethodSetApproval] = ""
+		eng.answers[MethodResolvedApproval] = session.PostureAsk
+
+		agent := client.Agent()
+		if err := agent.SetApprovalPosture(session.PostureAuto); err != nil {
+			t.Fatalf("set auto: %v", err)
+		}
+		if got := agent.ResolvedApproval(); got != (session.ApprovalResolution{Posture: session.PostureAsk}) {
+			t.Fatalf("before facts push after set auto = %+v, want ask with empty source/file", got)
+		}
+	})
 }
 
 type countingStandingAgent struct {

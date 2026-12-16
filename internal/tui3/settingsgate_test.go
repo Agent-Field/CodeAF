@@ -365,3 +365,49 @@ func TestStatusNamesApprovalSourceWhenSetByProjectOrFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestEmptyDialApprovalDoesNotFallThroughToLaunchApproval(t *testing.T) {
+	cases := []struct {
+		name  string
+		agent Agent
+	}{
+		{
+			name: "resolver dial returns empty",
+			agent: &approvalSourceAgent{
+				approvalAgent: &approvalAgent{
+					fakeAgent: &fakeAgent{model: "m"},
+					standing:  "",
+					door:      true,
+				},
+				resolution: session.ApprovalResolution{},
+			},
+		},
+		{
+			name: "plain dial returns empty",
+			agent: &approvalAgent{
+				fakeAgent: &fakeAgent{model: "m"},
+				standing:  "",
+				door:      true,
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestApp(tc.agent)
+			a.approval = "allow"
+			if got := a.approvalResolution(); got != (session.ApprovalResolution{}) {
+				t.Fatalf("approvalResolution() = %+v, want empty (must not fall through to launch approval)", got)
+			}
+			if got := a.approvalPostureWord(); got != "" {
+				t.Fatalf("approvalPostureWord() = %q, want empty", got)
+			}
+			if got := a.approvalStatusWord(); got != "" {
+				t.Fatalf("approvalStatusWord() = %q, want empty", got)
+			}
+			a.slash("/status")
+			if got := noteFact(lastNote(t, a), "approvals"); got != "" {
+				t.Fatalf("/status approvals = %q, want empty", got)
+			}
+		})
+	}
+}

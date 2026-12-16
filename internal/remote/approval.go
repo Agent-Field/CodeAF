@@ -126,11 +126,7 @@ func (a *Agent) SetApprovalPosture(posture string) error {
 	}
 	resolved := a.farResolvedApproval()
 	res := session.ApprovalResolution{Posture: resolved}
-	if strings.ToLower(strings.TrimSpace(posture)) == session.PostureAuto {
-		w := a.c.Welcome()
-		res.Source = w.StandingApprovalSource
-		res.File = w.StandingApprovalFile
-	} else {
+	if strings.ToLower(strings.TrimSpace(posture)) != session.PostureAuto {
 		res.Source = session.ApprovalSourceConversation
 	}
 	a.c.facts.setApproval(revBefore, res)

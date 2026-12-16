@@ -17,7 +17,8 @@ package main
 //     record as the person's steer line. A note that arrives after the turn
 //     has ended starts the turn it asks for, which this run waits out.
 //   - --json: print one machine object at the end instead of the reply:
-//     {ok, stop, answer, model, error, tokens, spend_usd} — the shape `codeaf exec --json` prints,
+//     {ok, stop, answer, model, approval_mode, approval_source, error, spend_usd, tokens} —
+//     the shape `codeaf exec --json` prints, with the active approval posture and source,
 //     so a harness reads either door the same way.
 //
 // None of them changes a run that does not pass it.

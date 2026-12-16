@@ -167,3 +167,50 @@ func TestStandingResolutionReportsProjectProfileAndDefault(t *testing.T) {
 		t.Fatalf("interactive default standing = %+v, want allow from default", got)
 	}
 }
+
+func TestStandingResolutionBrokenProjectFileRespectsGuardian(t *testing.T) {
+	guardianProfile := v3Profile(t, map[string]any{
+		config.KeyToolApprovalMode: "prompt",
+		config.KeyGuardian:         config.GuardianOn,
+	})
+	plainProfile := v3Profile(t, map[string]any{
+		config.KeyToolApprovalMode: "prompt",
+	})
+
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{name: "malformed json", content: `{"tools.approvalMode":`},
+		{name: "unknown mode", content: `{"tools.approvalMode": "bogus"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workspace := t.TempDir()
+			projectFile := config.ProjectConfigPath(workspace)
+			if err := os.MkdirAll(filepath.Dir(projectFile), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(projectFile, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			withGuardian := v3ApprovalGate{workspace: workspace, profileDir: guardianProfile}
+			if got := withGuardian.StandingResolution(); got != (session.ApprovalResolution{
+				Posture: session.PostureGuardian,
+				Source:  session.ApprovalSourceProfile,
+			}) {
+				t.Fatalf("broken project with guardian on = %+v, want guardian from profile", got)
+			}
+			if got := withGuardian.Standing(); got != session.PostureGuardian {
+				t.Fatalf("Standing() = %q, want %q", got, session.PostureGuardian)
+			}
+
+			withoutGuardian := v3ApprovalGate{workspace: workspace, profileDir: plainProfile}
+			if got := withoutGuardian.StandingResolution(); got != (session.ApprovalResolution{
+				Posture: session.PostureAsk,
+			}) {
+				t.Fatalf("broken project without guardian = %+v, want ask with empty source", got)
+			}
+		})
+	}
+}

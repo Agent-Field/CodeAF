@@ -127,7 +127,7 @@ func openChatV3(name string, args []string, pickSession bool) error {
 	// The three live flags of a headless turn (chat_once_live.go).
 	onceEvents := flags.String("events", "", "with --once: copy every line of this conversation's record to this file as it is written")
 	onceSteer := flags.String("steer", "", "with --once: read each line appended to this file as a note into the running turn")
-	onceJSON := flags.Bool("json", false, "with --once: print one machine-readable object {ok, stop, answer, model, error} instead of the reply")
+	onceJSON := flags.Bool("json", false, "with --once: print one machine-readable object {ok, stop, answer, model, approval_mode, approval_source, error, spend_usd, tokens} instead of the reply")
 	// --blinders IS `codeaf chat`'S ALONE: `resume` opens what was already there,
 	// and a conversation reopened without the flag behaves as it always does.
 	blinders := new(bool)

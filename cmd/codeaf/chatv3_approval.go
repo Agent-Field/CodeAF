@@ -119,15 +119,16 @@ func (g *v3ApprovalGate) ProfileReadError() string {
 
 // StandingResolution is the rows as they stand, said in the ladder's words,
 // together with which layer (project, profile or default) answered. An
-// unreadable or malformed profile never allows a project file or guardian to
-// report a permissive posture, matching [v3ApprovalRowsAt]'s enforcement.
+// unreadable profile (a path error on the profile config file) never allows a
+// project file or guardian to report a permissive posture, matching
+// [v3ApprovalRowsAt]'s enforcement.
 func (g *v3ApprovalGate) StandingResolution() session.ApprovalResolution {
-	if _, err := config.ReadProfileApprovalConfig(g.profileDir); err != nil {
+	if g.ProfileReadError() != "" {
 		return session.ApprovalResolution{Posture: session.PostureAsk}
 	}
 	res, err := config.ResolveToolApprovalMode(g.workspace, g.profileDir, g.headless)
 	if err != nil {
-		return session.ApprovalResolution{Posture: session.PostureAsk}
+		res = config.ToolApprovalResolution{Mode: string(approval.ActionPrompt)}
 	}
 	out := session.ApprovalResolution{Source: res.Source}
 	if res.Source == config.ApprovalModeFromProject {
@@ -143,7 +144,7 @@ func (g *v3ApprovalGate) StandingResolution() session.ApprovalResolution {
 	}
 	if config.GuardianEnabledAt(g.profileDir) {
 		out.Posture = session.PostureGuardian
-		if out.Source == session.ApprovalSourceDefault {
+		if out.Source == "" || out.Source == session.ApprovalSourceDefault {
 			out.Source = session.ApprovalSourceProfile
 		}
 		return out

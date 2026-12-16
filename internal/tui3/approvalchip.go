@@ -148,6 +148,7 @@ func (a *app) approvalResolution() session.ApprovalResolution {
 		if posture := dial.ResolvedApprovalPosture(); posture != "" {
 			return session.ApprovalResolution{Posture: posture}
 		}
+		return session.ApprovalResolution{}
 	}
 	switch a.approval {
 	case "allow":
