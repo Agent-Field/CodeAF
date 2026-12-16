@@ -1349,15 +1349,16 @@ var OperatorEnvPins = []string{
 	"CODEAF_MODELS",
 	"CODEAF_REASONING",
 	"CODEAF_EXEC_REASONING",
-	// The three `codeaf exec` walls. They are plumbing rather than settings
-	// for the reason the node budget is: they are the ceilings one headless
-	// invocation runs under, set by the harness that made the call, and the
-	// preference the product actually has an opinion about is the daily rail.
-	// A sheet row offering to persist them would be offering to cap a
-	// conversation nobody is holding.
+	// The three `codeaf exec` walls, and the one `codeaf do` wall. They are
+	// plumbing rather than settings for the reason the node budget is: they are
+	// the ceilings one headless invocation runs under, set by the harness that
+	// made the call, and the preference the product actually has an opinion
+	// about is the daily rail. A sheet row offering to persist them would be
+	// offering to cap a conversation nobody is holding.
 	"CODEAF_EXEC_TURNS",
 	"CODEAF_EXEC_BUDGET",
 	"CODEAF_EXEC_TIMEOUT",
+	"CODEAF_DO_TIMEOUT",
 	// The two walls an UNATTENDED conversation carries its own work on under
 	// (--max-hours / --max-cost, internal/session's principal.go). They are
 	// plumbing for exactly the reason the three above are: they are the ceilings
