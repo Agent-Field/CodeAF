@@ -143,7 +143,13 @@ func runTests(m *testing.M) int {
 	// here: a machine with no indexed roots is a machine somebody has just
 	// installed on, which every layer below already handles.
 	folderRootScan = func() []string { return nil }
-	return m.Run()
+	code := m.Run()
+	// The lab ledger's folder is made once per binary by [labLedger] and is not
+	// under the state root above, so it is removed here and nowhere else.
+	if labLedgerPath != "" {
+		os.RemoveAll(filepath.Dir(labLedgerPath))
+	}
+	return code
 }
 
 // fakeAgent is the scripted session every test here runs against: it answers

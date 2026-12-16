@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 )
 
 // A TEST BINARY NEVER RESOLVES THE STATE ROOT OF WHOEVER RAN IT.
@@ -54,7 +56,7 @@ var inherited = resolve()
 // It is NAMED and not created. Callers under the state root make their own
 // directories, and a root that is only named costs nothing on the runs that
 // never touch it — which is most of them.
-var quarantine = filepath.Join(os.TempDir(), "codeaf-test-home-"+strconv.Itoa(os.Getpid()))
+var quarantine = filepath.Join(os.TempDir(), quarantinePrefix+strconv.Itoa(os.Getpid()))
 
 // InheritedDir is the state root this process was started with, ungated.
 //
@@ -65,3 +67,64 @@ var quarantine = filepath.Join(os.TempDir(), "codeaf-test-home-"+strconv.Itoa(os
 // their real config.json before putting a throwaway home in front of the
 // binary. Anything that is not a guard or a credential read wants [Dir].
 func InheritedDir() string { return inherited }
+
+// sweepQuarantines removes the throwaway roots that earlier test binaries left
+// in root and never removed: a Go package has no exit hook, and most test
+// packages have no TestMain, so a day of test runs left dozens of these folders
+// in the temporary directory of whoever ran them.
+//
+// One entry is kept — keep, this process's own [quarantine] — and so is
+// anything that is not exactly `codeaf-test-home-<digits>`, anything younger
+// than a day (far longer than any test binary runs, and no process-liveness
+// check would read the same on every OS) and anything that is not a real
+// directory: a symlink is left alone and so is its target. Errors are ignored,
+// because another test binary may be removing the same folder at the same
+// moment.
+func sweepQuarantines(root, keep string, now time.Time) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		path := filepath.Join(root, name)
+		if path == keep || !staleQuarantineName(name) {
+			continue
+		}
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsDir() {
+			continue
+		}
+		if now.Sub(info.ModTime()) > quarantineStaleAfter {
+			os.RemoveAll(path)
+		}
+	}
+}
+
+// quarantinePrefix and quarantineStaleAfter say which folder is a throwaway
+// root and how long one has to have been left before the sweep takes it.
+const (
+	quarantinePrefix     = "codeaf-test-home-"
+	quarantineStaleAfter = 24 * time.Hour
+)
+
+// staleQuarantineName reports whether name is spelled like a throwaway root:
+// [quarantinePrefix] and then digits and nothing else.
+func staleQuarantineName(name string) bool {
+	digits, ok := strings.CutPrefix(name, quarantinePrefix)
+	if !ok || digits == "" {
+		return false
+	}
+	for _, r := range digits {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func init() {
+	if underTest {
+		sweepQuarantines(os.TempDir(), quarantine, time.Now())
+	}
+}
