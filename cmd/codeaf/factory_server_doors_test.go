@@ -97,9 +97,19 @@ func TestAServerRunnerStepHandsItsNodeTheJobsDoorsWhenItAsks(t *testing.T) {
 	afGiveAccess(ctx, map[string]string{"git_access": "object", "model_access": "string"}, input)
 	got, ok := input["git_access"].(api.FactoryGitAccess)
 	want := api.FactoryGitAccess{GitURL: "http://codeaf:8787/v1/factory/git/7/github.com/", APIURL: "http://codeaf:8787/v1/factory/github/7",
-		Username: "x-access-token", Password: "cfg_job7", Repo: "acme/api"}
+		Username: "x-access-token", Password: "cfg_job7", Repo: "acme/api",
+		AuthorName: "abir", AuthorEmail: "abir@users.noreply.github.com"}
 	if !ok || got != want {
 		t.Fatalf("git_access = %#v\nwant %#v", input["git_access"], want)
+	}
+
+	// A job with no person commits as codeaf, as the job's own steps do.
+	nobody := factory.Item{ID: 8, Repo: "acme/api"}
+	unpersoned := map[string]any{}
+	afGiveAccess(r.withGitAccess(opened, nobody), map[string]string{"git_access": "object"}, unpersoned)
+	got, ok = unpersoned["git_access"].(api.FactoryGitAccess)
+	if !ok || got.AuthorName != "codeaf" || got.AuthorEmail != "codeaf@users.noreply.github.com" {
+		t.Fatalf("no person: git_access = %#v, want author codeaf <codeaf@users.noreply.github.com>", unpersoned["git_access"])
 	}
 
 	undeclared := map[string]any{}
