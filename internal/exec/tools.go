@@ -52,7 +52,7 @@ import (
 //	       five round-trips into one.
 //
 // commandCeilingSeconds is the most a foreground sh call may ask for, and
-// defaultCommandSeconds is what it runs under when the model names no usable
+// defaultCommandSeconds is what it runs under when the model names no
 // `t`. The ceiling is the chat engine's own: bare.BashCeilingSeconds (which
 // internal/session.BashCeilingSeconds re-exports) is 600, and these must agree.
 // It is typed here rather than imported because bare imports this package
@@ -832,7 +832,7 @@ func (t *Toolbox) Guidelines() []string {
 // rather than by everything that used to sit behind the thing that moved.
 func (t *Toolbox) Definitions() []ai.ToolDefinition {
 	definitions := []ai.ToolDefinition{
-		define("sh", "Run a shell command in the workspace. Use it to read, list, search, and inspect. cmd is one command string (chain with && and pipes), or an array of commands run in order, stopping at the first failure. For INDEPENDENT commands, prefer separate sh calls in the same turn — they run at the same time. For servers, builds over a minute, or watch loops, set bg:true and use the job tool — do not block on them.", map[string]any{
+		define("sh", "Run a shell command in the workspace. Use it to read, list, search, and inspect. cmd is one command string (chain with && and pipes), or an array of commands run in order, stopping at the first failure. For INDEPENDENT commands, prefer separate sh calls in the same turn — they run at the same time. For servers, watch loops, or builds that may outlast t, set bg:true and use the job tool — do not block on them.", map[string]any{
 			"cmd": prop("string", "shell command, or an array of commands run serially"),
 			"t":   prop("integer", "timeout seconds; default "+strconv.Itoa(defaultCommandSeconds)+", at most "+strconv.Itoa(commandCeilingSeconds)+", or 900 with bg"),
 			"bg":  prop("boolean", "start as a background job"),
@@ -1599,7 +1599,8 @@ func (t *Toolbox) sh(ctx context.Context, args map[string]any) Result {
 }
 
 // shTimeoutSeconds is the bound a foreground sh call runs under: the default
-// when the model names no usable `t`, the ceiling when it asks for more. A
+// when the model names no `t`, the ceiling when it asks for more or names zero
+// or less (no limit asked for is the longest one allowed, as it always was). A
 // figure at or under the ceiling is honoured as given. It is a function so a
 // test can prove the bound without waiting minutes for a command to die.
 func shTimeoutSeconds(args map[string]any) int {

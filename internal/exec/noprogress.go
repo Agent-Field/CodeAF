@@ -3,8 +3,6 @@ package exec
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
-	"hash/fnv"
 	"strings"
 	"sync"
 
@@ -59,19 +57,7 @@ import (
 //     itself is caught by the first two signals four and six turns in, long
 //     before a span completes.
 //
-// A FIFTH SIGNAL, TAKEN FROM THE CHAT ENGINE (internal/session/looped.go, "THE
-// SAME ERROR THREE TIMES IN THE TURN"): tool calls that DIFFER from each other
-// keep failing with the SAME error text. The repeat signal above cannot see it,
-// because a call repeated with different arguments is a different call by its
-// own definition; the stagnant signal cannot either, because an error is always
-// new information (see readTurn). Yet it is the shape a real loop takes — the
-// model varies the call and the failure does not move — so it is counted on
-// its own: the third occurrence of one error text, from calls whose signatures
-// differ, fires the conclude directive, and a fourth ends the run through the
-// same no-progress stop. Successful calls empty the count, and so do failures
-// whose text differs.
-//
-// Mutation-free recon spans are advisory only. On any of the other concluding
+// Mutation-free recon spans are advisory only. On any of the other three
 // concluding signals the guard first injects a conclude-now directive — one
 // chance to land the work — and then, if the leaf is still spinning, terminates
 // it with its partial result and a journaled reason. The two-stage exit is the
@@ -115,14 +101,6 @@ const noProgressRepeatCap = 4
 // result is the leaf circling, and the cap fires into a conclude directive
 // rather than a stop.
 const noProgressStagnantCap = 6
-
-// sameErrorRepeatCap is how many occurrences of one error text, each from a
-// call whose signature differs from the one before it, conclude the leaf. The
-// chat engine counts the same signal to the same number (internal/session/
-// looped.go loopRepeats): at three the failure has been established twice
-// already and the third is the model not reading it. A fourth after the
-// conclude directive ends the run.
-const sameErrorRepeatCap = 3
 
 // noProgressReconTurns is how many consecutive tool-calling turns may leave
 // the workspace unchanged before the leaf is asked to produce its result.
@@ -201,14 +179,6 @@ type progressGuard struct {
 	// measures production rather than learning, and the count is advisory only.
 	reconTurns int
 
-	// Signal 5: sameErrors counts each normalised error text seen this run,
-	// and sameErrorLastCall is the signature of the call that last added to
-	// that count. A failure adds to a count only from a call that differs from
-	// the one before it: the same call failing again is the repeat signal's
-	// business, and is left to it. Any successful call empties both maps.
-	sameErrors        map[string]int
-	sameErrorLastCall map[string]string
-
 	// Signal 3: total turns observed.
 	turns int
 
@@ -242,27 +212,7 @@ type progressGuard struct {
 }
 
 func newProgressGuard() *progressGuard {
-	return &progressGuard{
-		seenResults:       map[string]bool{},
-		sameErrors:        map[string]int{},
-		sameErrorLastCall: map[string]string{},
-	}
-}
-
-// errorSignature identifies a failure by its text, the way the chat engine
-// does (internal/session/looped.go errorSignature). Whitespace is folded
-// because the same failure re-run is the same failure however a shell wrapped
-// its lines, and the job report comes off first for the same reason
-// (stripJobReport): it carries an elapsed time, so two identical failures a
-// minute apart would otherwise differ whenever a background job was running.
-// Nothing else is normalised — numbers and paths stay — because that is the
-// original rule, and a looser one here would stop leaves the chat engine lets
-// run. The original is copied rather than imported because internal/session
-// imports this package; the two must stay alike.
-func errorSignature(text string) string {
-	digest := fnv.New64a()
-	_, _ = digest.Write([]byte(strings.Join(strings.Fields(stripJobReport(text)), " ")))
-	return fmt.Sprintf("error:%x", digest.Sum64())
+	return &progressGuard{seenResults: map[string]bool{}}
 }
 
 // readTurn is the half of observe that touches seenResults, and it is its own
@@ -384,21 +334,6 @@ func (g *progressGuard) observe(
 	g.lastCallKey = lastSig
 	g.lastResultKey = lastRes
 
-	// Signal 5: the same error from calls that differ. Each failing result is
-	// keyed by its normalised text; it adds to that key's count only when the
-	// call that produced it has another signature than the one that last did,
-	// so the same call failing twice stays the repeat signal's to judge. One
-	// failure is counted once per turn, however many calls in the turn
-	// returned it. A turn with any successful call empties the counts first,
-	// in the chat engine's own spirit — forward progress is accepted at once —
-	// and so does a turn whose failures are all repeats of the previous call.
-	if anyError {
-		g.countSameErrors(calls, results)
-	} else {
-		g.sameErrors = map[string]int{}
-		g.sameErrorLastCall = map[string]string{}
-	}
-
 	// Signal 2: stagnant turns. A turn that mutated or learned something
 	// resets the counter; a turn that did neither advances it. Errors count
 	// as new information (see above), so a failing leaf never registers as
@@ -439,8 +374,7 @@ func (g *progressGuard) observe(
 	// that re-triggers any signal terminates immediately, because the model
 	// is spinning despite being told to conclude.
 	if g.concluded {
-		if g.repeatCount >= noProgressRepeatCap || g.stagnantTurns >= noProgressStagnantCap ||
-			g.sameErrorCount() > sameErrorRepeatCap {
+		if g.repeatCount >= noProgressRepeatCap || g.stagnantTurns >= noProgressStagnantCap {
 			return progressTerminate
 		}
 		g.concludeRemaining--
@@ -458,10 +392,6 @@ func (g *progressGuard) observe(
 	if g.stagnantTurns >= noProgressStagnantCap {
 		return progressConclude
 	}
-	// Signal 5: the same error from varied calls, at the cap.
-	if g.sameErrorCount() >= sameErrorRepeatCap {
-		return progressConclude
-	}
 	// Signal 3: a turn floor, read against the recent window. Past the floor
 	// a leaf whose window is mostly unproductive is fidgeting — productive
 	// just often enough to dodge the stagnant cap, never enough to finish —
@@ -477,43 +407,6 @@ func (g *progressGuard) observe(
 	}
 
 	return progressContinue
-}
-
-// countSameErrors folds one turn's failing results into the same-error count
-// (signal 5). A failure adds to its key only from a call whose signature
-// differs from the one that last added to it; the same call failing again adds
-// nothing, because the repeat signal owns that case. One key is counted once
-// per turn however many calls returned it.
-func (g *progressGuard) countSameErrors(calls []ai.ToolCall, results []Result) {
-	counted := map[string]bool{}
-	for index, call := range calls {
-		if index >= len(results) || !results[index].IsError {
-			continue
-		}
-		failure := errorSignature(results[index].Content)
-		if counted[failure] {
-			continue
-		}
-		counted[failure] = true
-		signature := callSignature(call)
-		if last, seen := g.sameErrorLastCall[failure]; seen && last == signature {
-			continue
-		}
-		g.sameErrorLastCall[failure] = signature
-		g.sameErrors[failure]++
-	}
-}
-
-// sameErrorCount is the highest occurrence count of any one error text this
-// run, which is the number the cap is read against.
-func (g *progressGuard) sameErrorCount() int {
-	highest := 0
-	for _, count := range g.sameErrors {
-		if count > highest {
-			highest = count
-		}
-	}
-	return highest
 }
 
 // reconNotice is the reminder shown at each complete mutation-free recon span.
@@ -568,10 +461,6 @@ func (g *progressGuard) noProgressReason() string {
 	case g.stagnantTurns >= noProgressStagnantCap:
 		reason.WriteString(itoa(g.stagnantTurns))
 		reason.WriteString(" consecutive turns with no filesystem mutations and no new information")
-	case g.sameErrorCount() >= sameErrorRepeatCap:
-		reason.WriteString("the same error answered ")
-		reason.WriteString(itoa(g.sameErrorCount()))
-		reason.WriteString(" different tool calls")
 	default:
 		reason.WriteString("ran past ")
 		reason.WriteString(itoa(noProgressTurnFloor))

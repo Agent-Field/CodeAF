@@ -1000,7 +1000,8 @@ two-second usage shutdown bound.
 
 `codeaf do` runs under a hard wall, and `-timeout` is where you set it. **Left alone it is
 `15m`.** The flag's own help line is the whole rule: `hard wall, as a duration such as 15m
-or 2h (a bare number is seconds, kept for one release)`.
+or 2h (a bare number is seconds, kept for one release); env CODEAF_DO_TIMEOUT when this is not
+given`.
 
     codeaf do "…" -timeout 5m     five minutes
     codeaf do "…" -timeout 2h     two hours
