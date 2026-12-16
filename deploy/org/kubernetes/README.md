@@ -6,6 +6,35 @@ Terraform installs it on an existing cluster, or creates a guarded GKE cluster f
 explains accounts, spend, HTTPS, backups and the relay. This recipe preserves local disk
 state and singleton boundaries; it does not turn the application into a highly available service.
 
+## What it deploys and what you need
+
+One release in its own namespace (`codeaf-org` by default) runs these pods. The
+[operator guide](../README.md#what-it-runs) describes each one.
+
+- `codeaf`: the organization server. People join it from the WorkAF desktop app.
+- `relay`: the organization's relay, so members' computers can pair and open each other's chats.
+- `agentfield`: the AgentField control plane that routes factory work.
+- `runner-0`: the factory runner, where a job's steps run. Raise `runner.replicas` for more runners.
+- `swe-af` and `pr-af`: the reasoner nodes that build an issue into a pull request and review it.
+- `sessionhost` for hosted chats: off by default ([below](#chart-values)). It needs nodes with Landlock ABI 6
+  (Linux 6.12 or newer, Landlock enabled), which GKE's current node images do not offer. While it is off, members'
+  chats run on their own computers; factory jobs still run on the cluster's runners.
+
+You need:
+
+- **A cluster.** It must enforce NetworkPolicies and provide ReadWriteOnce volumes. GKE is created for you
+  below; on EKS, AKS or another cluster, bring your own.
+- **Runner nodes whose kernel has Landlock**, with user namespaces and mounts allowed. Without them every
+  factory step is refused. The GKE steps below create such a pool; see [Runners and the fence](#runners-and-the-fence).
+- **Two DNS names**, one for the organization and one for its relay.
+- **A model key** (`OPENROUTER_API_KEY`) for factory jobs.
+- **GitHub access:** a GitHub App for sign-in and repositories ([step 5](#your-own-organization-on-gke-step-by-step)),
+  and a `GH_TOKEN` that can read your private repositories, for PR-AF's reviews.
+- **Tools:** Terraform 1.6 or newer (or OpenTofu), kubectl and Helm, plus your cloud's CLI.
+
+A team of a few people runs comfortably on the GKE defaults (one autoscaling e2-standard-4 pool, 1 to 3 nodes) plus
+the runner pool step 3 turns on (e2-standard-4, 1 to 2 nodes). See [GCP costs](#gcp-costs-and-guardrails).
+
 ## Your own organization on GKE, step by step
 
 The short path from an empty Google Cloud project to signing in as the owner. Each step links to the
@@ -39,6 +68,8 @@ refused, and for now so is a project inside a folder. Run every command from the
 3. **Create the cluster.**
    - Copy `terraform.tfvars.example` to `terraform.tfvars` in `gke/cluster`.
    - Set `project_id`, `allowed_organization_id`, `zone` and `owner`.
+   - Set `runner_pool = { enabled = true }`. It adds an Ubuntu node pool only the factory runners use, because
+     GKE's default node image has no Landlock and a runner there refuses every factory step.
    - Optional: `machine_type`, `max_nodes`, and `backup_enabled = true` for daily backups.
    - If your role is Editor rather than Owner, also set `manage_node_iam = false`.
 
@@ -47,7 +78,7 @@ refused, and for now so is a project inside a folder. Run every command from the
    terraform -chdir=deploy/org/kubernetes/terraform/environments/gke/cluster apply
    ```
 
-   It prints `ingress_ips` (two fixed addresses) and `ingress_ip_names`. With `manage_node_iam = false` it
+   It prints `ingress_ips` (two fixed addresses), `ingress_ip_names` and `runner_placement`. With `manage_node_iam = false` it
    also prints `node_iam_grant_command`; a project Owner runs that once so the nodes can write logs and metrics.
 
 4. **Give the two addresses names.**
@@ -60,37 +91,41 @@ refused, and for now so is a project inside a folder. Run every command from the
    - Copy the example tfvars in `gke/app`.
    - Set `cluster_name` and `zone` to match step 3, `public_url` and `relay_url` to the two names, and
      `static_ip_names` to the `ingress_ip_names` output.
-   - Pass the model key without writing it to a file or your shell history.
+   - Put the runners on the runner pool: `overrides.runner` is the `runner_placement` output
+     ([Runners and the fence](#runners-and-the-fence) explains the two `Unconfined` profiles).
+   - Choose a GitHub App ([operator guide](../README.md#github-app)) and set it in the same `overrides`:
+     - **Your own App**, the usual choice for a company. Create it as described in
+       [Advanced setup with your own GitHub App](../README.md#advanced-setup-with-your-own-github-app), install
+       it on your GitHub organization with the repositories the organization may use, and set its App ID and
+       client ID. Its private key is a secret: it goes in the key map below.
+     - **The shared Agent-Field App**, when Agent-Field has given you its client ID, URL slug and display name.
+       Set those three instead (the slug is what turns on shared App mode), and leave out the App ID and private
+       key. A GitHub organization owner installs it and chooses repositories.
+
+   ```hcl
+   overrides = {
+     runner = {
+       nodeSelector    = { "codeaf.dev/pool" = "runner" }
+       tolerations     = [{ key = "codeaf.dev/pool", operator = "Equal", value = "runner", effect = "NoSchedule" }]
+       seccompProfile  = { type = "Unconfined" }
+       appArmorProfile = { type = "Unconfined" }
+     }
+     codeaf = { env = {
+       CODEAF_GITHUB_APP_ID    = "1234567"      # your own App
+       CODEAF_GITHUB_CLIENT_ID = "Iv23li..."
+       # Shared Agent-Field App instead: CODEAF_GITHUB_CLIENT_ID, CODEAF_GITHUB_APP_SLUG, CODEAF_GITHUB_APP_NAME
+     } }
+   }
+   ```
+
+   - Pass the keys without writing them to a file or your shell history: the model key, a `GH_TOKEN` that lets
+     PR-AF clone your private repositories, and your own App's private key (leave that one out with the shared App).
+     Then apply.
 
    ```sh
-   read -rs KEY && export TF_VAR_provider_keys="{OPENROUTER_API_KEY=\"$KEY\"}" && unset KEY
+   read -rs KEY && read -rs GHT && export TF_VAR_provider_keys="{OPENROUTER_API_KEY=\"$KEY\", GH_TOKEN=\"$GHT\", CODEAF_GITHUB_APP_PRIVATE_KEY=\"$(awk '{printf "%s\\n", $0}' app.private-key.pem)\"}" && unset KEY GHT
    terraform -chdir=deploy/org/kubernetes/terraform/environments/gke/app init
    terraform -chdir=deploy/org/kubernetes/terraform/environments/gke/app apply
-   ```
-
-   - For GitHub, use the [shared Agent-Field App](../README.md#github-app). Set its published values in
-     `overrides` before applying. Shared App mode requires `CODEAF_GITHUB_APP_SLUG`. It tells the server to
-     retire earlier all-repository sign-ins at startup. Leave the slug unset for OAuth.
-     A GitHub organization owner installs it and chooses repositories, then the
-     operator claims the codeaf organization with GitHub sign-in through the operator link. There is no App to create or private key to supply.
-
-   ```hcl
-   overrides = { codeaf = { env = {
-     CODEAF_GITHUB_CLIENT_ID = "<client ID>"
-     CODEAF_GITHUB_APP_SLUG  = "<URL slug>"
-     CODEAF_GITHUB_APP_NAME  = "<display name>"
-   } } }
-   ```
-
-   - For the advanced option with your own App, put its App ID and client ID in `overrides` and its private
-     key in the same secret map as the model key.
-
-   ```hcl
-   overrides = { codeaf = { env = { CODEAF_GITHUB_APP_ID = "1234567", CODEAF_GITHUB_CLIENT_ID = "Iv23li..." } } }
-   ```
-
-   ```sh
-   read -rs KEY && export TF_VAR_provider_keys="{OPENROUTER_API_KEY=\"$KEY\", CODEAF_GITHUB_APP_PRIVATE_KEY=\"$(awk '{printf "%s\\n", $0}' app.private-key.pem)\"}" && unset KEY
    ```
 
 6. **Wait for HTTPS.** Google issues each certificate 15 to 60 minutes after its name points at its address.
