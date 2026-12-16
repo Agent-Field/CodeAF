@@ -1,0 +1,53 @@
+# Values for Azure AKS with Azure CNI powered by Cilium, Traefik and cert-manager.
+# Replace org.example.com, relay.example.com, and trustedProxies (your pod CIDR) before installing.
+# Pin tag to a published 12-character commit tag for a deployment you keep.
+# tag: 0123456789ab
+
+# Azure Disk Standard SSD (ReadWriteOnce). Use managed-csi-premium or a custom StorageClass for higher IOPS.
+storageClass: managed-csi
+
+codeaf:
+  publicUrl: https://org.example.com
+  relayUrl: https://relay.example.com
+  # Replace with the pod CIDR where Traefik runs (matches --pod-cidr 192.168.0.0/16 in docs/azure-aks.md).
+  trustedProxies: 192.168.0.0/16
+  # Uncomment one GitHub App block below (for your own App, put CODEAF_GITHUB_APP_PRIVATE_KEY in the Secret):
+  # Your own GitHub App:
+  # env:
+  #   CODEAF_GITHUB_APP_ID: '1234567'
+  #   CODEAF_GITHUB_CLIENT_ID: 'Iv23li...'
+  # Shared Agent-Field GitHub App instead (omit App ID and private key):
+  # env:
+  #   CODEAF_GITHUB_CLIENT_ID: 'Iv23li...'
+  #   CODEAF_GITHUB_APP_SLUG: '...'
+  #   CODEAF_GITHUB_APP_NAME: '...'
+
+relay:
+  env:
+    CODEAF_RELAY_TRUST_PROXY: 'on'
+
+runner:
+  nodeSelector:
+    codeaf.dev/pool: runner
+  tolerations:
+    - key: codeaf.dev/pool
+      operator: Equal
+      value: runner
+      effect: NoSchedule
+  seccompProfile:
+    type: Unconfined
+  appArmorProfile:
+    type: Unconfined
+
+expose:
+  type: ingress
+  ingress:
+    className: traefik
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+  codeaf:
+    host: org.example.com
+    tlsSecret: codeaf-org-tls
+  relay:
+    host: relay.example.com
+    tlsSecret: codeaf-relay-tls

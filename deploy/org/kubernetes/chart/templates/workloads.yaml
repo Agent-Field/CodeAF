@@ -30,7 +30,15 @@
 {{- $env = mergeOverwrite $env $v.env -}}
 {{- end -}}
 {{- if eq $name "codeaf" -}}
-{{- $_ := set $env "CODEAF_PUBLIC_DOMAIN" (trimSuffix "/" (trimPrefix "https://" (trimPrefix "http://" $root.Values.codeaf.publicUrl))) -}}
+{{- $publicURL := $root.Values.codeaf.publicUrl -}}
+{{- if $publicURL -}}
+{{- if not (regexMatch "^https://[^/:?#@\\s]+/?$" $publicURL) -}}
+{{- fail (printf "codeaf.publicUrl must be https://<host> with no port and no path (served on 443); got %q" $publicURL) -}}
+{{- end -}}
+{{- $_ := set $env "CODEAF_PUBLIC_DOMAIN" (trimSuffix "/" (trimPrefix "https://" $publicURL)) -}}
+{{- else -}}
+{{- $_ := set $env "CODEAF_PUBLIC_DOMAIN" "" -}}
+{{- end -}}
 {{- $_ := set $env "CODEAF_ORG_NAME" $v.orgName -}}
 {{- $_ := set $env "CODEAF_ORG_RELAY_URL" $v.relayUrl -}}
 {{- $_ := set $env "CODEAF_TRUSTED_PROXIES" $v.trustedProxies -}}

@@ -35,7 +35,7 @@ module["main"]()
   fi
 }
 run runner-0 control || bad=1
-"$LOCAL_DIR/operator-link.sh" | run codeaf-0 org || bad=1
+KUBE_CONTEXT="${KUBE_CONTEXT:-k3d-codeaf-org}" "$LOCAL_DIR/../scripts/operator-link.sh" | run codeaf-0 org || bad=1
 run runner-0 job || bad=1
 run codeaf-0 relay || bad=1
 # Same relay on-disk checks as compose smoke.sh, without printing log lines or contents.

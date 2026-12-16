@@ -63,9 +63,14 @@ def test():
     for name, spec in policies.items():
         open_rules = [e for e in spec.get('egress', []) if 'to' not in e]
         assert open_rules == [{'ports': dns}], (name, open_rules)
-    for values in ('values.yaml', 'values-local.yaml', 'values-gke.yaml'):
-        subprocess.run(['helm', 'lint', str(ROOT / 'chart'), '-f', str(ROOT / 'chart' / values)], check=True)
-        render('-f', str(ROOT / 'chart' / values))
+    for values in (
+        ROOT / 'chart/values.yaml',
+        ROOT / 'chart/values-local.yaml',
+        ROOT / 'chart/values-gke.yaml',
+        *sorted((ROOT / 'examples').glob('*/values.yaml')),
+    ):
+        subprocess.run(['helm', 'lint', str(ROOT / 'chart'), '-f', str(values)], check=True)
+        render('-f', str(values))
     secret = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), '--set',
                              'runner.env.OPENROUTER_API_KEY=unsafe'], capture_output=True, text=True)
     assert secret.returncode and 'existingSecret' in secret.stderr
@@ -109,11 +114,32 @@ def test():
         assert out.returncode and 'only the runner' in out.stderr, (key, out.stderr)
     for mode in ('none', 'nodePort', 'loadBalancer', 'ingress'):
         render('--set', f'expose.type={mode}')
+    # Per-service tlsSecret overrides expose.ingress.tlsSecret; shared tlsSecret still works alone.
+    shared_tls = {d['metadata']['name']: d['spec']['tls'] for d in render(
+        '--set', 'expose.type=ingress,expose.ingress.tlsSecret=shared-tls')
+        if d and d['kind'] == 'Ingress'}
+    assert shared_tls['codeaf'][0]['secretName'] == 'shared-tls', shared_tls
+    assert shared_tls['relay'][0]['secretName'] == 'shared-tls', shared_tls
+    per_svc_tls = {d['metadata']['name']: d['spec']['tls'] for d in render(
+        '--set', 'expose.type=ingress,expose.ingress.tlsSecret=shared-tls,expose.codeaf.tlsSecret=codeaf-tls,expose.relay.tlsSecret=relay-tls')
+        if d and d['kind'] == 'Ingress'}
+    assert per_svc_tls['codeaf'][0]['secretName'] == 'codeaf-tls', per_svc_tls
+    assert per_svc_tls['relay'][0]['secretName'] == 'relay-tls', per_svc_tls
+    assert per_svc_tls['codeaf'][0]['secretName'] != per_svc_tls['relay'][0]['secretName']
+    # Per-service resources and storageSize validate against values.schema.json and render.
+    sized = {d['metadata']['name']: d for d in render(
+        '--set', 'codeaf.storageSize=20Gi,codeaf.resources.requests.memory=256Mi')
+        if d and d['kind'] == 'StatefulSet'}
+    assert sized['codeaf']['spec']['volumeClaimTemplates'][0]['spec']['resources']['requests']['storage'] == '20Gi'
+    assert sized['codeaf']['spec']['template']['spec']['containers'][0]['resources']['requests']['memory'] == '256Mi'
+    # codeaf.publicUrl must be https://<host> with no port and no path (served on 443).
+    for bad_url in ('https://org.example.com:8443', 'https://org.example.com/path', 'http://org.example.com'):
+        refused('--set', f'codeaf.publicUrl={bad_url}', expect=('publicurl',))
     print('PASS chart: compose environment parity, secrets, storage, identities, fencing, runner placement, policies, refusals and all values')
 
-def refused(*args):
+def refused(*args, expect=('singleton', 'multiinstance')):
     out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), *args], capture_output=True, text=True)
-    assert out.returncode and any(word in out.stderr.lower() for word in ('singleton', 'multiinstance')), out.stderr
+    assert out.returncode and any(word in out.stderr.lower() for word in expect), out.stderr
 
 if __name__ == '__main__':
     test()

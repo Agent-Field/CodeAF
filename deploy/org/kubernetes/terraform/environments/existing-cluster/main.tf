@@ -1,6 +1,29 @@
 variable "kubeconfig_path" { type = string }
 variable "kube_context" { type = string }
-variable "storage_class" { type = string }
+variable "namespace" {
+  description = "Target namespace for the release."
+  type        = string
+  default     = "codeaf-org"
+}
+variable "manage_namespace" {
+  description = "When true, Terraform creates and owns the namespace. Set false if you created it yourself."
+  type        = bool
+  default     = true
+}
+variable "existing_secret_name" {
+  description = "If nonempty, use this pre-created Secret instead of letting Terraform generate one."
+  type        = string
+  default     = ""
+}
+variable "values_files" {
+  description = "Optional list of Helm values file paths (for example my-org-values.yaml), merged before overrides."
+  type        = list(string)
+  default     = []
+}
+variable "storage_class" {
+  type    = string
+  default = ""
+}
 variable "expose" {
   type    = any
   default = { type = "none" }
@@ -40,10 +63,13 @@ provider "helm" {
 }
 provider "random" {}
 module "org" {
-  source            = "../../modules/org-release"
-  values_file       = "${path.module}/../../../chart/values.yaml"
-  provider_keys     = var.provider_keys
-  additional_values = [yamlencode(var.overrides)]
+  source               = "../../modules/org-release"
+  namespace            = var.namespace
+  manage_namespace     = var.manage_namespace
+  existing_secret_name = var.existing_secret_name
+  values_file          = "${path.module}/../../../chart/values.yaml"
+  provider_keys        = var.provider_keys
+  additional_values    = concat([for path in var.values_files : file(pathexpand(path))], [yamlencode(var.overrides)])
   overrides = {
     storageClass = var.storage_class
     expose       = var.expose
