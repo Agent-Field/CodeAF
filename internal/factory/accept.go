@@ -20,11 +20,9 @@ const ChoiceAccept = "accept"
 // record says the manager took it ([AcceptedByManager]).
 const ChoiceAcceptManager = "accept as manager"
 
-// Who took a step as it stands ([StepAcceptance.By]). ONLY THE OWNER'S
-// ACCEPTANCE COUNTS for what comes after: a later guard skipping the accepted
-// check, a claim carried as accepted, a finding taken as it stands. The main
-// agent's lets the run go on and is kept as its own; a record that names
-// nobody (one written before this field) counts as no one's.
+// Who took a step as it stands ([StepAcceptance.By]). The owner's and Auto's
+// acceptances bind later checks, claims and findings. A manager's decision
+// is recorded separately. Older records without an actor confer no acceptance.
 const (
 	AcceptedByOwner   = "owner"
 	AcceptedByManager = "manager"

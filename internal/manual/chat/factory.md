@@ -1234,7 +1234,28 @@ where you see it. When you accept, each check that was still failing is kept
 on the step as accepted, a later step is not stopped by that same failure,
 and the pull request lists what was accepted. When the manager accepts, the
 run goes on, but a later step still counts that failure. A new or different failure still stops
-the job. Plan and Write cannot be accepted, nor can a step that never reported.
+the job. Plan and steps that never reported cannot be accepted.
+
+## when to continue with no change, accept a check or try another round
+
+When Write reports without changing the checkout, **Continue with no change**
+asks you to confirm. The remaining steps still run. If the run ends without
+commits, publishing on a GitHub issue leaves a comment instead of opening a
+pull request. Even in Auto, you decide whether to continue past this stop.
+
+When another round would repeat the same failures on an unchanged checkout,
+or the environment cannot show the outstanding claims, WorkAF can recommend
+acceptance. Read the reason before confirming. You can still retry with
+instructions when you know what would help.
+
+In Auto, when Test, Review or Proof runs out of rounds and is eligible for
+acceptance, the job continues. The pull request records the shortfall as
+“accepted in Auto mode”. A step whose checks could not finish still needs
+attention. You retain the merge decision.
+
+For an Auto job that writes and publishes to GitHub, a warning at the start
+means the runner has no GitHub connection or is using the wrong account.
+The job keeps working. Connect the correct account before publication.
 
 A Test step that ends with failing Go tests has them compared with the job's
 base commit by the factory itself: it runs each failing `go test` on the

@@ -208,8 +208,8 @@ round ran for two hours (or an idle Plan could not finish reporting within its t
   codeaf could not make the report;
 - `write ran out of time without reporting · …`
 - `plan did not finish: <what it said> · …` when it reported that it could not;
-- `write did not finish: the checkout has no change from where the run began · …` when write
-  reported done but changed nothing;
+- `write did not finish: the checkout has no change from where the run began · …` when Write
+  reports without a change. You can confirm **Continue with no change** if none is needed.
 - `test is not proven: 1 of 2 claims shown · …` for a step that runs once;
 - `review is not clean after 3 rounds: 1 finding · …` only for a step that loops;
 - `test is not green after 3 rounds: 2 checks it ran were not confirmed to pass · …` when its
@@ -219,6 +219,17 @@ round ran for two hours (or an idle Plan could not finish reporting within its t
 Rounds are named only for a step that loops. `send it back` is offered only when a finished
 step before this one can take the work back; plan, the first step, never offers it. Try again
 runs the step once more with the words you add; stop the job is the job's own Stop.
+
+## what a step could not check here
+
+A Factory step reports through `stage_result`. A note beginning with
+`Not checked here:` describes a limitation that appears on the pull request.
+The note alone does not stop the job. Proof still reports whether it could
+demonstrate each claim.
+
+For a comparison with the pinned base, run the same check in a separate
+clean worktree at that commit. A check in the base worktree is diagnostic.
+A new failure in the job checkout still counts against the step.
 
 ## a step that reports again — the latest report stands, updated, not cut off after reporting
 
