@@ -1574,10 +1574,13 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			return lp.finishByRule(c, i, name, st)
 		}
 		sameFailedChecks := !factory.IsCIRepairStage(st) && res.VerificationFailureKey != "" && before.Result != nil && res.VerificationFailureKey == before.Result.VerificationFailureKey
+		owedDecision := !factory.IsCIRepairStage(st) && res.NeedsCheckDecision && verificationReason(res) != ""
 		if reason := verificationReason(res); reason != "" {
 			retry := fmt.Sprintf("Verification blocked: %s. Retrying round %d of %d.", reason, round+1, limit)
 			if sameFailedChecks {
 				retry = "The same checks failed on the unchanged checkout. Waiting for your decision."
+			} else if owedDecision {
+				retry = "Verification blocked: " + reason + ". Waiting for your decision."
 			} else if round >= limit {
 				retry = "Verification blocked: " + reason + ". Automatic rounds exhausted; waiting for your decision."
 			}
@@ -1608,7 +1611,7 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 		if round < limit && !sameFailedChecks && verificationReason(res) == "" {
 			stall = lp.rerunStall(c, st, i, round, before, res, startKey)
 		}
-		if round >= limit || sameFailedChecks || stall != "" {
+		if round >= limit || sameFailedChecks || owedDecision || stall != "" {
 			back := false
 			if cur, getErr := lp.r.opts.Store.Get(c.id); getErr == nil && cur.Stream != nil {
 				back = factory.PreviousWork(cur.Stream.Phases, i) >= 0
@@ -1616,6 +1619,8 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			note, why := stepShort(name, st, round, res)
 			if sameFailedChecks {
 				note, why = name+" is waiting because the same checks failed on the unchanged checkout", "see the step results for the failed checks"
+			} else if owedDecision {
+				note, why = name+" is waiting for your decision on unresolved checks", verificationReason(res)
 			}
 			if stall != "" {
 				why = strings.TrimPrefix(why+"; "+stall, "; ")

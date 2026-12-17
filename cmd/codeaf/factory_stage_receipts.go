@@ -616,6 +616,7 @@ type receiptStageDoor struct {
 	session.StageDoor
 	file, dir       string
 	repair          bool
+	ciRepair        bool
 	mu              sync.Mutex
 	last            string
 	repeats         int
@@ -735,10 +736,101 @@ func (d *receiptStageDoor) RejectReport() {
 	}
 }
 func (d *receiptStageDoor) Ask(ctx context.Context, q factory.Asked) (string, error) {
+	if d.halted() {
+		return "nothing was asked and the person saw no question: verification recovery stopped.", nil
+	}
+	if d.requireFresh && !d.repair && !d.ciRepair {
+		if owed := d.owedChecks(); len(owed) > 0 {
+			return d.stopOwedAsk(owed, q), nil
+		}
+	}
 	if door, ok := d.StageDoor.(session.StageAsker); ok {
 		return door.Ask(ctx, q)
 	}
 	return "", errors.New("this stage has nobody to ask")
+}
+
+// owedChecks returns unresolved verification failures that still block this
+// step. Missing journals, live background checks and (until a completion
+// report has been refused) stale-pass reminders are excluded so a step with no
+// failing checks may still ask ordinary questions.
+func (d *receiptStageDoor) owedChecks() []string {
+	if strings.TrimSpace(d.file) == "" {
+		return nil
+	}
+	if _, err := os.Stat(d.file); err != nil {
+		return nil
+	}
+	notes, _, _ := (&stageConversation{file: d.file, dir: d.dir, verification: d}).VerificationEvidence()
+	refused := func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.refused > 0
+	}()
+	running := d.workRunning != nil && d.workRunning()
+	var owed []string
+	for _, note := range notes {
+		debt, ok := strings.CutPrefix(note, verification.FailurePrefix)
+		if !ok {
+			continue
+		}
+		debt = strings.Join(strings.Fields(debt), " ")
+		if debt == "" || strings.HasPrefix(debt, "command journal could not be read:") {
+			continue
+		}
+		if !refused && strings.HasSuffix(debt, "verification is stale or unbound to this checkout; rerun after the last change") {
+			continue
+		}
+		if !refused && running && strings.HasSuffix(debt, "· started; no later measured covering pass") {
+			continue
+		}
+		owed = append(owed, debt)
+	}
+	return owed
+}
+
+// stopOwedAsk prevents a step from offering its own free-text waiver question
+// over owed checks. It ends the round with an honest incomplete result so the
+// factory runs any base comparison and immediately shows its own decision card
+// (Try again / Send back / Accept as is).
+func (d *receiptStageDoor) stopOwedAsk(owed []string, q factory.Asked) string {
+	list := strings.Join(owed, " | ")
+	refusal := "nothing was asked and the person saw no question: a step cannot ask to waive or decide unresolved verification checks (owed: " + list + "). The factory is asking the person directly with its own decision card."
+	reason := "Step asked for a decision while verification checks remain owed: " + list + "."
+	if question := strings.Join(strings.Fields(q.Question), " "); question != "" {
+		reason += " Step question: " + question
+	}
+	stop := func() chan string {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.closed || d.stopped {
+			return nil
+		}
+		d.stopped = true
+		if d.timer != nil {
+			d.timer.Stop()
+			d.timer = nil
+		}
+		if d.stop == nil {
+			d.stop = make(chan string, 1)
+		}
+		if d.StageDoor != nil {
+			d.recoveryFinal = d.StageDoor.Report(context.Background(), factory.StageResult{
+				Done:               false,
+				Exit:               1,
+				Output:             reason,
+				NeedsCheckDecision: true,
+			}) == nil
+		}
+		return d.stop
+	}()
+	if stop != nil {
+		select {
+		case stop <- reason:
+		default:
+		}
+	}
+	return refusal
 }
 
 // These limits apply after a repair claims completion, not while its initial
@@ -798,7 +890,7 @@ func (d *receiptStageDoor) rejectVerification(notes []string, reason string) err
 			owed = append(owed, strings.Join(strings.Fields(debt), " "))
 		}
 	}
-	return fmt.Errorf("repair is incomplete; owed: %s; correct this evidence or report done:false; stops after %d unchanged or %d total refusals", strings.Join(owed, " | "), stageVerificationRejectLimit, stageVerificationReportLimit)
+	return fmt.Errorf("repair is incomplete; owed: %s; correct this evidence or report done:false so the factory can offer the person its own decision (do not call ask to waive a check); stops after %d unchanged or %d total refusals", strings.Join(owed, " | "), stageVerificationRejectLimit, stageVerificationReportLimit)
 }
 
 // countRefusal records one refused completion report with its evidence key and
