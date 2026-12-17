@@ -97,6 +97,10 @@ func (h *Handler) spending(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	if err := h.checkOrgSpendingModels(r.Context(), &body); err != nil {
+		h.fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	clearPhase(w)
 	var alertsRefused error
 	saved, err := h.config.Store.ChangeSpending(func(cur *factory.Spending) error {

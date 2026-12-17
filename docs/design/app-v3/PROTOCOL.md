@@ -908,6 +908,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_key_set` | `in.OrgKeySetParams` | `OrgKey` |
 | `factory.org_key_delete` | `in.OrgKeyParams` | `Empty` |
 | `factory.org_scope` | `in.OrgConn` | `OrgScope` |
+| `factory.org_models` | `in.OrgConn` | `OrgModels` |
 | `factory.my_keys` | `in.OrgConn` | `MyKeys` |
 | `factory.my_key_set` | `in.MyKeySetParams` | `Empty` |
 | `factory.my_key_delete` | `in.MyKeyParams` | `Empty` |
@@ -1923,6 +1924,11 @@ reach: {github?: {connected, login?}, repositories, git_hosts?}, personal_keys: 
 providers}}`. `payer` is `org` when the organization keeps a key for `provider` and `none`
 otherwise; `model` and `effort` are absent on a server that runs no agents; the GitHub
 `login` is named to the operator only, and no key, key tail or setter is ever carried.
+An engine whose hello carries `org_models` answers `factory.org_models` `GET /v1/org/models`
+to the operator of a team organization server: `{provider, models: [{id, name?,
+context_length?, prompt_usd_per_mtok?, completion_usd_per_mtok?}]}` from the organization's
+provider catalog, cached on the server and answering 503 when unavailable. Solo and in-app
+servers leave the route unmounted (404).
 With `org_my_keys`, `factory.my_keys` `GET /v1/hosted/keys` answers the caller's own keys
 as `{keys: [{provider, last4, at, source}]}`, `factory.my_key_set {provider, key}` `PUT
 /v1/hosted/keys/{provider}` keeps one and `factory.my_key_delete {provider}` `DELETE`
