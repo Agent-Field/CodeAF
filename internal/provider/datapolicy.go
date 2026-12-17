@@ -2,6 +2,7 @@ package provider
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -10,16 +11,39 @@ import (
 const dataCollectionDeny = "deny"
 const dataCollectionDenyJSON = `"` + dataCollectionDeny + `"`
 
+type googleDataContextKey struct{}
+
+// WithGoogleData marks a request context as carrying Google user data so
+// openrouter.ai requests require Zero Data Retention endpoints at send time.
+func WithGoogleData(ctx context.Context) context.Context {
+	if ctx == nil || hasGoogleData(ctx) {
+		return ctx
+	}
+	return context.WithValue(ctx, googleDataContextKey{}, true)
+}
+
+func hasGoogleData(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(googleDataContextKey{}) == true
+}
+
 func (cfg Config) deniesDataCollection(base string) bool {
 	return !cfg.Direct && hostIn(base, []string{"openrouter.ai"})
 }
 
 func withDeniedDataCollection(prefs *providerPrefs) *providerPrefs {
+	return withDataPolicy(prefs, false)
+}
+
+func withDataPolicy(prefs *providerPrefs, zdr bool) *providerPrefs {
 	var denied providerPrefs
 	if prefs != nil {
 		denied = *prefs
 	}
 	denied.DataCollection = dataCollectionDeny
+	if zdr {
+		yes := true
+		denied.ZDR = &yes
+	}
 	return &denied
 }
 
@@ -28,12 +52,12 @@ func ensureDataCollectionDeny(body []byte) []byte {
 	if bytes.Contains(body, []byte(`"data_collection":`+dataCollectionDenyJSON)) {
 		return body
 	}
-	return rewriteDataCollection(body, true)
+	return rewriteDataPolicy(body, true, false)
 }
 
-// rewriteDataCollection preserves the other preferences and the numeric values
-// in request bodies, including on a dispatch to a different billing door.
-func rewriteDataCollection(body []byte, deny bool) []byte {
+// rewriteDataPolicy preserves the other preferences and the numeric values in
+// request bodies, including on a dispatch to a different billing door.
+func rewriteDataPolicy(body []byte, deny, zdr bool) []byte {
 	var request map[string]json.RawMessage
 	if err := json.Unmarshal(body, &request); err != nil || request == nil {
 		return body
@@ -49,11 +73,17 @@ func rewriteDataCollection(body []byte, deny bool) []byte {
 			prefs = make(map[string]json.RawMessage)
 		}
 		prefs["data_collection"] = json.RawMessage(dataCollectionDenyJSON)
+		if zdr {
+			prefs["zdr"] = json.RawMessage("true")
+		}
 	} else {
-		if _, present := prefs["data_collection"]; !present {
+		_, hasDC := prefs["data_collection"]
+		_, hasZDR := prefs["zdr"]
+		if !hasDC && !hasZDR {
 			return body
 		}
 		delete(prefs, "data_collection")
+		delete(prefs, "zdr")
 	}
 	if len(prefs) == 0 {
 		delete(request, "provider")

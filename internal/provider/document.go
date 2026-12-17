@@ -169,7 +169,7 @@ func (c *Client) ParseDocument(ctx context.Context, request DocumentRequest) (*D
 	}
 	// Set the policy before marshaling so dispatch can reuse the encoded file.
 	if c.config.deniesDataCollection(c.config.BaseURL) {
-		wire.Provider = withDeniedDataCollection(nil)
+		wire.Provider = withDataPolicy(nil, hasGoogleData(ctx))
 	}
 	body, err := json.Marshal(wire)
 	if err != nil {
