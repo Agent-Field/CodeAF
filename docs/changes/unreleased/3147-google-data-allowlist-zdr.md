@@ -1,6 +1,6 @@
 ---
 kind: changed
-title: Gmail and Calendar data goes only to Claude, GPT or Gemini on OpenRouter, on Zero Data Retention endpoints
+title: Gmail and Calendar data goes only to Claude, GPT or Gemini on OpenRouter, with zero data retention
 pr: 3147
 surface: [chat, engine, app]
 invalidates:
