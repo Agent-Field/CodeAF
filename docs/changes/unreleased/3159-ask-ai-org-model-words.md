@@ -1,6 +1,7 @@
 ---
 kind: fixed
 title: Ask AI on an organization's jobs says plainly when this computer can't run it
+pr: 3159
 surface: [app, factory]
 invalidates:
   - "Was true: Factory > Jobs > Ask AI on an organization's factory always showed an estimate and started a run on the organization's default model, then failed later with an unclear error (or priced a run that could not happen) when this computer offered no provider or none with that model. Is true: when the factory is a team organization and this computer's models.list does not offer the model, both the estimate and the start refuse with conflict: 'Ask AI runs on this computer and is paid with your own model key. This computer doesn't offer <model>, the model this organization uses. Connect a provider that offers it in Settings › Models.' A local or solo factory is never asked and behaves as before."
