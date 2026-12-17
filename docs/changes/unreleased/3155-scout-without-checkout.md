@@ -1,6 +1,7 @@
 ---
 kind: fixed
 title: Look closer and repo reads work on organization servers without local checkouts
+pr: 3155
 surface: [factory]
 invalidates:
   - "Was true: POST /v1/jobs/{id}/scout and GET /v1/repos/{owner}/{repo}/read returned 409 not_cloned whenever the factory server kept no local git checkout (including every organization server pod deployed on Kubernetes). Is true: when no checkout exists on a team server, both routes perform bounded read-only reads straight from GitHub using only the caller's own GitHub access, and refuse callers without GitHub access with github_access."
