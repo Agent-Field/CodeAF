@@ -68,12 +68,11 @@ func TestOrgSpendLedgerByPersonOperatorSeesAllMemberSeesOwn(t *testing.T) {
 	o.do(t, "abir", "GET", "/v1/org/spend/ledger?month=2026-13", -1, nil, 422, nil)
 }
 
-// A NAMED ADMINISTRATOR READS EVERYONE'S MONEY, NOT EVERYONE'S WORK. The
-// operator's rows name the project and the chat, as they always did. A member
-// named an administrator reads every person's rows and amounts, but a row
-// about someone else's private project names neither the project nor the
-// chat, and a chat they may not view in a project they can see is not named
-// either. Their own rows say everything.
+// A NAMED ADMINISTRATOR AND THE OPERATOR READ EVERYONE'S MONEY, NOT EVERYONE'S
+// WORK. Every administrator reads every person's rows and amounts, but a row
+// about someone else's private project names neither the project nor the chat,
+// and a chat they may not view in a project they can see is not named either.
+// Their own rows say everything.
 func TestANamedAdministratorsLedgerNamesOnlyWhatTheyCouldOpen(t *testing.T) {
 	o := newWSOrg(t)
 	if _, err := o.st.SetPersonRole("mia", roleAdmin, "owner", time.Now()); err != nil {
@@ -135,12 +134,83 @@ func TestANamedAdministratorsLedgerNamesOnlyWhatTheyCouldOpen(t *testing.T) {
 		t.Fatalf("the administrator's own row = %+v", row)
 	}
 
-	// The operator's read is the one it always was.
-	operator, _ := read("owner")
-	if row := rowOf(operator, 0.5); row.Project != secret.ID || row.Chat != "ch_secret" {
-		t.Fatalf("the operator's row for the private project = %+v", row)
+	// The operator follows the same rule: non-private projects stay named,
+	// while another person's private projects and unreadable chats are blanked.
+	operator, opBody := read("owner")
+	if row := rowOf(operator, 0.5); row.Project != "" || row.Chat != "" {
+		t.Fatalf("the operator's row for the private project = %+v, want blank project and chat", row)
 	}
-	if row := rowOf(operator, 0.25); row.Project != open.ID || row.Chat != "ch_open" {
-		t.Fatalf("the operator's row for the shared project = %+v", row)
+	if row := rowOf(operator, 0.25); row.Project != open.ID || row.Chat != "" {
+		t.Fatalf("the operator's row for the shared project = %+v, want project and no unreadable chat", row)
+	}
+	for _, leak := range []string{secret.ID, "ch_secret", "ch_open", "Layoff plan"} {
+		if strings.Contains(opBody, leak) {
+			t.Fatalf("the operator's ledger names %q: %s", leak, opBody)
+		}
+	}
+}
+
+// THE OPERATOR READS EVERYONE'S TOTALS, NEVER ANOTHER PERSON'S PRIVATE WORK.
+// In the spend ledger, rows from another member's private project keep their
+// person and amount so totals still add up, while project and chat are blanked.
+// A private chat inside a shared project keeps the shared project id and blanks
+// the chat id; non-private projects stay named.
+func TestOperatorSpendLedgerBlanksPrivateProjectsAndPrivateChats(t *testing.T) {
+	o := newWSOrg(t)
+	var turns []AgentTurn
+	o.serverMode(t, spaceRunner(0.5, &turns))
+
+	secret := o.create(t, "santosh", api.WorkstreamNew{Name: "Layoff plan", Private: true})
+	shared := o.create(t, "santosh", api.WorkstreamNew{Name: "Launch"})
+	plain := o.create(t, "abir", api.WorkstreamNew{Name: "Docs"})
+
+	var privChat api.AgentChat
+	o.do(t, "santosh", "POST", "/v1/workstreams/"+shared.ID+"/chats", -1, api.AgentChatNew{Title: "Private sidebar"}, 201, &privChat)
+
+	o.do(t, "santosh", "POST", "/v1/workstreams/"+secret.ID+"/spend", -1, api.WorkstreamSpendNew{USD: 0.5, Chat: "ch_secret"}, 200, nil)
+	o.do(t, "santosh", "POST", "/v1/workstreams/"+shared.ID+"/spend", -1, api.WorkstreamSpendNew{USD: 0.25, Chat: privChat.ID}, 200, nil)
+	o.do(t, "abir", "POST", "/v1/workstreams/"+plain.ID+"/spend", -1, api.WorkstreamSpendNew{USD: 0.15}, 200, nil)
+
+	w := o.raw(t, "owner", "GET", "/v1/org/spend/ledger", nil)
+	var ledger api.OrgSpendLedger
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &ledger) != nil {
+		t.Fatalf("operator ledger: %d %s", w.Code, w.Body)
+	}
+	body := w.Body.String()
+
+	if !ledger.Everyone || len(ledger.Rows) != 3 || ledger.SpentUSD != 0.90 {
+		t.Fatalf("operator ledger totals = %+v, want 3 rows and $0.90", ledger)
+	}
+	people := map[string]float64{}
+	for _, p := range ledger.People {
+		people[p.Person] = p.USD
+	}
+	if people["santosh"] != 0.75 || people["abir"] != 0.15 {
+		t.Fatalf("operator ledger people = %+v, want santosh=0.75 abir=0.15", ledger.People)
+	}
+	for _, leak := range []string{secret.ID, "ch_secret", "Layoff plan", privChat.ID, "Private sidebar"} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("operator ledger leaked %q: %s", leak, body)
+		}
+	}
+
+	rowOf := func(usd float64) api.OrgSpendRow {
+		t.Helper()
+		for _, row := range ledger.Rows {
+			if row.USD == usd {
+				return row
+			}
+		}
+		t.Fatalf("no row of $%v in %+v", usd, ledger.Rows)
+		return api.OrgSpendRow{}
+	}
+	if row := rowOf(0.5); row.Person != "santosh" || row.Project != "" || row.Chat != "" {
+		t.Fatalf("private project row = %+v, want blank project and chat", row)
+	}
+	if row := rowOf(0.25); row.Person != "santosh" || row.Project != shared.ID || row.Chat != "" {
+		t.Fatalf("private chat in shared project row = %+v, want project %q and blank chat", row, shared.ID)
+	}
+	if row := rowOf(0.15); row.Person != "abir" || row.Project != plain.ID || row.Chat != "" {
+		t.Fatalf("non-private project row = %+v, want project %q", row, plain.ID)
 	}
 }
