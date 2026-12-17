@@ -184,10 +184,15 @@ func goRequirement(c Check) (goScope, bool) {
 	return scope, true
 }
 
-// CoversUnrun accepts only a literal Go test invocation whose scope is covered
-// by a measured pass. Shell setup, substitutions and unknown contexts cannot
-// establish the identity of a check that never ran.
+// CoversUnrun accepts an exact literal pytest invocation or a covering Go
+// test. Shell setup and substitutions cannot establish an unobserved scope.
 func CoversUnrun(command, cwd string, pass Check) bool {
+	if pass.Diagnostic || pass.Problem != "" || pass.Exit == nil || *pass.Exit != 0 || pass.Before.Head == "" || pass.Before != pass.After {
+		return false
+	}
+	if matchesPytest(command, cwd, pass) {
+		return true
+	}
 	args := strings.Fields(command)
 	for i, arg := range args {
 		// Admit whole literal quoted words, including single-quoted regex dollars.
@@ -210,7 +215,7 @@ func CoversUnrun(command, cwd string, pass Check) bool {
 		return false
 	}
 	old, ok := goRequirement(Check{Args: args, Cwd: cwd, Context: CheckContext()})
-	if !ok || pass.Cwd != cwd || pass.Diagnostic || pass.Problem != "" || pass.Exit == nil || *pass.Exit != 0 || pass.Before.Head == "" || pass.Before != pass.After {
+	if !ok || pass.Cwd != cwd {
 		return false
 	}
 	next, ok := goRequirement(pass)

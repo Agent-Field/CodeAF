@@ -262,7 +262,15 @@ func (h *Handler) presentWorkerJob(r *http.Request, j *api.Job) {
 	// An AgentField run's Reject goes to its control plane through the app's
 	// own door (factory.AgentFieldPause), never through this plan revision.
 	afPause := j.NeedsYou != nil && j.NeedsYou.Question != nil && j.NeedsYou.Question.Kind == factory.QKindAgentField
-	j.Can.RejectPlan = j.Can.RejectPlan && (afPause || h.servesPlanRevision())
+	j.Can.RejectPlan = j.Can.RejectPlan && (afPause || h.servesCheckedAnswer())
+	if j.NeedsYou != nil && j.NeedsYou.Question != nil && j.NeedsYou.Question.FromStep == factory.FollowPRStep && j.NeedsYou.Question.Kind == factory.QuestionText {
+		j.Can.Answer = j.Can.Answer && h.servesCheckedAnswer() && (h.mode() == api.FactorySolo || j.AssignedTo != "")
+	}
+	if f := j.FollowUp; f != nil && f.CanRetryReadiness && (!j.Can.Answer || j.NeedsYou == nil) {
+		view := *f
+		view.CanRetryReadiness = false
+		j.FollowUp = &view
+	}
 	j.Can.SpendAnswer = j.Can.SpendAnswer && h.seam.SpendAnswer != nil
 	j.Can.Hold = j.Can.Hold && h.seam.Hold != nil && (j.State != api.StateNeedsYou || h.recoveryPauseAvailable())
 	j.Can.Resume = j.Can.Resume && h.seam.Hold != nil

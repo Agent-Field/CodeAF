@@ -17,7 +17,26 @@ func (b *appBackend) FactoryJobControl(ctx context.Context, p appwire.FactoryJob
 	}
 	host, err := b.localHostOf(p.Factory)
 	if err != nil {
-		return appwire.FactoryJobActed{}, err
+		// A remote readiness review never takes over a local chat. Verify
+		// that the same factory serves this narrow, guarded operation.
+		if p.Mode != "resume_pipeline" || p.Words != "" || p.Expect == nil || p.Expect.Version == nil || p.Expect.State != api.StateNeedsYou {
+			return appwire.FactoryJobActed{}, err
+		}
+		j, readErr := b.FactoryJob(ctx, p.Factory, p.Job)
+		if readErr != nil {
+			return appwire.FactoryJobActed{}, readErr
+		}
+		if j.Version != *p.Expect.Version || j.State != p.Expect.State {
+			return appwire.FactoryJobActed{}, appwire.Errorf(appwire.CodeStale, "The pending decision has changed.")
+		}
+		if !j.Can.Answer || j.FollowUp == nil || !j.FollowUp.CanRetryReadiness {
+			return appwire.FactoryJobActed{}, appwire.Errorf(appwire.CodeConflict, "A readiness review is unavailable for this job.")
+		}
+		return b.jobWrite(ctx, p.Factory, p.Mode, p.Job, "control", struct {
+			Mode           string      `json:"mode"`
+			RetryReadiness bool        `json:"retry_readiness"`
+			Expect         *api.Expect `json:"expect"`
+		}{p.Mode, true, p.Expect})
 	}
 	it, err := host.floor.Get(p.Job)
 	if err != nil {

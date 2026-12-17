@@ -344,7 +344,11 @@ func pressDoor(handler http.Handler, st *store.Store, it factory.Item, action st
 	case factory.DoApprove:
 		return post("approve", api.Approve{Commit: it.HeadCommit}), true
 	case factory.DoAnswer:
-		return post("answer", answerFor(it)), true
+		body := answerFor(it)
+		if factory.FollowDecision(it) {
+			body["question_id"], body["expect"] = api.QuestionID(it), expect
+		}
+		return post("answer", body), true
 	case factory.DoSpendAnswer:
 		return post("spend_answer", api.SpendAnswer{CarryOn: &yes, Expect: &api.Expect{Version: &version}}), true
 	case factory.DoRejectPlan:
@@ -367,7 +371,11 @@ func pressDoor(handler http.Handler, st *store.Store, it factory.Item, action st
 	case factory.DoResume:
 		return post("resume", nil), true
 	case factory.DoResumePipeline:
-		return post("control", map[string]any{"mode": "resume_pipeline"}), true
+		body := map[string]any{"mode": "resume_pipeline"}
+		if factory.FollowDecision(it) {
+			body["expect"] = expect
+		}
+		return post("control", body), true
 	case factory.DoRequestChanges:
 		return post("request_changes", map[string]any{"words": "Show the claim the proof left out."}), true
 	case factory.DoReapprove:

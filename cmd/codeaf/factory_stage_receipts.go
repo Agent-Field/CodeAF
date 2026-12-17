@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -44,7 +45,7 @@ func (c *stageConversation) keepTestCases(cases []factory.TestCase) {
 // VerificationEvidence also identifies the current measured failures. The
 // runner uses the identity to stop repeating work, never to accept a report.
 func (c *stageConversation) VerificationEvidence() ([]string, *factory.TestCounts, string) {
-	if c.verification == nil || !c.verification.requireFresh {
+	if c.verification == nil || (!c.verification.requireFresh && len(c.verification.unmeasured) == 0) {
 		return c.collectExecutionEvidence(false, false, "")
 	}
 	return c.collectExecutionEvidence(true, c.verification.requireAnyCheck, c.verification.baselineCommit)
@@ -137,13 +138,14 @@ func (c *stageConversation) collectExecutionEvidence(fresh, requireAnyCheck bool
 	// What the owner accepted on an earlier step is not held against this one:
 	// the same check failing in the same words. A new or different failure is.
 	accepted := map[string]bool{}
-	if c.verification != nil {
+	if c.verification != nil && !c.verification.repair && len(c.verification.unmeasured) == 0 {
 		for _, a := range c.verification.accepted {
 			accepted[a] = true
 		}
 	}
 	observed := map[string]bool{}
-	observedCall := map[string]bool{}
+	legacy := map[string]int{}
+	legacyCalls := map[string]bool{}
 	callExit := map[string]*int{}
 	callCommand := map[string]string{}
 	checksPerCall := map[string]int{}
@@ -155,18 +157,25 @@ func (c *stageConversation) collectExecutionEvidence(fresh, requireAnyCheck bool
 	checks = verification.Resolve(checks, state, fresh)
 	latest, superseded := verification.RequiredChecks(checks, state, fresh)
 	for _, check := range checks {
-		observed[check.Command] = true
-		callCommand[check.CallID] = check.Command
-		if base != "" && check.CallID != "" {
-			checksPerCall[check.CallID]++
-		}
-		if check.CallID != "" && check.Exit == nil {
-			unmeasuredCall[check.CallID] = true
-		}
-		if check.CallID != "" && check.Exit != nil {
-			observedCall[check.CallID] = true
-			if exit := callExit[check.CallID]; exit == nil || *exit == 0 {
-				callExit[check.CallID] = check.Exit
+		if !check.Inherited {
+			if check.CallID == "" {
+				// Legacy receipts still have a distinct directory per call.
+				// A compound command can have many checks in one directory.
+				call := filepath.Dir(check.ID)
+				if !legacyCalls[call] {
+					legacyCalls[call] = true
+					legacy[check.Command]++
+				}
+			} else {
+				callCommand[check.CallID] = check.Command
+				if base != "" {
+					checksPerCall[check.CallID]++
+				}
+				if check.Exit == nil {
+					unmeasuredCall[check.CallID] = true
+				} else if exit := callExit[check.CallID]; exit == nil || *exit == 0 {
+					callExit[check.CallID] = check.Exit
+				}
 			}
 		}
 		if check.Diagnostic {
@@ -251,7 +260,6 @@ func (c *stageConversation) collectExecutionEvidence(fresh, requireAnyCheck bool
 		sequence++
 		journalOrder[cmd] = sequence
 		callOrder[row.ToolCallID] = sequence
-		commandOccurrences[cmd]++
 		// Setup refusal happens before the shell runs and has no exit receipt.
 		// Keep it even for commands outside the legacy check-name vocabulary.
 		if strings.HasPrefix(row.Content, verification.SetupFailurePrefix) {
@@ -263,6 +271,7 @@ func (c *stageConversation) collectExecutionEvidence(fresh, requireAnyCheck bool
 			}
 			continue
 		}
+		commandOccurrences[cmd]++
 		delete(setupFailures, cmd)
 		if !verification.CheckCommand(cmd) {
 			continue
@@ -272,7 +281,9 @@ func (c *stageConversation) collectExecutionEvidence(fresh, requireAnyCheck bool
 			status, invoked, refused = row.Presentation.Outcome, row.Presentation.Invoked, row.Presentation.Refused
 			started = started || row.Presentation.Process != nil
 		}
-		// A call ID cannot transfer an exit to a different journal command.
+		// Match THIS invocation. An earlier receipt for identical text, even
+		// from a prior transcript with the same tool ID, cannot fill its exit.
+		observed[cmd] = callCommand[row.ToolCallID] == cmd || legacy[cmd] >= commandOccurrences[cmd]
 		measuredExit := callExit[row.ToolCallID]
 		if callCommand[row.ToolCallID] != cmd {
 			measuredExit = nil
@@ -298,11 +309,11 @@ func (c *stageConversation) collectExecutionEvidence(fresh, requireAnyCheck bool
 			ranOutside[cmd] = elsewhere
 		}
 		interrupted := outcome == "refused" || outcome == "cancelled" || outcome == "timed out"
-		if !interrupted && observed[cmd] && (outcome != "started" || observedCall[row.ToolCallID]) && (verification.PresentationOnly(cmd) || (status == "ok" && !started && observedCall[row.ToolCallID])) {
+		if !interrupted && observed[cmd] && (outcome != "started" || measuredExit != nil) && (verification.PresentationOnly(cmd) || (status == "ok" && !started && measuredExit != nil)) {
 			// The pipeline may have failed while its check passed. Keep the
 			// shell receipt honest; only the observed check decides the guard.
 			receipt["scope"] = "shell presentation; check exits recorded separately"
-			if observedCall[row.ToolCallID] {
+			if measuredExit != nil {
 				delete(lastOutcome, cmd)
 			}
 		} else {
@@ -406,7 +417,7 @@ func (c *stageConversation) collectExecutionEvidence(fresh, requireAnyCheck bool
 				if check.CallID == "" && commandOccurrences[check.Command] == 1 {
 					order = journalOrder[check.Command]
 				}
-				if order > journalOrder[command] && (!fresh || check.Fresh(state)) && verification.CoversUnrun(command, c.dir, check) {
+				if !check.Inherited && order > journalOrder[command] && (!fresh || check.Fresh(state)) && verification.CoversUnrun(command, c.dir, check) {
 					covered = true
 					break
 				}
@@ -417,6 +428,23 @@ func (c *stageConversation) collectExecutionEvidence(fresh, requireAnyCheck bool
 		}
 		if outcome == "failed" && !matchedShell[command] && !(verification.PresentationOnly(command) && (corrected[verificationCommand(command)] || superseded[command])) {
 			pending = append(pending, verification.OwedCommand(command))
+		}
+	}
+	// A new Follow PR conversation has a new journal. A clean GitHub check
+	// or a report of "no change" cannot discharge an earlier missing exit.
+	// Match a fresh invocation here. Its actual outcome is judged below.
+	if c.verification != nil {
+		for _, command := range c.verification.unmeasured {
+			found := false
+			for _, check := range latest {
+				if !check.Inherited && check.Fresh(state) && verification.MatchesRecheck(command, c.dir, check) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				pending = append(pending, command+" · completed; no later measured covering pass")
+			}
 		}
 	}
 	keys := make([]string, 0, len(latest))
@@ -640,6 +668,7 @@ type receiptStageDoor struct {
 	stop            chan string
 	workRunning     func() bool
 	requireFresh    bool
+	unmeasured      []string
 	requireAnyCheck bool
 	baselineCommit  string
 	// accepted are the shortfalls the owner accepted on earlier steps, in the
@@ -687,18 +716,11 @@ func (d *receiptStageDoor) Report(ctx context.Context, r factory.StageResult) er
 	if d.repair && r.Done && r.Repair == nil {
 		return errors.New("a completed PR repair needs repair.decision fixed or no_change with evidence; use needs_repair for partial work")
 	}
-	if d.repair && r.Done && r.Repair != nil && r.Repair.Decision == "no_change" {
-		notes, _ := (&stageConversation{file: d.file, dir: d.dir}).ExecutionNotes()
-		for _, note := range notes {
-			if strings.HasPrefix(note, verification.FailurePrefix) {
-				return d.rejectVerification(notes, strings.TrimSpace(strings.TrimPrefix(note, verification.FailurePrefix)))
-			}
-		}
-	}
 	// Ordinary Test/Proof reports need the same live correction door as PR
 	// repairs. Accepting done first would close the conversation and consume
 	// another round before the runner could explain its failing evidence.
-	if d.requireFresh && r.Done && (r.Repair == nil || r.Repair.Decision != "fixed") {
+	noChange := d.repair && r.Repair != nil && r.Repair.Decision == "no_change"
+	if (d.requireFresh || noChange || len(d.unmeasured) != 0) && r.Done && (r.Repair == nil || r.Repair.Decision != "fixed") {
 		notes, _, _ := (&stageConversation{file: d.file, dir: d.dir, verification: d}).VerificationEvidence()
 		for _, note := range notes {
 			if strings.HasPrefix(note, verification.FailurePrefix) {
@@ -710,7 +732,7 @@ func (d *receiptStageDoor) Report(ctx context.Context, r factory.StageResult) er
 		if !r.Done || r.Exit != 0 || r.Findings != 0 {
 			return errors.New("repair is incomplete: fixed requires done, no failing exit and no remaining findings; report needs_repair for partial work")
 		}
-		notes, _ := (&stageConversation{file: d.file, dir: d.dir}).RepairExecutionNotes()
+		notes, _ := (&stageConversation{file: d.file, dir: d.dir, verification: d}).RepairExecutionNotes()
 		for _, note := range notes {
 			if strings.HasPrefix(note, verification.FailurePrefix) {
 				return d.rejectVerification(notes, strings.TrimSpace(strings.TrimPrefix(note, verification.FailurePrefix)))

@@ -16,8 +16,9 @@ import (
 // Resuming reconciles the worktree through the pipeline, never publishes it blindly.
 func (h *Handler) controlJob(w http.ResponseWriter, r *http.Request, it factory.Item) {
 	var body struct {
-		Mode  string `json:"mode"`
-		Words string `json:"words,omitempty"`
+		Mode           string `json:"mode"`
+		RetryReadiness bool   `json:"retry_readiness,omitempty"`
+		Words          string `json:"words,omitempty"`
 		// By is who resumes the pipeline when it is not the person: the job's
 		// main agent deciding a stop (manager_decide.go). It changes only who
 		// the Follow PR round is told asked for it.
@@ -25,6 +26,21 @@ func (h *Handler) controlJob(w http.ResponseWriter, r *http.Request, it factory.
 		Expect *api.Expect `json:"expect,omitempty"`
 	}
 	if !h.decode(w, r, &body, false) || !h.fresh(w, r, it, "control", body.Expect) || !h.owns(w, r, it) {
+		return
+	}
+	// A readiness retry never falls through to the general resume path,
+	// which can withdraw another worker or queue a maintenance round.
+	if body.RetryReadiness || (factory.FollowDecision(it) && !it.Manual && body.Mode == "resume_pipeline") {
+		if body.Mode != "resume_pipeline" || strings.TrimSpace(body.Words) != "" || body.By != "" {
+			h.fail(w, 422, "A readiness retry takes no instructions.")
+			return
+		}
+		unlock, err := h.lockConsent()
+		if h.failed(w, err) {
+			return
+		}
+		defer unlock()
+		h.decideFollow(w, r, it, api.QuestionID(it), "", body.Expect, true)
 		return
 	}
 	if body.Mode == factory.AutonomyAuto || body.Mode == factory.AutonomyManual {
@@ -94,6 +110,9 @@ func (h *Handler) controlJob(w http.ResponseWriter, r *http.Request, it factory.
 		}
 	}
 	err := h.config.Store.Update(it.ID, func(cur *factory.Item) error {
+		if body.Mode == "resume_pipeline" && !cur.Manual && factory.FollowDecision(*cur) {
+			return run.StepControlRefusal("Follow PR needs a decision on the current question.")
+		}
 		if factory.RecoveryPaused(*cur) {
 			return run.StepControlRefusal(factory.DecisionPauseDetail(*cur))
 		}

@@ -1473,6 +1473,17 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			lp.mu.Unlock()
 			continue
 		}
+		// A missing local exit is a measurement gap, not a finding to repair.
+		// Keep the draft and report intact. Only an explicit decision may
+		// authorize more paid work after the in-round corrections ran out.
+		if factory.IsCIRepairStage(st) && factory.MissingCheckResults(res.Notes) > 0 {
+			reason := res.Output
+			if res.Repair != nil && res.Repair.Reason != "" {
+				reason = res.Repair.Reason
+			}
+			lp.parkCI(c, i, reason)
+			return false
+		}
 		if res.ExecutionBlocked != "" {
 			// Waiting/reporting exhausted its in-round recovery, not a code
 			// repair round. The person may retry the same bounded round; passing

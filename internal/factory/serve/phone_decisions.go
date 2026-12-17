@@ -186,27 +186,28 @@ func (h *Handler) applyOrgPhoneDecision(r *http.Request, item phoneops.Decision)
 
 func (h *Handler) phoneJobAction(id int, item phoneops.Decision) (string, any) {
 	var body = map[string]any{}
-	ver, err := h.config.Store.Revision(id)
-	if err == nil {
-		expect := &api.Expect{Version: &ver}
-		if item.Action == "reject_plan" {
-			expect.State = api.StateNeedsYou
-		}
-		body["expect"] = expect
+	it, ver, err := h.config.Store.GetWithRevision(id)
+	if err != nil {
+		return "", nil
 	}
+	expect := &api.Expect{Version: &ver}
+	if item.Action == "reject_plan" {
+		expect.State = api.StateNeedsYou
+	}
+	body["expect"] = expect
 	switch item.Action {
 	case "approve", "reject", "reject_plan", "request_changes":
 		body["words"] = item.Text
 		if item.Action == "approve" {
-			if it, err := h.config.Store.GetSaved(id); err == nil {
-				body["commit"] = phoneJobCommit(it)
-			}
-		}
-	case "merge":
-		if it, err := h.config.Store.GetSaved(id); err == nil {
 			body["commit"] = phoneJobCommit(it)
 		}
+	case "merge":
+		body["commit"] = phoneJobCommit(it)
 	case "answer":
+		if factory.FollowDecision(it) {
+			body["question_id"] = api.QuestionID(it)
+			expect.State = api.StateNeedsYou
+		}
 		body["words"] = item.Text
 		switch item.Option {
 		case "yes":

@@ -287,3 +287,14 @@ func TestBriefVerdictFault(t *testing.T) {
 		}
 	}
 }
+
+func TestBriefDoesNotInventEmptyProofFractions(t *testing.T) {
+	it := briefJob()
+	it.Stream.Phases[4].Result.Claims = nil
+	it.Proof = []Claim{{Text: "saved elsewhere", OK: true, Round: 3}}
+	i := EnsureFollowPR(&it)
+	it.Stream.Phases[i].Result = &StageResult{Output: "passed"}
+	if got := factLine(BriefFacts(it)); strings.Contains(got, "/claims") {
+		t.Fatal(got)
+	}
+}

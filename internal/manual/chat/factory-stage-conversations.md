@@ -930,6 +930,22 @@ A locally checked repair can be pushed while the old remote head is red: fresh C
 must run on the new commit. Publishing clears old CI evidence; current-head green
 checks, complete PR reads and the final review are still required for readiness.
 
+## Why did Follow PR pause for missing Python test results?
+
+Factory records the exit of a supported Bash check called by a literal path,
+including `.venv/bin/python -m pytest` and absolute paths to a virtual environment.
+Keep the interpreter path simple, without spaces or shell expansions. A filter
+such as `-k` is part of the check. Running another selection or another
+interpreter cannot fill in its missing result. A command that only says
+`completed` has no measured pass, even if the worker or GitHub reports success.
+
+After the current round's correction opportunities, missing local results pause
+Follow PR for a decision. For an older wait, give instructions to obtain fresh
+measurements of the named checks on this checkout. Another round can use the
+job budget and Auto may push fixes after the checks pass. The guard compares measured
+results with the original scope. It never runs a saved command on its own.
+The original report remains in the prior conversation.
+
 ## Corrected checks, Cargo discovery and repeated verification rejections
 
 A measured passing rerun of the same check, in the same directory and target

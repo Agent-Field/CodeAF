@@ -423,13 +423,20 @@ func KeepAnswer(it *factory.Item, yes bool, words string, now time.Time) error {
 		return fmt.Errorf("%s is not waiting on you", it.Ref())
 	}
 	follow, question := followAsks(*it), it.Asking.Question
+	if follow {
+		if why := factory.FollowInstructionBlock(*it); why != "" {
+			return StepControlRefusal(why)
+		}
+		if strings.TrimSpace(words) == "" {
+			return StepControlRefusal("Give Follow PR instructions for the next round.")
+		}
+	}
 	word := answeredWord(loopAnswer{yes: yes, words: strings.TrimSpace(words)})
 	if err := keepStored(it, word, now); err != nil {
 		return err
 	}
 	if follow {
-		answerFollow(it, question, word, now)
-		return nil
+		return answerFollow(it, question, word, now)
 	}
 	if it.State == factory.StateRunning && !storedPaused(*it) {
 		it.State = factory.StateQueued
@@ -456,7 +463,7 @@ func followAsks(it factory.Item) bool {
 // question and the answer as what the person asked for. An answer is the
 // person's word for one more round, so a repair count already at its limit
 // gives this one.
-func answerFollow(it *factory.Item, question, answer string, now time.Time) {
+func answerFollow(it *factory.Item, question, answer string, now time.Time) error {
 	f := *it.FollowUp
 	f.State, f.BlockedBy, f.EventKey = "watching", "", ""
 	if f.Limit > 0 && f.Attempt >= f.Limit {
@@ -466,7 +473,10 @@ func answerFollow(it *factory.Item, question, answer string, now time.Time) {
 	it.FollowUp = &f
 	it.Question, it.QKind = "", ""
 	it.State = factory.StateShipped
-	factory.QueueCIFollowUp(it, now)
+	if !factory.QueueCIFollowUp(it, now) || it.State != factory.StateQueued {
+		return StepControlRefusal("Follow PR could not start another round. Refresh the job and check its current status.")
+	}
+	return nil
 }
 
 // DeclineAskFirst is a no to a job that asked before it starts.

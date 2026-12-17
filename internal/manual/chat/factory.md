@@ -1116,6 +1116,27 @@ instructions verifies that work first. Publication rechecks the live PR facts;
 changed code, CI or feedback cannot reuse stale readiness approval. Marking ready
 never grants merge authority, even if the repository has a legacy automatic merge setting.
 
+## Follow PR is waiting for my instructions — the draft, missing check results and cost
+
+A question in Follow PR can mean the last round ended and the job needs
+instructions for a new one. Read the report first. A passing GitHub check
+covers only that check. A worker saying it ran a local test does not supply
+a missing result. The job may still be a draft after all earlier Proof claims
+passed.
+
+**Ask** gives you an explanation without answering the question. To direct
+the work, the job's person can send **Instructions for the next round**.
+That starts another maintenance round on the open pull request, spending
+from the job's budget. Auto may push checked fixes. Manual asks before
+the push. If the question or pull request head changed, read the current
+job before giving instructions.
+
+**Retry readiness** uses **Resume pipeline** without instructions to retry
+an eligible final review. It can spend budget and advance a draft in Auto.
+It does not promise to rerun any particular tests. You cannot waive missing
+Follow PR results by accepting the step. Marking a draft ready does not
+answer the question. A merge always needs separate review and confirmation.
+
 ## Following PR cannot read GitHub checks — token permissions, 403 and rate limits
 
 A token without **Checks: read** cannot read check runs. The job logs one line

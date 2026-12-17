@@ -18,10 +18,9 @@ import (
 //
 //	cd <scratch>/base2 && PYTHONPATH=src <job>/.venv/bin/python -m pytest …
 //
-// A program called by its path is not wrapped, so no check was observed and
-// the shell's exit 1 counted as the step's own failure, three rounds running.
-// The same command opening with a literal `cd` out of the checkout now reads
-// as what it is: a run in another folder.
+// The original bare-name observer missed that invocation, and the shell's
+// exit 1 counted as the step's own failure, three rounds running. A literal
+// cd out of the checkout still identifies old, unobserved calls as diagnostics.
 
 // RanOutside answers the folder a shell command moved to before running
 // anything else, when that folder is outside dir: the command opens with

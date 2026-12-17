@@ -16,6 +16,12 @@ func portableCheckArgs(args []string) []string {
 	if len(args) == 0 || !filepath.IsAbs(args[0]) || !checkWords(args) {
 		return args
 	}
+	// A virtual environment is part of the selected Python check. A pass
+	// from another interpreter must not clear its own failed or missing run.
+	switch filepath.Base(args[0]) {
+	case "python", "python3", "pytest", "pip-audit":
+		return args
+	}
 	out := slices.Clone(args)
 	out[0] = filepath.Base(out[0])
 	return out

@@ -14,7 +14,7 @@ import (
 )
 
 func TestReadinessRoundLandsAtExistingApprovalWithoutChangingCode(t *testing.T) {
-	for _, mode := range []string{"pass", "external head", "unfinished", "no report", "verification retry", "report retry"} {
+	for _, mode := range []string{"pass", "external head", "unfinished", "no report", "verification retry", "report retry", "missing measurements"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := gitRig(t)
 			head := mustGit(t, dir, "rev-parse", "HEAD")
@@ -27,6 +27,15 @@ func TestReadinessRoundLandsAtExistingApprovalWithoutChangingCode(t *testing.T) 
 				r := factory.StageResult{Done: true, Repair: &factory.CIRepairResult{Decision: "no_change", Reason: "Inspected full diff and description; review feedback is addressed", Readiness: &factory.ReadinessReview{Head: head, DiffReviewed: true, DescriptionMatches: true, FeedbackAddressed: true, NoUnfinishedWork: mode != "unfinished"}}}
 				if mode == "no report" || (mode == "report retry" && call == 1) {
 					r.Repair.Readiness = nil
+				}
+				if mode == "missing measurements" {
+					r.Done, r.Exit = false, 1
+					r.Repair.Decision, r.Repair.Reason = "needs_repair", "The two checks look green."
+					r.Notes = []string{
+						"Unresolved verification command failed: .venv/bin/python -m pytest -k first · completed; no later measured covering pass",
+						"Unresolved verification command failed: .venv/bin/python -m pytest -k second · completed; no later measured covering pass",
+					}
+					r.Output = "Verification blocked: " + r.Repair.Reason
 				}
 				if mode == "verification retry" && call == 1 {
 					r.Done, r.Exit = false, 1
@@ -62,12 +71,21 @@ func TestReadinessRoundLandsAtExistingApprovalWithoutChangingCode(t *testing.T) 
 				t.Fatal(err)
 			}
 			want := factory.StateLanded
-			if mode == "unfinished" || mode == "no report" {
+			if mode == "unfinished" || mode == "no report" || mode == "missing measurements" {
 				want = factory.StateNeedsYou
 			}
 			it := g.waitState(id, want)
 			if got := mustGit(t, dir, "rev-parse", "HEAD"); got != head {
 				t.Fatal("audit committed work")
+			}
+			if mode == "missing measurements" {
+				for range 3 {
+					factory.QueueCIFollowUp(&it, time.Now())
+				}
+				if calls.Load() != 1 || it.State != factory.StateNeedsYou || it.FollowUp.Kind != "readiness" || it.FollowUp.BlockedBy != "verification" || factory.FollowMissingChecks(it) != 2 || !it.PullRequest.Draft {
+					t.Fatalf("missing checks escaped their wait or launched a paid repair: %d calls, %s, %+v", calls.Load(), it.State, it.FollowUp)
+				}
+				return
 			}
 			if mode != "unfinished" && mode != "no report" {
 				if !factory.ReadinessPending(it) || it.HeadCommit != head || !strings.Contains(it.FollowUp.Reason, "mark the existing draft PR ready") || len(it.Proof) != 1 {

@@ -228,6 +228,11 @@ func (h *Handler) keepAnswered(it factory.Item, answer factory.Answer) error {
 			if q.Answer != nil || (q.With != "" && q.With != factory.AskedYou) {
 				continue
 			}
+			// Queueing another round replaces the active follow-up. Keep
+			// its original report with the question the person resolved.
+			if factory.FollowDecision(it) && it.FollowUp.Reason != q.Text {
+				q.Why = it.FollowUp.Reason
+			}
 			q.ID, q.State = id, "answered"
 			kept := answer
 			q.Answer = &kept

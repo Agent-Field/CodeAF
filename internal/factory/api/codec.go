@@ -297,6 +297,23 @@ func FromItem(it factory.Item) Job {
 		}
 	}
 	j.NeedsYou = needsYou(it)
+	if factory.FollowDecision(it) {
+		f := *it.FollowUp
+		f.UnverifiedChecks = factory.FollowMissingChecks(it)
+		f.CanRetryReadiness = factory.CanRetryReadiness(it)
+		if f.UnverifiedChecks > 0 {
+			f.BlockedBy = "verification"
+		}
+		j.FollowUp = &f
+		// A saved wait can still point at a manager or carry the old
+		// full report. Recompute the allowed decisions without writing it.
+		if it.Wait != nil && (it.Wait.Action == factory.ActAnswer || it.Wait.Who == factory.WaitMainAgent) {
+			w := factory.WaitOf(it)
+			w.Since = it.Wait.Since
+			j.Wait = &w
+		}
+		j.Offers = factory.OffersOf(it)
+	}
 	j.SpendingLimit = spendingLimit(it)
 	j.Failure = failureOf(it)
 	j.Ask = jobAsk(it)
@@ -321,7 +338,7 @@ func needsYou(it factory.Item) *NeedsYou {
 		return nil
 	}
 	ny := &NeedsYou{Kind: kind, Since: factory.NeedsSince(it), WhoCanAnswer: factory.WhoCanAnswer(kind)}
-	if it.QKind == factory.QKindSpendStopped || it.QKind == factory.QKindAgentField {
+	if it.QKind == factory.QKindSpendStopped || it.QKind == factory.QKindAgentField || factory.FollowDecision(it) {
 		ny.WhoCanAnswer = factory.WhoJobPerson
 	}
 	if who, path := factory.WaitingApproverPath(it); who != "" && factory.JobPersonOnly(kind) {
@@ -424,6 +441,15 @@ func needsQuestion(it factory.Item) *NeedsQuestion {
 	if a := it.Asking; a != nil {
 		q.Pick, q.Why = a.Pick, a.Why
 	}
+	if factory.FollowDecision(it) && it.FollowUp.HeadSHA != "" && it.Question != "" && it.Question == it.FollowUp.Reason {
+		// Older waits used the report as the question and a key without
+		// the head for inbox marks. The write always uses the bound ID.
+		q.ReadID = questionID(it, "")
+	}
+	if factory.FollowDecision(it) && it.FollowUp.BlockedBy != factory.FollowBlockedCheckAccess {
+		q.Text, q.FromStep = factory.FollowPrompt(it), factory.FollowPRStep
+		q.Pick, q.Why = "", factory.FollowInstructionBlock(it)
+	}
 	return q
 }
 
@@ -492,10 +518,18 @@ func itQuestionID(id int) string { return fmt.Sprintf("q%d", id) }
 // The key is what the ask is (its kind, words and stage) and when its wait
 // began, so it holds while the question stays open.
 func QuestionID(it factory.Item) string {
+	if factory.FollowDecision(it) {
+		return questionID(it, it.FollowUp.HeadSHA)
+	}
+	return questionID(it, "")
+}
+
+func questionID(it factory.Item, head string) string {
 	asked := struct {
 		Kind, Text, Stage string
+		Head              string `json:",omitempty"`
 		Asked, Since      time.Time
-	}{Kind: it.QKind, Text: it.Question, Since: it.NeedsAt}
+	}{Kind: it.QKind, Text: it.Question, Since: it.NeedsAt, Head: head}
 	if a := it.Asking; a != nil {
 		asked.Stage, asked.Asked = a.Stage, a.At
 		if asked.Text == "" {

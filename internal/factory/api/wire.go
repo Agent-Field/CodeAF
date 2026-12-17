@@ -1013,7 +1013,9 @@ type NeedsYou struct {
 // who_can_answer is anyone_with_repo or job_person. answered is set once
 // somebody has answered; an open ask leaves it out.
 type NeedsQuestion struct {
-	ID           string   `json:"id"`
+	ID string `json:"id"`
+	// ReadID matches a prior inbox read mark only. Never use it to answer.
+	ReadID       string   `json:"read_id,omitempty"`
 	Kind         string   `json:"kind"`
 	Text         string   `json:"text,omitempty"`
 	Options      []string `json:"options,omitempty"`

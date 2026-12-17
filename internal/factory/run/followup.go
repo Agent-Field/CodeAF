@@ -144,6 +144,7 @@ func (lp *floorLoop) parkCI(c *loopCtl, i int, reason string) {
 	if reason == "" {
 		reason = "The failed CI checks need a scope decision."
 	}
+	var prompt string
 	err := lp.move(c, "", EventWaiting, reason, func(it *factory.Item) error {
 		// A decision arriving during verification owns the job until answered.
 		// A late audit must neither clear it nor replace its reason.
@@ -159,17 +160,23 @@ func (lp *floorLoop) parkCI(c *loopCtl, i int, reason string) {
 			it.FollowUp = &f
 		}
 		it.State = factory.StateNeedsYou
-		it.Question, it.QKind = reason, "scope"
+		it.QKind = "scope"
 		if i >= 0 && i < len(it.Stream.Phases) {
 			setPhaseState(&it.Stream.Phases[i], factory.PhaseWaiting, now)
 			it.Stream.Phases[i].Note = reason
 		}
 		it.Stream.Ended = now
-		loopSay(it, now, "ask", "Follow PR needs your decision: "+reason)
+		prompt = factory.FollowPrompt(*it)
+		it.Question = prompt
+		it.Asking = &factory.Asked{Stage: factory.FollowPRStep, Question: prompt, With: factory.AskedYou, At: now}
+		if factory.FollowMissingChecks(*it) > 0 {
+			it.FollowUp.BlockedBy = "verification"
+		}
+		loopSay(it, now, "ask", prompt)
 		return nil
 	})
 	if err == nil {
-		lp.tell(c.id, "Follow PR needs your decision: "+reason)
+		lp.tell(c.id, prompt)
 	}
 }
 

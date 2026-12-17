@@ -116,6 +116,9 @@ func AutonomyBlockReason(it Item) string {
 		}
 		return strings.TrimSuffix(reason, ".") + ". Resolve the problem, then retry publishing."
 	}
+	if FollowDecision(it) {
+		return "Follow PR paused"
+	}
 	if it.QKind != "" && it.QKind != QKindApprove && it.QKind != "cap" {
 		return it.Question
 	}

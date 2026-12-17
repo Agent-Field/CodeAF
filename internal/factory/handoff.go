@@ -165,7 +165,9 @@ func ManagerStop(it Item) string {
 
 // stopKind is [ManagerStop] for the wait w.
 func stopKind(it Item, w Wait) string {
-	if w.Who != WaitYou || w.PutAway || it.Manual || StoppedByPerson(it) {
+	// Follow PR's question to its person can start paid work. The manager
+	// may neither answer it nor dismiss missing evidence by waiting on GitHub.
+	if w.Who != WaitYou || w.PutAway || it.Manual || StoppedByPerson(it) || FollowDecision(it) {
 		return ""
 	}
 	if st := it.Stall; st != nil && st.GaveUp {
@@ -568,7 +570,7 @@ func ManagerDecisionLine(decision, why string) string {
 // the one stop [WaitOnGitHub] may lift.
 func followStopped(it Item) bool {
 	f, pr := it.FollowUp, it.PullRequest
-	return f != nil && pr != nil && pr.State == PROpen && f.State == "needs_you" && f.BlockedBy != FollowBlockedBudget &&
+	return f != nil && pr != nil && pr.State == PROpen && f.State == "needs_you" && f.BlockedBy != FollowBlockedBudget && !FollowDecision(it) &&
 		!it.Publishing && !publishFailed(it) && it.Failure == nil
 }
 
