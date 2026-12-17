@@ -101,10 +101,11 @@ ARG ORG_DIR
 # The hosted chats run their commands in this same image, and a chat's Linux user is not root, so the tools a
 # project's build and tests need are installed here: make (a project's own targets), nodejs and npm (JavaScript
 # projects, from Debian bookworm like the rest of this line), python3-venv and python3-pip (a Python project's
-# tests run in a virtual environment it makes, since bookworm's system Python takes no pip installs), and Go
-# from the gotoolchain stage.
+# tests run in a virtual environment it makes, since bookworm's system Python takes no pip installs), gcc and
+# libc6-dev (cgo: a Go project that links C, such as SQLite through go-sqlite3, can't build its tests without
+# a C compiler), and Go from the gotoolchain stage.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl git make nodejs npm openssh-client python3 python3-pip python3-venv tini \
+        ca-certificates curl gcc git libc6-dev make nodejs npm openssh-client python3 python3-pip python3-venv tini \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 codeaf \
     && useradd --uid 10001 --gid 10001 --create-home --home-dir /home/codeaf --shell /bin/bash codeaf \
