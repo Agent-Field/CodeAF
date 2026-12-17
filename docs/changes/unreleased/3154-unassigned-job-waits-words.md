@@ -1,6 +1,7 @@
 ---
 kind: fixed
 title: An unassigned queued job on a team organization says it waits for someone to be put on it
+pr: 3154
 surface: [factory]
 invalidates:
   - "An unassigned queued job on a team organization used to show the generic 'Waiting to start' / 'Queued. Waiting for an available runner.' presentation with Jobs at once advice, although no runner there ever takes a job with nobody on it; it now shows waiting_for_assignee ('Waiting for an assignee') saying that nobody is on the job and assigning it starts it."
