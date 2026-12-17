@@ -71,23 +71,29 @@ func (b *appBackend) FactoryRunnerFallback(ctx context.Context, id string, enabl
 	return out, err
 }
 
+// Caller holds runnerMu. Release mu before waiting for the worker or contacting Factory.
+func (h *appFactoryHub) clearRunnerConsent(row appFactoryRow, token string) (*appRegisteredRunner, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if row.Local || token == "" || h.tokenLocked(row.ID) != token {
+		return nil, appwire.Errorf(appwire.CodeSignedOut, "sign in to this Factory")
+	}
+	if err := h.saveFallbackLocked(row.ID, ""); err != nil {
+		return nil, err
+	}
+	return h.registeredRunner, nil
+}
+
 // Clear local consent first. Even if the Factory went offline, the worker
 // stops and cannot return on a later launch. The release retires its old
 // slot credentials immediately instead of waiting for presence to expire.
 func (h *appFactoryHub) disableRunner(ctx context.Context, row appFactoryRow, token, machine string) error {
 	h.runnerMu.Lock()
 	defer h.runnerMu.Unlock()
-	h.mu.Lock()
-	if row.Local || token == "" || h.tokenLocked(row.ID) != token {
-		h.mu.Unlock()
-		return appwire.Errorf(appwire.CodeSignedOut, "sign in to this Factory")
-	}
-	if err := h.saveFallbackLocked(row.ID, ""); err != nil {
-		h.mu.Unlock()
+	active, err := h.clearRunnerConsent(row, token)
+	if err != nil {
 		return err
 	}
-	active := h.registeredRunner
-	h.mu.Unlock()
 	if active != nil && active.factory == row.ID && active.credential == sha256.Sum256([]byte(token)) {
 		active.cancel()
 		select {
