@@ -1,10 +1,12 @@
 package run
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -118,5 +120,87 @@ func TestVerifiedUnchangedWriteTravelsOnlyToAnAdmittingFactory(t *testing.T) {
 		if got := factory.AcceptableStep(stored(*back.Stages[0].Result), 0); got != admitted {
 			t.Errorf("admitted = %t, acceptable after worker report = %t", admitted, got)
 		}
+	}
+}
+
+func TestOnlyThePersonCanContinueWithNoChange(t *testing.T) {
+	job, stored := writeNoneRig(t)
+	measured := unchangedWrite(job.Stage, job, factory.StageResult{Done: true})
+	now := time.Now()
+	for _, held := range []bool{false, true} {
+		it := stored(measured)
+		it.State, it.QKind, it.Question = factory.StateNeedsYou, factory.QKindOutOfAttempts, "Continue with no change?"
+		it.Stream.Phases[0].State = factory.PhaseWaiting
+		if !factory.OffersAccept(it) {
+			t.Fatal("the person has no way to continue")
+		}
+		if err := factory.ManagerDecides(it, factory.DecideAccept); err == nil {
+			t.Error("a manager may confirm continuing with no change")
+		}
+		answer := func(words string) error {
+			if held {
+				return AnswerHeld(&it, true, now, words)
+			}
+			return AnswerUnheld(&it, true, words, now)
+		}
+		if err := answer(factory.ChoiceAcceptManager); err == nil || it.State != factory.StateNeedsYou || it.Stream.Phases[0].Accepted != nil {
+			t.Errorf("held = %t, manager answer = %v, state = %s", held, err, it.State)
+			continue
+		}
+		if err := answer(factory.ChoiceAccept); err != nil {
+			t.Fatal(err)
+		}
+		if got := it.Stream.Phases[0].Accepted; got == nil || got.By != factory.AcceptedByOwner {
+			t.Errorf("held = %t, owner's acceptance = %+v", held, got)
+		}
+	}
+}
+
+func TestCustomUntilDoesNotMakePlanOrWriteAdvisory(t *testing.T) {
+	for _, name := range []string{"plan", "write"} {
+		t.Run(name, func(t *testing.T) {
+			dir := gitRig(t)
+			res := factory.StageResult{Findings: 1, Output: "one finding"}
+			g := newRig(t, map[factory.StageKind]Executor{
+				factory.StageChat: ExecutorFunc(func(context.Context, Job) (factory.StageResult, error) {
+					return res, nil
+				}),
+			}, func(o *Options) { o.RepoDir = func(string) string { return dir } })
+			stage := chat(name)
+			stage.On, stage.Max, stage.Until = true, 1, factory.UntilClean
+			id := g.add("Check the ledger", stage)
+			if err := g.st.Update(id, func(it *factory.Item) error {
+				it.Autonomy, it.Cap = factory.AutonomyAuto, 10
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := g.r.Launch(id); err != nil {
+				t.Fatal(err)
+			}
+			it := g.wait(id, "waiting or finished", func(it factory.Item) bool {
+				return it.State == factory.StateNeedsYou || it.State == factory.StateLanded
+			})
+			if it.State != factory.StateNeedsYou || it.Stream.Phases[0].Accepted != nil {
+				t.Errorf("Auto took %s as it stands", name)
+			} else if name == "write" {
+				if err := g.r.Answer(id, true, factory.ChoiceAcceptManager); err == nil {
+					t.Error("the active runner took a manager's no-change answer")
+				}
+				if !factory.OffersAccept(it) {
+					t.Error("the measured Write was not offered to the person")
+				}
+			}
+
+			// The service must apply the same rule to a worker's completion.
+			server := factory.Item{State: factory.StateRunning, Autonomy: factory.AutonomyAuto, Stages: []factory.Stage{stage}}
+			report := factory.RunReport{Stages: []factory.StageReport{{Name: name, State: factory.PhaseDone, Round: 1, Result: &res}}}
+			if err := ApplyReport(&server, report, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if server.Stream.Phases[0].Accepted != nil || factory.AcceptableStep(server, 0) {
+				t.Error("the custom rule allowed an unverified acceptance")
+			}
+		})
 	}
 }

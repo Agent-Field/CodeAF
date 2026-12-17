@@ -325,25 +325,29 @@ func (d *Desk) restorePublish(doc *document, job int) error {
 		}
 	}
 	if held := find(doc, job); held != nil && held.Merge != "" {
-		it, err := d.store.GetSaved(job)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-		// A disappearing worker may already have sent the request. Never replay
-		// the write, even if the next worker sees the same head.
-		if m := it.Merging; m != nil && (m.State == factory.MergeQueued || m.State == factory.MergeMerging) {
-			return d.store.Update(job, func(cur *factory.Item) error {
-				if cur.Merging != nil && *cur.Merging == *m {
-					cp := *m
-					cp.State, cp.Why = factory.MergeFailed, "The runner disconnected. Check the pull request before confirming a new merge."
-					cur.Merging = &cp
-					cur.State = factory.StateShipped
-					if d.record != nil {
-						_, _ = d.record.Append(context.Background(), record.Event{Kind: record.MergeRefused, Job: job, Handle: m.By, Commit: m.Commit, Detail: m.Target() + " · " + cp.Why})
-					}
+		// The merge report can arrive before the final lease release. Keep
+		// that outcome. A missing report may hide a write, so never replay it.
+		unchanged := errors.New("factory lease: merge already settled")
+		err := d.store.Update(job, func(cur *factory.Item) error {
+			m := cur.Merging
+			if m != nil && m.Commit != held.Merge {
+				return unchanged
+			}
+			if m != nil && (m.State == factory.MergeQueued || m.State == factory.MergeMerging) {
+				cp := *m
+				cp.State, cp.Why = factory.MergeFailed, "The runner disconnected. Check the pull request before confirming a new merge."
+				cur.Merging = &cp
+				if d.record != nil {
+					_, _ = d.record.Append(context.Background(), record.Event{Kind: record.MergeRefused, Job: job, Handle: m.By, Commit: m.Commit, Detail: m.Target() + " · " + cp.Why})
 				}
-				return nil
-			})
+			} else if cur.State != factory.StateRunning {
+				return unchanged
+			}
+			cur.State = factory.StateShipped
+			return nil
+		})
+		if !errors.Is(err, store.ErrNotFound) && !errors.Is(err, unchanged) {
+			return err
 		}
 	}
 	return nil

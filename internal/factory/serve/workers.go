@@ -695,7 +695,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			goto recheck
 		}
 		orgCapErr := h.checkOrgMonthlyCap(0)
-		githubAsks := map[int]bool{}
+		githubAsks := map[int]githubAccessAsk{}
 		accessBlocked, tierBlocked := false, false
 		pullLooks.Add(1)
 		spendBlocked := false
@@ -733,7 +733,7 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 					if !available {
 						accessBlocked = true
 						if accessErr == nil && it.State == factory.StateQueued {
-							githubAsks[it.ID] = true
+							githubAsks[it.ID] = githubAccessAsk{person: person, machine: it.WorktreeMachine}
 						}
 					}
 					return available
@@ -742,8 +742,8 @@ func (h *Handler) pullWorker(w http.ResponseWriter, r *http.Request) {
 			})
 		})
 		h.workers.mu.RUnlock()
-		// A member's job the server runner left for want of its starter's
-		// GitHub access asks the starter, now the pull's locks are let go.
+		// Check personal sessions only after releasing the lease lock.
+		// A concurrent pull may hold the session lock while reserving work.
 		h.askGitHubAccess(githubAsks)
 		if tierBlocked && !h.floorUnchanged() {
 			h.scheduleTierSettlement()

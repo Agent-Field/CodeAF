@@ -3242,7 +3242,7 @@ func (r *Runner) Answer(id int, yes bool, words string) error {
 	if err != nil {
 		return err
 	}
-	if err := followAnswerRefusal(it, yes, words); err != nil {
+	if err := roundAnswerRefusal(it, yes, words); err != nil {
 		return err
 	}
 	if it.State == factory.StateNeedsYou && it.QKind == factory.QKindAskFirst {
@@ -3277,7 +3277,7 @@ func (r *Runner) Answer(id int, yes bool, words string) error {
 	c.pending = ""
 	lp.mu.Unlock()
 	if err := r.opts.Store.Update(id, func(it *factory.Item) error {
-		if err := followAnswerRefusal(*it, yes, words); err != nil {
+		if err := roundAnswerRefusal(*it, yes, words); err != nil {
 			return err
 		}
 		grantAdditionalRound(it, yes, words)

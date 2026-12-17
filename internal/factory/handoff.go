@@ -258,7 +258,11 @@ func decisionsFor(it Item, kind string) []string {
 		}
 		out = append(out, DecideRerun)
 		if OffersAccept(it) {
-			out = append(out, DecideAccept)
+			// Only a person may continue with no change after Write.
+			stage, _ := PhaseStage(it, it.Stream.Phases[it.Stream.Cur])
+			if VerifiesWork(stage) {
+				out = append(out, DecideAccept)
+			}
 		}
 	case StopFailed, StopUnsaved:
 		out = append(out, DecideRerun)

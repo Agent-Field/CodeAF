@@ -136,3 +136,72 @@ func TestBudgetAllowsPublishAnywayAtLifetimeCap(t *testing.T) {
 		t.Fatalf("paid step beside Publish anyway: %v, want withdrawn", err)
 	}
 }
+
+func TestExpiredMergeDoesNotRetryFollowPR(t *testing.T) {
+	for _, outcome := range []string{"unreported", factory.MergeFailed, factory.MergeMerged} {
+		t.Run(outcome, func(t *testing.T) {
+			f := setup(t)
+			head := strings.Repeat("1", 40)
+			review := factory.MergeRun{Confirmed: true, Repo: "acme/api", PR: 25, BaseBranch: "main", By: "owner", State: factory.MergeAsked, Commit: head, At: f.now}
+			it := f.add(t, factory.Item{
+				State: factory.StateShipped, Assignee: review.By, Cap: 2, Autonomy: factory.AutonomyAuto,
+				Stream:   &factory.Stream{Spent: 1, Phases: []factory.Phase{{Name: factory.FollowPRStep, Kind: factory.StageChat, State: factory.PhaseDone, Round: 1}}},
+				FollowUp: &factory.PRFollowUp{Kind: "pr", State: "healthy", HeadSHA: head},
+				Publish:  "pr", HeadCommit: head, Merging: &review,
+				PullRequest: &factory.PullRequest{Number: review.PR, BaseBranch: review.BaseBranch, State: factory.PROpen, HeadSHA: head, Mergeable: factory.MergeableYes, ChecksRead: true, ReviewsRead: true},
+			})
+			if err := lease.NewDoors(f.desk).Merge(it.ID, review); err != nil {
+				t.Fatal(err)
+			}
+			runner := worker("merger", review.By)
+			runner.ReviewedMerge = true
+			held, err := f.desk.Pull(runner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if signals, err := f.desk.Drain(held.ID, held.Worker); err != nil || len(signals) != 1 || signals[0].Verb != lease.SignalMerge {
+				t.Fatalf("merge: %v %v", signals, err)
+			}
+			if outcome != "unreported" {
+				report := &factory.MergeReport{State: outcome, Why: "repository refused"}
+				if outcome == factory.MergeMerged {
+					pr := *it.PullRequest
+					pr.State = factory.PRMerged
+					report.PR = &pr
+				}
+				if err := f.desk.Apply(held.ID, held.Worker, false, false, func(cur *factory.Item) error {
+					return run.ApplyReport(cur, factory.RunReport{Merge: report}, f.now)
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.now = held.ExpiresAt
+			if expired, err := f.desk.Expire(); err != nil || len(expired) != 1 {
+				t.Fatalf("expiry: %v %v", expired, err)
+			}
+			got, err := f.store.GetSaved(it.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if factory.PlanStepRecovery(&got, f.now) || got.Recovery != nil || got.Failure != nil || got.Question != "" {
+				t.Fatalf("merge loss caused a step retry: failure=%+v recovery=%+v", got.Failure, got.Recovery)
+			}
+			if got.FollowUp == nil || got.FollowUp.State != "healthy" || got.Stream.Phases[0].State != factory.PhaseDone || got.Stream.Phases[0].Failure != nil {
+				t.Fatalf("completed Follow PR changed: %+v", got.FollowUp)
+			}
+			if got.State != factory.StateShipped {
+				t.Fatalf("job state after merge expiry: %q", got.State)
+			}
+			if outcome == factory.MergeMerged {
+				if got.Merging != nil || got.PullRequest.State != factory.PRMerged {
+					t.Fatal("successful merge report was lost")
+				}
+			} else if got.Merging == nil || got.Merging.State != factory.MergeFailed || outcome == factory.MergeFailed && got.Merging.Why != "repository refused" {
+				t.Fatalf("lost merge failure: %+v", got.Merging)
+			}
+			if _, err := f.desk.Pull(runner); !errors.Is(err, lease.ErrNoJob) {
+				t.Fatalf("expired merge replayed: %v", err)
+			}
+		})
+	}
+}

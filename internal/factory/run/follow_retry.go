@@ -51,17 +51,6 @@ func unchangedFollowRefusal(it factory.Item, ph factory.Phase) error {
 	return nil
 }
 
-func followAnswerRefusal(it factory.Item, yes bool, words string) error {
-	if it.QKind != factory.QKindOutOfAttempts || factory.OutOfAttemptsChoice(yes, strings.TrimSpace(words)) != factory.ChoiceTryOnceMore || it.Stream == nil {
-		return nil
-	}
-	i := it.Stream.Cur
-	if i < 0 || i >= len(it.Stream.Phases) {
-		return nil
-	}
-	return unchangedFollowRefusal(it, it.Stream.Phases[i])
-}
-
 // A complete assessment can be refused because the checkout changed. Only the
 // worker can reread that checkout, so server answers admit an unpaid recheck.
 func refusedCheckout(r factory.StageResult) *verification.Snapshot {

@@ -56,7 +56,8 @@ func (w *Workdirs) keepOnBranch(it factory.Item, dir string) error {
 	branch := w.ownBranch(it)
 	off := func(why string) error { return OffBranch{Ref: it.Ref(), Branch: branch, Head: head, Why: why} }
 	checkout := func(args ...string) error {
-		if _, err := w.git.Run(dir, append([]string{"checkout", "-q"}, args...)...); err != nil {
+		// A clean status can still hide an ignored file the tip tracks.
+		if _, err := w.git.Run(dir, append([]string{"checkout", "-q", "--no-overwrite-ignore"}, args...)...); err != nil {
 			return off(lastLine(err.Error()))
 		}
 		return nil

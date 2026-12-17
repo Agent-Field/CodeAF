@@ -113,21 +113,16 @@ func AcceptableStep(it Item, i int) bool {
 		return false
 	}
 	r := ph.Result
-	switch strings.TrimSpace(st.Until) {
-	case UntilGreen, UntilNoNewFailures, UntilClean, UntilProven:
-	case "", UntilDone:
+	if strings.EqualFold(strings.TrimSpace(st.Name), "write") {
 		// A WRITE THAT LEFT NO CHANGE CAN GO ON WITH NONE. Until 2026-12-16 its
 		// only answers were another round, which finds the same checkout, or a
 		// stop (factory-playground#1, job 36). Taken as it stands, the steps
 		// after it check that nothing was needed, and a run that changed
 		// nothing ends with a comment on the issue, not a pull request.
-		return strings.EqualFold(strings.TrimSpace(st.Name), "write") && !r.Done &&
-			r.UnchangedWriteBase != "" && r.UnchangedWriteBase == it.ChangeBase &&
+		return !r.Done && r.UnchangedWriteBase != "" && r.UnchangedWriteBase == it.ChangeBase &&
 			(it.Change == nil || len(it.Change.Files) == 0)
-	default:
-		return false
 	}
-	return r.Done || r.Findings > 0 || len(r.Claims) > 0 || len(unresolvedChecks(r.Notes)) > 0
+	return VerifiesWork(st) && (r.Done || r.Findings > 0 || len(r.Claims) > 0 || len(unresolvedChecks(r.Notes)) > 0)
 }
 
 // WriteUnchanged is the first line of a write round that left the checkout
@@ -167,8 +162,13 @@ func RetryCannotHelp(it Item, i int) bool {
 }
 
 // VerifiesWork says a step is judged on what it leaves (until green, no new
-// failures, clean or proven) rather than on doing its ask.
+// failures, clean or proven). A custom rule cannot turn Plan or Write into
+// an advisory check.
 func VerifiesWork(st Stage) bool {
+	switch strings.ToLower(strings.TrimSpace(st.Name)) {
+	case "plan", "write":
+		return false
+	}
 	switch strings.TrimSpace(st.Until) {
 	case UntilGreen, UntilNoNewFailures, UntilClean, UntilProven:
 		return true

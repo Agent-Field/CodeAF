@@ -23,6 +23,27 @@ func (h *Handler) organizationOnlineLocked(limit time.Duration) bool {
 	return false
 }
 
+// A personal runner can use its own GitHub connection. Leave work queued
+// for it even if the organization runner asks first or the computer is busy.
+func (h *Handler) personalFallbackOnline(person, machine string, cutoff time.Time) bool {
+	if h.config.OrganizationRunnersOnly || person == "" {
+		return false
+	}
+	h.workers.mu.RLock()
+	defer h.workers.mu.RUnlock()
+	for _, row := range h.workers.credentials {
+		w := row.Worker
+		if lease.ServerRunner(w) || w.Handle != person || machine != "" && w.Machine != machine ||
+			row.Needs != "" || !row.Last.After(cutoff) || h.workers.machineAsleepLocked(w) {
+			continue
+		}
+		if h.workerSessionLive(row) {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Handler) organizationRunnerState(r *http.Request) string {
 	if h.mode() != api.FactoryTeam || h.machineViewer(r) == "" {
 		return ""

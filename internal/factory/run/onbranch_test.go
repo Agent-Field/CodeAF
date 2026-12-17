@@ -159,3 +159,43 @@ func TestAnIssueRunNeverStartsFromADetachedHEAD(t *testing.T) {
 		t.Fatalf("changeBase = %q; want a refusal", base)
 	}
 }
+
+func TestBranchRecoveryPreservesIgnoredLocalFiles(t *testing.T) {
+	checkout := gitRig(t)
+	w := NewWorkdirs(filepath.Join(t.TempDir(), "work"), ExecGit{})
+	it := wdItem()
+	dir, err := w.For(it, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("local.conf\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, dir, "add", ".gitignore")
+	mustGit(t, dir, "commit", "-q", "-m", "ignore local settings")
+	older := mustGit(t, dir, "rev-parse", "HEAD")
+	file := filepath.Join(dir, "local.conf")
+	if err := os.WriteFile(file, []byte("tracked\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, dir, "add", "-f", "local.conf")
+	mustGit(t, dir, "commit", "-q", "-m", "track settings")
+	mustGit(t, dir, "checkout", "-q", "--detach", older)
+	if err := os.WriteFile(file, []byte("private\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if dirty := mustGit(t, dir, "status", "--porcelain"); dirty != "" {
+		t.Fatalf("the conflicting file must be ignored: %s", dirty)
+	}
+
+	var off OffBranch
+	if _, err := w.For(it, checkout); !errors.As(err, &off) {
+		t.Errorf("recovery should have refused the conflicting checkout: %v", err)
+	}
+	if got, err := os.ReadFile(file); err != nil || string(got) != "private\n" {
+		t.Errorf("recovery replaced the ignored file: %q, %v", got, err)
+	}
+	if got := mustGit(t, dir, "rev-parse", "HEAD"); got != older {
+		t.Errorf("HEAD moved from %s to %s", older, got)
+	}
+}

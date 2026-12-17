@@ -188,13 +188,21 @@ func (h *Handler) runnerGitHubAccess() (map[string]bool, error) {
 	return access, unknown
 }
 
-func (h *Handler) askGitHubAccess(asks map[int]bool) {
-	if h.config.Store == nil {
+type githubAccessAsk struct {
+	person, machine string
+}
+
+func (h *Handler) askGitHubAccess(asks map[int]githubAccessAsk) {
+	if h.config.Store == nil || len(asks) == 0 {
 		return
 	}
-	for id := range asks {
+	cutoff := h.workers.now().Add(-h.runnerOfflineAfter())
+	for id, ask := range asks {
+		if h.personalFallbackOnline(ask.person, ask.machine, cutoff) {
+			continue
+		}
 		_ = h.config.Store.Update(id, func(it *factory.Item) error {
-			if !factory.AskGitHubAccess(it) {
+			if it.Person() != ask.person || it.WorktreeMachine != ask.machine || !factory.AskGitHubAccess(it) {
 				return errGitHubAskStale
 			}
 			return nil

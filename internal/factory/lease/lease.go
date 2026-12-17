@@ -946,8 +946,12 @@ func (d *Desk) expire(doc *document, now time.Time) ([]Lease, error) {
 			kept = append(kept, held)
 			continue
 		}
-		if err := d.queueJob(held.Job, now, held.Machine); err != nil {
-			return nil, fmt.Errorf("factory lease: requeue job %d: %w", held.Job, err)
+		// Losing a merge interrupts no step. The merge outcome is settled
+		// below without recording a failure or retry on completed work.
+		if held.Merge == "" {
+			if err := d.queueJob(held.Job, now, held.Machine); err != nil {
+				return nil, fmt.Errorf("factory lease: requeue job %d: %w", held.Job, err)
+			}
 		}
 		expired = append(expired, held)
 		if err := d.restorePublish(doc, held.Job); err != nil {

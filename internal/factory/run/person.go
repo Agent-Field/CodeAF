@@ -122,6 +122,25 @@ func HoldQueued(it *factory.Item, now time.Time) error {
 	return nil
 }
 
+// roundAnswerRefusal rechecks the answer on the job being updated. An
+// earlier offer to a manager cannot authorize a different step's decision.
+func roundAnswerRefusal(it factory.Item, yes bool, words string) error {
+	if it.QKind != factory.QKindOutOfAttempts {
+		return nil
+	}
+	switch factory.OutOfAttemptsChoice(yes, words) {
+	case factory.ChoiceAccept:
+		if factory.AcceptedByOf(words) == factory.AcceptedByManager {
+			return factory.ManagerDecides(it, factory.DecideAccept)
+		}
+	case factory.ChoiceTryOnceMore:
+		if s := it.Stream; s != nil && s.Cur >= 0 && s.Cur < len(s.Phases) {
+			return unchangedFollowRefusal(it, s.Phases[s.Cur])
+		}
+	}
+	return nil
+}
+
 // AnswerHeld takes the question down from a job a worker holds: the worker's
 // runner hears the answer through the lease and logs it. An approve step is
 // passed (yes) or sent back to wait (no) here, because only a person's door
@@ -134,7 +153,7 @@ func AnswerHeld(it *factory.Item, yes bool, now time.Time, words ...string) erro
 	if len(words) > 0 {
 		answerWords = words[0]
 	}
-	if err := followAnswerRefusal(*it, yes, answerWords); err != nil {
+	if err := roundAnswerRefusal(*it, yes, answerWords); err != nil {
 		return err
 	}
 	if it.State != factory.StateNeedsYou || strings.TrimSpace(it.Question) == "" {
@@ -157,6 +176,9 @@ func AnswerHeld(it *factory.Item, yes bool, now time.Time, words ...string) erro
 	answer := ""
 	if len(words) > 0 {
 		answer = words[0]
+	}
+	if qkind == factory.QKindOutOfAttempts && factory.OutOfAttemptsChoice(yes, answer) == factory.ChoiceAccept && !factory.OffersAccept(*it) {
+		return AcceptRefusal()
 	}
 	grantAdditionalRound(it, yes, answer)
 	it.State = factory.StateRunning
@@ -239,7 +261,7 @@ func AnswerUnheld(it *factory.Item, yes bool, words string, now time.Time) error
 	if err := factory.CheckPersonStop(*it); err != nil {
 		return err
 	}
-	if err := followAnswerRefusal(*it, yes, words); err != nil {
+	if err := roundAnswerRefusal(*it, yes, words); err != nil {
 		return err
 	}
 	if it.QKind == "cap" && factory.IsContinue(yes, words) {
