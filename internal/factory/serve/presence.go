@@ -232,6 +232,7 @@ func (h *Handler) applyPresence(jobs []api.Job) (online, busy int, err error) {
 		presentPinnedComputer(&jobs[i], roster, h.clock())
 		h.presentComputersDown(&jobs[i], registered, h.clock())
 		presentQueuedCapacity(&jobs[i], capacity)
+		h.presentUnassignedWait(&jobs[i])
 		if p := jobs[i].Publishing; p != nil && p.State == "queued" && jobs[i].Desk != nil && jobs[i].Desk.WorktreeMachine != "" {
 			online := false
 			for _, row := range roster {
