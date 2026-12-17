@@ -1,6 +1,7 @@
 ---
 kind: fixed
 title: A factory pull request names paths relative to the repository
+pr: 3161
 surface: [factory]
 ---
 
