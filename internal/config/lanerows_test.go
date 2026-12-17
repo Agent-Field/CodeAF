@@ -7,6 +7,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
@@ -158,5 +159,39 @@ func TestTheLaneInstallerUsesTheResolversEntranceAndNotThePersons(t *testing.T) 
 	})
 	if set != 1 || repin != 0 {
 		t.Fatalf("InstallLaneRows calls SetLanePin %d times and RepinLane %d times; loading the same row must use the resolver's entrance exactly once", set, repin)
+	}
+}
+
+func TestInstallLaneRowsPublishesResponseAttempts(t *testing.T) {
+	preserveLaneRows(t)
+	t.Cleanup(func() { lane.UsePatience(1) })
+	t.Setenv("CODEAF_RESPONSE_ATTEMPTS", "")
+
+	dir := t.TempDir()
+	if err := writeProfileValue(dir, KeyResponseAttempts, 3.0); err != nil {
+		t.Fatal(err)
+	}
+	loadLaneProfile(t, dir)
+	if got, want := lane.RoleTalk.GiveUp(), 3*lane.TurnGiveUp; got != want {
+		t.Fatalf("profile response.attempts=3 gave RoleTalk.GiveUp() = %s, want %s", got, want)
+	}
+
+	t.Setenv("CODEAF_RESPONSE_ATTEMPTS", "2")
+	loadLaneProfile(t, dir)
+	if got, want := lane.RoleTalk.GiveUp(), 2*lane.TurnGiveUp; got != want {
+		t.Fatalf("CODEAF_RESPONSE_ATTEMPTS=2 gave RoleTalk.GiveUp() = %s, want %s", got, want)
+	}
+
+	// A session publishing its own patience later still wins over the installed row.
+	lane.UsePatience(4)
+	if got, want := lane.RoleTalk.GiveUp(), 4*lane.TurnGiveUp; got != want {
+		t.Fatalf("session UsePatience(4) gave RoleTalk.GiveUp() = %s, want %s", got, want)
+	}
+
+	// Loading a profile with no response.attempts resets back to the default (1x).
+	t.Setenv("CODEAF_RESPONSE_ATTEMPTS", "")
+	loadLaneProfile(t, t.TempDir())
+	if got, want := lane.RoleTalk.GiveUp(), lane.TurnGiveUp; got != want {
+		t.Fatalf("default profile gave RoleTalk.GiveUp() = %s, want %s", got, want)
 	}
 }

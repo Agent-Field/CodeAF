@@ -109,6 +109,9 @@ func (h *Handler) stepAct(rerun bool, words, model, from string, revision *int) 
 		h.finish(w, h.recordAction(r, it, verb, name, func() error {
 			doors := lease.NewDoors(h.workers.desk)
 			if rerun {
+				if h.hostedRoute(it) {
+					return doors.StepRerunHostedExpected(it.ID, name, words, model, from, revision)
+				}
 				return doors.StepRerunExpected(it.ID, name, words, model, from, revision)
 			}
 			return doors.StepControl(it.ID, name, false, "")

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -141,5 +143,75 @@ func TestFactorySpendingIsWhatAJobRunsUnder(t *testing.T) {
 	}
 	if f.DefaultBudget != 3 || f.Start.MaxCost != 1 {
 		t.Fatalf("a repository's own figures read budget %v, cap %v", f.DefaultBudget, f.Start.MaxCost)
+	}
+}
+
+// AN ORGANIZATION ADMIN WITHOUT A LOCAL PROVIDER KEY CAN PICK THE ORG'S MODEL:
+// factory.spending_set skips this app's local models.list check for a team
+// organization connection and lets the organization server validate and spell
+// the pick, while a local/solo factory keeps the local check unchanged.
+func TestFactorySpendingSetOrgSkipsLocalModelCheck(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "operator.json"), []byte(`{"login":"alice","claimed_at":"2026-01-01T12:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seam := factory.Seam{GitHub: func(context.Context) (factory.GitHubLink, error) { return factory.GitHubLink{Login: "alice"}, nil }}
+	h := serve.New(seam, serve.Config{
+		Mode:        api.FactoryTeam,
+		AccessToken: testHostToken,
+		TokensPath:  filepath.Join(dir, "tokens.json"),
+		Store:       st,
+		OrgModels: func(ctx context.Context, key string) ([]api.OrgModel, error) {
+			return []api.OrgModel{
+				{ID: "anthropic/claude-sonnet-4.5"},
+				{ID: "deepseek/deepseek-v4.1-flash"},
+			}, nil
+		},
+	})
+	srv := httptest.NewServer(h)
+	t.Cleanup(func() { srv.Close(); h.Close() })
+
+	w := newFactoryWire(t, testFactoryHub(t))
+	// No provider connected on this Mac: local models.list is empty.
+	w.backend.listModels = func() ([]appwire.Model, error) { return []appwire.Model{}, nil }
+	var conn appwire.FactoryConnection
+	w.must("factory.attach", map[string]any{"url": srv.URL, "token": testHostToken}, &conn)
+
+	// Org connection accepts the pick even with no local models, returning the org catalog's spelling.
+	var set struct {
+		DefaultModel string            `json:"default_model"`
+		RepoModels   map[string]string `json:"repo_models"`
+	}
+	w.must("factory.spending_set", map[string]any{
+		"factory":       conn.ID,
+		"default_model": "Anthropic/Claude-Sonnet-4.5",
+		"repo_models":   map[string]string{"acme/api": "DEEPSEEK/DeepSeek-V4.1-Flash"},
+	}, &set)
+	if set.DefaultModel != "anthropic/claude-sonnet-4.5" || set.RepoModels["acme/api"] != "deepseek/deepseek-v4.1-flash" {
+		t.Fatalf("org spending_set answered %+v", set)
+	}
+
+	// An unoffered model is still refused (by the org server, not the local "this engine offers" check).
+	_, code, msg := w.call("factory.spending_set", map[string]any{
+		"factory":       conn.ID,
+		"default_model": "vendor/not-offered",
+	})
+	if code != appwire.CodeBadParams || strings.Contains(msg, "this engine offers") {
+		t.Fatalf("org unknown model = %q %q, want bad_params from org server", code, msg)
+	}
+
+	// Local/solo factory still refuses with the local models.list check when no provider is connected.
+	soloWire, soloID, _ := spendingWire(t)
+	soloWire.backend.listModels = func() ([]appwire.Model, error) { return []appwire.Model{}, nil }
+	_, code, msg = soloWire.call("factory.spending_set", map[string]any{
+		"factory":       soloID,
+		"default_model": "anthropic/claude-sonnet-4.5",
+	})
+	if code != appwire.CodeBadParams || !strings.Contains(msg, "not a model this engine offers") {
+		t.Fatalf("solo unknown model = %q %q, want local engine refusal", code, msg)
 	}
 }

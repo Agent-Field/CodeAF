@@ -124,6 +124,9 @@ func (a *Agent) newChildAgent(config Config) (*Agent, error) {
 	if config.actorDID == "" && config.taskID == 0 {
 		config.actorDID = a.config.actorDID
 	}
+	if a.config.unwatched() {
+		config.Headless = true
+	}
 	config.knowledgeReadVault = a.Knowledge()
 	client, account, pool, managed, err := a.childClient(config)
 	if err != nil {
@@ -2827,6 +2830,11 @@ type sessionCompleter struct {
 	cacheKey string
 	// patient marks this agent's calls as a task child's: see above.
 	patient bool
+	// unwatched marks an unwatched session (factory step or headless launch) and
+	// its non-interactive children: calls keep their role and routing inputs,
+	// while their give-up deadline stretches to the unattended floor and
+	// sole-road rate limits are waited out ([provider.WithUnwatched]).
+	unwatched bool
 	// pacing is who to tell while one of those calls is parked, and nil for
 	// every conversation and every agent nobody is drawing a card for.
 	pacing func(bool)
@@ -2839,7 +2847,9 @@ func (f sessionCompleter) CompleteWithMessages(ctx context.Context, messages []a
 	if !bringsOwnLineage(ctx) {
 		ctx = provider.WithCacheKey(ctx, f.cacheKey)
 	}
-	if f.patient {
+	if f.unwatched {
+		ctx = provider.WithUnwatched(ctx)
+	} else if f.patient {
 		ctx = provider.WithPatientRateLimits(ctx)
 	}
 	if f.pacing != nil {

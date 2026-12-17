@@ -115,7 +115,15 @@ func (h *Handler) queuedChatHandoff(w http.ResponseWriter, r *http.Request, body
 		h.fail(w, http.StatusConflict, words)
 		return
 	}
-	draft.ModelQuote = &factory.JobModelQuote{ID: token, USD: draft.Cap, BeforeUSD: factory.JobLifetimeSpent(draft)}
+	// On a hosted route (including when the organization's registered runner is
+	// momentarily asleep, offline, or misconfigured), the model door enforces
+	// draft.Cap, so omit the direct provider quote that server runners cannot run.
+	route, refusal := h.jobRetryRoute(draft)
+	hosted := (route.hosted && refusal == "") ||
+		(refusal != "" && refusal != bothRunnersRefusalWords && h.hostedProof(draft))
+	if !hosted || draft.Cap <= 0 {
+		draft.ModelQuote = &factory.JobModelQuote{ID: token, USD: draft.Cap, BeforeUSD: factory.JobLifetimeSpent(draft)}
+	}
 	var made factory.Item
 	if home.ID == "" {
 		clearPhase(w)

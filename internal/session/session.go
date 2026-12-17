@@ -2151,6 +2151,9 @@ type Config struct {
 	MediaModel func(modality string) string
 	// MediaGoogleSafe records the route of the fixed media client at construction.
 	MediaGoogleSafe bool
+	// MediaRoute records the fixed media client's resolved source so Google-data
+	// checks judge each media model against the route it will actually use.
+	MediaRoute modelsource.Connected
 	// MediaAdmission optionally keeps connected generation capabilities explainable
 	// when no safe default exists. It is evaluated for the actual invocation.
 	MediaAdmission func(modality, word string) MediaAdmission
@@ -2863,6 +2866,12 @@ type Config struct {
 	// a task keeps its own assignment. --once and every worker door leave it
 	// unset, keeping the unattended [Steward] exactly as it was.
 	Interactive bool
+
+	// Headless marks an explicit non-interactive single-run conversation (such
+	// as `codeaf chat --once`, direct or through an engine). Kept separate from
+	// !Interactive so zero-value configs and watched server conversations still
+	// keep their watched give-up while headless runs get unwatched patience.
+	Headless bool
 
 	// OneModel is the door's `--one-model` promise kept where it can actually be
 	// kept: EVERY TEXT CALL THIS SESSION MAKES RIDES THE CONVERSATION'S MODEL,

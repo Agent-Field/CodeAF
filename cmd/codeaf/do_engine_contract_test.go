@@ -32,12 +32,20 @@ import (
 // in the store and answers `holds` to the review check, which is a run that
 // ends done. Every reply costs usd dollars, so a spending bound can see it.
 func finishingSeat(usd float64) *beltSeat {
+	return finishingSeatWithCache(usd, 0)
+}
+
+// finishingSeatWithCache is finishingSeat whose every reply also reports that
+// the provider served cached of its 100 prompt tokens from the prompt cache.
+// cached is 0 for a seat that reports no cache split at all.
+func finishingSeatWithCache(usd float64, cached int) *beltSeat {
 	costed := func(reply *ai.Response) *ai.Response {
 		if usd > 0 {
 			cost := usd
 			reply.Usage.Cost = &cost
 			reply.Usage.PromptTokens = 100
 			reply.Usage.CompletionTokens = 20
+			reply.Usage.CacheReadInputTokens = cached
 		}
 		return reply
 	}

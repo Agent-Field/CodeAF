@@ -783,6 +783,11 @@ A variable that pins a ` + "`/settings`" + ` row wins over that row.
                        --token-budget and --max-turns. A flag that was typed
                        always wins; these exist so a harness can set the walls
                        once for a campaign instead of on every call.
+  CODEAF_DO_TIMEOUT    ` + "`codeaf do`" + ` only: hard wall when --timeout is not
+                       passed, as a duration or a bare number of seconds; unset,
+                       it is 15m. A typed --timeout always wins. Read exactly
+                       like CODEAF_EXEC_TIMEOUT, for a harness that sets the
+                       wall once for a campaign instead of on every call.
   CODEAF_EXIT_CODES    ` + legacyExitCodesHelp + `
   CODEAF_MAX_DEPTH     2   how many levels of decomposition
   CODEAF_NODE_BUDGET   ` + strconv.Itoa(config.DefaultNodeBudget) + `  hard ceiling on total steps

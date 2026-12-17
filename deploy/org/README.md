@@ -21,10 +21,12 @@ walkthrough for running one yourself.
 
 ## Kubernetes and Terraform
 
-For isolated pods on a local k3d cluster, GKE, or an existing cluster on another cloud,
-use [the Kubernetes operator guide](kubernetes/README.md). It installs the published
-images with one Helm chart through Terraform, starts locally with the scripted model,
-and keeps cloud creation separate from application installation.
+For isolated pods on any Kubernetes cluster, start with [the Kubernetes guide](kubernetes/README.md).
+One Helm chart installs the published images on an existing cluster with plain Helm, Terraform, or
+raw YAML ([install on any cluster](kubernetes/docs/install.md)), with provider guides for
+[Amazon EKS](kubernetes/docs/aws-eks.md), [Azure AKS](kubernetes/docs/azure-aks.md),
+[Google GKE](kubernetes/docs/google-gke.md) (two-stage Terraform), and a keyless
+[local k3d trial](kubernetes/docs/local.md).
 
 ## What it runs
 
@@ -212,10 +214,17 @@ file added to it, which was not tried here. Port 443 on the host must be free. `
 
 ## GitHub App
 
-Use the shared Agent-Field GitHub App. There is no App to create or private key to manage.
+The organization signs people in and reads repositories through a GitHub App. There are two ways:
+
+- **The shared Agent-Field GitHub App**, when Agent-Field has given you its client ID, URL slug and display name.
+  There is no App to create or private key to manage. The steps follow.
+- **Your own GitHub App**, the usual choice for a company that wants its own bot identity and settings, or has no
+  shared App values: see [Advanced setup with your own GitHub App](#advanced-setup-with-your-own-github-app).
+
+For the shared App:
 
 1. Set `CODEAF_GITHUB_CLIENT_ID`, `CODEAF_GITHUB_APP_SLUG` and `CODEAF_GITHUB_APP_NAME` in the server's
-   `.env` to the published client ID, URL slug and display name. Leave the App ID, key and host token empty.
+   `.env` to the client ID, URL slug and display name Agent-Field gave you. Leave the App ID, key and host token empty.
    The slug is required for shared App mode. It tells the server at startup to retire earlier all-repository
    sign-ins. Without it, migration waits for a verified GitHub App sign-in. Leave it unset for OAuth.
    Restart with `docker compose up -d codeaf`.
@@ -1148,6 +1157,9 @@ What it leaves for you:
   a name and an HTTPS proxy ("Trying it on one machine"); a real deployment serves HTTPS on a name.
 - GitHub sign-in (`CODEAF_GITHUB_CLIENT_ID`, through the shared or your own App, see "GitHub App") and invitation mail
   (`CODEAF_SMTP_URL`) are optional; username and password is the default way in.
+  The Afi source variables (`CODEAF_AFI_SOURCE_KEY`, `CODEAF_AFI_REDIRECT_ORIGIN`, `CODEAF_AFI_GOOGLE_CLIENT_ID`,
+  `CODEAF_AFI_GOOGLE_CLIENT_SECRET`, `CODEAF_AFI_SLACK_CLIENT_ID` and `CODEAF_AFI_SLACK_CLIENT_SECRET`) are optional too; without
+  them Afi's Gmail, Calendar and Slack sources say the organization has not set them up.
 - `scripts/serve.sh` writes the organization server's host config from the environment on every start, so a setting with
   no variable here, such as `loopback_trust` (always off for this team server; see "Claim the organization"), cannot be
   changed in this stack, and a hand edit of the file is replaced.

@@ -1,0 +1,59 @@
+# Values for Amazon EKS with the AWS Load Balancer Controller and an ACM certificate.
+# Replace org.example.com, relay.example.com, trustedProxies (your VPC or ALB subnet CIDRs),
+# and the ACM certificate ARN before installing.
+# Pin tag to a published 12-character commit tag for a deployment you keep.
+# tag: 0123456789ab
+
+storageClass: gp3
+
+codeaf:
+  publicUrl: https://org.example.com
+  relayUrl: https://relay.example.com
+  # Replace with your VPC CIDR (or the CIDRs of the subnets attached to the ALB).
+  trustedProxies: 10.0.0.0/16
+  # Uncomment one GitHub App block below (for your own App, put CODEAF_GITHUB_APP_PRIVATE_KEY in the Secret):
+  # Your own GitHub App:
+  # env:
+  #   CODEAF_GITHUB_APP_ID: '1234567'
+  #   CODEAF_GITHUB_CLIENT_ID: 'Iv23li...'
+  # Shared Agent-Field GitHub App instead (omit App ID and private key):
+  # env:
+  #   CODEAF_GITHUB_CLIENT_ID: 'Iv23li...'
+  #   CODEAF_GITHUB_APP_SLUG: '...'
+  #   CODEAF_GITHUB_APP_NAME: '...'
+
+relay:
+  env:
+    CODEAF_RELAY_TRUST_PROXY: 'on'
+
+runner:
+  nodeSelector:
+    codeaf.dev/pool: runner
+  tolerations:
+    - key: codeaf.dev/pool
+      operator: Equal
+      value: runner
+      effect: NoSchedule
+  seccompProfile:
+    type: Unconfined
+  appArmorProfile:
+    type: Unconfined
+
+expose:
+  type: ingress
+  ingress:
+    className: alb
+    # Putting group.name and exclusive ALB annotations here applies them identically
+    # to both the codeaf and relay Ingresses so they share one ALB.
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:REGION:123456789012:certificate/00000000-0000-0000-0000-000000000000
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: '443'
+      alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=3600
+      alb.ingress.kubernetes.io/group.name: codeaf
+  codeaf:
+    host: org.example.com
+  relay:
+    host: relay.example.com

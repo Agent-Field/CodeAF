@@ -458,8 +458,12 @@ func (r *automationRunner) Judge(ctx context.Context, item automation.Automation
 	var response *ai.Response
 	var model string
 	for _, candidate := range models {
-		if err := judgeAdmission(cfg, sight, candidate); err != nil {
-			return automation.Judgment{}, err
+		if admitErr := judgeAdmission(cfg, sight, candidate); admitErr != nil {
+			if isGoogleRouteRefusal(admitErr) {
+				err = admitErr
+				continue
+			}
+			return automation.Judgment{}, admitErr
 		}
 		var client Completer
 		client, model, err = r.judgeClient(cfg, candidate)
@@ -478,6 +482,10 @@ func (r *automationRunner) Judge(ctx context.Context, item automation.Automation
 		}
 		break
 	}
+	return automationJudgeOutcome(callCtx, item, model, response, err)
+}
+
+func automationJudgeOutcome(callCtx context.Context, item automation.Automation, model string, response *ai.Response, err error) (automation.Judgment, error) {
 	if err != nil && (response == nil || provider.QuoteBudgetFrom(callCtx) == nil) {
 		return automation.Judgment{}, err
 	}

@@ -62,12 +62,70 @@ func (h *Handler) SetCanvasDocAccess(f CanvasDocAccess) {
 // docService is the handler's documents: the store, opened on first use, and
 // the hub.
 type docService struct {
-	mu     sync.Mutex
-	store  *docs.Store
-	err    error
-	closed bool
-	hub    *docs.Hub
-	canvas CanvasDocAccess
+	mu      sync.Mutex
+	store   *docs.Store
+	err     error
+	closed  bool
+	hub     *docs.Hub
+	canvas  CanvasDocAccess
+	streams map[string]map[chan struct{}]struct{}
+}
+
+// watchDocPerson registers an open document stream under handle so removing
+// that person ends the stream at once instead of waiting on docRecheck.
+func (h *Handler) watchDocPerson(handle string) (<-chan struct{}, func()) {
+	who := factory.NormalizeHandle(handle)
+	if who == "" {
+		return nil, func() {}
+	}
+	stop := make(chan struct{})
+	h.docs.mu.Lock()
+	if h.docs.streams == nil {
+		h.docs.streams = map[string]map[chan struct{}]struct{}{}
+	}
+	if h.docs.streams[who] == nil {
+		h.docs.streams[who] = map[chan struct{}]struct{}{}
+	}
+	h.docs.streams[who][stop] = struct{}{}
+	h.docs.mu.Unlock()
+	return stop, func() {
+		h.docs.mu.Lock()
+		defer h.docs.mu.Unlock()
+		if set := h.docs.streams[who]; set != nil {
+			delete(set, stop)
+			if len(set) == 0 {
+				delete(h.docs.streams, who)
+			}
+		}
+	}
+}
+
+// closePersonDocs ends every open document stream held by handle.
+func (h *Handler) closePersonDocs(handle string) {
+	who := factory.NormalizeHandle(handle)
+	if who == "" {
+		return
+	}
+	h.docs.mu.Lock()
+	set := h.docs.streams[who]
+	delete(h.docs.streams, who)
+	h.docs.mu.Unlock()
+	for stop := range set {
+		close(stop)
+	}
+}
+
+// docStreamAllowed rechecks that the stream's caller still holds a live
+// sign-in and view access to d.
+func (h *Handler) docStreamAllowed(r *http.Request, d docRef) bool {
+	found, view, _, _, err := h.docAccess(r, d)
+	if err != nil || !found || !view {
+		return false
+	}
+	if state, ok := r.Context().Value(authErrorKey{}).(*authErrorState); ok && state.err != nil {
+		return false
+	}
+	return true
 }
 
 func (h *Handler) docStore() (*docs.Store, error) {
@@ -546,6 +604,15 @@ func (h *Handler) docEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	who, _ := h.callerHandle(r)
+	revoked, unwatch := h.watchDocPerson(who)
+	defer unwatch()
+	if !h.docStreamAllowed(r, d) {
+		if !h.authFailed(w, r) {
+			h.fail(w, http.StatusNotFound, "document not found")
+		}
+		return
+	}
 	since, ok := h.docSince(w, r)
 	if !ok {
 		return
@@ -595,15 +662,14 @@ func (h *Handler) docEvents(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-revoked:
+			return
 		case <-keepalive.C:
 			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
 				return
 			}
 		case <-recheck.C:
-			if found, view, _, _, err := h.docAccess(r, d); err != nil || !found || !view {
-				return
-			}
-			if state, ok := r.Context().Value(authErrorKey{}).(*authErrorState); ok && state.err != nil {
+			if !h.docStreamAllowed(r, d) {
 				return
 			}
 			h.docs.hub.Sweep()
@@ -622,11 +688,17 @@ func (h *Handler) docEvents(w http.ResponseWriter, r *http.Request) {
 				if e.Update.Seq <= last {
 					continue
 				}
+				if !h.docStreamAllowed(r, d) {
+					return
+				}
 				if !sendDocEvent(w, api.EventDocUpdate, strconv.FormatInt(e.Update.Seq, 10), api.DocUpdateEvent{Doc: d.id, DocUpdate: docUpdateWire(*e.Update)}) {
 					return
 				}
 				last = e.Update.Seq
 			case docs.KindAwareness:
+				if !h.docStreamAllowed(r, d) {
+					return
+				}
 				if !sendDocEvent(w, api.EventDocAwareness, "", api.DocAwarenessEvent{Doc: d.id, DocAware: docAwareWire(*e.Aware)}) {
 					return
 				}

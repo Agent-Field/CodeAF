@@ -49,7 +49,7 @@ spec:
     {{- if or (has $name (list "codeaf" "swe-af" "pr-af" "sessionhost")) $runnerInternet }}
     {{- if $runnerInternet }}
     # Runners fetch packages (Go modules, npm, PyPI, crates) and run a job's tests, which may need the internet.
-    # Allowlists and traffic logs belong in the cloud provider's firewall on the runner node pool (README).
+    # Allowlists and traffic logs belong in the cloud provider's firewall on the runner node pool (docs/security.md).
     {{- end }}
     - to:
         - ipBlock:
@@ -68,6 +68,25 @@ spec:
       {{- else }}
       ports: [{protocol: TCP, port: 443}, {protocol: TCP, port: 80}, {protocol: TCP, port: 22}, {protocol: TCP, port: 9418}]
       {{- end }}
+    {{- end }}
+    {{- if and (eq $name "codeaf") $root.Values.networkPolicy.smtpPorts }}
+    # Outbound mail for invitations (SMTP submission 587 STARTTLS / 465 TLS); networkPolicy.smtpPorts: [] closes it.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+              {{- with $root.Values.networkPolicy.extraPrivateCidrs }}
+              {{- toYaml . | nindent 14 }}
+              {{- end }}
+      ports:
+        {{- range $root.Values.networkPolicy.smtpPorts }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
     {{- end }}
 {{- end }}
 {{- end }}

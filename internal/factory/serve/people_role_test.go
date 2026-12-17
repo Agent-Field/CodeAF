@@ -89,3 +89,25 @@ func TestOrganizationMemberRolesHaveOneAdministratorWritePath(t *testing.T) {
 		t.Fatalf("an invented role was accepted: %d %s", code, body)
 	}
 }
+
+// The refusal comes before the lookup: a member who is not an administrator
+// gets the same 403 for any well-formed handle, so the route cannot tell them
+// which handles are in the organization. The owner, who may ask, still gets
+// 404 for an unknown handle.
+func TestOrganizationMemberRoleRefusesNonAdministratorsBeforeLookingUpTheHandle(t *testing.T) {
+	o := newWSOrg(t)
+	status := func(who, path string) (int, string) {
+		t.Helper()
+		w := identityRequest(o.h, "PUT", path, `{"role":"admin"}`, o.tokens[who], nil)
+		return w.Code, w.Body.String()
+	}
+	if code, body := status("santosh", "/v1/people/nosuchuser99/role"); code != 403 || !strings.Contains(body, "only a signed-in administrator") {
+		t.Fatalf("a member on an unknown handle: %d %s; want 403 only a signed-in administrator", code, body)
+	}
+	if code, _ := status("owner", "/v1/people/nosuchuser99/role"); code != 404 {
+		t.Fatalf("the owner on an unknown handle: %d; want 404", code)
+	}
+	if code, body := status("santosh", "/v1/people/mia/role"); code != 403 || !strings.Contains(body, "only a signed-in administrator") {
+		t.Fatalf("a member on a known handle: %d %s; want 403 only a signed-in administrator", code, body)
+	}
+}

@@ -40,7 +40,7 @@ work done.
 | `--db path` | a private temp store, deleted on exit | Work in this durable store instead. This is how state survives across runs. |
 | `--keep` | off | Keep the private store instead of deleting it; the path is printed to stderr. |
 | `--continue id` | none | Carry on a kept run (one that did not finish, or was kept with `--keep`): `id` is the part of the `record kept at` folder name after `codeaf-do-`, an unambiguous start of it, or the folder path. Words after it are this round's finding; the assignment is unchanged. Works in `--dir`. Run engine only. |
-| `--timeout D` | `15m` | Hard wall, as a duration with a unit: `5m`, `2h`, `90s`. A bare number is still read as seconds for one release, so `--timeout 900` keeps working. A wall, not a schedule — the length of rope at which a wedged run is more useful dead. |
+| `--timeout D` | `15m`, or `CODEAF_DO_TIMEOUT` | Hard wall, as a duration with a unit: `5m`, `2h`, `90s`. A bare number is still read as seconds for one release, so `--timeout 900` keeps working. When the flag is not passed, `CODEAF_DO_TIMEOUT` sets it, read the same way; unset, it is `15m`. A wall, not a schedule — the length of rope at which a wedged run is more useful dead. |
 | `--json` | off | Print one machine-readable object instead of the prose deliverable. |
 | `--yes-spend` | off | Spend past today's limit and past the plan-price question, without stopping to ask. The same flag with the same one sentence on `codeaf plan run`. Equivalent to `CODEAF_PREAUTHORIZE_SPEND=1`. It does not lift the per-task limit (`/crew cap task`, $5 unless set). |
 | `--model slug` | the ladder below | The worker for this run — a one-task pin. |
@@ -246,7 +246,7 @@ task — this happened, and `blocked_on` exists so it cannot happen again.
   "files": ["/abs/path/to/any/file/it/made"],
   "error": "",
   "spend_usd": 0.0731,
-  "tokens": {"in": 18422, "out": 1130},
+  "tokens": {"in": 18422, "out": 1130, "cached": 15300},
   "seconds": 184.2,
   "model": "deepseek/deepseek-v4-flash",
   "steps": 6,
@@ -269,7 +269,7 @@ task — this happened, and `blocked_on` exists so it cannot happen again.
 | `verdict` | On `codeaf do`, what left the work where `kept_branch` names it, in the task record's own words: `failed` for a node the store settled failed or cancelled, `unverified` for one that ran and then nothing could say the work holds. On `codeaf exec` and `codeaf run`, the same two words for a run whose landing waits on the pool's judge: `unverified` on every run that left a pending landing (both doors' ordinary end — nobody has judged it yet), `failed` on a run that broke with nothing to show — `exec` never started or broke with no text and no artifacts, the condition that suppresses the landing; `run` could not be made to happen at all. It is not a second `stop`: `stop` names why this process ended, `verdict` names what the work's own record says became of it. Absent on a run that settled whole, and present even when a folder workspace names no branch. |
 | `checklist` | On `codeaf do`, one whole, unclipped `{behaviour, state, why}` row for every acceptance point. `state` is exactly `answered`, `not answered` or `not reached`; the key is present when the settled root has a checklist. Split jobs can keep their checklists on child rows and omit this key. |
 | `spend_usd` | Dollars **this run** cost — measured as the delta of today's spend across the run, not a per-call estimate. |
-| `tokens` | `{"in": …, "out": …}`. |
+| `tokens` | `{"in": …, "out": …, "cached": …}`. `cached` is the share of `in` the provider served from its prompt cache — a part of `in`, never added to it — on every verb; `0` when the provider reported none. |
 | `seconds` | Wall clock. |
 | `model` | The model the work ran on. |
 | `steps` | How many pieces of work ran. A saved program does not count them and reports `0`. |
@@ -471,6 +471,12 @@ threading them onto every call:
 | `CODEAF_EXEC_BUDGET` | `--token-budget` | tokens |
 | `CODEAF_EXEC_TIMEOUT` | `--timeout` | a duration, or a bare number of seconds |
 
+`codeaf do` has the same fallback for its one wall, read the same way:
+
+| Variable | Flag it stands in for | Units |
+| --- | --- | --- |
+| `CODEAF_DO_TIMEOUT` | `--timeout` | a duration, or a bare number of seconds |
+
 **A flag that was typed always wins** — including `--max-turns 200`, which is a
 decision even though 200 is also the default. A variable that is set but is not
 a number stops the run and names itself, rather than being silently dropped: a
@@ -498,7 +504,7 @@ whole; it never has to strip anything out of it.
   "files": ["/abs/path/to/any/file/it/wrote"],
   "error": "",
   "spend_usd": 0.0731,
-  "tokens": {"in": 48213, "out": 3110},
+  "tokens": {"in": 48213, "out": 3110, "cached": 40100},
   "seconds": 184.2,
   "model": "deepseek/deepseek-v4-flash",
   "steps": 9,
@@ -522,7 +528,7 @@ wrote two readers and the second one was written wrong.
 | `rounds` | `exec` does not plan and cannot grow: always `0`. |
 | `seconds` | Wall clock. This is what `elapsed_ms` was, in seconds. |
 | `files` | The files the run wrote as work product, in stable order. The harness's own records — traces, job logs — are deliberately not listed. Always a list, never `null`. This is what `artifacts` was. |
-| `tokens`, `spend_usd` | What `usage` carried, split into the two facts a campaign actually reports. |
+| `tokens`, `spend_usd` | What `usage` carried, split into the facts a campaign actually reports: prompt and completion tokens, the cached share of the prompt (`tokens.cached`), and dollars. |
 | `error` | Empty unless `stop` is `error`. A run cut off by `--token-budget`, `--max-turns` or `--timeout` that produced text is a run that produced an answer, so it publishes the answer and no `error`. |
 | `incomplete` | Present only when a limit cut the run short: the reason, in the same words stderr carried. The same field `codeaf run` carries, with the same meaning. |
 
@@ -823,7 +829,8 @@ The full list is `codeaf help env`. What matters headless:
 | `CODEAF_PROFILE_DIR` | `CODEAF_HOME` | Where measured behaviour is kept. |
 | `CODEAF_CONTEXT_FILL_PCT` | `60` | How full any agent's context window may get before it compacts, in percent; clamped 10–90. One law for head turns, planner passes, leaf workers and judges alike. `--context-fill` sets it per run. **Setting it also moves the chat conversation's own fold line**, which otherwise follows the model's window (`/status` says which rule governs); leaving it unset is not the same as setting it to 60. |
 | `CODEAF_COMPLETION_RESERVE` | `65536` | Tokens every call keeps free for its answer plus its reasoning. `--completion-reserve` sets it per run. **Pin both when measuring** — they change how much material a call sees and therefore what it costs. |
-| `CODEAF_RESPONSE_PATIENCE` | `auto` | How long a quiet model call is waited on before it is called dead, as a multiple of the hosted wait (headers 2 minutes, silence 10 seconds to 2 minutes 30, give-up 90 seconds). `auto` is `1` for a hosted endpoint and `10` for a local one (`localhost`, a private or tailnet address, `.local`/`.lan`/`.internal`, a single-word host, the Ollama row), which can spend minutes reading a long prompt and is never sent a duplicate request; a number from `1` to `100` (`3` or `3x`) applies to every endpoint. Anything else stops the run naming the variable. **Pin it when measuring** — a slow local model is cut at `1` where `auto` waits. |
+| `CODEAF_RESPONSE_PATIENCE` | `auto` | How long a quiet model call is waited on before it is called dead, as a multiple of the hosted wait (headers 2 minutes, silence 10 seconds to 2 minutes 30, give-up 90 seconds watched or 4 minutes 30 unwatched). `auto` is `1` for a hosted endpoint and `10` for a local one (`localhost`, a private or tailnet address, `.local`/`.lan`/`.internal`, a single-word host, the Ollama row), which can spend minutes reading a long prompt and is never sent a duplicate request; a number from `1` to `100` (`3` or `3x`) applies to every endpoint. Anything else stops the run naming the variable. **Pin it when measuring** — a slow local model is cut at `1` where `auto` waits. |
+| `CODEAF_RESPONSE_ATTEMPTS` | `1` | Multiplier (≥ 1) on the give-up deadline (`response.attempts` in `config.json`), installed at startup for `exec`, `do`, and `chat`. Non-terminal `exec`/`do` and headless or unattended sessions (`codeaf chat --once`, factory step conversations) start from the 4m30s unattended give-up (and wait up to 10 minutes on a single-provider 429 burst) while keeping their normal routing and pin behaviour. |
 | `CODEAF_MAX_DEPTH` | `2` | Levels of decomposition. |
 | `CODEAF_NODE_BUDGET` | `60` | Hard ceiling on total nodes. |
 | `CODEAF_REASONING` | `off` | Planning-call reasoning effort. |
@@ -831,6 +838,7 @@ The full list is `codeaf help env`. What matters headless:
 | `CODEAF_EXEC_TURNS` | unset | `codeaf exec` only: the turn cap when `--max-turns` was not passed. |
 | `CODEAF_EXEC_BUDGET` | unset | `codeaf exec` only: the token budget when `--token-budget` was not passed. |
 | `CODEAF_EXEC_TIMEOUT` | unset | `codeaf exec` only: the wall when `--timeout` was not passed, as a duration or a bare number of seconds. A typed flag always wins over all three; see section 2. |
+| `CODEAF_DO_TIMEOUT` | unset | `codeaf do` only: the wall when `--timeout` was not passed, as a duration or a bare number of seconds, read exactly like `CODEAF_EXEC_TIMEOUT`. Unset, the wall is `15m`. A typed flag always wins; see section 1. |
 | `CODEAF_EXIT_CODES` | unset | `legacy` restores `codeaf exec`'s old 2/3/4/5/6 exit codes for one release and changes nothing else. |
 | `CODEAF_ATTRIBUTION` | `on` | `off` (`0`, `false`) stops codeaf from adding `Assisted-by` and `Co-Authored-By` trailers to commits and tells the worker not to add AI attribution lines to commits, pull requests, issues or comments. `CODEAF_ATTRIBUTION_MODEL=off` hides only the model name while keeping attribution on. |
 

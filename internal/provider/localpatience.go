@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"time"
@@ -76,6 +77,22 @@ func (c *Client) stretchPlan(plan control.Plan) control.Plan {
 	plan.Ceiling = lanes.Stretch(plan.Ceiling, factor)
 	if !plan.Began.IsZero() && !plan.Deadline.IsZero() {
 		plan.Deadline = plan.Began.Add(lanes.Stretch(plan.Deadline.Sub(plan.Began), factor))
+	}
+	return plan
+}
+
+// stretchPlanFor applies the client's endpoint patience ([Client.stretchPlan])
+// and, when ctx carries [WithUnwatched], extends the plan's give-up deadline to
+// [GiveUpFor] stretched by the same endpoint patience. Only the give-up
+// deadline moves; ceiling, lambda, role, and purse stay untouched.
+func (c *Client) stretchPlanFor(ctx context.Context, plan control.Plan) control.Plan {
+	plan = c.stretchPlan(plan)
+	if !Unwatched(ctx) || plan.Began.IsZero() || plan.Deadline.IsZero() {
+		return plan
+	}
+	want := plan.Began.Add(lanes.Stretch(GiveUpFor(ctx, RoleFrom(ctx)), c.patience()))
+	if want.After(plan.Deadline) {
+		plan.Deadline = want
 	}
 	return plan
 }

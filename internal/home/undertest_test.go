@@ -1,9 +1,11 @@
 package home
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestNothingHereResolvesTheRootThisBinaryInherited is the law of undertest.go
@@ -117,5 +119,66 @@ func TestOutsideATestBinaryNothingChanges(t *testing.T) {
 	setTestLogin(t, "")
 	if got, want := Dir(), ".codeaf"; got != want {
 		t.Errorf("a process with no home resolved to %q, want %q", got, want)
+	}
+}
+
+// TestTheSweepTakesOnlyStaleThrowawayRoots is what the sweep may remove, asked
+// one entry at a time: a day-old throwaway root goes, and everything beside it
+// stays — this process's own, a young one, a look-alike with no digits, a plain
+// file with the same spelling, and a symlink, whose target must not be touched
+// either.
+func TestTheSweepTakesOnlyStaleThrowawayRoots(t *testing.T) {
+	root := t.TempDir()
+	old := time.Now().Add(-25 * time.Hour)
+	make := func(name string, mod time.Time) string {
+		path := filepath.Join(root, name)
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	stale := make("codeaf-test-home-123", old)
+	young := make("codeaf-test-home-234", time.Now().Add(-time.Hour))
+	lookalike := make("codeaf-test-home-abc", old)
+	keep := make("codeaf-test-home-345", old)
+	file := filepath.Join(root, "codeaf-test-home-456")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	// The symlink's target sits outside the swept root, so a sweep that followed
+	// it would delete something that was never named like a throwaway root.
+	outside := t.TempDir()
+	target := filepath.Join(outside, "state")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "codeaf-test-home-789")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(link, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	sweepQuarantines(root, keep, time.Now())
+
+	for path, want := range map[string]bool{
+		stale:     false,
+		young:     true,
+		lookalike: true,
+		keep:      true,
+		file:      true,
+		link:      true,
+		target:    true,
+	} {
+		if _, err := os.Lstat(path); (err == nil) != want {
+			t.Errorf("%s: exists=%v, want %v (err: %v)", path, err == nil, want, err)
+		}
 	}
 }

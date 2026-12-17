@@ -17,20 +17,10 @@ else
 fi
 k get namespace "$NAMESPACE" >/dev/null 2>&1 || k create namespace "$NAMESPACE" >/dev/null
 if ! k get secret codeaf-org >/dev/null 2>&1; then
-  # Run the original generator in a disposable private directory; do not create deploy/org/.env.
-  scratch=$(mktemp -d)
-  trap 'rm -rf "$scratch"' EXIT
-  cp "$LOCAL_DIR/../../setup.sh" "$LOCAL_DIR/../../.env.example" "$scratch/"
-  (cd "$scratch" && ./setup.sh >/dev/null)
-  python3 - "$scratch/.env" "$NAMESPACE" <<'PY' | k create -f - >/dev/null
-import base64,hashlib,json,sys
-names = {'AGENTFIELD_API_KEY','CODEAF_FACTORY_TOKEN','CODEAF_HOSTED_SECRET','CODEAF_SERVER_KEY',
-         'CODEAF_FACTORY_RUNNER_MODEL_TOKEN','CODEAF_FACTORY_SWEAF_MODEL_TOKEN','CODEAF_FACTORY_PRAF_MODEL_TOKEN'}
-env = dict(line.rstrip('\n').split('=',1) for line in open(sys.argv[1]) if '=' in line and not line.startswith('#'))
-data = {key:base64.b64encode(env[key].encode()).decode() for key in names}
-# Derive the optional test git access without giving gitstub an organization access.
-data['GITSTUB_TOKEN'] = base64.b64encode(hashlib.sha256(('gitstub:' + env['CODEAF_FACTORY_TOKEN']).encode()).hexdigest().encode()).decode()
-print(json.dumps({'apiVersion':'v1','kind':'Secret','metadata':{'name':'codeaf-org','namespace':sys.argv[2]},'data':data}))
-PY
+  # Create the local Secret with generated keys only; never touch deploy/org/.env or read host provider keys.
+  KUBE_CONTEXT="${KUBE_CONTEXT:-k3d-codeaf-org}" NAMESPACE="$NAMESPACE" SECRET_NAME=codeaf-org \
+    OPENROUTER_API_KEY='' GH_TOKEN='' CODEAF_GITHUB_APP_PRIVATE_KEY='' \
+    CODEAF_FACTORY_MODEL_KEY='' CODEAF_HOSTED_MODEL_KEY='' CODEAF_SMTP_URL='' \
+    "$LOCAL_DIR/../scripts/create-secret.sh" >/dev/null
 fi
 printf 'Ready: cluster codeaf-org, namespace %s; dedicated kubeconfig %s\n' "$NAMESPACE" "$KUBECONFIG"

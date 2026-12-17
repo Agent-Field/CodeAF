@@ -1515,7 +1515,7 @@ Its complexity replaces the read's, and its questions become the job's when the 
 
 The read runs on the `insight_factory_read` role and the look on `insight_factory_scout`; unpinned, each follows `insight` (DeepSeek V4.1 Flash by default), then the small-work model. Under one model, both use that model.
 
-Limits: $10 of looks a month per factory (`Monthly limit for AI reached`) and 20 looks a day per repository (`Daily limit for this repo reached`). A repository that is not checked out cannot be looked at.
+Limits: $10 of looks a month per factory (`Monthly limit for AI reached`) and 20 looks a day per repository (`Daily limit for this repo reached`). On a team server with no checkout, a look reads from GitHub using your own GitHub access; a solo factory with no checkout cannot look.
 
 ## read new issues as they arrive — automatic issue read, Read N new issues, read one issue, look before an automatic start
 
@@ -2079,9 +2079,12 @@ the runner roster, including runners that say they need a model provider.
 
 Pause all applies Pause to each visible running or queued job that can be
 paused. Resume all applies Resume to paused jobs. Both return the result for
-each job and keep the usual permission checks. Request changes and Ask for more
-on a landed proof price the next prove round. Confirm the estimate and cap
-to send your note back for a new decision.
+each job and keep the usual permission checks. On a direct OpenRouter runner,
+Request changes and Ask for more on a landed proof price the next prove round;
+confirm the estimate and cap to send your note back for a new decision. On the
+organization's hosted runners, Try again reruns a failed conversation step
+inside the job's own budget with no separate quote, while Send back for a
+landed proof is refused for now.
 
 An operator can set a daily job spending cap per repository and a weekly
 job spending limit for the entire Factory. The days use UTC and the week

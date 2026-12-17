@@ -51,6 +51,11 @@ func (u *usageWire) UnmarshalJSON(data []byte) error {
 		}
 		return 0, false
 	}
+	// reportsCount says whether a field carries a number: present, not null.
+	reportsCount := func(name string) bool {
+		raw, exists := fields[name]
+		return exists && string(raw) != "null"
+	}
 	if value, known := read("prompt_tokens", "input_tokens"); known {
 		u.PromptTokens, u.inputReported = value, true
 		// Native Anthropic input excludes its separately reported cache work.
@@ -63,6 +68,17 @@ func (u *usageWire) UnmarshalJSON(data []byte) error {
 	}
 	if value, known := read("total_tokens"); known {
 		u.TotalTokens, u.totalReported = value, true
+	}
+	// DeepSeek reports cache hits only as a top-level count. It stands in for
+	// the canonical fields when both are absent, so a provider that reports
+	// cache_read_input_tokens or prompt_tokens_details.cached_tokens as a real
+	// zero keeps that zero. The raw fields decide presence: a JSON null and a
+	// details object without a non-null cached_tokens report nothing, and the
+	// decoded details pointer cannot tell {} from {"cached_tokens":0}.
+	if !reportsCount("cache_read_input_tokens") && !detailsReportCachedTokens(fields) {
+		if value, known := read("prompt_cache_hit_tokens"); known {
+			u.CacheReadInputTokens = value
+		}
 	}
 	return nil
 }
@@ -332,3 +348,20 @@ func refusesStreamUsage(body []byte) bool {
 // The refusal must qualify the option directly; unrelated clauses cannot
 // turn a supported option off merely by mentioning another unknown field.
 var streamUsageRefusal = regexp.MustCompile(`(?:\b(?:unsupported|unrecognized|unknown|unexpected)(?: (?:request|body|parameter|argument|field|keyword|option|input|supplied)s?)*[\s:='"` + "`" + `]+(?:stream_options|include_usage)\b|\b(?:stream_options|include_usage)['"` + "`" + `]*(?: (?:is|are|was))? (?:not supported|unsupported|not permitted|unrecognized|unknown|unexpected)\b|\bextra (?:inputs|fields) (?:are |is )?not permitted[\s:='"` + "`" + `]+(?:stream_options|include_usage)\b)`)
+
+// detailsReportCachedTokens says whether a raw usage document's
+// prompt_tokens_details carries a cached_tokens count. A missing object, a
+// JSON null and an object without a non-null cached_tokens all report nothing,
+// so the DeepSeek top-level fallback may stand in for them.
+func detailsReportCachedTokens(fields map[string]json.RawMessage) bool {
+	raw, exists := fields["prompt_tokens_details"]
+	if !exists || string(raw) == "null" {
+		return false
+	}
+	var details map[string]json.RawMessage
+	if json.Unmarshal(raw, &details) != nil {
+		return false
+	}
+	cached, exists := details["cached_tokens"]
+	return exists && string(cached) != "null"
+}

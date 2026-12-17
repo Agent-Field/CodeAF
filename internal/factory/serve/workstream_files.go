@@ -363,12 +363,90 @@ func (h *Handler) checkCanvasFileView(v Viewer, f factory.WorkstreamFile) error 
 	return nil
 }
 
+// checkShortcutFileView hides a shortcut whose target project (or target
+// canvas) the viewer cannot see, matching checkCanvasFileView.
+func (h *Handler) checkShortcutFileView(v Viewer, f factory.WorkstreamFile) error {
+	if f.Kind != factory.FileShortcut || f.Target == nil {
+		return nil
+	}
+	target, ok, err := h.config.Store.Workstream(f.Target.WS)
+	if err != nil {
+		return err
+	}
+	if !ok || !v.canSee(target) {
+		return store.ErrFileGone
+	}
+	files, err := h.config.Store.WorkstreamFiles(target.ID)
+	if err != nil {
+		return err
+	}
+	if tf, ok := files[f.Target.File]; ok && tf.CanvasID != "" {
+		return h.checkCanvasFileView(v, tf)
+	}
+	return nil
+}
+
+// checkFileView protects direct file addresses and mutations against both
+// hidden canvases and shortcuts to hidden projects.
+func (h *Handler) checkFileView(v Viewer, f factory.WorkstreamFile) error {
+	if err := h.checkCanvasFileView(v, f); err != nil {
+		return err
+	}
+	return h.checkShortcutFileView(v, f)
+}
+
 // fileListing shares the canvas index and summary results with the visible
 // parent and with files first materialized during this listing.
 type fileListing struct {
-	canvases  factory.OrgCanvases
-	summaries map[string]fileCanvasSummary
-	visible   map[string]bool
+	canvases    factory.OrgCanvases
+	summaries   map[string]fileCanvasSummary
+	visible     map[string]bool
+	targetWS    map[string]bool
+	targetFiles map[string]map[string]factory.WorkstreamFile
+}
+
+// shortcutTargetVisible reports whether viewer may see the target project (and,
+// when applicable, backing canvas) referenced by a shortcut.
+func (h *Handler) shortcutTargetVisible(ctx context.Context, viewer Viewer, listing *fileListing, target factory.FileTarget) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if listing.targetWS == nil {
+		listing.targetWS = make(map[string]bool)
+	}
+	wsVisible, checked := listing.targetWS[target.WS]
+	if !checked {
+		tws, ok, err := h.config.Store.Workstream(target.WS)
+		if err != nil {
+			return false, err
+		}
+		wsVisible = ok && viewer.canSee(tws)
+		listing.targetWS[target.WS] = wsVisible
+	}
+	if !wsVisible {
+		return false, nil
+	}
+	if listing.targetFiles == nil {
+		listing.targetFiles = make(map[string]map[string]factory.WorkstreamFile)
+	}
+	files, loaded := listing.targetFiles[target.WS]
+	if !loaded {
+		var err error
+		files, err = h.config.Store.WorkstreamFiles(target.WS)
+		if err != nil {
+			return false, err
+		}
+		listing.targetFiles[target.WS] = files
+	}
+	if tf, ok := files[target.File]; ok && tf.CanvasID != "" {
+		if err := h.checkCanvasFileView(viewer, tf); err != nil {
+			if errors.Is(err, store.ErrFileGone) {
+				return false, nil
+			}
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 type fileCanvasSummary struct {
@@ -494,6 +572,18 @@ func (h *Handler) filesAsRead(ctx context.Context, ws factory.OrgWorkstream, vie
 					return nil, nil, err
 				}
 				listing.visible[f.CanvasID] = visible
+			}
+			if !visible {
+				continue
+			}
+		}
+		// A shortcut stores its target's name and ids, so omit it when the
+		// viewer cannot see the target project (or its backing canvas),
+		// matching how canvas files and restricted pages are hidden above.
+		if f.Kind == factory.FileShortcut && f.Target != nil {
+			visible, err := h.shortcutTargetVisible(ctx, viewer, listing, *f.Target)
+			if err != nil {
+				return nil, nil, err
 			}
 			if !visible {
 				continue
@@ -769,7 +859,7 @@ func (h *Handler) createWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, http.StatusUnprocessableEntity, errFileTarget.Error())
 			return
 		}
-		if h.fileRefused(w, h.checkCanvasFileView(v, t)) {
+		if h.fileRefused(w, h.checkFileView(v, t)) {
 			return
 		}
 		f.Target = &factory.FileTarget{WS: target.ID, File: t.ID}
@@ -897,7 +987,7 @@ func (h *Handler) patchWorkstreamFile(w http.ResponseWriter, r *http.Request) {
 		if !ok || f.DeletedAt != nil {
 			return nil, false, store.ErrFileGone
 		}
-		if err := h.checkCanvasFileView(v, f); err != nil {
+		if err := h.checkFileView(v, f); err != nil {
 			return nil, false, err
 		}
 		if f.Rev != rev {
@@ -1000,7 +1090,7 @@ func (h *Handler) moveWorkstreamFiles(w http.ResponseWriter, r *http.Request) {
 			if !ok || f.DeletedAt != nil {
 				return nil, false, store.ErrFileGone
 			}
-			if err := h.checkCanvasFileView(v, f); err != nil {
+			if err := h.checkFileView(v, f); err != nil {
 				return nil, false, err
 			}
 			if f.Kind == factory.FileFolder && under(files, body.Folder, id) {
@@ -1092,7 +1182,7 @@ func (h *Handler) suggestFileDestination(source factory.OrgWorkstream, v wsViewe
 		if !ok || f.DeletedAt != nil {
 			return factory.OrgWorkstream{}, false, store.ErrFileGone
 		}
-		if err := h.checkCanvasFileView(v, f); err != nil {
+		if err := h.checkFileView(v, f); err != nil {
 			return factory.OrgWorkstream{}, false, err
 		}
 		names = append(names, " "+words(f.Name)+" ")
@@ -1173,7 +1263,7 @@ func (h *Handler) moveFilesAcross(w http.ResponseWriter, r *http.Request, ws fac
 			h.fileRefused(w, store.ErrFileGone)
 			return
 		}
-		if h.fileRefused(w, h.checkCanvasFileView(v, f)) {
+		if h.fileRefused(w, h.checkFileView(v, f)) {
 			return
 		}
 		if !v.canGovern(ws) && !madeBy(f, v.Handle) {
@@ -1376,7 +1466,7 @@ func (h *Handler) resolveOrganizedOutput(w http.ResponseWriter, r *http.Request)
 		h.fileRefused(w, store.ErrFileGone)
 		return
 	}
-	if h.fileRefused(w, h.checkCanvasFileView(v, original)) {
+	if h.fileRefused(w, h.checkFileView(v, original)) {
 		return
 	}
 	h.write(w, http.StatusOK, target)
@@ -1448,7 +1538,7 @@ func (h *Handler) deleteWorkstreamFileBefore(w http.ResponseWriter, r *http.Requ
 		if !ok || f.DeletedAt != nil {
 			return nil, false, store.ErrFileGone
 		}
-		if err := h.checkCanvasFileView(v, f); err != nil {
+		if err := h.checkFileView(v, f); err != nil {
 			return nil, false, err
 		}
 		if !deadline.IsZero() {
@@ -1503,7 +1593,7 @@ func (h *Handler) restoreWorkstreamFile(w http.ResponseWriter, r *http.Request) 
 		if !ok {
 			return nil, false, store.ErrFileGone
 		}
-		if err := h.checkCanvasFileView(v, f); err != nil {
+		if err := h.checkFileView(v, f); err != nil {
 			return nil, false, err
 		}
 		if f.DeletedAt == nil {

@@ -14,6 +14,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/crewroute"
 	"github.com/Agent-Field/codeaf/internal/ctxbudget"
 	"github.com/Agent-Field/codeaf/internal/env"
+	"github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/money"
 	"github.com/Agent-Field/codeaf/internal/pool/poolcfg"
 	"github.com/Agent-Field/codeaf/internal/provider"
@@ -874,6 +875,7 @@ func InstallLaneRows(profileDir string) {
 	// door that installs one installs the other, so no client runs on a wait the
 	// person did not write.
 	InstallResponsePatience(profileDir)
+	lane.UsePatience(ResponseAttemptsAt(profileDir))
 }
 
 // InstallRoutingRow hands the routing row ALONE to the transport, and it is the
@@ -1347,15 +1349,16 @@ var OperatorEnvPins = []string{
 	"CODEAF_MODELS",
 	"CODEAF_REASONING",
 	"CODEAF_EXEC_REASONING",
-	// The three `codeaf exec` walls. They are plumbing rather than settings
-	// for the reason the node budget is: they are the ceilings one headless
-	// invocation runs under, set by the harness that made the call, and the
-	// preference the product actually has an opinion about is the daily rail.
-	// A sheet row offering to persist them would be offering to cap a
-	// conversation nobody is holding.
+	// The three `codeaf exec` walls, and the one `codeaf do` wall. They are
+	// plumbing rather than settings for the reason the node budget is: they are
+	// the ceilings one headless invocation runs under, set by the harness that
+	// made the call, and the preference the product actually has an opinion
+	// about is the daily rail. A sheet row offering to persist them would be
+	// offering to cap a conversation nobody is holding.
 	"CODEAF_EXEC_TURNS",
 	"CODEAF_EXEC_BUDGET",
 	"CODEAF_EXEC_TIMEOUT",
+	"CODEAF_DO_TIMEOUT",
 	// The two walls an UNATTENDED conversation carries its own work on under
 	// (--max-hours / --max-cost, internal/session's principal.go). They are
 	// plumbing for exactly the reason the three above are: they are the ceilings
@@ -4144,20 +4147,11 @@ func toolApprovalMode(values map[string]json.RawMessage, fallback string) string
 // HeadlessToolApprovalModeAt requires an explicit setting to open an unwatched gate.
 // Invalid saved values retain the ordinary reader's conservative fallback.
 func HeadlessToolApprovalModeAt(workspace, profileDir string) (string, error) {
-	project, err := LoadProjectConfig(workspace)
+	res, err := ResolveToolApprovalMode(workspace, profileDir, true)
 	if err != nil {
 		return "", err
 	}
-	if _, found, err := project.String(KeyToolApprovalMode); err != nil {
-		return "", err
-	} else if found {
-		return project.ResolveString(profileDir, KeyToolApprovalMode)
-	}
-	values, err := ReadProfileApprovalConfig(profileDir)
-	if err != nil {
-		return "", err
-	}
-	return toolApprovalMode(values, "prompt"), nil
+	return res.Mode, nil
 }
 
 // GuardianAt resolves whether a small model answers a tool prompt before the

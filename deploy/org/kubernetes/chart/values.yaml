@@ -13,7 +13,7 @@ resources:
 persistence: {size: 5Gi}
 codeaf:
   replicas: 1
-  publicUrl: '' # HTTPS URL; its authority becomes CODEAF_PUBLIC_DOMAIN.
+  publicUrl: '' # HTTPS URL (https://<host>, no port or path; served on 443); its host becomes CODEAF_PUBLIC_DOMAIN.
   relayUrl: '' # Public relay URL, with scheme and its own hostname.
   orgName: codeaf organization
   trustedProxies: '' # Comma-separated CIDRs of proxies that set X-Forwarded-For.
@@ -29,8 +29,7 @@ relay:
 runner:
   replicas: 1
   env: {}
-  # A factory step runs only under the whole fence: Landlock AND user namespaces (README "Runners
-  # and the fence"). RuntimeDefault refuses user namespaces, so every step is refused until the
+  # A factory step runs only under the whole fence: Landlock AND user namespaces (docs/runners.md). RuntimeDefault refuses user namespaces, so every step is refused until the
   # runner's nodes have Landlock and this profile allows user namespaces (Unconfined, or a
   # Localhost profile that adds them to the runtime default).
   seccompProfile: {type: RuntimeDefault}
@@ -38,10 +37,15 @@ runner:
   # cri-containerd.apparmor.d) denies every mount, so steps fail with "jail: permission denied".
   # Unset renders nothing (the runtime default); set {type: Unconfined} or a Localhost profile there.
   # appArmorProfile: {type: Unconfined}
-# Every service also takes nodeSelector and tolerations, e.g. to keep runners on a pool whose kernel has Landlock.
+# Every service also takes resources, storageSize (for StatefulSets), nodeSelector and tolerations, e.g.:
+#   codeaf:
+#     resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: '2', memory: 2Gi}}
+#     storageSize: 20Gi
+#   runner:
+#     nodeSelector: {codeaf.dev/pool: runner}
 sweAf:
   replicas: 1
-  multiInstance: false # Requires AgentField node-instance support; see README.
+  multiInstance: false # Requires AgentField node-instance support; see docs/configuration.md.
   gomaxprocs: 2
   maxConcurrent: 2 # AFORGE_MAX_CONCURRENT; legacy-name: upstream runtime identifier.
   env: {}
@@ -60,16 +64,18 @@ networkPolicy:
   enabled: true
   # Add non-RFC1918 Pod/Service CIDRs here. Internet rules exclude private networks.
   extraPrivateCidrs: []
+  # Outbound mail for invitations; [] closes it.
+  smtpPorts: [587, 465]
   # Runners may reach the public internet on TCP 443/80, so a job can fetch packages and run its tests.
   # To allow only some sites or to log the traffic, use the cloud provider's firewall on the runner node pool.
   # false seals runners: they reach only DNS, codeaf and AgentField.
   runnerInternet: true
 expose:
   type: none # none | nodePort | loadBalancer | ingress; default for the services below.
-  codeaf: {enabled: true, type: '', nodePort: 30787, host: org.example.com, annotations: {}}
-  relay: {enabled: true, type: '', nodePort: 30788, host: relay.example.com, annotations: {}}
-  agentfield: {enabled: false, type: '', nodePort: 30080, host: agentfield.example.com, annotations: {}}
+  codeaf: {enabled: true, type: '', nodePort: 30787, host: org.example.com, tlsSecret: '', annotations: {}}
+  relay: {enabled: true, type: '', nodePort: 30788, host: relay.example.com, tlsSecret: '', annotations: {}}
+  agentfield: {enabled: false, type: '', nodePort: 30080, host: agentfield.example.com, tlsSecret: '', annotations: {}}
   ingress:
     className: ''
     annotations: {}
-    tlsSecret: '' # Existing TLS Secret; or use annotations for cert-manager/GKE certificates.
+    tlsSecret: '' # Shared TLS Secret fallback; per-service expose.<service>.tlsSecret takes precedence.

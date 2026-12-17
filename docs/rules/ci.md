@@ -28,6 +28,11 @@ or module edits select no package leg. Tests run fresh with `-count=1` in
 separate chat, session, command and remaining-package jobs. Heavy packages are
 sharded from one compiled test binary, with a 15-minute timeout per shard.
 
+`Kubernetes template` (`kubernetes.yml`) runs `deploy/org/kubernetes/check.sh` on pull requests into `dev` and
+`org/main`, and pushes to `dev`, that touch the Kubernetes template or the compose files its tests compare against:
+the smoke script's unit test, the local scripts' tests, the chart tests and `terraform validate` of every root.
+It needs no cluster or cloud account. It is not part of `check`; run the same script locally before changing the template.
+
 ## Local verification
 
 ```sh

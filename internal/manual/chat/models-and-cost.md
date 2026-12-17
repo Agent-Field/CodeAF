@@ -90,8 +90,8 @@ work owns that execution limit even when the two catalog caches differ.
 
 ## Desktop chat model picker: main and fallback models
 
-A chat that has used Gmail or Calendar can continue on OpenRouter or a local
-model. See [why Gmail or Calendar will not work with another model](accounts.md#why-gmail-or-calendar-will-not-work-with-deepseek-or-another-model).
+A chat that has used Gmail or Calendar can continue with a Claude, GPT or Gemini
+model through OpenRouter, or a local model. See [why Gmail or Calendar will not work with another model](accounts.md#why-gmail-or-calendar-will-not-work-with-deepseek-or-another-model).
 
 Each desktop conversation has its own Main and Fallback model. Both use the
 searchable model list in the same dropdown; Fallback can be None. The default
@@ -1243,7 +1243,9 @@ pin. The task's crew line says which worker it got.
 
 Your prompts, files and command output go to the model provider serving the call.
 For every OpenRouter request, codeaf sets `data_collection` to `deny` and asks only
-for providers that do not collect or train on user data. This covers chat, tasks,
+for providers that do not collect or train on user data. Requests carrying Gmail or
+Calendar data also ask OpenRouter for Zero Data Retention endpoints only (`zdr: true`)
+and are limited to Claude, GPT (excluding `openai/gpt-oss`), and Gemini models. This covers chat, tasks,
 memory, images, speech, transcription, video, music and document reading. The rule
 applies only to OpenRouter and is always on. A service you connected directly
 follows its own policy and your account settings there. codeaf's usage counts
@@ -1411,8 +1413,8 @@ Spending lists each background call by its role (`title`, `reflex`, `router`,
 **Afi mail triage** is off until you turn it on in the desktop app's Settings
 or in **Settings → Privacy** in terminal chat.
 When it is on and Google is connected, Afi sends new mail's sender, recipients,
-subject and text to the `afi` role's model through OpenRouter or your local
-model to sort and summarize it. The brain's status names the model in use.
+subject and text to the `afi` role's model through a Claude, GPT or Gemini model
+on OpenRouter (with Zero Data Retention), or your local model to sort and summarize it. The brain's status names the model in use.
 
 ## When does the Library build? Memory calls that keep running after I stop chatting — they wait until a chat goes quiet, and whose spending they are
 
@@ -2169,7 +2171,7 @@ the limit is some provider's shared pool rather than your account, and it arrive
 `(via Wafer: … is temporarily rate-limited upstream.)`. That endpoint is taken off the next
 request and another machine serving the same model is asked **at once, with no wait at
 all**, for as long as the turn's own patience lasts — **90 seconds** for a turn you are
-sitting in front of, four and a half minutes for a task's own call, nine for a watch's
+sitting in front of, four and a half minutes for a task's own call or an unattended/headless run, nine for a watch's
 yes-or-no on what it saw. There is no count of attempts anywhere in this; see *How long codeaf keeps trying*.
 
 **A rate limit that names nobody is your whole account**, and there is no machine to step
@@ -2182,7 +2184,7 @@ faster; a different model is not on that allowance at all. On your screen it rea
 longer account of both roads.
 
 **A subscription with one provider has no other machine and no other model to move to**,
-so a task's call that meets a `429` there waits instead of ending: it backs off up to a
+so a task's or unattended/headless run's call that meets a `429` there waits instead of ending: it backs off up to a
 minute between tries and keeps trying for **ten minutes** from its first `429`, then fails
 with the provider's own words. A turn you are watching still gives up at 90 seconds.
 
@@ -2248,7 +2250,7 @@ the model would not take the request · asking again · 2 of 4
 asked, out of how many codeaf knows of — so it counts down real places left to go, and it
 draws no number at all when nobody has named a set. What bounds the whole thing is the
 give-up above, one deadline in your own time. With hosted defaults, it is 90 seconds on a
-turn you are sitting in front of and four and a half minutes for a task's own call. A local
+turn you are sitting in front of and four and a half minutes for a task's own call or an unattended/headless run. A local
 endpoint gets ten times as long by default. A machine that named a comeback is
 waited for exactly that long; a fault nobody named a wait for is asked again behind a wait
 that doubles.
@@ -4452,7 +4454,8 @@ what those nodes should be. They always add up to `spend`.
 On the default run road, the door makes no separate planning calls: structuring and
 checks belong to the run's nodes. Its whole bill is `spend_work`, with zero
 `spend_overhead`. `tokens.in` and `tokens.out` are the input and output totals from all
-those calls, including calls in a run that stopped short.
+those calls, including calls in a run that stopped short; `tokens.cached` is the share
+of `in` the provider served from its prompt cache.
 
 **The amount is every model call the run made.** The default run road settles the
 workers' reports after they stop, including structuring and checks. With

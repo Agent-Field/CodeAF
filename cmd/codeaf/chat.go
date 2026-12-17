@@ -99,6 +99,9 @@ type brainOptions struct {
 	// all; an errand's is its own timeout, and it is handed on so the work can
 	// see the clock it is being judged against.
 	wall time.Duration
+	// unwatched marks a non-terminal errand brain whose background reconciler
+	// and runner contexts should carry [provider.WithUnwatched].
+	unwatched bool
 	// produced is the job's record of what its work left behind: told, as each
 	// leaf lands, the absolute paths that leaf's workspace recorded it writing.
 	// It is the registry's own list rather than anything read back out of prose,
@@ -154,7 +157,7 @@ func remainingWall(ctx context.Context) time.Duration {
 // goroutine or holds the terminal; start does that, once, on a brain that has
 // already been built.
 func buildBrain(w *chatWindow, session string, opts brainOptions) (*chatBrain, error) {
-	brain := &chatBrain{window: w, session: session, wall: opts.wall}
+	brain := &chatBrain{window: w, session: session, wall: opts.wall, unwatched: opts.unwatched}
 	path, graph := w.path, w.graph
 	newClient := opts.newClient
 	if newClient == nil {
@@ -2083,7 +2086,8 @@ type chatBrain struct {
 	// governor's is the other, and between them ink s10 and happy-dom s10 spent
 	// 5401 seconds each and settled nothing. A clock the machinery cannot see
 	// bounds nothing but the person's patience.
-	wall time.Duration
+	wall      time.Duration
+	unwatched bool
 
 	closers    []func()
 	background sync.WaitGroup
@@ -2128,8 +2132,12 @@ func (b *chatBrain) closeAll() {
 func (b *chatBrain) start() {
 	// Resident work belongs to the host, including the housekeeping that can
 	// call tools. Each lifetime keeps that seat when cancellation diverges.
-	ctx, cancel := context.WithCancel(hostSeated(context.Background()))
-	runCtx, runCancel := context.WithCancel(hostSeated(context.Background()))
+	base := hostSeated(context.Background())
+	if b.unwatched {
+		base = provider.WithUnwatched(base)
+	}
+	ctx, cancel := context.WithCancel(base)
+	runCtx, runCancel := context.WithCancel(base)
 	if b.wall > 0 {
 		// The deadline rides the RUN context — the loops that claim, execute
 		// and grow — and not the background one, which owns the housekeeping a

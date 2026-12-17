@@ -26,6 +26,26 @@
           "items": {
             "type": "object"
           }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
+          }
         }
       }
     },
@@ -52,6 +72,26 @@
           "type": "array",
           "items": {
             "type": "object"
+          }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
           }
         }
       }
@@ -80,6 +120,26 @@
           "items": {
             "type": "object"
           }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
+          }
         }
       }
     },
@@ -107,6 +167,20 @@
           "items": {
             "type": "object"
           }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
         },
         "seccompProfile": {
           "type": "object",
@@ -187,6 +261,12 @@
               ]
             }
           }
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
+          }
         }
       }
     },
@@ -225,6 +305,26 @@
           "items": {
             "type": "object"
           }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
+          }
         }
       }
     },
@@ -251,6 +351,26 @@
           "type": "array",
           "items": {
             "type": "object"
+          }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
           }
         }
       }
@@ -279,6 +399,26 @@
           "items": {
             "type": "object"
           }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
+          }
         }
       }
     },
@@ -292,6 +432,38 @@
             "loadBalancer",
             "ingress"
           ]
+        },
+        "codeaf": {
+          "type": "object",
+          "properties": {
+            "tlsSecret": {
+              "type": "string"
+            }
+          }
+        },
+        "relay": {
+          "type": "object",
+          "properties": {
+            "tlsSecret": {
+              "type": "string"
+            }
+          }
+        },
+        "agentfield": {
+          "type": "object",
+          "properties": {
+            "tlsSecret": {
+              "type": "string"
+            }
+          }
+        },
+        "ingress": {
+          "type": "object",
+          "properties": {
+            "tlsSecret": {
+              "type": "string"
+            }
+          }
         }
       }
     },
@@ -305,6 +477,19 @@
         "IfNotPresent",
         "Never"
       ]
+    },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "smtpPorts": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          }
+        }
+      }
     },
     "stub": {
       "type": "object",
@@ -320,6 +505,47 @@
           "items": {
             "type": "object"
           }
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "type": "object"
+            },
+            "limits": {
+              "type": "object"
+            }
+          }
+        },
+        "storageSize": {
+          "type": "string"
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "secretEnvEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "key"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "optional": {
+          "type": "boolean"
         }
       }
     }

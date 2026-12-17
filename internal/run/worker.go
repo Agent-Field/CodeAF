@@ -28,7 +28,10 @@ type Report struct {
 	USD       float64
 	TokensIn  int
 	TokensOut int
-	Waiting   bool
+	// TokensCached is the share of TokensIn the provider served from its prompt
+	// cache; it is a subset of TokensIn, never an addition to it.
+	TokensCached int
+	Waiting      bool
 	// Verdict is a program's own word for the finished work it handed in —
 	// senior-dev's `pass` or `pass-unverified` — when a delegated run's program
 	// finished; empty for every other worker ([delegate.Terminal.Verdict]).

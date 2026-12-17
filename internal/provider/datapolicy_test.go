@@ -444,3 +444,178 @@ func TestDataPolicyRefusal(t *testing.T) {
 		})
 	}
 }
+
+// C2, C3, C5, C10: Requests marked with Google data carry provider.zdr = true
+// alongside data_collection = "deny" on openrouter.ai, across chat, document,
+// media, hedges, relaxed retries and plan overflows; non-Google and local
+// requests never carry zdr.
+func TestGoogleDataZDROnWire(t *testing.T) {
+	forEachDataPolicyBase(t, func(t *testing.T, cfg Config, deny bool) {
+		for _, test := range []struct {
+			name string
+			want map[string]string
+			call func(*testing.T, context.Context, *Client) error
+		}{
+			{name: "simple", call: func(t *testing.T, ctx context.Context, c *Client) error {
+				_, err := c.CompleteWithMessages(ctx, userMessages("hello"))
+				return err
+			}},
+			{name: "rescue arm", want: map[string]string{"only": `["Beta"]`, "allow_fallbacks": "false"}, call: func(t *testing.T, ctx context.Context, c *Client) error {
+				_, _, err := c.completeWithMessagesStreaming(withHedgeLane(ctx, "Beta"), nil, userMessages("hello"))
+				return err
+			}},
+			{name: "document", call: func(t *testing.T, ctx context.Context, c *Client) error {
+				_, err := c.ParseDocument(ctx, DocumentRequest{Filename: "file.pdf", MediaType: "application/pdf", Data: []byte("fixture"), Engine: DocumentParseNative})
+				return err
+			}},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				recorded := &capture{}
+				config := dataPolicyTransport(t, cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					recorded.record(r)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, policyTestAnswer)
+				}))
+				client, err := NewClient(config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := test.call(t, WithGoogleData(t.Context()), client); err != nil {
+					t.Fatal(err)
+				}
+				if n := recorded.count(); n != 1 {
+					t.Fatalf("sent %d requests, want one", n)
+				}
+				want := maps.Clone(test.want)
+				if want == nil {
+					want = map[string]string{}
+				}
+				if deny {
+					want["zdr"] = "true"
+				} else if strings.Contains(string(recorded.raw[0]), `"zdr"`) {
+					t.Fatalf("non-openrouter request carried zdr: %s", recorded.raw[0])
+				}
+				checkDataPolicyBody(t, recorded.raw[0], deny, want)
+			})
+		}
+
+		t.Run("media", func(t *testing.T) {
+			recorded := &capture{}
+			config := dataPolicyTransport(t, cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				recorded.record(r)
+				_, _ = io.WriteString(w, `{"data":[{"b64_json":"aW1hZ2U="}]}`)
+			}))
+			client, err := NewMediaClient(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.GenerateImage(WithGoogleData(t.Context()), ImageRequest{Model: policyTestModel, Prompt: "A circle"}); err != nil {
+				t.Fatal(err)
+			}
+			if n := recorded.count(); n != 1 {
+				t.Fatalf("sent %d media requests, want one", n)
+			}
+			var want map[string]string
+			if deny {
+				want = map[string]string{"zdr": "true"}
+			} else if strings.Contains(string(recorded.raw[0]), `"zdr"`) {
+				t.Fatalf("non-openrouter media request carried zdr: %s", recorded.raw[0])
+			}
+			checkDataPolicyBody(t, recorded.raw[0], deny, want)
+		})
+	})
+}
+
+// C10: A relaxed retry, a hedged second request, and a plan overflow onto or
+// off openrouter.ai all honour provider.zdr for Google data requests.
+func TestGoogleDataZDRSurvivesRelaxedRetryHedgeAndOverflow(t *testing.T) {
+	t.Run("relaxed retry", func(t *testing.T) {
+		forgetLanes(t)
+		recorded := &capture{}
+		pinned(t, LanePin{Lane: "Alpha"})
+		client, err := NewClient(Config{
+			APIKey: "fixture", BaseURL: policyTestRouter, Model: policyTestModel,
+			Routing: StaticRouting(RoutingSimple),
+			HTTPClient: handlerClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				recorded.record(r)
+				w.Header().Set("Content-Type", "application/json")
+				if recorded.count() == 1 {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = io.WriteString(w, `{"error":{"message":"No endpoints found matching your routing preferences"}}`)
+					return
+				}
+				_, _ = io.WriteString(w, policyTestAnswer)
+			})),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := WithGoogleData(WithRole(t.Context(), lanes.RoleTalk))
+		if _, err := client.CompleteWithMessages(ctx, userMessages("hello")); err != nil {
+			t.Fatal(err)
+		}
+		if recorded.count() < 2 {
+			t.Fatalf("sent %d requests, want initial attempt plus relaxed retry", recorded.count())
+		}
+		for index, raw := range recorded.raw {
+			var req map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &req); err != nil {
+				t.Fatalf("attempt %d invalid JSON: %v", index, err)
+			}
+			var prefs map[string]json.RawMessage
+			if err := json.Unmarshal(req["provider"], &prefs); err != nil {
+				t.Fatalf("attempt %d missing provider object: %s", index, raw)
+			}
+			if string(prefs["data_collection"]) != `"deny"` || string(prefs["zdr"]) != "true" {
+				t.Fatalf("attempt %d provider = %s, want data_collection=deny and zdr=true", index, req["provider"])
+			}
+		}
+	})
+
+	t.Run("plan overflow", func(t *testing.T) {
+		for _, test := range []struct {
+			name, from, to string
+			wantTo         bool
+		}{
+			{"onto OpenRouter", "https://example.invalid/v1", policyTestRouter, true},
+			{"off OpenRouter", policyTestRouter, "https://example.invalid/v1", false},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				recorded := &capture{}
+				client, err := NewClient(Config{
+					APIKey: "fixture", BaseURL: test.from, PlanOverflow: test.to,
+					OverflowOnPlanPause: true, Model: policyTestModel, Routing: StaticRouting(RoutingSimple),
+					HTTPClient: handlerClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						recorded.record(r)
+						w.Header().Set("Content-Type", "application/json")
+						if strings.HasPrefix(r.URL.String(), test.from+"/") {
+							w.WriteHeader(http.StatusTooManyRequests)
+							_, _ = io.WriteString(w, `{"error":{"code":"1316","message":"Insufficient balance for extra usage"}}`)
+							return
+						}
+						_, _ = io.WriteString(w, policyTestAnswer)
+					})),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := client.CompleteWithMessages(WithGoogleData(t.Context()), userMessages("hello")); err != nil {
+					t.Fatal(err)
+				}
+				if n := recorded.count(); n != 2 {
+					t.Fatalf("sent %d requests, want plan request and overflow", n)
+				}
+				for index, onOpenRouter := range []bool{!test.wantTo, test.wantTo} {
+					if onOpenRouter {
+						checkDataPolicyBody(t, recorded.raw[index], true, map[string]string{"zdr": "true"})
+					} else {
+						checkDataPolicyBody(t, recorded.raw[index], false, nil)
+						if strings.Contains(string(recorded.raw[index]), `"zdr"`) {
+							t.Fatalf("non-openrouter request %d kept zdr: %s", index, recorded.raw[index])
+						}
+					}
+				}
+			})
+		}
+	})
+}

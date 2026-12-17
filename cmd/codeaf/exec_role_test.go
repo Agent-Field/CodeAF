@@ -2,10 +2,18 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/Agent-Field/agentfield/sdk/go/ai"
+	"github.com/Agent-Field/codeaf/internal/config"
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/session"
 )
 
 // TestTheExecDoorRunsAsALeafSomebodyIsWatching is the door's half of the
@@ -22,9 +30,25 @@ import (
 // `simple` and an unattended one does not
 // (TestUnderSimpleOnlyThePersonsOwnTurnCarriesTheTalkPin).
 func TestTheExecDoorRunsAsALeafSomebodyIsWatching(t *testing.T) {
-	role := provider.RoleFrom(typedDoorContext(context.Background()))
+	beforeTTY := typedDoorIsTerminal
+	beforePerson := provider.PersonAtTheDoor()
+	t.Cleanup(func() {
+		typedDoorIsTerminal = beforeTTY
+		provider.SetPersonAtTheDoor(beforePerson)
+	})
+	typedDoorIsTerminal = func() bool { return true }
+	provider.SetPersonAtTheDoor(false)
+
+	ctx := leafDoorContext(context.Background())
+	role := provider.RoleFrom(ctx)
 	if role != lanes.RoleLeafAttached {
 		t.Fatalf("`codeaf exec` runs as %q, want the leaf somebody is watching", role)
+	}
+	if !provider.PersonAtTheDoor() {
+		t.Fatal("terminal leafDoorContext must mark PersonAtTheDoor true")
+	}
+	if provider.Unwatched(ctx) || provider.PatientRateLimits(ctx) {
+		t.Fatal("terminal leafDoorContext must keep watched non-patient posture")
 	}
 	// THE CLAIM IS WHAT THE TABLE MAKES OF IT, and the table is the authority:
 	// a role is only the person's own turn to everything downstream if it reads
@@ -39,4 +63,237 @@ func TestTheExecDoorRunsAsALeafSomebodyIsWatching(t *testing.T) {
 	if lanes.RoleLeafUnattended.Visible() {
 		t.Fatal("an unattended leaf now reads as watched, which puts every spawned node back on the person's pin")
 	}
+}
+
+func TestTheExecDoorWithoutATerminalStampsUnwatchedAndKeepsRoleAndPerson(t *testing.T) {
+	beforeTTY := typedDoorIsTerminal
+	beforePerson := provider.PersonAtTheDoor()
+	t.Cleanup(func() {
+		lanes.UsePatience(1)
+		typedDoorIsTerminal = beforeTTY
+		provider.SetPersonAtTheDoor(beforePerson)
+	})
+	typedDoorIsTerminal = func() bool { return false }
+	provider.SetPersonAtTheDoor(false)
+
+	ctx := leafDoorContext(context.Background())
+	if got := provider.RoleFrom(ctx); got != lanes.RoleLeafAttached {
+		t.Fatalf("non-terminal leafDoorContext role = %q, want %q (role must stay unchanged)", got, lanes.RoleLeafAttached)
+	}
+	if !provider.PersonAtTheDoor() {
+		t.Fatal("non-terminal leafDoorContext must leave PersonAtTheDoor true")
+	}
+	if !provider.Unwatched(ctx) {
+		t.Fatal("non-terminal leafDoorContext must stamp WithUnwatched")
+	}
+	if !provider.PatientRateLimits(ctx) {
+		t.Fatal("non-terminal leafDoorContext must enable patient rate limits")
+	}
+	if got, want := provider.GiveUpFor(ctx, provider.RoleFrom(ctx)), lanes.RoleLeafUnattended.GiveUp(); got != want {
+		t.Fatalf("non-terminal leafDoorContext GiveUpFor = %s, want %s", got, want)
+	}
+}
+
+func TestResponseAttemptsReachesTheExecDeadline(t *testing.T) {
+	beforeTTY := typedDoorIsTerminal
+	beforePerson := provider.PersonAtTheDoor()
+	t.Cleanup(func() {
+		lanes.UsePatience(1)
+		typedDoorIsTerminal = beforeTTY
+		provider.SetPersonAtTheDoor(beforePerson)
+	})
+	typedDoorIsTerminal = func() bool { return false }
+
+	profileDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(profileDir, "config.json"), []byte(`{"response.attempts": 2}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(config.ProfileDirEnv, profileDir)
+	t.Setenv("OPENROUTER_API_KEY", "test-key")
+	t.Setenv("CODEAF_RESPONSE_ATTEMPTS", "")
+
+	if _, err := config.Load(); err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	ctx := leafDoorContext(context.Background())
+	got := provider.GiveUpFor(ctx, provider.RoleFrom(ctx))
+	want := 2 * 3 * lanes.TurnGiveUp
+	if got != want {
+		t.Fatalf("non-terminal exec GiveUpFor with response.attempts=2 = %s, want %s", got, want)
+	}
+
+	t.Setenv("CODEAF_RESPONSE_ATTEMPTS", "3")
+	if _, err := config.Load(); err != nil {
+		t.Fatalf("config.Load with env: %v", err)
+	}
+	gotEnv := provider.GiveUpFor(ctx, provider.RoleFrom(ctx))
+	wantEnv := 3 * 3 * lanes.TurnGiveUp
+	if gotEnv != wantEnv {
+		t.Fatalf("non-terminal exec GiveUpFor with CODEAF_RESPONSE_ATTEMPTS=3 = %s, want %s", gotEnv, wantEnv)
+	}
+}
+
+func TestThePlanDoorStaysWatchedWithoutATerminal(t *testing.T) {
+	beforeTTY := typedDoorIsTerminal
+	beforePerson := provider.PersonAtTheDoor()
+	t.Cleanup(func() {
+		lanes.UsePatience(1)
+		typedDoorIsTerminal = beforeTTY
+		provider.SetPersonAtTheDoor(beforePerson)
+	})
+	typedDoorIsTerminal = func() bool { return false }
+	provider.SetPersonAtTheDoor(false)
+
+	ctx := typedDoorContext(context.Background())
+	if got := provider.RoleFrom(ctx); got != lanes.RoleLeafAttached {
+		t.Fatalf("plan door (typedDoorContext) without terminal role = %q, want %q", got, lanes.RoleLeafAttached)
+	}
+	if !provider.PersonAtTheDoor() {
+		t.Fatal("plan door (typedDoorContext) without terminal must keep PersonAtTheDoor true")
+	}
+	if provider.Unwatched(ctx) {
+		t.Fatal("plan door (typedDoorContext) without terminal must not stamp WithUnwatched")
+	}
+	if provider.PatientRateLimits(ctx) {
+		t.Fatal("plan door (typedDoorContext) without terminal must keep non-patient rate limits")
+	}
+	if got, want := provider.GiveUpFor(ctx, provider.RoleFrom(ctx)), lanes.TurnGiveUp; got != want {
+		t.Fatalf("plan door (typedDoorContext) GiveUpFor = %s, want %s", got, want)
+	}
+}
+
+type recordedBeltCall struct {
+	role      lanes.Role
+	unwatched bool
+	patient   bool
+	giveUp    time.Duration
+}
+
+type recordingBeltCompleter struct {
+	inner session.Completer
+	mu    sync.Mutex
+	calls []recordedBeltCall
+}
+
+func (r *recordingBeltCompleter) CompleteWithMessages(ctx context.Context, msgs []ai.Message, opts ...ai.Option) (*ai.Response, error) {
+	role := provider.RoleFrom(ctx)
+	r.mu.Lock()
+	r.calls = append(r.calls, recordedBeltCall{
+		role:      role,
+		unwatched: provider.Unwatched(ctx),
+		patient:   provider.PatientRateLimits(ctx),
+		giveUp:    provider.GiveUpFor(ctx, role),
+	})
+	r.mu.Unlock()
+	return r.inner.CompleteWithMessages(ctx, msgs, opts...)
+}
+
+func TestDefaultDoRunEngineStampsUnwatchedWithoutChangingRole(t *testing.T) {
+	t.Run("without terminal", func(t *testing.T) {
+		beforeTTY := typedDoorIsTerminal
+		beforePerson := provider.PersonAtTheDoor()
+		t.Cleanup(func() {
+			lanes.UsePatience(1)
+			typedDoorIsTerminal = beforeTTY
+			provider.SetPersonAtTheDoor(beforePerson)
+		})
+		typedDoorIsTerminal = func() bool { return false }
+		provider.SetPersonAtTheDoor(false)
+
+		beltRunEnv(t)
+		t.Setenv("CODEAF_PLANDB_BIN", beltPlandbDoor(t))
+		t.Setenv("CODEAF_RESPONSE_ATTEMPTS", "2")
+		workspace := beltRepoWorkspace(t)
+
+		recorder := &recordingBeltCompleter{inner: finishingSeat(0)}
+		var stdout, stderr strings.Builder
+		if err := doErrand(doRequest{
+			task: "write out.txt", workspace: workspace, asJSON: true, yesSpend: true,
+			timeout: 60 * time.Second, stdout: &stdout, stderr: &stderr,
+			newBeltCompleter: func(string) session.Completer { return recorder },
+		}); err != nil {
+			t.Fatalf("doErrand: %v\n%s", err, stderr.String())
+		}
+		if len(recorder.calls) == 0 {
+			t.Fatal("default do run engine made no completion calls")
+		}
+		wantGiveUp := 2 * 3 * lanes.TurnGiveUp
+		var leafCalls int
+		for i, call := range recorder.calls {
+			if call.role == lanes.RoleAuxiliary || call.role == lanes.RoleMemory {
+				continue
+			}
+			leafCalls++
+			if call.role != lanes.RoleLeafUnattended {
+				t.Fatalf("call %d role = %q, want %q (role must stay unchanged)", i, call.role, lanes.RoleLeafUnattended)
+			}
+			if !call.unwatched {
+				t.Fatalf("call %d unwatched = false, want true", i)
+			}
+			if !call.patient {
+				t.Fatalf("call %d patient = false, want true", i)
+			}
+			if call.giveUp != wantGiveUp {
+				t.Fatalf("call %d GiveUpFor = %s, want %s", i, call.giveUp, wantGiveUp)
+			}
+		}
+		if leafCalls == 0 {
+			t.Fatalf("default do run engine made no leaf turn calls (total calls=%d)", len(recorder.calls))
+		}
+		if provider.PersonAtTheDoor() {
+			t.Fatal("the default do road must not mark a person at the door")
+		}
+	})
+
+	t.Run("with terminal", func(t *testing.T) {
+		beforeTTY := typedDoorIsTerminal
+		beforePerson := provider.PersonAtTheDoor()
+		t.Cleanup(func() {
+			lanes.UsePatience(1)
+			typedDoorIsTerminal = beforeTTY
+			provider.SetPersonAtTheDoor(beforePerson)
+		})
+		typedDoorIsTerminal = func() bool { return true }
+		provider.SetPersonAtTheDoor(false)
+
+		beltRunEnv(t)
+		t.Setenv("CODEAF_PLANDB_BIN", beltPlandbDoor(t))
+		t.Setenv("CODEAF_RESPONSE_ATTEMPTS", "")
+		workspace := beltRepoWorkspace(t)
+
+		recorder := &recordingBeltCompleter{inner: finishingSeat(0)}
+		var stdout, stderr strings.Builder
+		if err := doErrand(doRequest{
+			task: "write out.txt", workspace: workspace, asJSON: true, yesSpend: true,
+			timeout: 60 * time.Second, stdout: &stdout, stderr: &stderr,
+			newBeltCompleter: func(string) session.Completer { return recorder },
+		}); err != nil {
+			t.Fatalf("doErrand: %v\n%s", err, stderr.String())
+		}
+		if len(recorder.calls) == 0 {
+			t.Fatal("terminal do run engine made no completion calls")
+		}
+		var leafCalls int
+		for i, call := range recorder.calls {
+			if call.role == lanes.RoleAuxiliary || call.role == lanes.RoleMemory {
+				continue
+			}
+			leafCalls++
+			if call.role != lanes.RoleLeafUnattended {
+				t.Fatalf("terminal call %d role = %q, want %q (the default road's role is its own)", i, call.role, lanes.RoleLeafUnattended)
+			}
+			if call.unwatched {
+				t.Fatalf("terminal call %d unwatched = true, want false", i)
+			}
+			if want := lanes.RoleLeafUnattended.GiveUp(); call.giveUp != want {
+				t.Fatalf("terminal call %d GiveUpFor = %s, want %s", i, call.giveUp, want)
+			}
+		}
+		if leafCalls == 0 {
+			t.Fatalf("terminal do run engine made no leaf turn calls (total calls=%d)", len(recorder.calls))
+		}
+		if provider.PersonAtTheDoor() {
+			t.Fatal("the default do road must not mark a person at the door, terminal or not")
+		}
+	})
 }

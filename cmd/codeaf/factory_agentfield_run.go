@@ -2437,7 +2437,9 @@ func afGiveAccess(ctx context.Context, types map[string]string, input map[string
 // its job's doors ([api.FactoryGitAccess]) on the organization's server
 // runner: its clone, fetch, push and GitHub API calls then go as the member
 // who started the job, through the organization server, with the job's own
-// access, and never with a shared GitHub token.
+// access, and never with a shared GitHub token. The same field names the
+// job's commit author, so the node's commits are by the job's person
+// rather than by its image's default Git configuration.
 const factoryGitAccessField = "git_access"
 
 type factoryGitAccessKey struct{}
@@ -2449,12 +2451,15 @@ func (r *afRemote) withGitAccess(ctx context.Context, it factory.Item) context.C
 	if r == nil || r.door == nil || token == "" {
 		return ctx
 	}
+	name, email := factoryrun.GitIdentity(it)
 	return context.WithValue(ctx, factoryGitAccessKey{}, api.FactoryGitAccess{
-		GitURL:   factoryrun.JobDoorURL(r.door.Base, it.ID),
-		APIURL:   factoryServerAPIURL(r.door.Base, it.ID),
-		Username: "x-access-token",
-		Password: token,
-		Repo:     factory.RepoOf(it),
+		GitURL:      factoryrun.JobDoorURL(r.door.Base, it.ID),
+		APIURL:      factoryServerAPIURL(r.door.Base, it.ID),
+		Username:    "x-access-token",
+		Password:    token,
+		Repo:        factory.RepoOf(it),
+		AuthorName:  name,
+		AuthorEmail: email,
 	})
 }
 

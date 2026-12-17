@@ -324,7 +324,7 @@ These are the hosted defaults.
   pace can run up to 20 minutes.
 - 2 minutes 30 seconds for a non-streamed reply once the server has answered once.
 - 2 minutes for one compaction summary request.
-- 90 seconds for a conversation turn to give up on an unreachable model.
+- 90 seconds for a watched conversation turn to give up on an unreachable model (4 minutes 30 for an unattended or headless run).
 - 10 seconds before a slow hosted call can send a second request.
 
 Local addresses include `localhost`, `127.0.0.0/8`, `::1`,

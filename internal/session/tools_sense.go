@@ -538,10 +538,14 @@ func (a *Agent) audioSense(ctx context.Context, memo *senseMemo, shown, absolute
 	var thin senseReading
 
 	if scribe != "" {
-		if err := a.googleMediaRefusal(); err != nil {
+		if err := a.googleMediaRefusal(scribe); err != nil {
 			return err.Error(), true, nil
 		}
-		response, err := a.config.Media.Transcribe(ctx, provider.TranscriptionRequest{
+		transcribeCtx := ctx
+		if a.hasGoogleData() {
+			transcribeCtx = provider.WithGoogleData(transcribeCtx)
+		}
+		response, err := a.config.Media.Transcribe(transcribeCtx, provider.TranscriptionRequest{
 			Model:    scribe,
 			Data:     data,
 			MIME:     entry.mediaType,

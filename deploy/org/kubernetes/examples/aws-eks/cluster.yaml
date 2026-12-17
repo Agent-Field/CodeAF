@@ -1,0 +1,45 @@
+# eksctl ClusterConfig for an Amazon EKS cluster that meets the codeaf organization requirements.
+# Replace CLUSTER and REGION before running `eksctl create cluster -f cluster.yaml`.
+# EKS 1.33+ ships AL2023 with kernel 6.12+ (recommended); EKS 1.32 uses kernel 6.1 (Landlock ABI 2, untested).
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+metadata:
+  name: CLUSTER
+  region: REGION
+  version: "1.33"
+
+iam:
+  withOIDC: true
+
+addons:
+  - name: vpc-cni
+    version: latest
+    resolveConflicts: overwrite
+    configurationValues: '{"enableNetworkPolicy":"true"}'
+  - name: aws-ebs-csi-driver
+    version: latest
+    # Attach IAM permissions for the EBS CSI driver (AmazonEBSCSIDriverPolicyV2)
+    # via EKS Pod Identity or IRSA as shown in docs/aws-eks.md.
+
+managedNodeGroups:
+  - name: org
+    amiFamily: AmazonLinux2023
+    instanceType: m6i.xlarge
+    minSize: 1
+    desiredCapacity: 1
+    maxSize: 3
+  - name: runner
+    # AmazonLinux2023 on EKS 1.33+ (kernel 6.12+); verify Landlock is active with the runner probe.
+    # Alternatively, use Ubuntu2404 (check the Ubuntu 24.04 AppArmor note in docs/runners.md).
+    amiFamily: AmazonLinux2023
+    instanceType: m6i.xlarge
+    minSize: 1
+    desiredCapacity: 1
+    maxSize: 2
+    labels:
+      codeaf.dev/pool: runner
+    taints:
+      - key: codeaf.dev/pool
+        value: runner
+        effect: NoSchedule

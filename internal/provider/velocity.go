@@ -349,6 +349,7 @@ type providerPrefs struct {
 	// An empty string omits the policy on other hosts. The encoder sets it on
 	// a copy after routing, since hedges and retries can replace or drop prefs.
 	DataCollection string `json:"data_collection,omitempty"`
+	ZDR            *bool  `json:"zdr,omitempty"`
 }
 
 // maxPrice is the ceiling an endpoint's own tariff must sit under to serve this

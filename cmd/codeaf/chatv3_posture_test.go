@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/approval"
@@ -112,5 +114,103 @@ func TestTheFlagAndTheAllowPostureBuildTheSameGate(t *testing.T) {
 		if a.Action != b.Action {
 			t.Fatalf("%s: --yolo says %s and the allow posture says %s", call, a, b)
 		}
+	}
+}
+
+func TestStandingResolutionReportsProjectProfileAndDefault(t *testing.T) {
+	profilePrompt := v3Profile(t, map[string]any{config.KeyToolApprovalMode: "prompt"})
+	emptyProfile := t.TempDir()
+
+	// Project file answers and names its path.
+	project := t.TempDir()
+	projectFile := config.ProjectConfigPath(project)
+	if err := os.MkdirAll(filepath.Dir(projectFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(projectFile, []byte(`{"tools.approvalMode": "allow"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gate := v3ApprovalGate{workspace: project, profileDir: profilePrompt, headless: true}
+	if got := gate.StandingResolution(); got != (session.ApprovalResolution{
+		Posture: session.PostureAllow,
+		Source:  session.ApprovalSourceProject,
+		File:    projectFile,
+	}) {
+		t.Fatalf("project standing = %+v, want allow from project %q", got, projectFile)
+	}
+
+	// Profile answers when no project file sets tools.approvalMode.
+	bare := t.TempDir()
+	gate = v3ApprovalGate{workspace: bare, profileDir: profilePrompt, headless: true}
+	if got := gate.StandingResolution(); got != (session.ApprovalResolution{
+		Posture: session.PostureAsk,
+		Source:  session.ApprovalSourceProfile,
+	}) {
+		t.Fatalf("profile standing = %+v, want ask from profile", got)
+	}
+
+	// Headless default answers ask from default.
+	gate = v3ApprovalGate{workspace: bare, profileDir: emptyProfile, headless: true}
+	if got := gate.StandingResolution(); got != (session.ApprovalResolution{
+		Posture: session.PostureAsk,
+		Source:  session.ApprovalSourceDefault,
+	}) {
+		t.Fatalf("headless default standing = %+v, want ask from default", got)
+	}
+
+	// Interactive default answers allow from default.
+	gate = v3ApprovalGate{workspace: bare, profileDir: emptyProfile, headless: false}
+	if got := gate.StandingResolution(); got != (session.ApprovalResolution{
+		Posture: session.PostureAllow,
+		Source:  session.ApprovalSourceDefault,
+	}) {
+		t.Fatalf("interactive default standing = %+v, want allow from default", got)
+	}
+}
+
+func TestStandingResolutionBrokenProjectFileRespectsGuardian(t *testing.T) {
+	guardianProfile := v3Profile(t, map[string]any{
+		config.KeyToolApprovalMode: "prompt",
+		config.KeyGuardian:         config.GuardianOn,
+	})
+	plainProfile := v3Profile(t, map[string]any{
+		config.KeyToolApprovalMode: "prompt",
+	})
+
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{name: "malformed json", content: `{"tools.approvalMode":`},
+		{name: "unknown mode", content: `{"tools.approvalMode": "bogus"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workspace := t.TempDir()
+			projectFile := config.ProjectConfigPath(workspace)
+			if err := os.MkdirAll(filepath.Dir(projectFile), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(projectFile, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			withGuardian := v3ApprovalGate{workspace: workspace, profileDir: guardianProfile}
+			if got := withGuardian.StandingResolution(); got != (session.ApprovalResolution{
+				Posture: session.PostureGuardian,
+				Source:  session.ApprovalSourceProfile,
+			}) {
+				t.Fatalf("broken project with guardian on = %+v, want guardian from profile", got)
+			}
+			if got := withGuardian.Standing(); got != session.PostureGuardian {
+				t.Fatalf("Standing() = %q, want %q", got, session.PostureGuardian)
+			}
+
+			withoutGuardian := v3ApprovalGate{workspace: workspace, profileDir: plainProfile}
+			if got := withoutGuardian.StandingResolution(); got != (session.ApprovalResolution{
+				Posture: session.PostureAsk,
+			}) {
+				t.Fatalf("broken project without guardian = %+v, want ask with empty source", got)
+			}
+		})
 	}
 }

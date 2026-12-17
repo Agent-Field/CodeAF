@@ -682,7 +682,9 @@ func eligible(it factory.Item, worker Worker) bool {
 	if m := it.Merging; !worker.ReviewedMerge && m != nil && (m.State == factory.MergeQueued || m.State == factory.MergeMerging) {
 		return false
 	}
-	if !owesStop(it) && it.ModelQuote != nil && (!worker.ModelQuote || it.ModelQuote.Hold != "" && !approvedWriteOnly(it)) {
+	// A hosted server runner reaches models through the organization's model
+	// door and cannot enforce a direct provider ModelQuote.
+	if !owesStop(it) && it.ModelQuote != nil && (ServerRunner(worker) || !worker.ModelQuote || it.ModelQuote.Hold != "" && !approvedWriteOnly(it)) {
 		return false
 	}
 	if factory.StoppedByPerson(it) && !pendingReply(it) && !owesStop(it) {

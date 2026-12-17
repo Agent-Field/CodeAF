@@ -88,13 +88,14 @@ loopback. With no desktop app, joining and sharing are requests to the server: s
 *join or sign in to an organization from a terminal*. The Railway recipe runs separate services from the published images;
 `deploy/org/railway/operator-link.sh` reads the operator link there.
 
-For Kubernetes, use `deploy/org/kubernetes/README.md`: one Helm chart installs the
-published images through Terraform. Start with its local k3d scripted-model trial,
-which needs no provider key and spends nothing on model calls. Separate GKE
-cluster/app applies require an organization-owned project and refuse personal
-projects. The existing-cluster root supports other providers. Nodes, disks,
-ingress, egress and optional Cloud NAT cost money; budget alerts do not cap spending.
-Before destroying GKE, set `deletion_protection = false` and apply.
+For Kubernetes, start with `deploy/org/kubernetes/README.md`: one Helm chart installs the
+published images on any cluster with Helm, Terraform (`existing-cluster`), or raw YAML
+(`docs/install.md`), using `scripts/create-secret.sh` and `scripts/operator-link.sh`.
+Cloud guides cover EKS (`docs/aws-eks.md`), AKS (`docs/azure-aks.md`), two-apply GKE
+Terraform (`docs/google-gke.md`, which requires an organization-owned project, refuses
+personal projects, and needs `deletion_protection = false` applied before destroy), and a
+keyless local k3d trial (`docs/local.md`). Nodes, disks, ingress, egress and optional
+Cloud NAT cost money; budget alerts do not cap spending.
 
 Every service but the runners runs as one copy. Runners have separate homes and
 pod-derived identities. More than one copy of the build agent requires explicit opt-in

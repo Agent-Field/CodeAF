@@ -139,21 +139,22 @@ func TestAppApprovalFollowsTheRepositoryRealEngine(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(h.cwd, ".codeaf"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(h.cwd, ".codeaf", "config.json"), []byte(`{"tools.approvalMode":"allow"}`), 0o644); err != nil {
+	projectFile := filepath.Join(h.cwd, ".codeaf", "config.json")
+	if err := os.WriteFile(projectFile, []byte(`{"tools.approvalMode":"allow"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	h.restart()
 	opened := h.readAgent("agents.open", map[string]string{"id": h.agent})
-	if a := opened.Approval; a == nil || a.Posture != session.PostureAllow || a.Source != appwire.ApprovalFromSettings || a.Follows != session.PostureAllow {
-		t.Fatalf("a chat in an allow repository = %+v", opened.Approval)
+	if a := opened.Approval; a == nil || a.Posture != session.PostureAllow || a.Source != appwire.ApprovalFromSettings || a.Follows != session.PostureAllow || a.ProjectFile != projectFile {
+		t.Fatalf("a chat in an allow repository = %+v, want source=%q project_file=%q", opened.Approval, appwire.ApprovalFromSettings, projectFile)
 	}
 	got := h.readAgent("agents.set_approval_posture", map[string]string{"id": h.agent, "posture": "ask"})
-	if a := got.Approval; a == nil || a.Posture != session.PostureAsk || a.Source != appwire.ApprovalFromChat || a.Follows != session.PostureAllow {
+	if a := got.Approval; a == nil || a.Posture != session.PostureAsk || a.Source != appwire.ApprovalFromChat || a.Follows != session.PostureAllow || a.ProjectFile != "" {
 		t.Fatalf("ask in an allow repository = %+v", got.Approval)
 	}
 	got = h.readAgent("agents.set_approval_posture", map[string]string{"id": h.agent, "posture": "auto"})
-	if a := got.Approval; a == nil || a.Posture != session.PostureAllow || a.Source != appwire.ApprovalFromSettings {
-		t.Fatalf("auto in an allow repository = %+v", got.Approval)
+	if a := got.Approval; a == nil || a.Posture != session.PostureAllow || a.Source != appwire.ApprovalFromSettings || a.ProjectFile != projectFile {
+		t.Fatalf("auto in an allow repository = %+v, want source=%q project_file=%q", got.Approval, appwire.ApprovalFromSettings, projectFile)
 	}
 }
 

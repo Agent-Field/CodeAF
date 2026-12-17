@@ -30,21 +30,60 @@ func factoryScoutLook(st *store.Store, load func() (config.Config, error)) func(
 	if st == nil || load == nil {
 		return nil
 	}
-	door := scout.Door{
+	return factoryScoutDoor(st, factoryScoutChat(load)).Look
+}
+
+func factoryScoutDoor(st *store.Store, chat scout.Chat) scout.Door {
+	return scout.Door{
 		Floor: st, Limits: scout.DefaultLimits, Now: time.Now,
 		Head: func(ctx context.Context, repo string) (string, error) {
-			got, err := reporead.Read(ctx, st.CheckoutDir(repo), reporead.Request{Op: reporead.OpTree})
-			return got.Commit, err
+			if dir := st.CheckoutDir(repo); strings.TrimSpace(dir) != "" {
+				got, err := reporead.Read(ctx, dir, reporead.Request{Op: reporead.OpTree})
+				if !errors.Is(err, reporead.ErrNotCloned) {
+					return got.Commit, err
+				}
+			}
+			reader, err := factoryMemberRepoReader(ctx, repo)
+			if err != nil {
+				return "", err
+			}
+			return reader.Head(ctx)
 		},
 		Run: func(ctx context.Context, it factory.Item) (factory.Scout, error) {
 			dir := st.CheckoutDir(it.Repo)
-			look := func(ctx context.Context, req reporead.Request) (api.RepoRead, error) {
-				return reporead.Read(ctx, dir, req)
+			var look scout.Look
+			if reporead.HasCheckout(ctx, dir) {
+				look = func(ctx context.Context, req reporead.Request) (api.RepoRead, error) {
+					return reporead.Read(ctx, dir, req)
+				}
+			} else {
+				reader, err := factoryMemberRepoReader(ctx, it.Repo)
+				if err != nil {
+					return factory.Scout{}, err
+				}
+				look = reader.Read
 			}
-			return scout.Run(ctx, it, look, factoryScoutChat(load), scout.DefaultBudget)
+			return scout.Run(ctx, it, look, chat, scout.DefaultBudget)
 		},
 	}
-	return door.Look
+}
+
+// factoryMemberRepoReader opens a bounded GitHub reader using the requesting
+// member's own GitHub access when the server keeps no local checkout. A solo
+// host or background job (no member context) never falls back to a server or
+// organization grant and keeps reporead.ErrNotCloned.
+func factoryMemberRepoReader(ctx context.Context, repo string) (*reporead.GitHubReader, error) {
+	token, member, err := factoryMemberAccess(ctx, repo)
+	if !member {
+		return nil, reporead.ErrNotCloned
+	}
+	if err != nil {
+		return nil, err
+	}
+	return reporead.NewGitHubReader(repo, reporead.GitHubOptions{
+		Token:   token,
+		BaseURL: factoryMemberGitHubBase,
+	})
 }
 
 // factoryScoutChat sends a look's conversation on the read's model and puts

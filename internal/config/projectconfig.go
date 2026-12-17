@@ -335,6 +335,68 @@ func (p ProjectConfig) ResolveString(profileDir, key string) (string, error) {
 	return "", fmt.Errorf("%q is not a text row", key)
 }
 
+// Approval mode source constants name which config layer answered
+// [KeyToolApprovalMode].
+const (
+	ApprovalModeFromProject = "project"
+	ApprovalModeFromProfile = "profile"
+	ApprovalModeFromDefault = "default"
+)
+
+// ToolApprovalResolution is the resolved [KeyToolApprovalMode] value together
+// with which config layer supplied it and the file path when a file answered.
+type ToolApprovalResolution struct {
+	Mode   string
+	Source string
+	File   string
+}
+
+// ResolveToolApprovalMode resolves [KeyToolApprovalMode] through the project
+// file, profile config, and built-in default (prompt when headless,
+// [DefaultToolApprovalMode] otherwise), reporting which layer answered.
+func ResolveToolApprovalMode(workspace, profileDir string, headless bool) (ToolApprovalResolution, error) {
+	project, err := LoadProjectConfig(workspace)
+	if err != nil {
+		return ToolApprovalResolution{}, err
+	}
+	if value, found, err := project.String(KeyToolApprovalMode); err != nil {
+		return ToolApprovalResolution{}, err
+	} else if found {
+		mode := strings.ToLower(value)
+		if !knownToolApprovalMode(mode) {
+			return ToolApprovalResolution{}, fmt.Errorf("%s: %s is %q, want one of: %s",
+				project.path, KeyToolApprovalMode, value, strings.Join(ToolApprovalModes, ", "))
+		}
+		return ToolApprovalResolution{
+			Mode:   mode,
+			Source: ApprovalModeFromProject,
+			File:   project.Path(),
+		}, nil
+	}
+	values, err := ReadProfileApprovalConfig(profileDir)
+	if err != nil {
+		return ToolApprovalResolution{}, err
+	}
+	fallback := DefaultToolApprovalMode
+	if headless {
+		fallback = "prompt"
+	}
+	if encoded, found := values[KeyToolApprovalMode]; found {
+		var value string
+		if err := json.Unmarshal(encoded, &value); err == nil {
+			if mode := strings.ToLower(strings.TrimSpace(value)); knownToolApprovalMode(mode) {
+				return ToolApprovalResolution{
+					Mode:   mode,
+					Source: ApprovalModeFromProfile,
+					File:   BudgetConfigPath(profileDir),
+				}, nil
+			}
+		}
+		return ToolApprovalResolution{Mode: "prompt", Source: ApprovalModeFromDefault}, nil
+	}
+	return ToolApprovalResolution{Mode: fallback, Source: ApprovalModeFromDefault}, nil
+}
+
 // ReadProfileApprovalConfig preserves a failed profile read so policy builders
 // can require a person even when a caller or project supplies an allow mode.
 func ReadProfileApprovalConfig(profileDir string) (map[string]json.RawMessage, error) {

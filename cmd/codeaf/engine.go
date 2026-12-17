@@ -1547,6 +1547,7 @@ func engineLaunchOptions(hello remote.Hello, workspace, sessionFlag string) v3Op
 	opts := v3Options{
 		Workspace:   workspace,
 		Interactive: !hello.Headless,
+		Headless:    hello.Headless,
 		Model:       strings.TrimSpace(hello.Model),
 		Session:     firstEngineWord(hello.Session, sessionFlag),
 	}

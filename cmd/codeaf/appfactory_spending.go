@@ -5,9 +5,9 @@ package main
 // The engine's half of appwire.FactorySpendingKeeper. The read is one GET of
 // /v1/spending; the write is ONE PATCH of the same route with exactly the
 // fields asked for. Only the operator may write, and the refusal is made here,
-// in words, before anything leaves. A default model must be one models.list
-// offers now, so a factory is never told to run jobs on a model this app
-// cannot name.
+// in words, before anything leaves. On a local/solo factory a default model
+// must be one models.list offers now; on an organization server the server
+// itself checks the model against its own catalog.
 //
 // A WRITE IS SENT ONCE, never retried. Only a refusal carrying the phase
 // marker (api.PhaseHeader) proves nothing was saved; any other failure is
@@ -42,32 +42,6 @@ func (b *appBackend) FactorySpending(ctx context.Context, id string) (appwire.Fa
 
 func (b *appBackend) FactorySpendingSet(ctx context.Context, p appwire.FactorySpendingSet) (appwire.FactorySpending, error) {
 	none := appwire.FactorySpending{}
-	if m := p.Patch.DefaultModel; m != nil && *m != "" {
-		offered, err := b.offeredModel(*m)
-		if err != nil {
-			return none, err
-		}
-		p.Patch.DefaultModel = &offered
-	}
-	// EACH REPOSITORY'S MODEL is one this app offers now, as the default is.
-	if raw := strings.TrimSpace(string(p.Patch.RepoModels)); raw != "" && raw != "null" {
-		var models map[string]string
-		if err := json.Unmarshal(p.Patch.RepoModels, &models); err != nil {
-			return none, appwire.Errorf(appwire.CodeBadParams, "repo_models must be an object of model ids, or null")
-		}
-		for repo, model := range models {
-			offered, err := b.offeredModel(model)
-			if err != nil {
-				return none, err
-			}
-			models[repo] = offered
-		}
-		kept, err := json.Marshal(models)
-		if err != nil {
-			return none, err
-		}
-		p.Patch.RepoModels = kept
-	}
 	h := b.factoryHub()
 	release, err := h.claimAdmin(p.Factory)
 	if err != nil {
@@ -80,6 +54,37 @@ func (b *appBackend) FactorySpendingSet(ctx context.Context, p appwire.FactorySp
 	}
 	if !who.me.Operator {
 		return none, appwire.Errorf(appwire.CodeForbidden, "only the operator can change the factory's spending settings")
+	}
+	// On an organization server the org server owns the model key and checks
+	// picks against its own catalog; skip this app's local models.list check
+	// so an admin without a local provider key can still pick a model.
+	if who.me.Mode != api.FactoryTeam {
+		if m := p.Patch.DefaultModel; m != nil && *m != "" {
+			offered, err := b.offeredModel(*m)
+			if err != nil {
+				return none, err
+			}
+			p.Patch.DefaultModel = &offered
+		}
+		// EACH REPOSITORY'S MODEL is one this app offers now, as the default is.
+		if raw := strings.TrimSpace(string(p.Patch.RepoModels)); raw != "" && raw != "null" {
+			var models map[string]string
+			if err := json.Unmarshal(p.Patch.RepoModels, &models); err != nil {
+				return none, appwire.Errorf(appwire.CodeBadParams, "repo_models must be an object of model ids, or null")
+			}
+			for repo, model := range models {
+				offered, err := b.offeredModel(model)
+				if err != nil {
+					return none, err
+				}
+				models[repo] = offered
+			}
+			kept, err := json.Marshal(models)
+			if err != nil {
+				return none, err
+			}
+			p.Patch.RepoModels = kept
+		}
 	}
 	if !h.callerIs(p.Factory, who.token) {
 		return none, appwire.Errorf(appwire.CodeConflict, "the sign-in changed while this was loading; try again")

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/lane/control"
 )
 
@@ -84,6 +85,8 @@ func (c *Client) nowhereElseToGo(model string, plan control.Plan) bool {
 
 type patienceKey struct{}
 
+type unwatchedKey struct{}
+
 type pacingKey struct{}
 
 // WithPatientRateLimits marks every call made under ctx as one that MAY WAIT for
@@ -134,6 +137,12 @@ func handsBackRateLimits(ctx context.Context, lastErr error) bool {
 	return ok && refusal.Status == http.StatusTooManyRequests
 }
 
+// PatientRateLimits reports whether ctx marks calls as willing to wait out
+// provider pacing windows ([WithPatientRateLimits]).
+func PatientRateLimits(ctx context.Context) bool {
+	return patientRateLimits(ctx)
+}
+
 // patientRateLimits reports whether this call waits pacing out.
 func patientRateLimits(ctx context.Context) bool {
 	if ctx == nil {
@@ -141,6 +150,66 @@ func patientRateLimits(ctx context.Context) bool {
 	}
 	patient, _ := ctx.Value(patienceKey{}).(bool)
 	return patient
+}
+
+// WithUnwatched marks calls made under ctx as running without a person watching
+// the screen: their give-up deadline stretches by the unattended leaf's
+// patience relative to talk (read from the role table, floored so already-more-
+// patient roles keep their own figure), and they wait out sole-road rate limits
+// ([WithPatientRateLimits]) unless [WithoutPatientRateLimits] explicitly opted
+// out. Routing inputs — role, lambda, visibility, pin demand, and phase news —
+// stay untouched.
+func WithUnwatched(ctx context.Context) context.Context {
+	ctx = context.WithValue(ctx, unwatchedKey{}, true)
+	if handBack, _ := ctx.Value(handBackKey{}).(bool); !handBack {
+		ctx = WithPatientRateLimits(ctx)
+	}
+	return ctx
+}
+
+// Unwatched reports whether ctx marks calls as running without a person
+// watching ([WithUnwatched]).
+func Unwatched(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	on, _ := ctx.Value(unwatchedKey{}).(bool)
+	return on
+}
+
+// unwatchedPatienceRatio is the unattended leaf's patience relative to a
+// watched talk turn, read from the role table rather than hard-coded.
+func unwatchedPatienceRatio() float64 {
+	talk := lanes.RoleTalk.Facts().Patience
+	unattended := lanes.RoleLeafUnattended.Facts().Patience
+	if talk <= 0 || unattended <= talk {
+		return 1
+	}
+	return unattended / talk
+}
+
+// GiveUpFor returns role's give-up deadline for a call made under ctx. When
+// ctx carries [WithUnwatched], roles less patient than [lanes.RoleLeafUnattended]
+// stretch by the unattended-to-talk patience ratio up to the unattended floor,
+// while roles already at or above the floor keep their own figure and no
+// deadline is ever shortened.
+func GiveUpFor(ctx context.Context, role lanes.Role) time.Duration {
+	base := role.GiveUp()
+	if !Unwatched(ctx) {
+		return base
+	}
+	floor := lanes.RoleLeafUnattended.GiveUp()
+	if base >= floor {
+		return base
+	}
+	stretched := lanes.Stretch(base, unwatchedPatienceRatio())
+	if stretched < base {
+		return base
+	}
+	if stretched > floor {
+		return floor
+	}
+	return stretched
 }
 
 // WithPacingNotice attaches the one callback the retry loop makes: true when a

@@ -274,3 +274,61 @@ func TestTwoPeopleFollowOnePage(t *testing.T) {
 		t.Fatalf("a stranger followed: %v %v", resp, err)
 	}
 }
+
+// REMOVING A PERSON OR REVOKING THEIR SHARE ENDS THEIR LIVE DOCUMENT STREAM AT
+// ONCE: neither post-removal updates nor carets reach them during the recheck
+// window.
+func TestRemovedPersonDocStreamStopsAtOnce(t *testing.T) {
+	o, page, _ := docOrg(t)
+	srv := httptest.NewServer(o.h)
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// 1. Removing a person closes their open stream immediately and blocks
+	//    updates written right after removal.
+	santoshEvents := docStream(t, ctx, srv.URL+"/v1/docs/"+page+"/events", o.tokens["santosh"])
+	o.do(t, "abir", "POST", "/v1/docs/"+page+"/updates", -1, api.DocUpdatePost{Update: b64("before"), Seed: true}, 200, nil)
+	nextDocEvent(t, santoshEvents, api.EventDocUpdate)
+
+	o.do(t, "owner", "DELETE", "/v1/people/santosh/sessions?heir=abir", -1, nil, 200, nil)
+	o.do(t, "abir", "POST", "/v1/docs/"+page+"/updates", -1, api.DocUpdatePost{BaseSeq: 1, Update: b64("after-removal")}, 200, nil)
+	o.do(t, "abir", "POST", "/v1/docs/"+page+"/awareness", -1, api.DocAwarenessPost{Client: 7, State: ptr(b64(`{"caret":1}`))}, 204, nil)
+
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case e, open := <-santoshEvents:
+			if !open {
+				goto shareCheck
+			}
+			t.Fatalf("removed person received %s after removal: %s", e.kind, e.data)
+		case <-deadline:
+			t.Fatal("removed person's document stream did not close promptly")
+		}
+	}
+
+shareCheck:
+	// 2. Revoking a member's share stops subsequent updates and carets from
+	//    being written even before the periodic recheck fires.
+	miaEvents := docStream(t, ctx, srv.URL+"/v1/docs/"+page+"/events?since=2", o.tokens["mia"])
+	// Drain the existing caret replayed on open so only post-revoke frames remain.
+	nextDocEvent(t, miaEvents, api.EventDocAwareness)
+	o.setShares(t, ws(page), nil, false)
+	o.do(t, "abir", "POST", "/v1/docs/"+page+"/updates", -1, api.DocUpdatePost{BaseSeq: 2, Update: b64("after-unshare")}, 200, nil)
+	o.do(t, "abir", "POST", "/v1/docs/"+page+"/awareness", -1, api.DocAwarenessPost{Client: 8, State: ptr(b64(`{"caret":2}`))}, 204, nil)
+
+	deadline = time.After(time.Second)
+	for {
+		select {
+		case e, open := <-miaEvents:
+			if !open {
+				return
+			}
+			t.Fatalf("unshared member received %s after share revoke: %s", e.kind, e.data)
+		case <-deadline:
+			t.Fatal("unshared member's document stream did not close on post-revoke update")
+		}
+	}
+}

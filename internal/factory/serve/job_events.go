@@ -108,6 +108,7 @@ func (h *Handler) visibleJobEvents(r *http.Request, after *int64, limit int) (ap
 	if after != nil {
 		passed = *after
 	}
+	r = h.withJobSight(r)
 	for _, e := range got.Events {
 		visible, known := h.jobEventVisible(r, e.Job)
 		if !known {
@@ -134,20 +135,27 @@ func (h *Handler) visibleJobEvents(r *http.Request, after *int64, limit int) (ap
 // the same cursor.
 var errJobVisibilityUnknown = errors.New("GitHub did not answer whether you can see a job's repository; try again")
 
-// jobEventVisible checks a job's repository against the caller's access from
-// the saved job. A cursor read is bookkeeping: it must not look up the job's
-// author on GitHub, or write the job, as a person's own read of it does.
-// known is false when GitHub gave no answer for that repository just now.
+// jobEventVisible checks a job's workstream and repository against the caller's
+// access from the saved job. A cursor read is bookkeeping: it must not look up
+// the job's author on GitHub, or write the job, as a person's own read of it
+// does. known is false when GitHub gave no answer for that repository just now.
 func (h *Handler) jobEventVisible(r *http.Request, id int) (visible, known bool) {
 	if h.config.Store == nil {
 		return h.viewerWantsLive(r, live.Event{Kind: live.OutcomeKind, Job: id}), true
 	}
-	if _, filter := h.repoAccess(r, nil); !filter {
+	_, filter := h.repoAccess(r, nil)
+	if !filter && !h.workstreamsMatter() {
 		return true, true
 	}
 	it, err := h.config.Store.GetSaved(id)
 	if err != nil {
 		return false, true
+	}
+	if h.workstreamsMatter() && !h.jobVisible(r, it) {
+		return false, true
+	}
+	if !filter {
+		return true, true
 	}
 	repo := itemRepo(it)
 	allow, unknown, filter := h.repoAccessDecided(r, []string{repo})

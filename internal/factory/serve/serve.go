@@ -58,8 +58,10 @@ type Config struct {
 	OrganizationRunnersOnly bool
 	// OrgRecallModel resolves the configured organization model and text rates.
 	OrgRecallModel OrgRecallModel
-	Push           phonepush.Sender
-	PhoneAside     phoneaside.Model
+	// OrgModels lists the text models offered by the organization's provider.
+	OrgModels  func(ctx context.Context, key string) ([]api.OrgModel, error)
+	Push       phonepush.Sender
+	PhoneAside phoneaside.Model
 	// PassJudge answers the condition of a `manager when …` approve step for
 	// Auto ([factory.PassOf]): the factory's AI filter, on its default model.
 	// Nil leaves every such approval to a person, with the reason said.
@@ -268,6 +270,15 @@ type Config struct {
 	// Canvas runs canvas-core for the organization's canvases (`canvas
 	// rpc`). Nil keeps no canvases: the /v1/canvases routes are left off.
 	Canvas *canvasrpc.Sidecar
+	// ServerKey is the raw text of CODEAF_SERVER_KEY: 64 hexadecimal
+	// characters, or the base64 of 32 bytes. It seals the keys people store on
+	// a team organization server (credentials.go), whether or not hosted chats
+	// are on. Empty leaves the sealed store locked so no personal keys can be
+	// saved.
+	ServerKey string
+	// AppHosted marks an organization server running in-process inside the
+	// desktop app. It keeps no personal keys.
+	AppHosted bool
 	// Hosted turns on chats that run on the organization's own machine, with
 	// the /v1/hosted routes and the /v1/model address a hosted chat reaches
 	// its model through (hosted_proxy.go). Nil, the default, registers
@@ -276,6 +287,11 @@ type Config struct {
 	// FactoryMeter turns on the Factory's model door, its grants and its
 	// spend reads (factory_meter.go). Nil, the default, registers nothing.
 	FactoryMeter *FactoryMeterConfig
+	// ServerModelKey is the server's own provider key from its environment
+	// (CODEAF_FACTORY_MODEL_KEY, else OPENROUTER_API_KEY): what the server's own
+	// AI features call models with when Settings holds no key. It is never
+	// answered by any route, not even its tail.
+	ServerModelKey string
 }
 
 // Handler keeps the seam and host identity together for every response.
@@ -305,6 +321,7 @@ type Handler struct {
 	stopAfi                 func()
 	organizePlans           orgOrganizePlans
 	orgRecall               orgRecallState
+	orgModelsCache          orgModelsCache
 	afiOAuth                afiOAuthState
 	afiRefresh              chan struct{}
 	projectTemplatePreviews projectTemplatePreviews
@@ -428,6 +445,13 @@ type Handler struct {
 	canvasFrames canvasFrames
 	// docs is the organization's live documents (docs.go).
 	docs docService
+	// personKeys is the sealed store of people's own keys on a team
+	// organization server, nil when this server keeps none. personKeysErr says
+	// why it cannot be used (no server key, a wrong one, a file it cannot
+	// read): a person's key that EXISTS but cannot be opened is refused, never
+	// replaced by the organization's.
+	personKeys    *personKeys
+	personKeysErr error
 }
 
 // New binds the seam's reads and verbs; absent doors refuse rather than panic.
@@ -536,6 +560,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.docRoutes()
 	h.orgKeyRoutes()
 	h.orgScopeRoutes()
+	h.orgModelsRoutes()
 	h.agentRoutes()
 	// Settles the task runs a restart cut off, and those that went quiet.
 	h.startTaskSweep()
@@ -543,6 +568,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.chatRoutes()
 	h.accessRoutes()
 	h.hostedRoutes()
+	h.personalKeyRoutes()
 	h.factoryMeterRoutes()
 	h.botRoutes()
 	h.reconcileChatFolders()
@@ -788,7 +814,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusForbidden, teamHandleRefusal)
 		return
 	}
-	if session, ok := h.credential(r); ok && session.profile != nil && !worker && !guestPathAllowed(r.Method, path.Clean(r.URL.Path)) && h.isGuest(session.profile.Handle) {
+	if session, ok := h.credential(r); ok && session.profile != nil && !worker && !h.guestRouteAllowed(r) && h.isGuest(session.profile.Handle) {
 		h.fail(w, http.StatusForbidden, guestRefusal)
 		return
 	}
@@ -1115,6 +1141,14 @@ func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		jobs[0].Can.ProofSendBack = h.offersProofSendBack(r, it, handle)
+		if (it.Failure != nil || run.LegacyQueuedHostedRetryStep(it) != "") &&
+			(h.mode() == api.FactorySolo || it.Person() == factory.NormalizeHandle(handle)) {
+			if route, refusal := h.jobRetryRoute(it); refusal == "" {
+				jobs[0].RetryModels = route.models
+			} else if h.config.FactoryMeter != nil {
+				jobs[0].RetryModels = []string{}
+			}
+		}
 	}
 	h.write(w, http.StatusOK, struct {
 		Factory api.Factory `json:"factory"`

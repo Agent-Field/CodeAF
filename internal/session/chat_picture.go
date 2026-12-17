@@ -51,7 +51,7 @@ type ChatPictureResult struct {
 // AdmitChatPicture reserves the quoted amount before the app records acceptance.
 // The returned release also covers failure to write that acceptance.
 func (a *Agent) AdmitChatPicture(model string, estimate float64) (func(*float64), error) {
-	if err := a.googleMediaRefusal(); err != nil {
+	if err := a.googleMediaRefusal(model); err != nil {
 		return nil, err
 	}
 	if err := a.CheckWork(); err != nil {
@@ -109,11 +109,14 @@ type ChatPictureRender struct {
 
 func (a *Agent) RenderChatPicture(ctx context.Context, p ChatPictureRender) ChatPictureResult {
 	var out ChatPictureResult
-	if a.config.Media == nil || a.CheckWork() != nil || a.googleMediaRefusal() != nil {
+	if a.config.Media == nil || a.CheckWork() != nil || a.googleMediaRefusal(p.Model) != nil {
 		out.Failed = true
 		return out
 	}
 	ctx = withCallID(ctx, p.ID)
+	if a.hasGoogleData() {
+		ctx = provider.WithGoogleData(ctx)
+	}
 	_, out.Failed = GenerateImage(ctx, ImageGen{
 		Client: a.config.Media, DefaultModel: p.Model, maker: p.Endpoint, references: p.References, chatLimit: p.ChatLimit,
 		Workspace: a.config.Workspace, Directory: ImagesDir(a.config.Place, a.config.Workspace),

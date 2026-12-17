@@ -58,7 +58,9 @@ func TestAccessTokenSessionDiesWithTheRow(t *testing.T) {
 	revoke.Header.Set("Authorization", "Bearer "+row.Token)
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, revoke)
-	if w.Code != http.StatusUnauthorized || len(h.sessions.ids) != 1 {
+	// A minted row is a valid credential, but not the operator's: the answer
+	// is a refusal, not a sign-in failure, and no session is ended.
+	if w.Code != http.StatusForbidden || len(h.sessions.ids) != 1 {
 		t.Fatalf("access token revoked sessions: %d, sessions %d", w.Code, len(h.sessions.ids))
 	}
 

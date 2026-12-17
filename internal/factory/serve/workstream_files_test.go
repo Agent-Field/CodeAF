@@ -187,6 +187,59 @@ func TestFilesUploadsShortcutsAndViewers(t *testing.T) {
 		api.FileNew{Kind: "shortcut", Target: &factory.FileTarget{WS: pantry.ID, File: up.ID}}, 404, nil)
 }
 
+// A SHORTCUT TO A PROJECT A VIEWER CANNOT SEE MUST NOT LEAK ITS NAME OR TARGET.
+// Member A (who sees target project T) still sees the shortcut and its name;
+// member B (who sees shared project S but not T) and the operator (when T is
+// private) see neither the shortcut's name nor its target ids.
+func TestShortcutToHiddenProjectHidesNameAndTargetFromOtherViewers(t *testing.T) {
+	o := newWSOrg(t)
+	target := o.create(t, "santosh", api.WorkstreamNew{Name: "Layoff plan", Private: true})
+	shared := o.create(t, "santosh", api.WorkstreamNew{Name: "Shared"})
+	edit := []factory.Share{{Kind: "person", ID: "abir", Role: "edit"}}
+	o.do(t, "santosh", "PUT", "/v1/workstreams/"+shared.ID+"/shares", -1, api.WorkstreamSharesPut{Shares: &edit, Rev: &shared.Rev}, 200, nil)
+
+	var secretFile api.WorkstreamFile
+	o.do(t, "santosh", "POST", "/v1/workstreams/"+target.ID+"/files", -1,
+		api.FileNew{Kind: "upload", Name: "layoff-list.pdf", Mime: "application/pdf", Data: []byte("%PDF-1.4 secret")}, 201, &secretFile)
+
+	var short api.WorkstreamFile
+	o.do(t, "santosh", "POST", "/v1/workstreams/"+shared.ID+"/files", -1,
+		api.FileNew{Kind: "shortcut", Target: &factory.FileTarget{WS: target.ID, File: secretFile.ID}}, 201, &short)
+	if short.Name != "layoff-list.pdf" || short.Target == nil || short.Target.WS != target.ID || short.Target.File != secretFile.ID {
+		t.Fatalf("created shortcut = %+v", short)
+	}
+
+	// Member A (who can see T) still sees the shortcut with its name and target.
+	var listA api.WorkstreamFiles
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+shared.ID+"/files", -1, nil, 200, &listA)
+	foundA := fileNamed(t, listA.Files, "layoff-list.pdf")
+	if foundA.ID != short.ID || foundA.Target == nil || foundA.Target.WS != target.ID || foundA.Target.File != secretFile.ID {
+		t.Fatalf("member A shortcut = %+v", foundA)
+	}
+
+	// Member B (who can see S but not T) and the operator (since T is private)
+	// must not see the shortcut's name or target ids in the listing or search.
+	for _, viewer := range []string{"abir", "owner"} {
+		for _, suffix := range []string{"", "?q=layoff"} {
+			w := o.raw(t, viewer, "GET", "/v1/workstreams/"+shared.ID+"/files"+suffix, nil)
+			if w.Code != 200 {
+				t.Fatalf("%s list%s = %d %s", viewer, suffix, w.Code, w.Body)
+			}
+			body := w.Body.String()
+			for _, leak := range []string{"layoff-list.pdf", target.ID, secretFile.ID, short.ID} {
+				if strings.Contains(body, leak) {
+					t.Fatalf("%s listing%s leaked %q: %s", viewer, suffix, leak, body)
+				}
+			}
+		}
+	}
+
+	// Direct mutations on the shortcut id must also refuse Member B as 404.
+	rename := "renamed"
+	o.do(t, "abir", "PATCH", "/v1/workstreams/"+shared.ID+"/files/"+short.ID, short.Rev, api.FilePatch{Name: &rename}, 404, nil)
+	o.do(t, "abir", "DELETE", "/v1/workstreams/"+shared.ID+"/files/"+short.ID, -1, nil, 404, nil)
+}
+
 // BRING ALONG ON AN ORGANIZATION: what a chat made leaves one workstream's
 // Files for another's once, each still itself. A document takes its page,
 // its versions and its search with it, and the old workstream keeps nothing,

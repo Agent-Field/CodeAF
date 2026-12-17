@@ -308,6 +308,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 	// setting that is half written stops the start with a sentence instead of
 	// running chats on a secret nobody checked.
 	var hosted *serve.HostedConfig
+	var serverKey string
 	if servedBy == "factory" && !host.appHosted {
 		hosted, err = serve.ParseHostedConfig(env.Get("CODEAF_HOSTED_URL"), env.Get("CODEAF_HOSTED_SECRET"),
 			env.Get("CODEAF_HOSTED_MODEL_URL"), env.Get("CODEAF_HOSTED_MODEL_UPSTREAM"), env.Get("CODEAF_HOSTED_MODEL_KEY"), true)
@@ -316,6 +317,12 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		}
 		if hosted != nil {
 			if err := hostedFactorySettings(hosted, st, env.Get); err != nil {
+				return nil, err
+			}
+			serverKey = hosted.ServerKey
+		} else if mode == api.FactoryTeam {
+			serverKey = strings.TrimSpace(env.Get("CODEAF_SERVER_KEY"))
+			if err := serve.CheckServerKey(serverKey, st); err != nil {
 				return nil, err
 			}
 		}
@@ -328,9 +335,21 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 			return nil, err
 		}
 	}
+	// The server's own AI features (briefs, asks, planning, agents, recall,
+	// ...) call models with the key saved in Settings, else with the key the
+	// deployment gave the server itself: the same sources the model door
+	// reads just above.
+	var serverModelKey string
+	if servedBy == "factory" && !host.appHosted {
+		serverModelKey = strings.TrimSpace(env.Get("CODEAF_FACTORY_MODEL_KEY"))
+		if serverModelKey == "" {
+			serverModelKey = strings.TrimSpace(os.Getenv(config.APIKeyEnv))
+		}
+	}
 	handlerConfig := serve.Config{
 		Push:                    phonepush.FromEnvironment(),
 		FactoryMeter:            factoryMeter,
+		ServerModelKey:          serverModelKey,
 		GitHubToken:             jobWrites.Token,
 		LoopbackTrust:           host.LoopbackTrust,
 		OrganizationRunnersOnly: host.OrganizationRunnersOnly,
@@ -346,7 +365,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		// A drop deletes the job's local branch and folder on this machine,
 		// and the conversations and crew kept on this machine, never anything
 		// on GitHub, so the team server does it too.
-		Folders: newFactoryJobFolders(st), DeleteChats: factoryDeleteJobChats(config.ProfileDir(), st), Mode: mode, OperatorLogin: host.OperatorLogin, TrustedProxies: secure.proxies, Hosted: hosted, HSTSSubdomains: host.HSTSIncludeSubdomains, Name: host.Name, GitHubClientID: host.GitHubClientID, RelayURL: host.RelayURL, Team: host.Team, Address: public, AccessToken: token, TokensPath: tokensPath, Store: st, Root: st.Root(), Record: history,
+		Folders: newFactoryJobFolders(st), DeleteChats: factoryDeleteJobChats(config.ProfileDir(), st), Mode: mode, OperatorLogin: host.OperatorLogin, TrustedProxies: secure.proxies, ServerKey: serverKey, AppHosted: host.appHosted, Hosted: hosted, HSTSSubdomains: host.HSTSIncludeSubdomains, Name: host.Name, GitHubClientID: host.GitHubClientID, RelayURL: host.RelayURL, Team: host.Team, Address: public, AccessToken: token, TokensPath: tokensPath, Store: st, Root: st.Root(), Record: history,
 		ServedBy: servedBy, PollingEvery: poll, GitHubLimit: host.githubLimit.resets,
 		Scout: factoryScoutLook(st, config.Load), Read: factoryClickRead(st, config.Load),
 		// The organization's workstream agents, when the operator runs them
@@ -368,6 +387,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 			return factoryFollowSummary(ctx, home.Dir(), key, model, text, ceiling)
 		},
 		OrgRecallModel: factoryOrgRecallModel(st, home.Dir()),
+		OrgModels:      factoryOrgModels(home.Dir()),
 		AfiSources: serve.AfiSourceConfig{Key: env.Get("CODEAF_AFI_SOURCE_KEY"),
 			RedirectOrigin: env.Get("CODEAF_AFI_REDIRECT_ORIGIN"),
 			GoogleID:       env.Get("CODEAF_AFI_GOOGLE_CLIENT_ID"), GoogleSecret: env.Get("CODEAF_AFI_GOOGLE_CLIENT_SECRET"),

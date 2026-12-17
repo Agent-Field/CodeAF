@@ -163,12 +163,6 @@ func (h *Handler) orgWorkstreamAccess(r *http.Request, id string) (known, see, w
 	return true, v.canSee(w), v.canWrite(w), nil
 }
 
-// orgWorkstreamWrite is orgWorkstreamAccess's write half.
-func (h *Handler) orgWorkstreamWrite(r *http.Request, id string) (known, allowed bool, err error) {
-	known, _, allowed, err = h.orgWorkstreamAccess(r, id)
-	return known, allowed, err
-}
-
 // ── reads ──
 
 // listWorkstreams answers the workstreams the caller can see, newest change
@@ -483,6 +477,10 @@ func (h *Handler) importWorkstream(w http.ResponseWriter, r *http.Request) {
 	}
 	if v.Handle == "" {
 		h.fail(w, http.StatusUnprocessableEntity, "a workstream moves in as someone's; sign in first")
+		return
+	}
+	if !v.Member {
+		h.fail(w, http.StatusForbidden, guestRefusal)
 		return
 	}
 	body.FromLocalID = strings.TrimSpace(body.FromLocalID)

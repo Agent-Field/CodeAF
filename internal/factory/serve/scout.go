@@ -25,6 +25,7 @@ func (h *Handler) scoutJob(w http.ResponseWriter, r *http.Request, it factory.It
 	if !h.decode(w, r, &body, true) {
 		return
 	}
+	var noAccess factory.NeedsGitHubAccess
 	s, cached, err := h.config.Scout(r.Context(), it.ID, body.Refresh)
 	switch {
 	case errors.Is(err, scout.ErrMonthLimit):
@@ -33,6 +34,8 @@ func (h *Handler) scoutJob(w http.ResponseWriter, r *http.Request, it factory.It
 		h.refuse(w, http.StatusTooManyRequests, "Daily limit for this repo reached", api.ReasonLimit, "", nil, "")
 	case errors.Is(err, scout.ErrNoAnswer):
 		h.refuse(w, http.StatusBadGateway, "The look found no answer within its budget", api.ReasonNoAnswer, "", nil, "")
+	case errors.As(err, &noAccess):
+		h.refuse(w, http.StatusConflict, noAccess.Error(), api.ReasonGitHubAccess, "", nil, "")
 	case errors.Is(err, reporead.ErrNotCloned):
 		h.refuse(w, http.StatusConflict, it.Repo+" has no git checkout on the factory's machine", api.ReasonNotCloned, "", nil, "")
 	case err != nil:

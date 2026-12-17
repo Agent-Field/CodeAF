@@ -207,7 +207,7 @@ func TestV2LinksGitHubPeopleAndOperatorRevocation(t *testing.T) {
 		t.Fatalf("Unassigned: %+v %v", unassigned, err)
 	}
 	signed = signInHandle(t, f.h, g, &f.now, "priya", gate)
-	f.request(t, "POST", "/v1/access/revoke-sessions", signed, nil, 401, nil)
+	f.request(t, "POST", "/v1/access/revoke-sessions", signed, nil, 403, nil)
 	f.request(t, "POST", "/v1/access/revoke-sessions", "operator-secret", nil, 200, nil)
 	f.request(t, "GET", "/v1/me", signed, nil, 401, nil)
 	f.request(t, "DELETE", "/v1/access/links/"+created.Link.ID, "operator-secret", nil, 200, nil)

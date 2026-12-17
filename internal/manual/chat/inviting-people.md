@@ -6,6 +6,12 @@
 
 An invite is a link that works for **7 days** for one person. The person lands in the team and in exactly those workstreams the moment they join, and sees no other workstream unless someone shares it with them. A workstream inside another one takes its parent's people, so inviting someone to it puts them on the parent.
 
+## What can a project guest do after joining?
+
+A guest works in the projects shared with them, with the permissions each project gives them. Only organization members can import workstreams, list where requests can go, or send a request into a workstream.
+
+Closing the link after a guest joins does not remove them: they keep the shared projects and stay a guest unless they also join as a member. To take them out, remove them in People.
+
 ## What happens if I invite the same name or address twice?
 
 With a name alone, each invitation creates a separate one-use link. Two people can share a name and both use their own links.
@@ -54,6 +60,8 @@ After joining through the link and signing in, a person lands on their organizat
 ## remove someone from the organization — Remove from, sign-ins ended, work offered to the admin
 
 In the People table, a joined person's menu has **Remove from <organization>…**. Removing someone takes them off the People table, ends their sign-ins and stops their bots, takes them out of every team and every workstream, and gives the workstreams they owned to you. The tasks they owned are **offered to you to hand over**: they arrive in your **Handed to you**, marked as handed over by them, so nothing is left without an owner.
+
+You cannot remove yourself: the organization belongs to the owner, and without the owner's account nobody could reach what only the owner may change. If you try, the organization server refuses with "the organization's owner cannot be removed" and nothing about your account changes: the API route `DELETE /v1/people/{handle}/sessions` answers `422` with that message for the owner's own handle.
 
 It works the same whichever way the person joined, a named invitation or an anonymous access link: they leave the People table either way, and every share others gave them on a chat or a workstream ends, so joining again later, by a new link or the old one, brings no share back. Their spent use of the link stays spent, so a link that admitted one person does not reopen for someone else. A person who joined by a link that admits several people leaves only themselves; the others stay.
 

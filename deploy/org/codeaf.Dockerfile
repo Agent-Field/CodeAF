@@ -30,9 +30,9 @@
 # EVERY BASE IMAGE IS PINNED BY DIGEST (tag kept for the reader). To move one, resolve the tag again
 # (`docker buildx imagetools inspect <tag> --format '{{.Manifest.Digest}}'`) and change tag and digest together.
 
-ARG CODEAF_RELEASE=dev-20261209-315528777496
-ARG CODEAF_SHA256_AMD64=54bca20293ecd33f87902ca05ea161ceedcf6f4734163541c352b875fc3b4d5a
-ARG CODEAF_SHA256_ARM64=96811bc4c47fa4db4fcb0db354f8c56e2a1a558458545a4e6f87bc4ab250cb06
+ARG CODEAF_RELEASE=dev-20261216-2d80c07725f6
+ARG CODEAF_SHA256_AMD64=e3b2e3a0dbb5fe750e4545296cebc170e42b14447de767d4ecb4c2f3c75fb4db
+ARG CODEAF_SHA256_ARM64=f7cd2f8e31c0f72fe0f3cf4840d1d78b4793b6712c830991db5408f2e853e233
 ARG RUNTIME_IMAGE=debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 ARG GO_IMAGE=golang:1.26-bookworm@sha256:4ebd099cae89439fff17af404a9c724079d439b4d92178819318735312ee9eb3
 ARG CODEAF_BINARY_FROM=fetch
@@ -100,9 +100,12 @@ ARG ORG_DIR
 # openssh-client: git over ssh. tini: reaps the processes a harness leaves behind.
 # The hosted chats run their commands in this same image, and a chat's Linux user is not root, so the tools a
 # project's build and tests need are installed here: make (a project's own targets), nodejs and npm (JavaScript
-# projects, from Debian bookworm like the rest of this line), and Go from the gotoolchain stage.
+# projects, from Debian bookworm like the rest of this line), python3-venv and python3-pip (a Python project's
+# tests run in a virtual environment it makes, since bookworm's system Python takes no pip installs), gcc and
+# libc6-dev (cgo: a Go project that links C, such as SQLite through go-sqlite3, can't build its tests without
+# a C compiler), and Go from the gotoolchain stage.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl git make nodejs npm openssh-client python3 tini \
+        ca-certificates curl gcc git libc6-dev make nodejs npm openssh-client python3 python3-pip python3-venv tini \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 codeaf \
     && useradd --uid 10001 --gid 10001 --create-home --home-dir /home/codeaf --shell /bin/bash codeaf \

@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
@@ -11,6 +12,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/connect"
 	"github.com/Agent-Field/codeaf/internal/googleroute"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
+	"github.com/Agent-Field/codeaf/internal/provider"
 )
 
 const googleDataRecord = "google_data"
@@ -58,7 +60,7 @@ func (a *Agent) journalGoogleDataLocked() {
 // from it, so the provider gate sees the restriction on a shared client.
 func withGoogleEvidence(ctx context.Context, held bool) context.Context {
 	if held {
-		return context.WithValue(ctx, googleDataKey{}, true)
+		return provider.WithGoogleData(context.WithValue(ctx, googleDataKey{}, true))
 	}
 	return ctx
 }
@@ -66,7 +68,7 @@ func withGoogleEvidence(ctx context.Context, held bool) context.Context {
 // judgeAdmission is what a standing judgment must clear before each candidate
 // model: evidence from Google stays on an eligible route, and the day's limit.
 func judgeAdmission(cfg Config, sight automation.Sight, model string) error {
-	if sight.GoogleData && !googleClientSafe(cfg.serviceFor(model)) {
+	if sight.GoogleData && !googleClientSafe(cfg.serviceAndModelFor(model)) {
 		return googleRouteRefusal{}
 	}
 	return DailyLimitReached(cfg)
@@ -76,35 +78,45 @@ func googleDataOnRequest(ctx context.Context, own *atomic.Bool) bool {
 	return own != nil && own.Load() || ctx.Value(googleDataKey{}) == true
 }
 
-func (a *Agent) googleServiceLocked(model string) modelsource.Connected {
+func (a *Agent) googleRouteLocked(model string) (modelsource.Connected, string) {
 	if a.managedClient && a.clientPool != nil {
-		return a.clientPool.serviceNext(model)
+		return a.clientPool.serviceAndModelNext(model)
 	}
-	return a.config.serviceFor(model)
+	return a.config.serviceAndModelFor(model)
 }
 
 func (a *Agent) googleModelSafe(model string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return googleClientSafe(a.googleServiceLocked(model))
+	return googleClientSafe(a.googleRouteLocked(model))
 }
 
 func (a *Agent) googleCurrentSafe() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return googleClientSafe(a.googleServiceLocked(a.model))
+	return googleClientSafe(a.googleRouteLocked(a.model))
+}
+
+func (a *Agent) filterGoogleSafeModels(models []string) []string {
+	var safe []string
+	for _, model := range models {
+		if a.googleModelSafe(model) {
+			safe = append(safe, model)
+		}
+	}
+	return safe
 }
 
 // The provider gate sees the client identity. A plan overflow can change the
 // address without changing that identity, so both destinations must qualify.
-func googleClientSafe(route modelsource.Connected) bool {
-	if !googleroute.Safe(route) {
+func googleClientSafe(route modelsource.Connected, model string) bool {
+	if !googleroute.SafeModel(route, model) {
 		return false
 	}
 	if route.Overflow == nil || route.PlanPaused != config.PlanPausedUseMeter {
 		return true
 	}
-	return googleroute.SafeAddress(route.Source.ID, route.Overflow.Address)
+	return googleroute.SafeAddressModel(route.Source.ID, route.Overflow.Address, model)
 }
 
 func (a *Agent) googleToolRefusal(tool string) string {
@@ -118,8 +130,24 @@ func (result toolResult) successfulInvocation() bool {
 	return result.invoked && !result.isError && !result.harness && !result.rejected && result.err == nil
 }
 
-func (a *Agent) googleMediaRefusal() error {
-	if a.hasGoogleData() && !a.config.MediaGoogleSafe {
+func (a *Agent) googleMediaRefusal(model string) error {
+	if !a.hasGoogleData() {
+		return nil
+	}
+	if !a.config.MediaGoogleSafe {
+		return googleRouteRefusal{}
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return nil
+	}
+	if a.config.MediaRoute.Source.ID != "" || a.config.MediaRoute.Address != "" {
+		if !googleClientSafe(a.config.MediaRoute, model) {
+			return googleRouteRefusal{}
+		}
+		return nil
+	}
+	if !a.googleModelSafe(model) {
 		return googleRouteRefusal{}
 	}
 	return nil

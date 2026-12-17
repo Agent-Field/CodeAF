@@ -159,8 +159,9 @@ type headlessOutcome struct {
 	// same journal read that priced the run. They are unexported because they
 	// reach a caller only through the envelope's `tokens` field, which is the
 	// one spelling all three headless verbs share.
-	tokensIn  int
-	tokensOut int
+	tokensIn     int
+	tokensOut    int
+	tokensCached int
 	// workspace is the directory this errand worked in, absolute, as
 	// errandWorkspace resolved it. It is the answer to "where did the work
 	// go?", and it is on the outcome rather than read again at the end
@@ -337,7 +338,10 @@ func runDo(args []string) error {
 	workspace := flags.String("dir", "", "the directory to work in, edited in place (default: the current directory)")
 	shorthandFlag(flags, "w", "dir")
 	wall := wallFlag{wall: defaultDoWall}
-	flags.Var(&wall, "timeout", "hard wall, as a duration such as 15m or 2h (a bare number is seconds, kept for one release)")
+	// The default is not restated in the sentence: the flag table prints it
+	// itself from the flag's own DefValue, and two spellings of one figure drift.
+	flags.Var(&wall, "timeout", "hard wall, as a duration such as 15m or 2h (a bare number is seconds, kept for one release); "+
+		"env "+doTimeoutEnv+" when this is not given")
 	asJSON := flags.Bool("json", false, jsonFlagHelp)
 	yesSpend := flags.Bool("yes-spend", false, yesSpendFlagHelp)
 	model := flags.String("model", "", modelFlagHelp)
@@ -370,6 +374,9 @@ func runDo(args []string) error {
 	debug := flags.Bool("debug", false, debugFlagHelp())
 	if err := parseCommandFlags(flags, reorder(flags, args)); err != nil {
 		return err
+	}
+	if err := applyDoEnv(flags, env.Value, &wall); err != nil {
+		return refuseDoBeforeRun(*asJSON, "", err)
 	}
 	if err := waitTaskLaunch(*runStore); err != nil {
 		return refuseDoBeforeRun(*asJSON, "", err)
@@ -416,6 +423,39 @@ func runDo(args []string) error {
 		contextFill: *contextFill, completionReserve: *completionReserve, slots: slots,
 		stdout: os.Stdout, stderr: os.Stderr,
 	})
+}
+
+// doTimeoutEnv is the one wall `codeaf do` takes from the environment, for the
+// reason the three exec walls do (exec.go, applyExecEnv): a harness that
+// reaches for do passes the task and the workspace and nothing else, and the
+// wall belongs to the campaign rather than to the errand. It stands in for
+// --timeout only, which is why it is named here and not in a table: the door
+// has one wall, and a one-row table is a shape with nothing to generalise over.
+const doTimeoutEnv = "CODEAF_DO_TIMEOUT"
+
+// applyDoEnv fills in the wall the caller did not type, from CODEAF_DO_TIMEOUT.
+//
+// Typed means typed, exactly as in [applyExecEnv]: flag.Visit reports only the
+// flags that actually appeared on the command line, so `--timeout 15m` is
+// honoured as a decision even though 15m is also the default. The value is
+// read by the wall's own [wallFlag.Set] — the one parser the flag and
+// CODEAF_EXEC_TIMEOUT already use (wall.go) — so `2m` and `150` mean the same
+// thing everywhere a wall is written, and a value that is not a wall, or is
+// zero or below, is refused here naming the variable rather than shrugging:
+// a harness that believes it capped a run because of a typo measures the wrong
+// thing all night.
+func applyDoEnv(flags *flag.FlagSet, getenv func(string) string, wall *wallFlag) error {
+	if typedFlags(flags)["timeout"] {
+		return nil
+	}
+	raw := strings.TrimSpace(getenv(doTimeoutEnv))
+	if raw == "" {
+		return nil
+	}
+	if err := wall.Set(raw); err != nil {
+		return fmt.Errorf("%s: %q is not a duration or number of seconds", doTimeoutEnv, raw)
+	}
+	return nil
 }
 
 // Once flags parse, a JSON caller always receives the shared envelope, even
@@ -956,10 +996,11 @@ func errandRun(request doRequest, seats config.Seats, started time.Time) (outcom
 		default:
 		}
 	}()
-	// A PERSON TYPED THIS, so its calls are made for somebody who is reading
-	// them (exec.go's [typedDoorContext]): the talk pin rides them and a
-	// refused pin is said to the one who is waiting.
-	ctx, cancel := context.WithTimeout(typedDoorContext(signalled), request.timeout)
+	// A PERSON TYPED THIS, so its calls carry the leaf door context
+	// (exec.go's [leafDoorContext]): role and pin handling stay unchanged, and
+	// without a terminal [provider.WithUnwatched] raises the give-up deadline
+	// and waits out sole-road rate limits.
+	ctx, cancel := context.WithTimeout(leafDoorContext(signalled), request.timeout)
 	defer cancel()
 	watcher := &settlementWatch{
 		graph: graph, session: session, commandSeq: command.Seq,
@@ -1119,6 +1160,7 @@ func priceErrand(graph *store.Store, session string, openedAt int64, outcome *he
 	// these, and taking them from a second query would be a second bill.
 	outcome.tokensIn = spend.Work.PromptTokens + spend.Spine.PromptTokens
 	outcome.tokensOut = spend.Work.CompletionTokens + spend.Spine.CompletionTokens
+	outcome.tokensCached = spend.Work.CachedTokens + spend.Spine.CachedTokens
 	// AND THE ROUNDS OFF THE SAME JOURNAL. How many times this run bought more
 	// work is read from what was written down, for the reason the bill is: a
 	// counter in this process could not see a round a resident spliced.
@@ -1269,7 +1311,8 @@ func headlessBrain(window *chatWindow, session string, request doRequest, seats 
 		// Two 5400-second runs ended at the wall mid-round with no gate cut
 		// and settled: false, which is not a slow run — it is a run that was
 		// never told when it had to be finished. See chatBrain.wall.
-		wall: request.timeout,
+		wall:      request.timeout,
+		unwatched: !typedDoorIsTerminal(),
 	})
 	if err != nil {
 		release()
@@ -3543,6 +3586,7 @@ func errandEnvelope(outcome headlessOutcome) resultEnvelope {
 		SpendUSD:        outcome.Spend,
 		TokensIn:        outcome.tokensIn,
 		TokensOut:       outcome.tokensOut,
+		TokensCached:    outcome.tokensCached,
 		Seconds:         outcome.Seconds,
 		CoreDoneSeconds: outcome.coreDoneSeconds,
 		Model:           outcome.Model,
@@ -3827,7 +3871,10 @@ func runErrand(request doRequest, seats config.Seats) (outcome headlessOutcome, 
 	memorySection := doMemory(workspace)
 	signalled, stopSignals := signal.NotifyContext(request.context(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
-	ctx, cancel := context.WithTimeout(signalled, request.timeout)
+	// The default road never took the typed door (its nodes are nobody's turn,
+	// so their role and pins stay their own); without a terminal its calls only
+	// carry the unwatched patience.
+	ctx, cancel := context.WithTimeout(unwatchedWithoutTerminal(signalled), request.timeout)
 	defer cancel()
 
 	// THE MACHINE'S HOLD IS SAID, because nothing else here would say it: the
@@ -3884,14 +3931,15 @@ func runErrand(request doRequest, seats config.Seats) (outcome headlessOutcome, 
 // at the door, so the whole bill is work and overhead stays zero.
 func runErrandOutcome(summary runengine.Summary, workspace string, bound runSpend) headlessOutcome {
 	outcome := headlessOutcome{
-		Artifacts: []string{},
-		Nodes:     summary.Nodes,
-		Seconds:   summary.Seconds,
-		Spend:     summary.USD,
-		SpendWork: summary.USD,
-		workspace: workspace,
-		tokensIn:  summary.TokensIn,
-		tokensOut: summary.TokensOut,
+		Artifacts:    []string{},
+		Nodes:        summary.Nodes,
+		Seconds:      summary.Seconds,
+		Spend:        summary.USD,
+		SpendWork:    summary.USD,
+		workspace:    workspace,
+		tokensIn:     summary.TokensIn,
+		tokensOut:    summary.TokensOut,
+		tokensCached: summary.TokensCached,
 	}
 	switch summary.Outcome {
 	case runengine.OutcomeDone:

@@ -240,3 +240,52 @@ func TestJobEventsGapResetsOnce(t *testing.T) {
 		t.Fatalf("after the gap: %+v", got)
 	}
 }
+
+// OUTCOMES OF A PRIVATE WORKSTREAM'S JOB FOLLOW WORKSTREAM VISIBILITY, whatever
+// the repository filter says: another member and the operator do not learn its
+// id or title from /v1/job-events, while its owner still reads it.
+func TestJobEventsHidePrivateWorkstreamJobs(t *testing.T) {
+	o := newWSOrg(t)
+	priv := o.create(t, "abir", api.WorkstreamNew{Name: "Secret", Private: true})
+	shared := o.create(t, "abir", api.WorkstreamNew{Name: "Shared", Owner: &api.WorkstreamOwner{Kind: "team", ID: "tm_platform"}})
+
+	privJob, err := o.st.Create(factory.Item{Title: "Private secret job", Repo: "acme/api", State: factory.StateShipped, PolicyGroup: priv.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedJob, err := o.st.Create(factory.Item{Title: "Shared job", Repo: "acme/api", State: factory.StateShipped, PolicyGroup: shared.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.do(t, "abir", "PUT", "/v1/workstreams/"+priv.ID+"/jobs/"+strconv.Itoa(privJob.ID), -1, nil, 200, nil)
+	o.do(t, "abir", "PUT", "/v1/workstreams/"+shared.ID+"/jobs/"+strconv.Itoa(sharedJob.ID), -1, nil, 200, nil)
+
+	if err := live.Append(
+		o.h.eventRoot(),
+		live.New(live.OutcomeKind, privJob.ID, live.Outcome{Job: privJob.ID, Kind: "finished", Title: privJob.Title, How: "closed_locally"}),
+		live.New(live.OutcomeKind, sharedJob.ID, live.Outcome{Job: sharedJob.ID, Kind: "finished", Title: sharedJob.Title, How: "closed_locally"}),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	readIDs := func(who string) []int {
+		t.Helper()
+		var got api.JobEvents
+		o.do(t, who, "GET", "/v1/job-events?after=0", -1, nil, 200, &got)
+		ids := make([]int, 0, len(got.Events))
+		for _, ev := range got.Events {
+			ids = append(ids, ev.Job)
+		}
+		return ids
+	}
+
+	if ids := readIDs("abir"); len(ids) != 2 || ids[0] != privJob.ID || ids[1] != sharedJob.ID {
+		t.Fatalf("owner of private workstream got %v; want [%d %d]", ids, privJob.ID, sharedJob.ID)
+	}
+	if ids := readIDs("santosh"); len(ids) != 1 || ids[0] != sharedJob.ID {
+		t.Fatalf("another member got %v; want [%d]", ids, sharedJob.ID)
+	}
+	if ids := readIDs("owner"); len(ids) != 1 || ids[0] != sharedJob.ID {
+		t.Fatalf("operator got %v; want [%d]", ids, sharedJob.ID)
+	}
+}

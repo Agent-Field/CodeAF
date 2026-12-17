@@ -161,12 +161,17 @@ func (p *modelClientPool) clientWithService(model string) (Completer, string, st
 // through, read from the same snapshot and seat [modelClientPool.clientFor]
 // reads, and constructing nothing.
 func (p *modelClientPool) serviceNext(model string) modelsource.Connected {
+	service, _ := p.serviceAndModelNext(model)
+	return service
+}
+
+func (p *modelClientPool) serviceAndModelNext(model string) (modelsource.Connected, string) {
 	if p == nil {
-		return modelsource.Connected{}
+		return modelsource.Connected{}, strings.TrimSpace(model)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.config.serviceFor(p.seatedModel(model))
+	return p.config.serviceAndModelFor(p.seatedModel(model))
 }
 
 // setSources moves the pool to a freshly resolved profile and forgets every
@@ -290,6 +295,13 @@ func newProviderClient(config Config, model string) (*provider.Client, error) {
 	return client, nil
 }
 
+// unwatched reports a session nobody is reading as it runs: a factory step or
+// a headless launch, never an interactive one. Its calls carry
+// [provider.WithUnwatched].
+func (c Config) unwatched() bool {
+	return !c.Interactive && (c.Unattended || c.Headless)
+}
+
 // installSessionClient is the construction-time write of the completer every
 // request from this agent crosses. Keeping the field behind this file means no
 // caller can hand the raw conversation adapter to code that later pins another
@@ -299,10 +311,14 @@ func (a *Agent) installSessionClient(client Completer, config Config) {
 		inner:    client,
 		cacheKey: a.cacheKey,
 		// A task child waits out provider pacing while a watched conversation
-		// does not. The wrapper is per Agent even when the adapter underneath is
-		// shared, so this posture cannot leak from one side to the other.
-		patient: config.InTask,
-		pacing:  config.pacing,
+		// does not. An unwatched session (factory step or headless launch) and
+		// its non-interactive children also stretch their give-up deadline
+		// without changing role or routing. The wrapper is per Agent even when
+		// the adapter underneath is shared, so this posture cannot leak from
+		// one side to the other.
+		patient:   config.InTask,
+		unwatched: config.unwatched(),
+		pacing:    config.pacing,
 		// The field is spelled as the OFF state so a zero Config keeps the
 		// reply guard. Stamping it on the per-Agent wrapper also keeps one
 		// child's choice from changing another request on the shared adapter.
@@ -431,6 +447,14 @@ func (a *Agent) fallbackModels(model string) []string {
 // offers an empty bounded chain and one that has no chain capability at all,
 // without letting the turn loop bypass account-aware client routing.
 func (a *Agent) modelFallbackChain(model string) ([]string, bool) {
+	models, ok := a.rawModelFallbackChain(model)
+	if !ok || !a.hasGoogleData() {
+		return models, ok
+	}
+	return a.filterGoogleSafeModels(models), true
+}
+
+func (a *Agent) rawModelFallbackChain(model string) ([]string, bool) {
 	if a == nil {
 		return nil, false
 	}
@@ -799,10 +823,13 @@ func (a *Agent) modelAfterHealth(ctx context.Context, purpose callPurpose, model
 		return model
 	}
 	healthy := a.healthyModel(ctx, purpose, model)
-	if !googleData || purpose != purposeSummary || a.googleModelSafe(healthy) {
+	if !googleData || a.googleModelSafe(healthy) {
 		return healthy
 	}
-	return a.Model()
+	if purpose == purposeSummary && !a.googleModelSafe(model) {
+		return a.Model()
+	}
+	return model
 }
 
 // completeWithNamedModel keeps the model that answered attached to the same
@@ -811,11 +838,12 @@ func (a *Agent) modelAfterHealth(ctx context.Context, purpose callPurpose, model
 // a second time afterwards could observe a different model or source set.
 func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose, messages []ai.Message, model string, options ...ai.Option) (*ai.Response, string, error) {
 	googleData := googleDataOnRequest(ctx, a.config.googleData)
-	if googleData && ctx.Value(googleDataKey{}) != true {
-		// A shared adapter can belong to the parent, while the data belongs to this child.
-		ctx = context.WithValue(ctx, googleDataKey{}, true)
-	}
 	if googleData {
+		if ctx.Value(googleDataKey{}) != true {
+			// A shared adapter can belong to the parent, while the data belongs to this child.
+			ctx = context.WithValue(ctx, googleDataKey{}, true)
+		}
+		ctx = provider.WithGoogleData(ctx)
 		// Resolve substitutions before deciding which route can see the conversation.
 		model = a.modelAfterHealth(ctx, purpose, model, true)
 		if !a.googleModelSafe(model) {
@@ -891,7 +919,7 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 		if service.Source.ID == "" {
 			safe = a.googleModelSafe(called)
 		} else {
-			safe = googleClientSafe(service)
+			safe = googleClientSafe(service, wire)
 		}
 		if !safe {
 			if googleData {
@@ -1086,9 +1114,13 @@ func (c Config) clientConfig(model string, timeout time.Duration) provider.Confi
 // serviceFor resolves the service facts needed by refusal paths that do not
 // otherwise construct a client.
 func (c Config) serviceFor(model string) modelsource.Connected {
-	model, _ = roles.SplitEffort(model)
-	service, _ := c.Sources.OrDefault(c.APIKey, c.BaseURL).For(model)
+	service, _ := c.serviceAndModelFor(model)
 	return service
+}
+
+func (c Config) serviceAndModelFor(model string) (modelsource.Connected, string) {
+	model, _ = roles.SplitEffort(model)
+	return c.Sources.OrDefault(c.APIKey, c.BaseURL).For(model)
 }
 
 // wireModel removes the service segment from an id before a per-call model

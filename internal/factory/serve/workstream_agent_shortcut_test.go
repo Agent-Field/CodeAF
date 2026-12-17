@@ -11,7 +11,7 @@ import (
 
 // A SHORTCUT READS AS WHAT IT SHOWS (EP3). ws_file_read on a shortcut hands
 // the agent the target's words when the asker may see the target's
-// workstream, and a plain refusal line, never the words, when not.
+// workstream, and refuses without naming the shortcut or its target when not.
 func TestServerAgentReadsAShortcutsTarget(t *testing.T) {
 	o := newWSOrg(t)
 	webhook, launch, _, _ := o.orgScene(t)
@@ -25,10 +25,12 @@ func TestServerAgentReadsAShortcutsTarget(t *testing.T) {
 		api.FileNew{Kind: "shortcut", Target: &factory.FileTarget{WS: launch.ID, File: up.ID}}, 201, &short)
 
 	reads := map[string]map[string]any{}
+	errs := map[string]error{}
 	o.serverMode(t, func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error) {
 		line, err := turn.Door.(workDoor).Work(ctx, "ws_file_read", json.RawMessage(`{"file":"`+short.ID+`"}`))
 		if err != nil {
-			t.Fatalf("ws_file_read: %v", err)
+			errs[turn.Asker] = err
+			return AgentTurnEnd{}, nil
 		}
 		var out map[string]any
 		_ = json.Unmarshal([]byte(line), &out)
@@ -41,11 +43,14 @@ func TestServerAgentReadsAShortcutsTarget(t *testing.T) {
 	o.do(t, "mia", "POST", path, -1, api.AgentMessageNew{Text: "Read the notes."}, 202, nil)
 	o.settle()
 
+	if errs["abir"] != nil {
+		t.Fatalf("abir ws_file_read: %v", errs["abir"])
+	}
 	target, _ := reads["abir"]["target"].(map[string]any)
 	if target["text"] != "retry with backoff" || target["ws"] != launch.ID {
 		t.Fatalf("abir's read of the shortcut = %v", reads["abir"])
 	}
-	if reads["mia"]["target"] != nil || reads["mia"]["target_unreadable"] == nil {
-		t.Fatalf("mia cannot see Launch plan, yet read %v", reads["mia"])
+	if errs["mia"] == nil || reads["mia"] != nil {
+		t.Fatalf("mia cannot see Launch plan, yet read %v (err=%v)", reads["mia"], errs["mia"])
 	}
 }

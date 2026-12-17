@@ -893,11 +893,10 @@ Over `--host` the `place` and `file` values are written in full as `machine:/pat
 ## Is the asking on — what `/status` says under `approvals`, and where the YOLO badge went
 
 `/status` carries the tool gate's posture on a line of its own, labelled `approvals`, in
-the person's words: `asks` (it asks you), `guardian` (a small model answers the plainly
-safe ones first), `YOLO` (it runs things without asking) or `blocks` (it blocks every call the rules do not name).
-It is **this conversation's** posture — the one the `◇` cell on the legend shows — whichever
-setting decided it. `/status --json` carries the same fact under the `approvals` key, and
-the phone's status sheet has the same row.
+the ladder's words: `ask`, `guardian`, `allow` or `deny`. When the repository's project
+config or `--yolo` decided it, `/status` names that source beside the posture — for example
+`allow (this project's .codeaf/config.json)` or `allow (--yolo)`. `/status --json` carries
+the same string under `approvals`, and the phone's status sheet has the same row.
 
 The legend spells that fact as a cell: `◇ asks`, `◇ guardian`, `◇ YOLO`, `◇ blocks`. The
 status line draws `YOLO` only while the gate is open **and** the legend has no cell — a

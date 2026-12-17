@@ -2712,9 +2712,9 @@ it is longer, still under the one-minute ceiling. A task whose call is waiting s
 
 | Whose call | Time spent waiting |
 | --- | --- |
-| your conversation's turn | 90 seconds |
-| a task's own calls | four and a half minutes |
-| a task's call with nowhere else to go | ten minutes |
+| a conversation turn you are watching | 90 seconds |
+| a task's own calls, or an unattended/headless run | four and a half minutes |
+| a task's or unattended/headless run's call with nowhere else to go | ten minutes |
 
 A turn you are watching gives up sooner on purpose: an error you can act on beats a cursor
 that never comes back. A task waits far longer because nobody is sitting in front of it and

@@ -89,6 +89,9 @@ func (a *Agent) generateRoutedPicture(ctx context.Context, client MediaGenerator
 	}
 	gen := a.imageGen(ctx, client, route.Model)
 	gen.routing = routing
+	if a.hasGoogleData() {
+		ctx = provider.WithGoogleData(ctx)
+	}
 	return GenerateImage(ctx, gen, parsed)
 }
 

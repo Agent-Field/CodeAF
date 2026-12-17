@@ -1191,7 +1191,8 @@ Asking for help is never a failure: `--help` on any verb exits 0.
 `codeaf chat --once --json` prints one result object with `ok`, `stop`,
 `answer`, `model` and `error`. Empty answer, model and error fields are omitted.
 It also carries the same accounting fields as `codeaf exec --json`:
-`tokens: {"in": 100, "out": 20}` and `spend_usd: 0.125`.
+`tokens: {"in": 100, "out": 20, "cached": 80}` and `spend_usd: 0.125`; `cached` is the
+share of `in` the provider served from its prompt cache, `0` when it reported none.
 These total this invocation's model calls, including steering turns and calls
 settled while closing. Resuming a saved conversation excludes earlier usage.
 A failure after paid work still carries its tokens and spending. Unmeasured
@@ -1215,7 +1216,7 @@ stderr before the command can enter this envelope path:
   "files": ["notes.md"],
   "error": "",
   "spend_usd": 0.0213,
-  "tokens": {"in": 18422, "out": 1130},
+  "tokens": {"in": 18422, "out": 1130, "cached": 15300},
   "seconds": 91.4,
   "model": "anthropic/claude-opus-4",
   "steps": 3,
@@ -1234,7 +1235,7 @@ stderr before the command can enter this envelope path:
 | `files` | the paths it wrote. Never null — a run that wrote nothing carries `[]` |
 | `error` | why it could not be run, including a failed model call on `do`'s default run road. The same reason appears on stderr; a limit that stopped the work is named by `stop` and `blocked_on` |
 | `spend_usd` | what it cost, whole, in dollars |
-| `tokens` | `{"in": …, "out": …}` — the input and output totals across the run's model calls |
+| `tokens` | `{"in": …, "out": …, "cached": …}` — the input and output totals across the run's model calls, and the share of `in` the provider served from its prompt cache (a part of `in`, `0` when none) |
 | `seconds` | wall clock |
 | `core_done_seconds` | when the requested work was first found done, in seconds from the start; absent when the gate never said so |
 | `model` | the model the work ran on |

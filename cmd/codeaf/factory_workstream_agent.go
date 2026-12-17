@@ -24,6 +24,7 @@ import (
 	"math"
 	"net"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1069,6 +1070,61 @@ func factoryOrgRecallModel(st *store.Store, profile string) serve.OrgRecallModel
 		}
 		return cc, rates, nil
 	}
+}
+
+// factoryOrgModels lists the text models offered by the organization's model
+// provider, using the organization's key when configured or the public catalog
+// when no key is set.
+func factoryOrgModels(profile string) func(ctx context.Context, key string) ([]api.OrgModel, error) {
+	return func(ctx context.Context, key string) ([]api.OrgModel, error) {
+		base := factoryWorkstreamAgentBaseURL()
+		models := catalog.Load(ctx, catalog.Options{BaseURL: base, APIKey: key, Dir: profile, NoDedicatedMedia: true})
+		defer models.Close()
+		if models.FetchedAtNow().IsZero() {
+			return nil, errors.New("could not load the organization model catalog")
+		}
+		rows := models.ModelsNow()
+		out := make([]api.OrgModel, 0, len(rows))
+		for _, row := range rows {
+			if !orgCatalogTextModel(row) {
+				continue
+			}
+			item := api.OrgModel{
+				ID:            row.ID,
+				Name:          row.Name,
+				ContextLength: row.ContextLength,
+			}
+			if !row.PriceUnknown && row.RequestPrice <= 0 && row.PromptPrice >= 0 && row.CompletionPrice >= 0 {
+				in, outPrice := appPerMillion(row.PromptPrice), appPerMillion(row.CompletionPrice)
+				item.PromptUSDPerMTok = &in
+				item.CompletionUSDPerMTok = &outPrice
+			}
+			out = append(out, item)
+		}
+		return out, nil
+	}
+}
+
+func orgCatalogTextModel(row catalog.Model) bool {
+	if strings.TrimSpace(row.ID) == "" {
+		return false
+	}
+	if len(row.OutputModalities) > 0 {
+		text := false
+		for _, modality := range row.OutputModalities {
+			if modality != "text" {
+				return false
+			}
+			text = true
+		}
+		if !text {
+			return false
+		}
+	}
+	if len(row.InputModalities) > 0 && !slices.Contains(row.InputModalities, "text") {
+		return false
+	}
+	return true
 }
 
 func factoryProjectSourceGuard(ctx context.Context, turn serve.AgentTurn) (string, func(context.Context) error, error) {

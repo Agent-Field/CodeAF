@@ -25,20 +25,36 @@ type appApprovalDial interface {
 
 // appApprovalOf is what the Agent view says about a held conversation's gate:
 // the resolved posture, "chat" when this conversation's own meta.json keeps a
-// word other than auto, and what it would follow without one. Nil when the
-// conversation has no gate.
+// word other than auto, else "settings" (with project_file populated only when
+// the repository's config file answered the row), plus what it would follow
+// without a chat override. Nil when the conversation has no gate.
 func appApprovalOf(conv any, transcript string) *appwire.AgentApproval {
 	dial, ok := conv.(appApprovalDial)
 	if !ok || !dial.ApprovalDial() {
 		return nil
 	}
-	posture := dial.ResolvedApprovalPosture()
-	if posture == "" {
+	var res session.ApprovalResolution
+	if resolver, ok := conv.(interface {
+		ResolvedApproval() session.ApprovalResolution
+	}); ok {
+		res = resolver.ResolvedApproval()
+	}
+	if res.Posture == "" {
+		res.Posture = dial.ResolvedApprovalPosture()
+	}
+	if res.Posture == "" {
 		return nil
 	}
 	source := appwire.ApprovalFromSettings
-	if stored := appStoredApproval(transcript); stored != "" && stored != session.PostureAuto {
+	projectFile := ""
+	stored := appStoredApproval(transcript)
+	switch {
+	case stored != "" && stored != session.PostureAuto:
 		source = appwire.ApprovalFromChat
+	case res.Source == session.ApprovalSourceConversation:
+		source = appwire.ApprovalFromChat
+	case res.Source == session.ApprovalSourceProject:
+		projectFile = res.File
 	}
 	// WHAT IT FOLLOWS IS THE GATE'S OWN STANDING, which reads the repository's
 	// approval mode before Settings: settings.approval_posture is the profile's
@@ -48,9 +64,14 @@ func appApprovalOf(conv any, transcript string) *appwire.AgentApproval {
 		follows = standing.StandingApprovalPosture()
 	}
 	if follows == "" && source == appwire.ApprovalFromSettings {
-		follows = posture
+		follows = res.Posture
 	}
-	return &appwire.AgentApproval{Posture: posture, Source: source, Follows: follows}
+	return &appwire.AgentApproval{
+		Posture:     res.Posture,
+		Source:      source,
+		Follows:     follows,
+		ProjectFile: projectFile,
+	}
 }
 
 // reapproveHeld says again where each held chat's gate stands once the

@@ -150,6 +150,9 @@ func (a *Agent) generateMusicTool(client MediaGenerator, defaultModel string) ba
 			if refusal != "" {
 				return rejectToolArguments(callCtx, "Invalid arguments: "+refusal), true, nil
 			}
+			if err := a.googleMediaRefusal(model); err != nil {
+				return err.Error(), true, nil
+			}
 
 			if err := a.checkUnquotedSideCall(callCtx); err != nil {
 				return err.Error(), true, nil
@@ -158,6 +161,9 @@ func (a *Agent) generateMusicTool(client MediaGenerator, defaultModel string) ba
 			started, ctx, err := a.jobs.startRender(musicLabel, prompt)
 			if err != nil {
 				return "Could not start the compose: " + err.Error(), true, nil
+			}
+			if a.hasGoogleData() {
+				ctx = provider.WithGoogleData(ctx)
 			}
 			if err := a.jobs.beginRender(started, "music", model, runIdentity(callCtx), callIDFrom(callCtx)); err != nil {
 				if started.stop != nil {

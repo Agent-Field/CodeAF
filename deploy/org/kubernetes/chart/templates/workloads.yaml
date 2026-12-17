@@ -30,7 +30,15 @@
 {{- $env = mergeOverwrite $env $v.env -}}
 {{- end -}}
 {{- if eq $name "codeaf" -}}
-{{- $_ := set $env "CODEAF_PUBLIC_DOMAIN" (trimSuffix "/" (trimPrefix "https://" (trimPrefix "http://" $root.Values.codeaf.publicUrl))) -}}
+{{- $publicURL := $root.Values.codeaf.publicUrl -}}
+{{- if $publicURL -}}
+{{- if not (regexMatch "^https://[^/:?#@\\s]+/?$" $publicURL) -}}
+{{- fail (printf "codeaf.publicUrl must be https://<host> with no port and no path (served on 443); got %q" $publicURL) -}}
+{{- end -}}
+{{- $_ := set $env "CODEAF_PUBLIC_DOMAIN" (trimSuffix "/" (trimPrefix "https://" $publicURL)) -}}
+{{- else -}}
+{{- $_ := set $env "CODEAF_PUBLIC_DOMAIN" "" -}}
+{{- end -}}
 {{- $_ := set $env "CODEAF_ORG_NAME" $v.orgName -}}
 {{- $_ := set $env "CODEAF_ORG_RELAY_URL" $v.relayUrl -}}
 {{- $_ := set $env "CODEAF_TRUSTED_PROXIES" $v.trustedProxies -}}
@@ -53,6 +61,17 @@
 {{- end -}}
 {{- if eq $name "pr-af" }}{{ $_ := set $env "PR_AF_MODEL" "stub/scripted" }}{{ end -}}
 {{- if eq $name "sessionhost" }}{{ $_ := set $env "CODEAF_SESSIONHOST_MODEL" "stub/scripted" }}{{ end -}}
+{{- end }}
+{{- range $key, $source := $v.secretEnv }}
+{{- if not (regexMatch "^[A-Z_][A-Z0-9_]*$" $key) }}
+{{- fail (printf "%s.secretEnv.%s: the environment variable name must match ^[A-Z_][A-Z0-9_]*$" $def.valueKey $key) }}
+{{- end }}
+{{- if or (not (kindIs "map" $source)) (not (and (hasKey $source "name") (kindIs "string" $source.name) $source.name)) (not (and (hasKey $source "key") (kindIs "string" $source.key) $source.key)) }}
+{{- fail (printf "%s.secretEnv.%s: name and key must be non-empty strings naming your Secret and its data key" $def.valueKey $key) }}
+{{- end }}
+{{- if or (hasKey $def.secrets $key) (hasKey $env $key) }}
+{{- fail (printf "%s.secretEnv.%s collides with an environment variable the chart already wires; the chart's own wiring wins" $def.valueKey $key) }}
+{{- end }}
 {{- end }}
 ---
 apiVersion: apps/v1
@@ -138,6 +157,14 @@ spec:
                   key: {{ $source }}
                   {{- end }}
                   optional: {{ not (has $source (list "AGENTFIELD_API_KEY" "CODEAF_SERVER_KEY" "CODEAF_FACTORY_RUNNER_MODEL_TOKEN" "CODEAF_FACTORY_SWEAF_MODEL_TOKEN" "CODEAF_FACTORY_PRAF_MODEL_TOKEN" "CODEAF_HOSTED_SECRET" "GITSTUB_TOKEN")) }}
+            {{- end }}
+            {{- range $key, $source := $v.secretEnv }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $source.name | quote }}
+                  key: {{ $source.key | quote }}
+                  optional: {{ default false $source.optional }}
             {{- end }}
           {{- if $def.port }}
           ports:
