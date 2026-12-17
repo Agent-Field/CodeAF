@@ -1,6 +1,7 @@
 ---
 kind: fixed
 title: A project guest can open the pages of the project they were invited to
+pr: 3150
 surface: [factory]
 invalidates:
   - "A guest invited to one project was refused every page document of it (403 \"A guest reaches only the projects they were invited to.\" on /v1/docs), and presence and the feature list too; guests now reach /v1/docs, POST /v1/presence and GET /v1/features, each still answered through the item's own shares, so another project's page stays absent (404)."
