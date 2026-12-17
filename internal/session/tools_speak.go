@@ -91,9 +91,15 @@ func (a *Agent) speakTool(client MediaGenerator, defaultModel string) bare.Tool 
 			if refusal != "" {
 				return rejectToolArguments(ctx, "Invalid arguments: "+refusal), true, nil
 			}
+			if err := a.googleMediaRefusal(model); err != nil {
+				return err.Error(), true, nil
+			}
 
 			if err := a.checkUnquotedSideCall(ctx); err != nil {
 				return err.Error(), true, nil
+			}
+			if a.hasGoogleData() {
+				ctx = provider.WithGoogleData(ctx)
 			}
 
 			// Every failure is a TOOL ERROR and never a Go error, exactly as

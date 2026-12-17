@@ -8111,6 +8111,7 @@ func (a *Agent) newTaskAgentOn(ctx context.Context, dir string, node *TaskNode, 
 		// says which model does (media_contract.go).
 		Media:           parent.Media,
 		MediaGoogleSafe: parent.MediaGoogleSafe,
+		MediaRoute:      parent.MediaRoute,
 		MediaModel:      parent.MediaModel,
 		MediaAdmission:  parent.MediaAdmission,
 		// The picture maker follows the conversation's folder, not the

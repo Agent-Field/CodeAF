@@ -2659,16 +2659,18 @@ func (c *Client) newHTTPRequest(ctx context.Context, request *ai.Request, body [
 }
 
 func (c *Client) newHTTPRequestAt(ctx context.Context, request *ai.Request, body []byte, stream bool, baseURL string) (*http.Request, error) {
+	zdr := hasGoogleData(ctx)
 	if c.config.deniesDataCollection(baseURL) {
-		if baseURL == c.config.BaseURL {
+		if baseURL == c.config.BaseURL && !zdr {
 			body = ensureDataCollectionDeny(body)
 		} else {
-			// The original body can have a tool schema with the same field name.
-			body = rewriteDataCollection(body, true)
+			// The original body can have a tool schema with the same field name,
+			// and Google data requests must also carry provider.zdr = true.
+			body = rewriteDataPolicy(body, true, zdr)
 		}
 	} else if baseURL != c.config.BaseURL && c.config.deniesDataCollection(c.config.BaseURL) {
 		// A plan overflow can reuse a body built for the original door.
-		body = rewriteDataCollection(body, false)
+		body = rewriteDataPolicy(body, false, false)
 	}
 	endpoint := strings.TrimSuffix(strings.TrimSpace(baseURL), "/") + "/chat/completions"
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))

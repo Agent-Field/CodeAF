@@ -301,6 +301,9 @@ func (a *Agent) documentTool() bare.Tool {
 // memo, and nothing else. One road, two doors, no drift.
 func (a *Agent) readDocument(ctx context.Context, path, question string, offset, limit *int) (string, bool, error) {
 	working := a.Model() // WHO WAS WORKING when the read began; see captureWorking.
+	if a.hasGoogleData() {
+		ctx = provider.WithGoogleData(ctx)
+	}
 	answer, err := ReadDocument(ctx, DocumentRead{
 		Path:      path,
 		Question:  question,

@@ -161,12 +161,17 @@ func (p *modelClientPool) clientWithService(model string) (Completer, string, st
 // through, read from the same snapshot and seat [modelClientPool.clientFor]
 // reads, and constructing nothing.
 func (p *modelClientPool) serviceNext(model string) modelsource.Connected {
+	service, _ := p.serviceAndModelNext(model)
+	return service
+}
+
+func (p *modelClientPool) serviceAndModelNext(model string) (modelsource.Connected, string) {
 	if p == nil {
-		return modelsource.Connected{}
+		return modelsource.Connected{}, strings.TrimSpace(model)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.config.serviceFor(p.seatedModel(model))
+	return p.config.serviceAndModelFor(p.seatedModel(model))
 }
 
 // setSources moves the pool to a freshly resolved profile and forgets every
@@ -442,6 +447,14 @@ func (a *Agent) fallbackModels(model string) []string {
 // offers an empty bounded chain and one that has no chain capability at all,
 // without letting the turn loop bypass account-aware client routing.
 func (a *Agent) modelFallbackChain(model string) ([]string, bool) {
+	models, ok := a.rawModelFallbackChain(model)
+	if !ok || !a.hasGoogleData() {
+		return models, ok
+	}
+	return a.filterGoogleSafeModels(models), true
+}
+
+func (a *Agent) rawModelFallbackChain(model string) ([]string, bool) {
 	if a == nil {
 		return nil, false
 	}
@@ -810,10 +823,13 @@ func (a *Agent) modelAfterHealth(ctx context.Context, purpose callPurpose, model
 		return model
 	}
 	healthy := a.healthyModel(ctx, purpose, model)
-	if !googleData || purpose != purposeSummary || a.googleModelSafe(healthy) {
+	if !googleData || a.googleModelSafe(healthy) {
 		return healthy
 	}
-	return a.Model()
+	if purpose == purposeSummary && !a.googleModelSafe(model) {
+		return a.Model()
+	}
+	return model
 }
 
 // completeWithNamedModel keeps the model that answered attached to the same
@@ -822,11 +838,12 @@ func (a *Agent) modelAfterHealth(ctx context.Context, purpose callPurpose, model
 // a second time afterwards could observe a different model or source set.
 func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose, messages []ai.Message, model string, options ...ai.Option) (*ai.Response, string, error) {
 	googleData := googleDataOnRequest(ctx, a.config.googleData)
-	if googleData && ctx.Value(googleDataKey{}) != true {
-		// A shared adapter can belong to the parent, while the data belongs to this child.
-		ctx = context.WithValue(ctx, googleDataKey{}, true)
-	}
 	if googleData {
+		if ctx.Value(googleDataKey{}) != true {
+			// A shared adapter can belong to the parent, while the data belongs to this child.
+			ctx = context.WithValue(ctx, googleDataKey{}, true)
+		}
+		ctx = provider.WithGoogleData(ctx)
 		// Resolve substitutions before deciding which route can see the conversation.
 		model = a.modelAfterHealth(ctx, purpose, model, true)
 		if !a.googleModelSafe(model) {
@@ -902,7 +919,7 @@ func (a *Agent) completeWithNamedModel(ctx context.Context, purpose callPurpose,
 		if service.Source.ID == "" {
 			safe = a.googleModelSafe(called)
 		} else {
-			safe = googleClientSafe(service)
+			safe = googleClientSafe(service, wire)
 		}
 		if !safe {
 			if googleData {
@@ -1097,9 +1114,13 @@ func (c Config) clientConfig(model string, timeout time.Duration) provider.Confi
 // serviceFor resolves the service facts needed by refusal paths that do not
 // otherwise construct a client.
 func (c Config) serviceFor(model string) modelsource.Connected {
-	model, _ = roles.SplitEffort(model)
-	service, _ := c.Sources.OrDefault(c.APIKey, c.BaseURL).For(model)
+	service, _ := c.serviceAndModelFor(model)
 	return service
+}
+
+func (c Config) serviceAndModelFor(model string) (modelsource.Connected, string) {
+	model, _ = roles.SplitEffort(model)
+	return c.Sources.OrDefault(c.APIKey, c.BaseURL).For(model)
 }
 
 // wireModel removes the service segment from an id before a per-call model
