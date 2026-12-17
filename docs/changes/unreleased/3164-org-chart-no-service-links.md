@@ -1,6 +1,7 @@
 ---
 kind: fixed
 title: The org chart's pods no longer get Kubernetes service-link variables
+pr: 3164
 surface: [build]
 ---
 
