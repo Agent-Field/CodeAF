@@ -568,6 +568,7 @@ A post is sent once. If GitHub does not answer, the act is tried again after 30 
 For work no step covers, the manager puts a delegate to work in the checkout with plain instructions (`factory_task`): update the pull request for what a reviewer asked, fix something you asked for, rebase or merge the base branch in.
 
 - The task runs when the round in progress ends, or at once when nothing is running. Tell the manager not to wait ("do it now") and it interrupts the round in progress instead.
+- If Follow PR asks you for instructions, answer the question before sending another task. A task already waiting stays on hold until you answer.
 - If the task changes files, the checks that had passed run again.
 - Anything public that follows, a push or a reply, keeps the mode's rule: carried out in Auto, waiting for your yes in Manual.
 
@@ -575,7 +576,7 @@ The manager may give a task in Manual and in Auto. It says the task was taken, o
 
 ## a stopped job goes to its manager first — another round, send back, rerun, accept, hand it to you
 
-When a job stops, its manager hears first and settles what it can (`factory_answer`):
+The manager can settle routine stops with `factory_answer`. Follow PR asks you directly for scope decisions, even in Auto.
 
 - `another_round`: the stopped step gets one more round with the manager's instructions (out of rounds, or a check found something to fix).
 - `send_back`: the work goes back to the step before, with why.

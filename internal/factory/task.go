@@ -91,6 +91,7 @@ const (
 	taskPlanWaits   JobTaskRefused = "The plan is waiting for approval. Approve it or send it back first. A task runs once the plan is approved."
 	taskSpendStop   JobTaskRefused = "This job is stopped after its last step, as you asked. Answer that first."
 	taskNotSaved    JobTaskRefused = "The last step's results were not saved. Run the step again or resume the pipeline first."
+	taskFollowWait  JobTaskRefused = "Answer the Follow PR question before sending a task."
 	taskRunApproval JobTaskRefused = "An AgentField run is waiting for its approval. Answer that first."
 )
 
@@ -139,6 +140,11 @@ func TaskRefusal(it Item, words string) error {
 	}
 	if m := it.Merging; m != nil && m.State != MergeFailed {
 		return taskMerging
+	}
+	// A held task must not start another paid round while the owner is
+	// deciding what to do with the current pull request.
+	if FollowDecision(it) {
+		return taskFollowWait
 	}
 	if it.State == StateNeedsYou {
 		switch {

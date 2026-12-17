@@ -71,6 +71,11 @@ func openCallWindow(ctx context.Context, bound time.Duration, window callWindow)
 	return context.WithValue(ctx, callWindowKey{}, window), cancel
 }
 
+// answerOnlyContext asks for the answer without a second reasoning pass.
+func answerOnlyContext(ctx context.Context) context.Context {
+	return provider.WithRequiredReasoningEffort(ctx, provider.EffortOff)
+}
+
 // toldItsWindow is the door's half: a request sent under an opened window
 // carries the time the window has left, and an answer-only call carries its
 // thinking switched off. A request under no opened window is returned exactly as
@@ -87,7 +92,7 @@ func toldItsWindow(ctx context.Context) context.Context {
 		return ctx
 	}
 	if window.answer {
-		ctx = provider.WithRequiredReasoningEffort(ctx, provider.EffortOff)
+		ctx = answerOnlyContext(ctx)
 	}
 	deadline, bounded := ctx.Deadline()
 	if !bounded {

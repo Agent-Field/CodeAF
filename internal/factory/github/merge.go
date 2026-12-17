@@ -51,9 +51,8 @@ func (s *Source) mergePull(ctx context.Context, owner, name string, a factory.Ac
 		}
 		method = allowed[0]
 	}
-	// Do the last read after both method lookup and the lease/Stop check.
-	// Do not hold permission through a delayed read or rate-limit backoff.
-	// GitHub independently checks the exact head SHA at dispatch.
+	// Check after method lookup and again after the final network read.
+	// The lease or approval can be withdrawn while GitHub answers.
 	if err := a.BeforeWrite(ctx); err != nil {
 		return forge.Posted{}, err
 	}
@@ -68,6 +67,9 @@ func (s *Source) mergePull(ctx context.Context, owner, name string, a factory.Ac
 	}
 	if fresh.Number != review.PR || fresh.Base != review.BaseBranch || fresh.HeadSHA != review.Commit || fresh.Draft || pullFollowState(fresh) != factory.PROpen || fresh.Mergeable == nil || !*fresh.Mergeable {
 		return forge.Posted{}, errors.New("the pull request changed. Review it again before merging")
+	}
+	if err := a.BeforeWrite(ctx); err != nil {
+		return forge.Posted{}, err
 	}
 	merged, err := m.MergePullRequest(ctx, owner, name, pr.Number, a.Commit, method)
 	if err != nil {

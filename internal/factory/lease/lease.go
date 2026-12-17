@@ -684,7 +684,8 @@ func eligible(it factory.Item, worker Worker) bool {
 	}
 	// A hosted server runner reaches models through the organization's model
 	// door and cannot enforce a direct provider ModelQuote.
-	if !owesStop(it) && it.ModelQuote != nil && (ServerRunner(worker) || !worker.ModelQuote || it.ModelQuote.Hold != "" && !approvedWriteOnly(it)) {
+	directQuote := !owesStop(it) && it.ModelQuote != nil
+	if directQuote && (ServerRunner(worker) || !worker.ModelQuote || it.ModelQuote.Hold != "" && !approvedWriteOnly(it)) {
 		return false
 	}
 	if factory.StoppedByPerson(it) && !pendingReply(it) && !owesStop(it) {
@@ -721,7 +722,9 @@ func eligible(it factory.Item, worker Worker) bool {
 	if ServerRunner(worker) {
 		return it.Person() != ""
 	}
-	if worker.Team && worker.PreferOrganization && it.WorktreeMachine == "" {
+	// A direct quote already binds the job to a personal runner, even
+	// before it has a checkout. The server runner cannot enforce that quote.
+	if worker.Team && worker.PreferOrganization && it.WorktreeMachine == "" && !directQuote {
 		return false
 	}
 	if owner := it.Person(); owner != "" {

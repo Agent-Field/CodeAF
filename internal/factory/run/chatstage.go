@@ -1172,7 +1172,7 @@ func (d *stageDoor) Report(_ context.Context, result factory.StageResult) error 
 			r.Notes = append(r.Notes, n)
 		}
 	}
-	r.Reports, r.Inferred = 0, false
+	r.Reports, r.Inferred, r.UnchangedWriteBase = 0, false, ""
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.report = &r

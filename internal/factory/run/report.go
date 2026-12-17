@@ -598,7 +598,7 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		ph.RoundCosts[round] = max(ph.RoundCosts[round], step.Result.Spent)
 	}
 	newLoop := step.State == factory.PhasePending && step.Round > ph.Round
-	accepted := ph.Accepted
+	previous := *ph
 	ph.Verification = nil
 	if step.Chat != "" {
 		ph.Chat = step.Chat
@@ -653,14 +653,12 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		res.Claims = factory.CarryAccepted(*it, i, res)
 		foldResult(it, st, i, res, now)
 	}
-	// The acceptance is the one written where the answer arrived; a report
-	// keeps it on the step it finished, and writes none of its own.
-	factory.KeepAcceptance(ph, accepted)
+	// This snapshot describes the current report, not the result folded above.
+	ph.Verification = step.Verification
+	reportAcceptance(it, i, st, step, previous)
 	// A step its own rule passed says so here too: a worker's copy keeps
 	// its pass, which no report carries.
 	factory.StampRulePass(it, i, st)
-	// This snapshot describes the current report, not the result folded above.
-	ph.Verification = step.Verification
 	if step.Copies != nil {
 		c := *step.Copies
 		ph.Copies = &c
@@ -697,6 +695,40 @@ func reportStep(it *factory.Item, step factory.StageReport, now time.Time) error
 		}
 	}
 	return nil
+}
+
+// reportAcceptance keeps an answer given here. For a verifier finished short
+// of its rule, the service decides Auto under the job lock against the current
+// mode and the result it kept. A worker never names the actor.
+func reportAcceptance(it *factory.Item, i int, st factory.Stage, step factory.StageReport, previous factory.Phase) {
+	ph := &it.Stream.Phases[i]
+	factory.KeepAcceptance(ph, previous.Accepted)
+	if step.State != factory.PhaseDone || step.Result == nil || step.Result.Checkpoint || step.Round < 1 {
+		return
+	}
+	if previous.Round == step.Round {
+		// Replaying a completion must neither grant a fresh acceptance nor
+		// put unresolved notes back on an already accepted result.
+		if previous.State == factory.PhaseDone {
+			if ph.Accepted != nil && previous.Result != nil {
+				ph.Note, ph.Result.Notes = previous.Note, previous.Result.Notes
+			}
+			return
+		}
+		if previous.Accepted != nil || previous.State == factory.PhaseWaiting ||
+			(previous.Verification != nil && previous.Verification.State == "incomplete") {
+			return
+		}
+	}
+	if ph.Passed != nil || !factory.Automatic(*it) || !factory.VerifiesWork(st) ||
+		!factory.AcceptableStep(*it, i) || factory.Met(st, *ph.Result) {
+		return
+	}
+	why, detail := stepShort(ph.Name, st, ph.Round, *ph.Result)
+	if detail != "" {
+		why += ": " + detail
+	}
+	ph.Note = acceptedNote(factory.AcceptStep(ph, "Auto: "+why, factory.AcceptedByAuto, ph.At))
 }
 
 // waitsElsewhere says the job waits on the person at a step other than i: a

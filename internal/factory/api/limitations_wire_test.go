@@ -34,12 +34,12 @@ func TestAWorkerSendsLimitationsOnlyWhereAdmitted(t *testing.T) {
 func TestAStuckStepThatARetryCannotHelpPicksAccept(t *testing.T) {
 	write, _ := factory.ShippedStage("write")
 	it := factory.Item{ID: 1, Num: 1, Kind: factory.KindIssue, State: factory.StateNeedsYou, QKind: factory.QKindOutOfAttempts, Question: "write is out of rounds",
-		Stages: []factory.Stage{write},
-		Stream: &factory.Stream{Cur: 0, Phases: []factory.Phase{{Name: "write", State: factory.PhaseWaiting, Result: &factory.StageResult{Output: factory.WriteUnchanged}}}}}
+		ChangeBase: "base", Stages: []factory.Stage{write},
+		Stream: &factory.Stream{Cur: 0, Phases: []factory.Phase{{Name: "write", State: factory.PhaseWaiting, Result: &factory.StageResult{Output: factory.WriteUnchanged, UnchangedWriteBase: "base"}}}}}
 	if ny := FromItem(it).NeedsYou; ny == nil || ny.Kind != "out_of_rounds" || ny.Pick != PickAccept {
 		t.Fatalf("needs_you = %+v, want out_of_rounds picking accept", ny)
 	}
-	it.Stream.Phases[0].Result = &factory.StageResult{Output: "half way"}
+	it.Stream.Phases[0].Result = &factory.StageResult{Output: factory.WriteUnchanged}
 	if ny := FromItem(it).NeedsYou; ny == nil || ny.Pick != "" {
 		t.Fatalf("needs_you = %+v, want no pick", ny)
 	}

@@ -428,7 +428,7 @@ func TestTaskRunsOnAFollowPRStoppedAtItsLimit(t *testing.T) {
 // is judged again on the checkout the task left.
 func TestTaskOnAStepOutOfRoundsRunsItAgain(t *testing.T) {
 	t.Parallel()
-	in(t, factory.AutonomyAuto, func(t *testing.T, mode string) {
+	in(t, factory.AutonomyManual, func(t *testing.T, mode string) {
 		s := NewScenario(t, mode, "write", "test", "proof")
 		short := &factory.StageResult{Done: false, Output: "2 tests fail on a fixture the change did not touch.", Findings: 2,
 			Tests: &factory.TestCounts{Command: "go test ./...", Passed: 9, Failed: 2}}

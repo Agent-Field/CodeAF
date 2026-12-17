@@ -338,6 +338,7 @@ func (h *Handler) jobDoorOpen(w http.ResponseWriter, r *http.Request, job int, r
 		http.Error(w, jobGitOtherRepo, http.StatusForbidden)
 		return "", false
 	}
+	call.StartedBy = factory.NormalizeHandle(it.Person())
 	key, err = h.memberGitHub(it.Person())
 	if err != nil && !errors.Is(err, errGitHubExpired) {
 		http.Error(w, gitAccessUnreadable, http.StatusForbidden)

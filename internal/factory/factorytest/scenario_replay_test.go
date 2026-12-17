@@ -3,9 +3,11 @@ package factorytest
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 )
 
 // THE REPLAYS. Each is one stall found in a real job or in the code, driven
@@ -119,7 +121,20 @@ func TestReplayFollowPRsScopeQuestionCanBeAnswered(t *testing.T) {
 		if it.Wait.Who != factory.WaitYou {
 			t.Fatalf("wait = %s, want the person\n%s", waitKey(it), s.Story())
 		}
+		if factory.Offered(it, factory.OfferByMainAgent, factory.DoTask) || factory.Offered(it, factory.OfferByYou, factory.DoTask) {
+			t.Fatalf("a task would bypass the scope question: %v", it.Offers)
+		}
 		before := followRounds(s)
+		held := it
+		factory.HoldFollowTask(&held, factory.TaskByMainAgent, "Check the latest feedback.")
+		if factory.StartHeldFollowTask(&held, s.Now()) || held.FollowUp.Next == "" || held.Question != it.Question || held.Asking == nil {
+			t.Fatal("a queued task consumed the pending decision")
+		}
+		for _, by := range []string{api.TaskByMainAgent, api.TaskByYou} {
+			if got := sendTask(s, by, false); got.OK() || !strings.Contains(got.Error, "Answer the Follow PR question") {
+				t.Fatalf("task from %s while waiting for instructions: %s", by, got)
+			}
+		}
 		it = s.Do("the person answers", func() { s.MustPress(factory.WaitMoves(it)[0]) })
 		if followRounds(s) != before+1 {
 			t.Fatalf("the answer started no Follow PR round (%d before, %d after)\n%s", before, followRounds(s), s.Story())
@@ -330,7 +345,7 @@ func TestReplayNeedsYouWithNoCard(t *testing.T) {
 // question must be the person's and every choice it offers must be taken.
 func TestReplayTestRefusedOverFailuresOnTheBase(t *testing.T) {
 	t.Parallel()
-	in(t, factory.AutonomyAuto, func(t *testing.T, mode string) {
+	in(t, factory.AutonomyManual, func(t *testing.T, mode string) {
 		s := NewScenario(t, mode, "write", "test", "proof")
 		base := &factory.StageResult{Done: false, Output: "4 tests fail. All four fail on the base branch too.", Findings: 4,
 			Tests: &factory.TestCounts{Command: "go test ./...", Passed: 96, Failed: 4}}

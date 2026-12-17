@@ -60,6 +60,7 @@ const waitingForOtherWork = "Waiting for other work."
 // reply goes through here; only the worker pull skips the withholding.
 func (h *Handler) presentJob(r *http.Request, j *api.Job) {
 	h.presentWorkerJob(r, j)
+	api.PlainStepNotes(j)
 	if h.mode() != api.FactorySolo {
 		r = h.withJobSight(r)
 		unreadable := func(id int) bool { return !h.jobIDReadable(r, id) }
@@ -232,7 +233,6 @@ func (h *Handler) recoveryPauseAvailable() bool {
 func (h *Handler) presentWorkerJob(r *http.Request, j *api.Job) {
 	api.PresentJob(j)
 	h.pickUpOffHold(r, j)
-	api.PlainStepNotes(j)
 	h.redactMachines(r, j)
 	active := j.State == api.StateRunning || j.State == api.StateQueued || j.State == api.StateNeedsYou
 	owner := j.Can.Stop || j.Can.Run || j.Can.RunAgain || j.Can.CancelJob

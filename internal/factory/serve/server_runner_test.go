@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -225,8 +225,18 @@ func TestRunnerAdmissionConcurrentSessionPull(t *testing.T) {
 	o.add(t, "abir")
 	entered, release := make(chan struct{}), make(chan struct{})
 	snapshot := o.h.workers.githubAccess
-	once := sync.OnceFunc(func() { close(entered); <-release })
-	o.h.workers.githubAccess = func() (map[string]bool, error) { once(); return snapshot() }
+	var enteredFirst atomic.Bool
+	o.h.workers.githubAccess = func() (map[string]bool, error) {
+		if enteredFirst.CompareAndSwap(false, true) {
+			access, err := snapshot()
+			close(entered)
+			<-release
+			return access, err
+		}
+		// The personal runner sees that organization access is no longer
+		// available. It can reserve the job while the older read is delayed.
+		return map[string]bool{}, nil
+	}
 	pull := func(token string) <-chan int {
 		done := make(chan int, 1)
 		go func() { done <- identityRequest(o.h, "GET", "/v1/workers/pull", "", token, nil).Code }()

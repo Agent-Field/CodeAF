@@ -179,13 +179,15 @@ func TestRetryCannotHelpOnlyWhereAnotherRoundCannotGetFurther(t *testing.T) {
 	proof, _ := ShippedStage("proof")
 	stuck := func(st Stage, ph Phase) Item {
 		ph.Name, ph.State = st.Name, PhaseWaiting
-		return Item{ID: 1, Num: 1, Kind: KindIssue, Stages: []Stage{st}, Stream: &Stream{Phases: []Phase{ph}}}
+		return Item{ID: 1, Num: 1, Kind: KindIssue, ChangeBase: "base", Stages: []Stage{st}, Stream: &Stream{Phases: []Phase{ph}}}
 	}
 	cases := map[string]struct {
 		it   Item
 		want bool
 	}{
-		"a write with no change":   {stuck(write, Phase{Result: &StageResult{Output: WriteUnchanged + "\nIf none is needed…"}}), true},
+		"a write with no change":   {stuck(write, Phase{Result: &StageResult{UnchangedWriteBase: "base", Output: WriteUnchanged + "\nIf none is needed…"}}), true},
+		"a stale comparison":       {stuck(write, Phase{Result: &StageResult{UnchangedWriteBase: "old", Output: WriteUnchanged}}), false},
+		"an unverified write":      {stuck(write, Phase{Result: &StageResult{Output: WriteUnchanged}}), false},
 		"a write half done":        {stuck(write, Phase{Result: &StageResult{Output: "half way"}}), false},
 		"the same checks failed":   {stuck(test, Phase{Note: "test" + SameChecksWaiting, Result: &StageResult{Output: "1 failed", Notes: []string{unresolvedCheckPrefix + " make test · failed"}}}), true},
 		"checks that may pass":     {stuck(test, Phase{Note: "test is out of rounds", Result: &StageResult{Output: "1 failed", Notes: []string{unresolvedCheckPrefix + " make test · failed"}}}), false},
@@ -197,7 +199,7 @@ func TestRetryCannotHelpOnlyWhereAnotherRoundCannotGetFurther(t *testing.T) {
 			t.Errorf("%s: RetryCannotHelp = %v, want %v", name, got, tc.want)
 		}
 	}
-	published := stuck(write, Phase{Result: &StageResult{Output: WriteUnchanged}})
+	published := stuck(write, Phase{Result: &StageResult{UnchangedWriteBase: "base", Output: WriteUnchanged}})
 	published.PullRequest = &PullRequest{Number: 3}
 	if RetryCannotHelp(published, 0) {
 		t.Error("a step that cannot be accepted was picked for accepting")

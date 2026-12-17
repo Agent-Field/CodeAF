@@ -69,7 +69,8 @@ func TestQueuedCIRepairCrossesTheWorkerWireAndRetainsItsPR(t *testing.T) {
 				t.Fatalf("repair identity lost: %+v", got.FollowUp)
 			}
 			if baseline {
-				if got.FollowUp.State != "needs_you" || !strings.Contains(got.Question, "dependency audit") {
+				if got.FollowUp.State != "needs_you" || !strings.Contains(got.FollowUp.Reason, "dependency audit") ||
+					got.Question != factory.FollowPrompt(got) || got.Asking == nil || got.Asking.Question != got.Question {
 					t.Fatalf("escalation lost: %+v %s", got.FollowUp, got.Question)
 				}
 			} else {

@@ -1,4 +1,5 @@
 {
+  "organization_state": "offline",
   "factory": {
     "name": "factory",
     "address": "https://factory.test",

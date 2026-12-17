@@ -2000,7 +2000,7 @@ func shortfall(res factory.StageResult) string {
 	if reason := verificationReason(res); reason != "" {
 		return "verification blocked: " + reason
 	}
-	if !res.Done && strings.HasPrefix(res.Output, sayWriteUnchanged+"\n") {
+	if !res.Done && res.UnchangedWriteBase != "" {
 		return sayWriteUnchanged
 	}
 	return factory.Shortfall(res)

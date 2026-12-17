@@ -83,9 +83,8 @@ func toStop(s *Scenario, turns *stopTurns, until func(factory.Item) bool) factor
 }
 
 // A STEP OUT OF ROUNDS IS HANDED TO THE MAIN AGENT, WHICH GIVES IT ANOTHER
-// ROUND WITH INSTRUCTIONS, AND THE STEP PASSES. The person is never asked: in
-// Manual as in Auto the job goes on to its next real wait, the round's
-// instructions reach the delegate, and the decision is on the job's log.
+// ROUND WITH INSTRUCTIONS, AND THE STEP PASSES. In Manual the delegate hears
+// the manager's instructions. Auto records the shortfall without a handoff.
 func TestScenarioAStepOutOfRoundsIsGivenAnotherRoundByTheMainAgent(t *testing.T) {
 	t.Parallel()
 	both(t, func(t *testing.T, mode string) {
@@ -102,6 +101,13 @@ func TestScenarioAStepOutOfRoundsIsGivenAnotherRoundByTheMainAgent(t *testing.T)
 			return "Gave test another round.", nil
 		})
 		it := toStop(s, turns, func(it factory.Item) bool { return s.Delegate.Rounds("proof") > 0 })
+		if mode == factory.AutonomyAuto {
+			accepted := it.Stream.Phases[1].Accepted
+			if turns.count() != 0 || accepted == nil || accepted.By != factory.AcceptedByAuto || s.Delegate.Rounds("test") != 3 {
+				t.Fatalf("Auto did not record the test shortfall after its rounds: %+v, turns %d\n%s", accepted, turns.count(), s.Story())
+			}
+			return
+		}
 		stops, said := turns.all()
 		if !slices.Equal(stops, []string{factory.StopRounds + ":" + factory.ActAnswer}) || len(said) != 1 || !said[0].OK() {
 			t.Fatalf("the main agent's turns: %v, its presses: %v\n%s", stops, said, s.Story())
@@ -128,7 +134,7 @@ func TestScenarioAStepOutOfRoundsIsGivenAnotherRoundByTheMainAgent(t *testing.T)
 // not be asked, and every answer the person is offered is still taken.
 func TestScenarioAFailedTurnHandsTheStopToThePerson(t *testing.T) {
 	t.Parallel()
-	in(t, factory.AutonomyAuto, func(t *testing.T, mode string) {
+	in(t, factory.AutonomyManual, func(t *testing.T, mode string) {
 		s := NewScenario(t, mode, "write", "test", "proof")
 		s.Delegate.Always("test", Round{Result: notGreen()})
 		turns := &stopTurns{}
@@ -198,7 +204,7 @@ func TestScenarioTheMainAgentHandsAStopToThePerson(t *testing.T) {
 // refused by the door, and the person's answer starts the count again.
 func TestScenarioTheThirdStopOfAStepGoesStraightToThePerson(t *testing.T) {
 	t.Parallel()
-	in(t, factory.AutonomyAuto, func(t *testing.T, mode string) {
+	in(t, factory.AutonomyManual, func(t *testing.T, mode string) {
 		s := NewScenario(t, mode, "write", "test", "proof")
 		s.Delegate.Always("test", Round{Result: notGreen()})
 		turns := &stopTurns{}
@@ -304,14 +310,14 @@ func TestScenarioAFailedStepIsRerunByTheMainAgent(t *testing.T) {
 	})
 }
 
-// FOLLOW PR'S SCOPE STOP IS HANDED TO THE MAIN AGENT, WHICH RESUMES THE
+// FOLLOW PR'S ATTEMPT LIMIT IS HANDED TO THE MAIN AGENT, WHICH RESUMES THE
 // PIPELINE WITH INSTRUCTIONS: the next round runs with them, and in Manual
 // its repair still waits for the person's approval before it is pushed.
-func TestScenarioAFollowPRScopeStopIsResumedByTheMainAgent(t *testing.T) {
+func TestScenarioAFollowPRAttemptLimitIsResumedByTheMainAgent(t *testing.T) {
 	t.Parallel()
 	both(t, func(t *testing.T, mode string) {
 		s := Opened(t, mode)
-		s.Delegate.Next(factory.FollowPRStep, Round{Result: NeedsYou("The failing dependency audit predates this change; it needs a scope decision.")})
+		s.Change(func(it *factory.Item) { it.FollowUp.Attempt = it.FollowUp.Limit })
 		turns := &stopTurns{}
 		const words = "Leave the dependency audit alone. Fix only the lint failure."
 		s.StopAgent(func(it factory.Item, wait factory.Wait) (string, error) {
@@ -320,16 +326,16 @@ func TestScenarioAFollowPRScopeStopIsResumedByTheMainAgent(t *testing.T) {
 			return "Resumed Follow PR with the scope settled.", nil
 		})
 		before := followRounds(s)
-		it := s.Do("a check fails and Follow PR asks what is in scope", func() {
+		it := s.Do("a check fails after the last repair attempt", func() {
 			s.GitHub.SetChecks(1, 1, 0)
 			s.Poll()
 		})
 		stops, said := turns.all()
-		if !slices.Equal(stops, []string{factory.StopFollow + ":" + factory.ActAnswer}) || len(said) != 1 || !said[0].OK() {
+		if !slices.Equal(stops, []string{factory.StopFollow + ":" + factory.ActRetry}) || len(said) != 1 || !said[0].OK() {
 			t.Fatalf("the main agent's turns: %v, its presses: %v\n%s", stops, said, s.Story())
 		}
-		if followRounds(s) != before+2 {
-			t.Fatalf("Follow PR ran %d rounds, want the one that asked and the one the main agent started\n%s", followRounds(s)-before, s.Story())
+		if followRounds(s) != before+1 {
+			t.Fatalf("Follow PR ran %d rounds, want the one the main agent started\n%s", followRounds(s)-before, s.Story())
 		}
 		if !s.Delegate.Heard(factory.FollowPRStep, 0, words) {
 			t.Fatalf("the resumed round never heard its instructions: %v\n%s", s.Delegate.notes(), s.Story())
@@ -361,14 +367,14 @@ func TestScenarioAFollowPRStopGoesBackToWaitingOnGitHub(t *testing.T) {
 	t.Parallel()
 	in(t, factory.AutonomyAuto, func(t *testing.T, mode string) {
 		s := Opened(t, mode)
-		s.Delegate.Next(factory.FollowPRStep, Round{Result: NeedsYou("The failing dependency audit predates this change; it needs a scope decision.")})
+		s.Change(func(it *factory.Item) { it.FollowUp.Attempt = it.FollowUp.Limit })
 		turns := &stopTurns{}
 		s.StopAgent(func(it factory.Item, wait factory.Wait) (string, error) {
 			turns.took(it, wait)
 			turns.pressed(s.Decide(factory.DecideWaitGitHub, "", "The audit fails on main too; nothing here needs changing."))
 			return "Nothing to do until GitHub changes.", nil
 		})
-		it := s.Do("a check fails and Follow PR asks what is in scope", func() {
+		it := s.Do("a check fails after the last repair attempt", func() {
 			s.GitHub.SetChecks(1, 1, 0)
 			s.Poll()
 		})
@@ -380,6 +386,15 @@ func TestScenarioAFollowPRStopGoesBackToWaitingOnGitHub(t *testing.T) {
 		it = s.Do("GitHub is read again and nothing has changed", s.Poll)
 		if followRounds(s) != rounds || it.Wait.Who != factory.WaitGitHub || turns.count() != 1 {
 			t.Fatalf("the same facts started something: %d rounds, wait %s, %d turns\n%s", followRounds(s)-rounds, waitKey(it), turns.count(), s.Story())
+		}
+		// The repair attempt count resets when a read finds no work left.
+		it = s.Do("checks pass on the current head", func() {
+			s.GitHub.Ready()
+			s.GitHub.SetChecks(2, 0, 0)
+			s.Poll()
+		})
+		if it.FollowUp.Attempt != 0 || turns.count() != 1 {
+			t.Fatalf("a clean head did not release the attempt limit: %+v\n%s", it.FollowUp, s.Story())
 		}
 		it = s.Do("someone pushes to the branch and its checks fail", func() {
 			s.OutsidePush()

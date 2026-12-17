@@ -317,8 +317,7 @@ func (a *Agent) RunErrand(ctx context.Context, ask ErrandAsk) (ErrandAnswer, err
 	// Low effort can still spend thousands of tokens on hidden reasoning.
 	// Keep explicit routing choices and the usual refusal recovery.
 	if ask.Purpose == "afi_project_draft" && ask.Role == string(roles.RoleTitle) && ask.JSON && ask.Effort == "" {
-		ctx = provider.WithRequiredReasoningEffort(ctx, provider.EffortOff)
-		ctx = provider.WithRefusedEffortRecovery(ctx)
+		ctx = provider.WithRefusedEffortRecovery(answerOnlyContext(ctx))
 	}
 	return a.runErrand(ctx, ask, nil)
 }

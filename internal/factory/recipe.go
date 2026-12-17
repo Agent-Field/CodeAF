@@ -394,6 +394,9 @@ type StageResult struct {
 	// VerificationFailureKey identifies measured blockers on the current checkout.
 	// It is collected by the engine and carries no authority to pass a step.
 	VerificationFailureKey string `json:",omitempty"`
+	// UnchangedWriteBase is the base the runner compared a Write against
+	// and found unchanged. Only the checkout measurement sets it.
+	UnchangedWriteBase string `json:",omitempty"`
 
 	PublishSummary []string `json:",omitempty"`
 	// Limitations are what the step could not check here and why (no device,

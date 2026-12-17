@@ -1,7 +1,9 @@
 package serve_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -218,5 +220,37 @@ func TestFollowDecisionHeadBoundKeyAndRetainedReport(t *testing.T) {
 	kept, err := f.st.Get(it.ID)
 	if err != nil || len(kept.AnsweredQuestions) != 1 || kept.AnsweredQuestions[0].Why != item.FollowUp.Reason {
 		t.Fatal("lost the full report in decision history")
+	}
+}
+
+func TestFollowUpChecksReachOnlyTheWorker(t *testing.T) {
+	f := newV2Jobs(t)
+	it := f.create(t, followDecision())
+	j := f.read(t, it)
+	f.post(t, it, "answer", instruction(j.NeedsYou.Question.ID, j.Version, "Check both cases again."), 200)
+	for _, path := range []string{"/v1/queue", fmt.Sprintf("/v1/jobs/%d", it.ID)} {
+		reply := verbRequest(f.h, "GET", path, "")
+		checkJSON(t, reply, 200)
+		body := reply.Body.String()
+		if !strings.Contains(body, `"follow_up"`) || strings.Contains(body, `"unmeasured"`) {
+			t.Errorf("reader %s lost follow-up or exposed local checks", path)
+		}
+	}
+	attached := verbRequest(f.h, "POST", "/v1/workers/attach", fmt.Sprintf(`{"name":"laptop","handle":%q}`, it.Person()))
+	checkJSON(t, attached, 201)
+	var worker api.WorkerAttached
+	if err := json.Unmarshal(attached.Body.Bytes(), &worker); err != nil {
+		t.Fatal(err)
+	}
+	reply := authed(f.h, "GET", "/v1/workers/pull", worker.Credential, "")
+	checkJSON(t, reply, 200)
+	var pull api.WorkerPull
+	if err := json.Unmarshal(reply.Body.Bytes(), &pull); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".venv/bin/python -m pytest -k test_one", ".venv/bin/python -m pytest -k test_two"}
+	got := api.ToItem(pull.Job).FollowUp
+	if got == nil || !slices.Equal(got.Unmeasured, want) {
+		t.Fatal("worker did not receive both outstanding checks")
 	}
 }

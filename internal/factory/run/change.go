@@ -30,10 +30,9 @@ const sayWriteNoneNeeded = "Make the change in the checkout. If none is needed, 
 // other step may finish without a change, and a checkout that cannot be read
 // is never a reason to hold a round back.
 func unchangedWrite(st factory.Stage, job Job, res factory.StageResult) factory.StageResult {
+	// A model may quote a previous round's output. Always measure again.
+	res.UnchangedWriteBase = ""
 	if job.dirErr != nil || res.Checkpoint || !strings.EqualFold(stageLabel(st), writeStep) {
-		return res
-	}
-	if strings.HasPrefix(strings.TrimSpace(res.Output), sayWriteUnchanged) {
 		return res
 	}
 	change, err := readChange(job.Dir, job.Item.ChangeBase)
@@ -47,7 +46,9 @@ func unchangedWrite(st factory.Stage, job Job, res factory.StageResult) factory.
 		res.Exit = 1
 	}
 	res.Done = false
-	res.Output = sayWriteUnchanged + "\n" + sayWriteNoneNeeded + "\n" + res.Output
+	res.UnchangedWriteBase = job.Item.ChangeBase
+	const lead = sayWriteUnchanged + "\n" + sayWriteNoneNeeded + "\n"
+	res.Output = lead + strings.TrimPrefix(res.Output, lead)
 	return res
 }
 

@@ -220,6 +220,7 @@ type StepReport struct {
 // StepResult preserves the evidence that later steps need after a restart.
 type StepResult struct {
 	VerificationFailureKey string   `json:"verification_failure_key,omitempty"`
+	UnchangedWriteBase     string   `json:"unchanged_write_base,omitempty"`
 	Files                  []string `json:"files,omitzero"`
 	PublishSummary         []string `json:"publish_summary,omitempty"`
 	// Limitations are sent only to a factory that admits them
@@ -253,13 +254,13 @@ type StepResult struct {
 // ([ReportAdmits.FailureSummaries]). A field added here is
 // one a factory older than it refuses a worker's whole report for.
 func stepResultWire(r factory.StageResult) *StepResult {
-	return &StepResult{VerificationFailureKey: r.VerificationFailureKey, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Limitations: r.Limitations, Tests: r.Tests, Cases: factory.CloneTestCases(r.Cases), Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, fromClaim),
+	return &StepResult{VerificationFailureKey: r.VerificationFailureKey, UnchangedWriteBase: r.UnchangedWriteBase, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Limitations: r.Limitations, Tests: r.Tests, Cases: factory.CloneTestCases(r.Cases), Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, fromClaim),
 		Output: r.Output, Exit: r.Exit, Notes: r.Notes, Cost: r.Spent, Chat: r.Chat}
 }
 
 // stageResultItem is [stepResultWire] read back.
 func stageResultItem(r StepResult) factory.StageResult {
-	return factory.StageResult{VerificationFailureKey: r.VerificationFailureKey, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Limitations: r.Limitations, Tests: r.Tests, Cases: factory.CloneTestCases(r.Cases), Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, toClaim),
+	return factory.StageResult{VerificationFailureKey: r.VerificationFailureKey, UnchangedWriteBase: r.UnchangedWriteBase, Files: r.Files, Repair: r.Repair, PublishSummary: r.PublishSummary, Limitations: r.Limitations, Tests: r.Tests, Cases: factory.CloneTestCases(r.Cases), Done: r.Done, Findings: r.Findings, Claims: mapList(r.Claims, toClaim),
 		Output: r.Output, Exit: r.Exit, Notes: r.Notes, Spent: r.Cost, Chat: r.Chat}
 }
 
@@ -282,6 +283,7 @@ func WorkerJob(it factory.Item) Job {
 	j.StepMessages = true
 	j.ClaimFiles = true
 	j.Limitations = true
+	j.UnchangedWrite = true
 	j.RoundModelCosts = true
 	j.CopyTests = true
 	// The scopes are a reader's; a runner never reruns a step itself.
@@ -402,11 +404,13 @@ type ReportAdmits struct {
 	ClaimFiles bool
 	// Limitations is [Job.Limitations]: what a step could not check here.
 	Limitations bool
+	// UnchangedWrite admits the runner's comparison against the run's base.
+	UnchangedWrite bool
 }
 
 // ReportAdmits reads the admissions off a pulled job.
 func (j Job) ReportAdmits() ReportAdmits {
-	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases, StepConversations: j.StepConversations, RoundModelCosts: j.RoundModelCosts, StepMessages: j.StepMessages, CopyTests: j.CopyTests, ClaimFiles: j.ClaimFiles, Limitations: j.Limitations}
+	return ReportAdmits{RoundCostTables: j.RoundCostTables, FailureSummaries: j.FailureSummaries, SentBackBy: j.RoundSentBackBy, StepCopies: j.StepCopies, StepChecks: j.StepChecks, TestCases: j.TestCases, StepConversations: j.StepConversations, RoundModelCosts: j.RoundModelCosts, StepMessages: j.StepMessages, CopyTests: j.CopyTests, ClaimFiles: j.ClaimFiles, Limitations: j.Limitations, UnchangedWrite: j.UnchangedWrite}
 }
 
 // FromRunReport is the worker's half of the same boundary: what its runner
@@ -436,6 +440,9 @@ func FromRunReport(r factory.RunReport, admits ...ReportAdmits) WorkerReport {
 		step := StepReport{RoundCosts: maps.Clone(s.RoundCosts), Name: s.Name, Chat: s.Chat, SkipReason: s.SkipReason, State: string(s.State), Round: s.Round, RoundLimit: s.RoundLimit, Verification: s.Verification, StartedAt: timeOrNil(s.Started), Failure: failureWireOrNil(s.Failure), Rounds: roundsWire(s.Rounds), Copies: s.Copies, Checks: s.Checks}
 		if res := s.Result; res != nil {
 			step.Result = stepResultWire(*res)
+			if !admit.UnchangedWrite {
+				step.Result.UnchangedWriteBase = ""
+			}
 			step.Model = res.Model
 		}
 		if acceptsTables && admit.RoundModelCosts {

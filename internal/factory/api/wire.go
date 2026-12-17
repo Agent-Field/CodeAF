@@ -638,6 +638,8 @@ type Job struct {
 	// A factory older than it decodes reports strictly and refuses the whole
 	// one that carries them.
 	Limitations bool `json:"limitations,omitempty"`
+	// UnchangedWrite admits a runner's verified Write comparison on a report.
+	UnchangedWrite bool `json:"unchanged_write,omitempty"`
 	// RoundModelCosts advertises, on worker admission only, that this factory
 	// reads a step's round_model_costs in a worker's report
 	// ([factory.Phase.RoundModelCosts]). A factory older than it decodes

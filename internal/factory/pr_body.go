@@ -103,7 +103,7 @@ func PublishBody(it Item, trailer string) string {
 	for _, claim := range it.Proof {
 		if text, by := publicationSentence(claim.Text), findingAcceptedBy(it, OverrideProof, claim); text != "" && !acceptedClaims[text] && by != "" {
 			acceptedClaims[text] = true
-			fmt.Fprintf(&b, "- Unproven claim %s: %s\n", acceptedByWords(by), text)
+			fmt.Fprintf(&b, "- Unproven claim %s: %s\n", AcceptedByWords(by), text)
 		}
 	}
 	seen := map[string]bool{}
@@ -153,12 +153,12 @@ func PublishBody(it Item, trailer string) string {
 }
 
 // AcceptedValidation names, for whoever reviews the pull request, every
-// shortfall the owner accepted on the way: the step, and each check that was
+// shortfall accepted on the way: the step, and each check that was
 // still failing or each reason it fell short. Empty when nothing was accepted.
 func AcceptedValidation(it Item) string {
 	var b strings.Builder
 	for _, s := range AcceptedSteps(it) {
-		fmt.Fprintf(&b, "- %s: accepted by the owner as it stands, with these unresolved:\n", s.Step)
+		fmt.Fprintf(&b, "- %s: %s as it stands, with these unresolved:\n", s.Step, AcceptedByWords(s.By))
 		for i, w := range s.What {
 			if i == acceptedListMost {
 				fmt.Fprintf(&b, "  - and %d more\n", len(s.What)-i)
@@ -206,10 +206,10 @@ func SkippedValidation(it Item) string {
 	return b.String()
 }
 
-// acceptedByWords says who took an unproven claim as it stands, as the pull
+// AcceptedByWords says who took a step or claim as it stands, as the pull
 // request reads it: `accepted by the owner`, `accepted by the manager`, or
 // `accepted in Auto mode`.
-func acceptedByWords(by string) string {
+func AcceptedByWords(by string) string {
 	if by == AcceptedByAuto {
 		return "accepted in Auto mode"
 	}
