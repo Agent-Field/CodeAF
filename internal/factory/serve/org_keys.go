@@ -101,14 +101,19 @@ func (h *Handler) deleteOrgKey(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// orgModelKey is the key the server's runner calls models with, "" when the
-// operator has set none.
+// orgModelKey is the key the server's own AI features call models with, ""
+// when there is none. The key saved in Settings wins, so an operator can
+// still choose a different key there; with none saved, the server's own key
+// from its environment is used (Config.ServerModelKey).
 func (h *Handler) orgModelKey() string {
 	if h.config.Store == nil {
-		return ""
+		return h.config.ServerModelKey
 	}
 	key, _ := h.config.Store.OrgKey(modelsource.DefaultID)
-	return key
+	if key != "" {
+		return key
+	}
+	return h.config.ServerModelKey
 }
 
 // orgModelProviders names the providers the organization holds a key for,
