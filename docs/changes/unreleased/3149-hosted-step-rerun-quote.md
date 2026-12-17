@@ -1,6 +1,7 @@
 ---
 kind: fixed
 title: Step Run again on hosted runners clears stale unused provider quotes
+pr: 3149
 surface: [factory]
 invalidates:
   - "Pressing Run again on a step of a hosted-runner job carrying an unused pre-#3145 ModelQuote and RetryModel used to leave the quote attached so hosted server runners kept refusing the job; a hosted step rerun now clears an unused ModelQuote (ChargedUSD == 0, Hold == \"\") and RetryModel pins on the rerun step and later phases."
