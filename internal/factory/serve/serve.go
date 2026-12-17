@@ -266,6 +266,15 @@ type Config struct {
 	// Canvas runs canvas-core for the organization's canvases (`canvas
 	// rpc`). Nil keeps no canvases: the /v1/canvases routes are left off.
 	Canvas *canvasrpc.Sidecar
+	// ServerKey is the raw text of CODEAF_SERVER_KEY: 64 hexadecimal
+	// characters, or the base64 of 32 bytes. It seals the keys people store on
+	// a team organization server (credentials.go), whether or not hosted chats
+	// are on. Empty leaves the sealed store locked so no personal keys can be
+	// saved.
+	ServerKey string
+	// AppHosted marks an organization server running in-process inside the
+	// desktop app. It keeps no personal keys.
+	AppHosted bool
 	// Hosted turns on chats that run on the organization's own machine, with
 	// the /v1/hosted routes and the /v1/model address a hosted chat reaches
 	// its model through (hosted_proxy.go). Nil, the default, registers
@@ -431,6 +440,13 @@ type Handler struct {
 	canvasFrames canvasFrames
 	// docs is the organization's live documents (docs.go).
 	docs docService
+	// personKeys is the sealed store of people's own keys on a team
+	// organization server, nil when this server keeps none. personKeysErr says
+	// why it cannot be used (no server key, a wrong one, a file it cannot
+	// read): a person's key that EXISTS but cannot be opened is refused, never
+	// replaced by the organization's.
+	personKeys    *personKeys
+	personKeysErr error
 }
 
 // New binds the seam's reads and verbs; absent doors refuse rather than panic.
@@ -545,6 +561,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.chatRoutes()
 	h.accessRoutes()
 	h.hostedRoutes()
+	h.personalKeyRoutes()
 	h.factoryMeterRoutes()
 	h.botRoutes()
 	h.reconcileChatFolders()

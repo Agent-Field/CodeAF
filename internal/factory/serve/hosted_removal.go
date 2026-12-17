@@ -55,22 +55,23 @@ func (t *bearerTable) revokePerson(person string) int {
 // folders, so it can finish after a restart. Any chat the host did not
 // confirm is closed here so nobody can wake it while it waits to be deleted.
 func (h *Handler) endHostedLifeOf(ctx context.Context, handle string) {
-	cfg := h.config.Hosted
-	if cfg == nil || cfg.state == nil {
-		return
-	}
-	hs := cfg.state
 	person := factory.NormalizeHandle(handle)
 	if person == "" {
 		return
 	}
-	hs.bearers.revokePerson(person)
-	if hs.keys != nil && !hs.keys.Locked() {
-		for _, key := range hs.keys.List(person) {
-			if _, err := hs.keys.Delete(person, key.Provider); err != nil {
+	cfg := h.config.Hosted
+	if cfg != nil && cfg.state != nil {
+		cfg.state.bearers.revokePerson(person)
+	}
+	if h.personKeys != nil && !h.personKeys.Locked() {
+		for _, key := range h.personKeys.List(person) {
+			if _, err := h.personKeys.Delete(person, key.Provider); err != nil {
 				log.Print("hosted chats: a removed person's stored key could not be forgotten")
 			}
 		}
+	}
+	if cfg == nil || cfg.state == nil {
+		return
 	}
 	since := h.clock()
 	st := h.config.Store
