@@ -57,13 +57,13 @@ func stageChecks(job Job) string {
 	if !checksVerification(job.Stage) || stageLabel(job.Stage) == "" {
 		return ""
 	}
-	line := "Run checks required by the repository and relevant to this change. Run each required command on its own in the foreground in the job checkout so the tool can capture its exit. Avoid pipes, background jobs and wrapper scripts for these receipts. Do not change unrelated code to make a check pass."
+	line := "Run required repository checks. Run each required command on its own in the foreground in the job checkout to capture its exit. Avoid pipes, background jobs and wrappers. Do not change unrelated code to make a check pass."
 	if base := testBaselineCommit(job); base != "" && !goModule(job.Dir) {
 		line += "\n\n" + fmt.Sprintf(briefBaseCompare, base)
 	} else if base != "" {
 		line += "\n\nFor Go tests, run go test -json -count=1 with the relevant package and test arguments. If an assertion fails, run that same command from the same repository-relative directory in a separate clean detached worktree at the pinned base commit " + base + ". Use direct commands, with at most a leading cd. Avoid environment assignments, redirects and pipes. Report any verified base failures separately, keep their failing exit visible, and leave any new or unverified failure unresolved. If you cannot make that comparison, report the failing check as it is and do not work around it: when your round ends the factory runs each failing Go test on the base commit itself, and a failure that is already there does not count against you."
 	} else {
-		line += " If a failure also occurs on the unchanged base, report the measured comparison separately and leave the check unresolved, unless the owner accepted it or Auto did on an earlier step (listed below, when any)."
+		line += " Report each measured base failure separately and leave it unresolved unless the owner accepted it or Auto did on an earlier step."
 	}
 	if factory.IsCIRepairStage(job.Stage) {
 		line += " Never ask to waive a failing check; report it blocked."

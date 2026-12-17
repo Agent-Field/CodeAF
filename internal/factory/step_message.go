@@ -67,7 +67,7 @@ func RunningPhase(it Item) (Phase, bool) {
 
 // QueueStepMessage puts m on it for the step running now, as pending in that
 // step's round. It refuses a step that is not running ([ErrStepNotRunning]),
-// empty words, words past [MessageTextMost], and a job with
+// a specified round that has ended, empty words, words past [MessageTextMost], and a job with
 // [StepMessagesPendingMost] already waiting.
 func QueueStepMessage(it *Item, m StepMessage) error {
 	m.Text = strings.TrimSpace(m.Text)
@@ -81,7 +81,7 @@ func QueueStepMessage(it *Item, m StepMessage) error {
 		return errors.New("a step message needs an id")
 	}
 	ph, ok := RunningPhase(*it)
-	if !ok || ph.Name != m.Step {
+	if !ok || ph.Name != m.Step || (m.Round != 0 && m.Round != max(ph.Round, 1)) {
 		return fmt.Errorf("%w: %s", ErrStepNotRunning, m.Step)
 	}
 	waiting := 0

@@ -2924,6 +2924,7 @@ func endRun(it *factory.Item, now time.Time, why *factory.Failure) *factory.Step
 	}
 	it.Recovery = nil
 	it.Approval = nil
+	it.WithdrawMerge()
 	it.PublishError = ""
 	it.Publishing = false
 	it.PublishStatus = nil

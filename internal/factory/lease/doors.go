@@ -729,11 +729,8 @@ func (d *Doors) Merge(id int, m factory.MergeRun) error {
 		if err := run.CheckWriteAccess(*it, "merge"); err != nil {
 			return false, err
 		}
-		if it.State != factory.StateShipped {
-			return false, fmt.Errorf("%s has not opened its pull request", it.Ref())
-		}
 		if it.Merging == nil || *it.Merging != m || m.State != factory.MergeAsked || now.Before(m.UndoUntil) {
-			return false, errors.New(factory.MergeReviewRequired)
+			return false, factory.MergeRefusal(factory.MergeReviewRequired)
 		}
 		if err := m.Recheck(*it, m.Commit); err != nil {
 			return false, err

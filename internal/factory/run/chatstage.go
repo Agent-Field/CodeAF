@@ -403,7 +403,7 @@ loop:
 				stepMessages = nil
 				continue
 			}
-			if req.Step != job.Stage.Name {
+			if req.Step != job.Stage.Name || (req.Round != 0 && req.Round != max(job.Round, 1)) {
 				req.Done <- factory.ErrStepNotRunning
 				continue
 			}

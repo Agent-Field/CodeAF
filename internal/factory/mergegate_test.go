@@ -3,6 +3,7 @@ package factory
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const mergeHead = "1111111111111111111111111111111111111111"
@@ -11,7 +12,7 @@ const mergeHead = "1111111111111111111111111111111111111111"
 // case below changes exactly one fact.
 func mergeable() Item {
 	return Item{
-		Kind: KindIssue, Publish: "pr", HeadCommit: mergeHead,
+		Kind: KindIssue, State: StateShipped, Publish: "pr", HeadCommit: mergeHead,
 		Proof:       []Claim{{Text: "delay never exceeds 30s", OK: true, Evidence: "test"}},
 		MergePolicy: &MergePolicy{Auto: true},
 		PullRequest: &PullRequest{
@@ -189,5 +190,49 @@ func TestHouseMergeConditionsOnlyTightenAutoMerge(t *testing.T) {
 	met := MergeConditions{Approvals: 2, Checks: 3, MaxFiles: 4}
 	if v := MergeGate(small(), MergeAsk{Auto: true, House: &met}); v.OK {
 		t.Fatalf("conditions met, auto verdict = %+v", v)
+	}
+}
+
+func TestMergeGateAllowsRunningOnlyForAnExecutingMerge(t *testing.T) {
+	it := mergeable()
+	it.Repo = "acme/api"
+	it.PullRequest.BaseBranch = "main"
+	m := MergeRun{Confirmed: true, At: time.Now(), By: "owner", Repo: it.Repo, PR: it.PullRequest.Number, BaseBranch: "main", Commit: mergeHead, State: MergeAsked}
+	it.State = StateRunning
+	if MergeOffered(it).OK || m.Recheck(it, mergeHead) == nil {
+		t.Fatal("allowed a new confirmation or dispatch on a running job")
+	}
+	for _, state := range []string{MergeQueued, MergeMerging} {
+		m.State = state
+		if err := m.Recheck(it, mergeHead); err != nil {
+			t.Fatalf("runner recheck of %s merge: %v", state, err)
+		}
+	}
+	it.State = StateShipped
+	it.Manual = true
+	if MergeOffered(it).OK || m.Recheck(it, mergeHead) == nil {
+		t.Fatal("allowed a merge after take over")
+	}
+	it.Manual = false
+	MarkPersonStopped(&it)
+	if MergeOffered(it).OK || m.Recheck(it, mergeHead) == nil {
+		t.Fatal("allowed a merge after stop")
+	}
+}
+
+func TestWithdrawMergeKeepsTheReviewForAnOutstandingResult(t *testing.T) {
+	for _, state := range []string{MergeQueued, MergeMerging, MergeFailed, MergeMerged} {
+		m := MergeRun{State: state, Confirmed: true, Commit: mergeHead}
+		want := m
+		it := Item{State: StateRunning, Merging: &m}
+		it.WithdrawMerge()
+		if it.Merging == nil || *it.Merging != want {
+			t.Errorf("lost the runner's %s merge: %+v", state, it.Merging)
+		}
+	}
+	it := Item{State: StateQueued, Merging: &MergeRun{State: MergeQueued}}
+	it.WithdrawMerge()
+	if it.Merging != nil {
+		t.Fatal("an unclaimed merge survived withdrawal")
 	}
 }

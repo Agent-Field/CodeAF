@@ -1457,7 +1457,13 @@ func (h *Handler) stopAs(r *http.Request, it factory.Item, handle string) error 
 		return h.config.Store.Update(it.ID, func(cur *factory.Item) error {
 			// The stop's own write took down the approval and the publish
 			// error and recorded the stop; this keeps only what Undo puts back.
-			cur.StopUndo = &factory.StopUndo{By: handle, Until: h.clock().Add(factory.ApprovalUndo), Failure: it.Failure, State: it.State, Question: it.Question, QKind: it.QKind, Stream: prior}
+			// Only the merge was queued or running. Stop removed its signal.
+			// Undo returns to the open PR without queuing another job run.
+			state := it.State
+			if m := it.Merging; m != nil && (m.State == factory.MergeQueued || m.State == factory.MergeMerging) && (state == factory.StateQueued || state == factory.StateRunning) {
+				state = factory.StateShipped
+			}
+			cur.StopUndo = &factory.StopUndo{By: handle, Until: h.clock().Add(factory.ApprovalUndo), Failure: it.Failure, State: state, Question: it.Question, QKind: it.QKind, Stream: prior}
 			return nil
 		})
 	}

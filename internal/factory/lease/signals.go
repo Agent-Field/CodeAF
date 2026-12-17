@@ -88,7 +88,8 @@ type Signal struct {
 	Decision  string `json:"decision,omitempty"`
 	By        string `json:"by,omitempty"`
 	// Step is the step a [SignalStepMessage] is for.
-	Step string `json:"step,omitempty"`
+	Step  string `json:"step,omitempty"`
+	Round int    `json:"round,omitempty"`
 }
 
 // Drain hands the holder of lease id every signal waiting for its job, oldest
@@ -144,7 +145,7 @@ func (d *Desk) drain(id, worker string, publishing bool, acknowledged ...[]strin
 		}
 		for _, m := range it.StepMessages {
 			if m.State == factory.StepMessagePending {
-				s := Signal{Verb: SignalStepMessage, ID: m.ID, Step: m.Step, Words: m.Text, By: m.From}
+				s := Signal{Verb: SignalStepMessage, ID: m.ID, Step: m.Step, Round: m.Round, Words: m.Text, By: m.From}
 				if reliable {
 					s.Delivery = held.ID + "/step/" + m.ID
 				}

@@ -121,6 +121,7 @@ func (h *Handler) controlJob(w http.ResponseWriter, r *http.Request, it factory.
 			factory.ClearPersonStop(cur)
 		}
 		cur.Manual = body.Mode == "take_over"
+		cur.WithdrawMerge()
 		cur.StopUndo = nil
 		cur.Approval = nil
 		if cur.Manual {

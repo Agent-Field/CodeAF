@@ -11,6 +11,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
 )
 
@@ -197,5 +198,109 @@ func TestMergeConsentEndsOnOwnershipChange(t *testing.T) {
 				t.Fatalf("revived merge or work after ownership changed: state=%q merge=%+v err=%v", saved.State, saved.Merging, err)
 			}
 		})
+	}
+}
+
+func TestMergeConsentEndsOnStopOrTakeOver(t *testing.T) {
+	for _, action := range []string{"take_over", "stop", "stop after publication"} {
+		t.Run(action, func(t *testing.T) {
+			f, it := mergeFixture(t, nil)
+			path := fmt.Sprintf("/v1/jobs/%d", it.ID)
+			if action == "stop after publication" {
+				if err := f.st.Update(it.ID, func(cur *factory.Item) error {
+					cur.MarkPublishing("opened", "", "", f.now)
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.request(t, "POST", path+"/merge", "operator-secret", reviewedMerge(t, f, it), 200, nil)
+			if action == "take_over" {
+				f.request(t, "POST", path+"/control", "operator-secret", map[string]string{"mode": action}, 200, nil)
+			} else {
+				f.request(t, "POST", path+"/stop", "operator-secret", nil, 200, nil)
+			}
+			checkWithdrawn := func() {
+				t.Helper()
+				if saved, err := f.st.GetSaved(it.ID); err != nil || saved.Merging != nil {
+					t.Fatalf("merge after control change: %+v, err=%v", saved.Merging, err)
+				}
+			}
+			checkWithdrawn()
+			f.now = f.now.Add(factory.MergeUndo)
+			f.request(t, "GET", path, "operator-secret", nil, 200, nil)
+			f.request(t, "POST", path+"/merge", "operator-secret", reviewedMerge(t, f, it), 409, nil)
+			f.request(t, "POST", path+"/control", "operator-secret", map[string]string{"mode": "resume_pipeline"}, 200, nil)
+			f.request(t, "GET", path, "operator-secret", nil, 200, nil)
+			checkWithdrawn()
+		})
+	}
+}
+
+func TestMergeRefusalDoesNotBlockAnotherJobsApproval(t *testing.T) {
+	for reason, change := range map[string]func(*factory.Item){
+		"no longer shipped": func(cur *factory.Item) { cur.State = factory.StateNeedsYou },
+		"lost access":       func(cur *factory.Item) { cur.Tier = factory.TierStranger },
+	} {
+		t.Run(reason, func(t *testing.T) {
+			f, it := mergeFixture(t, nil)
+			path := fmt.Sprintf("/v1/jobs/%d", it.ID)
+			f.request(t, "POST", path+"/merge", "operator-secret", reviewedMerge(t, f, it), 200, nil)
+			if err := f.st.Update(it.ID, func(cur *factory.Item) error {
+				change(cur)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f.h.seam.Answer = func(int, bool, string) error { return nil }
+			other, err := f.st.Create(factory.Item{
+				Title: "another plan", Repo: it.Repo, Assignee: "owner", State: factory.StateNeedsYou,
+				Question: factory.ApproveQuestion("plan"), QKind: factory.QKindApprove,
+				Approval: &factory.Approval{Kind: "plan", State: "approving", DecidedBy: "owner", At: f.now, UndoUntil: f.now.Add(factory.MergeUndo)},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.now = f.now.Add(factory.MergeUndo)
+			f.request(t, "GET", path, "operator-secret", nil, 200, nil)
+			if saved, err := f.st.GetSaved(it.ID); err != nil || saved.Merging == nil || saved.Merging.State != factory.MergeFailed {
+				t.Errorf("unsettled merge: %+v, err=%v", saved.Merging, err)
+			}
+			if saved, err := f.st.GetSaved(other.ID); err != nil || saved.Approval == nil || saved.Approval.State != "approved" {
+				t.Fatalf("other job's approval: %+v, err=%v", saved.Approval, err)
+			}
+		})
+	}
+}
+
+func TestUndoStopOfQueuedMergeRestoresOnlyTheOpenPR(t *testing.T) {
+	f, it := mergeFixture(t, nil)
+	path := fmt.Sprintf("/v1/jobs/%d", it.ID)
+	f.request(t, "POST", path+"/merge", "operator-secret", reviewedMerge(t, f, it), 200, nil)
+	f.now = f.now.Add(factory.MergeUndo)
+	f.request(t, "GET", path, "operator-secret", nil, 200, nil)
+	f.request(t, "POST", path+"/stop", "operator-secret", nil, 200, nil)
+	f.request(t, "POST", path+"/undo", "operator-secret", nil, 200, nil)
+	if saved, err := f.st.GetSaved(it.ID); err != nil || saved.Merging != nil || saved.State != factory.StateShipped {
+		t.Errorf("Undo revived work: state=%s merge=%+v err=%v", saved.State, saved.Merging, err)
+	}
+	var worker api.RunnerAttached
+	f.request(t, "POST", "/v1/runners/attach", "operator-secret", api.RunnerAttach{Runner: "mbp", Name: "mbp", Owner: "owner"}, 201, &worker)
+	req := httptest.NewRequest("GET", "/v1/runners/pull", nil)
+	req.Header.Set("Authorization", "Bearer "+worker.Credential)
+	req.Header.Set(api.WorkerMergeReviewHeader, "1")
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, req)
+	if w.Code != 204 {
+		t.Fatalf("new worker received withdrawn work: %d", w.Code)
+	}
+
+	// Only a fresh review can send the merge, once, to a new worker.
+	f.request(t, "POST", path+"/merge", "operator-secret", reviewedMerge(t, f, it), 200, nil)
+	f.now = f.now.Add(factory.MergeUndo)
+	var pull api.RunnerPull
+	pullReviewedMerge(t, f, worker.Credential, &pull)
+	if len(pull.Signals) != 1 || pull.Signals[0].Verb != lease.SignalMerge || pull.Signals[0].Words != mergeTestHead {
+		t.Fatalf("signals after a fresh review: %+v", pull.Signals)
 	}
 }

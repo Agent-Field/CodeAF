@@ -138,8 +138,15 @@ func TestBudgetAllowsPublishAnywayAtLifetimeCap(t *testing.T) {
 }
 
 func TestExpiredMergeDoesNotRetryFollowPR(t *testing.T) {
+	for _, release := range []string{"expiry", "handback", "requeue"} {
+		testMergeRelease(t, release)
+	}
+}
+
+func testMergeRelease(t *testing.T, release string) {
+	t.Helper()
 	for _, outcome := range []string{"unreported", factory.MergeFailed, factory.MergeMerged} {
-		t.Run(outcome, func(t *testing.T) {
+		t.Run(release+"/"+outcome, func(t *testing.T) {
 			f := setup(t)
 			head := strings.Repeat("1", 40)
 			review := factory.MergeRun{Confirmed: true, Repo: "acme/api", PR: 25, BaseBranch: "main", By: "owner", State: factory.MergeAsked, Commit: head, At: f.now}
@@ -175,9 +182,19 @@ func TestExpiredMergeDoesNotRetryFollowPR(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			f.now = held.ExpiresAt
-			if expired, err := f.desk.Expire(); err != nil || len(expired) != 1 {
-				t.Fatalf("expiry: %v %v", expired, err)
+			switch release {
+			case "handback":
+				err = f.desk.HandBack(held.ID, held.Worker)
+			case "requeue":
+				err = f.desk.Requeue(it.ID, held.Worker)
+			default:
+				f.now = held.ExpiresAt
+				if expired, expireErr := f.desk.Expire(); expireErr != nil || len(expired) != 1 {
+					t.Fatalf("expiry: %v %v", expired, expireErr)
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
 			}
 			got, err := f.store.GetSaved(it.ID)
 			if err != nil {
@@ -190,7 +207,7 @@ func TestExpiredMergeDoesNotRetryFollowPR(t *testing.T) {
 				t.Fatalf("completed Follow PR changed: %+v", got.FollowUp)
 			}
 			if got.State != factory.StateShipped {
-				t.Fatalf("job state after merge expiry: %q", got.State)
+				t.Fatalf("job state after merge release: %q", got.State)
 			}
 			if outcome == factory.MergeMerged {
 				if got.Merging != nil || got.PullRequest.State != factory.PRMerged {

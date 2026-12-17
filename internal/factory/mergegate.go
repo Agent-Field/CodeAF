@@ -84,6 +84,16 @@ type MergeRun struct {
 	RuleName string `json:"rule_name,omitempty"`
 }
 
+// WithdrawMerge cancels a confirmation during Undo or before pickup.
+// A running lease can already have the merge while it still says queued.
+// Keep the original review to verify the runner's result.
+func (it *Item) WithdrawMerge() {
+	m := it.Merging
+	if m != nil && (m.State == MergeAsked || m.State == MergeQueued && it.State == StateQueued) {
+		it.Merging = nil
+	}
+}
+
 // MergeRefusal is a decision conflict. A worker must surface it instead of
 // treating it as a transient error while waiting for permission to write.
 type MergeRefusal string
@@ -97,7 +107,9 @@ func (m *MergeRun) Recheck(it Item, commit string) error {
 		return err
 	}
 	it.Merging = nil
-	if v := MergeGate(it, MergeAsk{By: m.By}); !v.OK {
+	// The lease marks a job running while its runner carries the merge.
+	carrying := m.State == MergeQueued || m.State == MergeMerging
+	if v := mergeGate(it, MergeAsk{By: m.By}, carrying); !v.OK {
 		return MergeRefusal(v.Why)
 	}
 	return nil
@@ -180,6 +192,10 @@ func MergeOffered(it Item) MergeVerdict {
 // only the job; the caller is responsible for the facts being fresh enough
 // for the moment it asks.
 func MergeGate(it Item, ask MergeAsk) MergeVerdict {
+	return mergeGate(it, ask, false)
+}
+
+func mergeGate(it Item, ask MergeAsk, carrying bool) MergeVerdict {
 	pr := it.PullRequest
 	switch {
 	case it.Kind == KindPR:
@@ -217,6 +233,14 @@ func MergeGate(it Item, ask MergeAsk) MergeVerdict {
 	}
 	if it.FollowUp != nil && (it.FollowUp.State == "queued" || it.FollowUp.State == "running" || it.FollowUp.State == "waiting_approval" || it.FollowUp.State == "needs_you") {
 		return refuseMerge("CI follow-up must finish and its checked changes must be approved")
+	}
+	switch {
+	case StoppedByPerson(it):
+		return refuseMerge(PersonStopReason)
+	case it.Manual:
+		return refuseMerge("Resume the pipeline before merging this pull request")
+	case it.State != StateShipped && !(carrying && it.State == StateRunning):
+		return refuseMerge("Finish the current work before merging this pull request")
 	}
 	approved := strings.TrimSpace(it.HeadCommit)
 	head := strings.TrimSpace(pr.HeadSHA)

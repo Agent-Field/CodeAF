@@ -5,6 +5,7 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
+	"github.com/Agent-Field/codeaf/internal/factory/run"
 )
 
 // mergeJob is POST /v1/jobs/{id}/merge.
@@ -144,31 +146,41 @@ func (h *Handler) sendMerge(doors *lease.Doors, it factory.Item, now time.Time) 
 	if m == nil || m.State != factory.MergeAsked || now.Before(m.UndoUntil) {
 		return nil
 	}
-	run := *m
-	if failed := m.Recheck(it, m.Commit); failed != nil {
+	// The locked dispatch can still refuse a review after the first read.
+	// Settle that job alone so unrelated approvals can proceed in this sweep.
+	failed := m.Recheck(it, m.Commit)
+	if failed == nil {
+		failed = doors.Merge(it.ID, *m)
+	}
+	if failed != nil {
+		var refused factory.MergeRefusal
+		var denied run.WriteAccessRefusal
+		if !errors.As(failed, &refused) && !errors.As(failed, &denied) {
+			return failed
+		}
+		changed := errors.New("merge confirmation changed")
 		err := h.config.Store.Update(it.ID, func(cur *factory.Item) error {
-			if cur.Merging == nil || *cur.Merging != run {
-				return nil
+			if cur.Merging == nil || *cur.Merging != *m {
+				return changed
 			}
 			cp := *cur.Merging
 			cp.State, cp.Why, cp.UndoUntil = factory.MergeFailed, failed.Error(), time.Time{}
 			cur.Merging = &cp
 			return nil
 		})
+		if errors.Is(err, changed) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
 		if h.config.Record != nil {
-			_, _ = h.config.Record.Append(ctx, record.Event{Kind: record.MergeRefused, Job: it.ID, Handle: run.By, Commit: run.Commit, Detail: run.Target() + " · " + failed.Error()})
+			_, _ = h.config.Record.Append(ctx, record.Event{Kind: record.MergeRefused, Job: it.ID, Handle: m.By, Commit: m.Commit, Detail: m.Target() + " · " + failed.Error()})
 		}
 		return nil
 	}
-	// Keep the original authorization immutable, including its reviewed head.
-	if err := doors.Merge(it.ID, run); err != nil {
-		return err
-	}
 	if h.config.Record != nil {
-		_, _ = h.config.Record.Append(ctx, record.Event{Kind: record.MergeQueued, Job: it.ID, Handle: run.By, Detail: run.Target(), Commit: run.Commit})
+		_, _ = h.config.Record.Append(ctx, record.Event{Kind: record.MergeQueued, Job: it.ID, Handle: m.By, Detail: m.Target(), Commit: m.Commit})
 	}
 	return nil
 }

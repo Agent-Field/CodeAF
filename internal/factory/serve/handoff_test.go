@@ -738,6 +738,8 @@ func TestTeamManagerGetsActualAutoFindings(t *testing.T) {
 	it.Stream, it.State, it.Tier = nil, factory.StateNew, factory.TierCollab
 	it.Stages[1].Max = 1
 	it.Stages[1].Until = factory.UntilClean
+	// Disabled stages have no phase. The manager still owns the Test findings.
+	it.Stages = append([]factory.Stage{{Name: "plan", Kind: factory.StageChat, On: false}}, it.Stages...)
 	id, err := f.st.Add(context.Background(), it)
 	if err != nil {
 		t.Fatal(err)

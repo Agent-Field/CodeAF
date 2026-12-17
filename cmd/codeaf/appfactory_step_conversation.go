@@ -43,7 +43,7 @@ var _ appwire.FactoryJobStepMessenger = (*appBackend)(nil)
 // decides who may send. It makes one write.
 func (b *appBackend) FactoryJobStepMessage(ctx context.Context, p appwire.FactoryJobStepMessageParams) (appwire.FactoryJobStepMessageSent, error) {
 	h := b.factoryHub()
-	data, err := h.sendWrite(ctx, h.client, http.MethodPost, p.Factory, "/v1/jobs/"+strconv.Itoa(p.Job)+"/step_message", api.StepMessageSend{Step: p.Step, Text: p.Text})
+	data, err := h.sendWrite(ctx, h.client, http.MethodPost, p.Factory, "/v1/jobs/"+strconv.Itoa(p.Job)+"/step_message", api.StepMessageSend{Step: p.Step, Text: p.Text, Round: p.Round})
 	if err != nil {
 		return appwire.FactoryJobStepMessageSent{}, err
 	}

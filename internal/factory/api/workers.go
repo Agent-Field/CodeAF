@@ -613,8 +613,9 @@ type WorkerSignal struct {
 	Execution string `json:"execution,omitempty"`
 	Decision  string `json:"decision,omitempty"`
 	By        string `json:"by,omitempty"`
-	// Step is the step a step_message signal is for ([factory.StepMessage]).
-	Step string `json:"step,omitempty"`
+	// Step and Round identify the attempt a step_message signal is for.
+	Step  string `json:"step,omitempty"`
+	Round int    `json:"round,omitempty"`
 }
 
 type WorkerLease struct {

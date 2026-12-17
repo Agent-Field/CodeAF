@@ -644,10 +644,16 @@ func ManagedFindings(it Item) bool {
 		return false
 	}
 	i := s.Cur
-	if i <= 0 || i >= len(s.Phases) || i >= len(it.Stages) {
+	if i <= 0 || i >= len(s.Phases) {
 		return false
 	}
-	p, stage := s.Phases[i], it.Stages[i]
+	p := s.Phases[i]
+	// Disabled and inapplicable stages are absent from the running phases.
+	j := StageIndex(it.Stages, p.Name)
+	if j < 0 {
+		return false
+	}
+	stage := it.Stages[j]
 	prev := PreviousWork(s.Phases, i)
 	return prev >= 0 && s.Phases[prev].Kind == StageChat && strings.EqualFold(s.Phases[prev].Name, "write") &&
 		stage.On && p.Name == stage.Name && VerifiesWork(stage) && stage.Kind != StagePost &&

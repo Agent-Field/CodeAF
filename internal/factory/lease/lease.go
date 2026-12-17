@@ -634,16 +634,11 @@ func (d *Desk) Expire() ([]Lease, error) {
 // so another person's machines cannot inherit a disconnected person's bill.
 func (d *Desk) Requeue(id int, worker string) error {
 	return d.change(func(doc *document, now time.Time) (bool, error) {
-		if _, err := holder(doc, id, worker); err != nil {
+		held, err := holder(doc, id, worker)
+		if err != nil {
 			return false, err
 		}
-		if err := d.queue(id); err != nil {
-			return false, err
-		}
-		if err := d.restorePublish(doc, id); err != nil {
-			return false, err
-		}
-		return true, d.keepPublish(doc, id)
+		return d.releaseHeld(doc, held)
 	})
 }
 
@@ -667,15 +662,22 @@ func (d *Desk) HandBack(id, worker string) error {
 		if err != nil {
 			return false, err
 		}
-		job := held.Job
-		if err := d.queue(job); err != nil {
-			return false, err
-		}
-		if err := d.restorePublish(doc, job); err != nil {
-			return false, err
-		}
-		return true, d.keepPublish(doc, job)
+		return d.releaseHeld(doc, held)
 	})
+}
+
+func (d *Desk) releaseHeld(doc *document, held *Lease) (bool, error) {
+	// A merge consumes a human decision. A clean disconnect, like expiry,
+	// must settle that decision without scheduling another worker round.
+	if held.Merge == "" {
+		if err := d.queue(held.Job); err != nil {
+			return false, err
+		}
+	}
+	if err := d.restorePublish(doc, held.Job); err != nil {
+		return false, err
+	}
+	return true, d.keepPublish(doc, held.Job)
 }
 
 func eligible(it factory.Item, worker Worker) bool {

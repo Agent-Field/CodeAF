@@ -1001,7 +1001,7 @@ func (j *job) signals(ctx context.Context, signals []api.WorkerSignal) bool {
 		case lease.SignalTask:
 			effectErr = r.Task(j.id, s.ID, s.Words, s.By)
 		case lease.SignalStepMessage:
-			effectErr = j.stepMessage(s.ID, s.Step, s.Words)
+			effectErr = j.stepMessage(s.ID, s.Step, s.Words, s.Round)
 		case lease.SignalAgentField:
 			// A PERSON ANSWERED THE RUN'S PAUSE ON THE FACTORY. This runner
 			// started the run, so it carries the answer to the control plane;

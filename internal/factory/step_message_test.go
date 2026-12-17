@@ -19,6 +19,10 @@ func TestStepMessagesQueueForTheRunningStepAndSettle(t *testing.T) {
 	if err := QueueStepMessage(&it, StepMessage{ID: "m1", Step: "write", From: "ana", Text: "  "}); err == nil {
 		t.Fatal("an empty message was queued")
 	}
+	// The desktop read round one just before the job retried the same step.
+	if err := QueueStepMessage(&it, StepMessage{ID: "old", Step: "write", Round: 1, Text: "change the loader"}); !errors.Is(err, ErrStepNotRunning) || len(it.StepMessages) != 0 {
+		t.Fatalf("old instructions reached a different round: %v", err)
+	}
 	for _, id := range []string{"m1", "m2"} {
 		if err := QueueStepMessage(&it, StepMessage{ID: id, Step: "write", From: "ana", Text: "use the new loader", At: at}); err != nil {
 			t.Fatal(err)

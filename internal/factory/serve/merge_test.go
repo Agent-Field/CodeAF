@@ -24,6 +24,7 @@ var mergeTestHead = strings.Repeat("1", 40)
 func mergeFixture(t *testing.T, policy *factory.MergePolicy) (*peopleV2Fixture, factory.Item) {
 	t.Helper()
 	f := peopleV2Setup(t, api.FactorySolo)
+	f.seam.Stop = lease.NewDoors(f.h.workers.desk).Stop
 	f.seam.GitHub = func(context.Context) (factory.GitHubLink, error) { return factory.GitHubLink{Login: "owner"}, nil }
 	f.h.Close()
 	f.h = New(f.seam, f.cfg)
