@@ -1235,6 +1235,7 @@ on the step as accepted, a later step is not stopped by that same failure,
 and the pull request lists what was accepted. When the manager accepts, the
 run goes on, but a later step still counts that failure. A new or different failure still stops
 the job. Plan and Write cannot be accepted, nor can a step that never reported.
+Steps with failing checks cannot ask to waive them; the factory shows this card instead.
 
 A Test step that ends with failing Go tests has them compared with the job's
 base commit by the factory itself: it runs each failing `go test` on the
