@@ -1,6 +1,7 @@
 ---
 kind: fixed
 title: An org server whose model key is only in its environment now pays for its own AI features
+pr: 3152
 surface: [factory]
 invalidates:
   - "The org server's own AI features (Afi briefs, asks and planning, workstream agents, library recall, organize suggest, follow summaries, task comments) used to call models only with the key saved in Settings, so a deployment that handed the server its key through the environment (the Factory's model key variable, else OPENROUTER_API_KEY) was told there was no model key and GET /v1/org/scope answered payer none; they now use the key saved in Settings when there is one, else the server's own key from its environment, and scope answers payer org. The server's key is still never answered by any route, not even its tail."
