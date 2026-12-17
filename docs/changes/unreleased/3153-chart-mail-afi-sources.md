@@ -1,6 +1,7 @@
 ---
 kind: fixed
 title: Invitation mail and Afi's Gmail, Calendar and Slack sources work on the Kubernetes deployment
+pr: 3153
 surface: [factory, build, docs]
 ---
 
