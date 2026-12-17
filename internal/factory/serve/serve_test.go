@@ -59,6 +59,9 @@ func TestFixtureReadsOverHTTP(t *testing.T) {
 		switch expected.Jobs[i].ID {
 		case 3:
 			expected.Jobs[i].QueuePosition = 1
+			// Queued with nobody on it on a team factory: no runner takes it,
+			// so presence says it waits for someone to be put on it.
+			expected.Jobs[i].StatePresentation = api.StatePresentation{Kind: api.WaitingForAssignee, Title: api.WaitingForAssigneeTitle, Detail: api.WaitingForAssigneeDetail}
 		case 4, 6:
 			expected.Jobs[i].UnassignedIntake = true
 		}
