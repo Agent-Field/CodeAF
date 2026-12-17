@@ -1,6 +1,7 @@
 ---
 kind: fixed
 title: Hosted runners can run the tests of a Go project that uses cgo
+pr: 3160
 surface: [factory, build]
 ---
 
