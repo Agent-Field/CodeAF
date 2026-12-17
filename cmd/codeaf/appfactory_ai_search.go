@@ -83,6 +83,23 @@ func appAISearchModel(q api.Queue) string {
 	return m
 }
 
+// aiSearchRunsHere refuses a search this computer cannot run. Ask AI always
+// runs here, on this computer's own model key and provider, whatever model
+// the factory names; for an organization that model is the ORGANIZATION's, which
+// this computer may not offer at all. A local or solo factory is never asked,
+// and a failed read of who holds the connection is not a refusal: the run's own
+// errors still show.
+func (b *appBackend) aiSearchRunsHere(ctx context.Context, factory, model string) error {
+	who, err := b.heldWho(ctx, factory)
+	if err != nil || who.me.Mode != api.FactoryTeam {
+		return nil
+	}
+	if _, err := b.offeredModel(model); err != nil {
+		return appwire.Errorf(appwire.CodeConflict, "Ask AI runs on this computer and is paid with your own model key. This computer doesn't offer %s, the model this organization uses. Connect a provider that offers it in Settings › Models.", model)
+	}
+	return nil
+}
+
 // appAISearchItems is the caller's queue as the search reads it: issue jobs
 // that are not dropped or dismissed, in the order jobs names (else the
 // queue's), each with the words the judge reads.
@@ -152,6 +169,11 @@ func (b *appBackend) FactoryAISearchEstimate(ctx context.Context, p appwire.Fact
 		return appwire.FactoryAISearchEstimate{}, err
 	}
 	model := appAISearchModel(q)
+	if model != "" {
+		if err := b.aiSearchRunsHere(ctx, p.Factory, model); err != nil {
+			return appwire.FactoryAISearchEstimate{}, err
+		}
+	}
 	items := appAISearchItems(q, p.Jobs)
 	e := aisearch.EstimateFor(p.Question, items, appAISearch.cache(h.dir(), p.Factory), b.aiSearchPrice(model))
 	return appwire.FactoryAISearchEstimate{Factory: p.Factory, Question: p.Question, Model: model, Estimate: e}, nil
@@ -170,6 +192,9 @@ func (b *appBackend) FactoryAISearchStart(ctx context.Context, p appwire.Factory
 	model := appAISearchModel(q)
 	if model == "" {
 		return appwire.FactoryAISearchStarted{}, appwire.Errorf(appwire.CodeConflict, "no model is set for the factory; pick one in Spending first")
+	}
+	if err := b.aiSearchRunsHere(ctx, p.Factory, model); err != nil {
+		return appwire.FactoryAISearchStarted{}, err
 	}
 	items := appAISearchItems(q, p.Jobs)
 	cache := appAISearch.cache(h.dir(), p.Factory)
