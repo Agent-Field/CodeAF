@@ -391,6 +391,10 @@ type StageResult struct {
 	Checkpoint bool `json:"-"`
 	// ExecutionBlocked names a mechanical interruption, not a failed assertion.
 	ExecutionBlocked string `json:"-"`
+	// NeedsCheckDecision is runtime-only: the step tried to ask for a decision
+	// while verification checks remained owed, so the runner shows its own
+	// decision card at once instead of spending another automatic round.
+	NeedsCheckDecision bool `json:"-"`
 	// VerificationFailureKey identifies measured blockers on the current checkout.
 	// It is collected by the engine and carries no authority to pass a step.
 	VerificationFailureKey string `json:",omitempty"`

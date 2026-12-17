@@ -213,14 +213,10 @@ func NewWorkdirs(root string, git Git) *Workdirs {
 	return &Workdirs{root: root, git: git}
 }
 
-// Dir is where its worktree lives: `<root>/<repo-short>-<number>`.
+// Dir is where its worktree lives: `<root>/<repo-short>-<number>`, named by
+// [factory.WorkFolderName], which a published pull request names paths from.
 func (w *Workdirs) Dir(it factory.Item) string {
-	repo := strings.TrimSpace(it.Repo)
-	repo = repo[strings.LastIndex(repo, "/")+1:]
-	if repo == "" {
-		repo = "item"
-	}
-	return filepath.Join(w.root, repo+"-"+itemDigits(it))
+	return filepath.Join(w.root, factory.WorkFolderName(it))
 }
 
 // Branch keeps the recorded branch, or chooses <prefix>/<number>-<slug> for

@@ -1272,6 +1272,7 @@ on the step as accepted, a later step is not stopped by that same failure,
 and the pull request lists what was accepted. When the manager accepts, the
 run goes on, but a later step still counts that failure. A new or different failure still stops
 the job. Plan and steps that never reported cannot be accepted.
+Steps with failing checks cannot ask to waive them; the factory shows this card instead.
 
 ## when to continue with no change, accept a check or try another round
 

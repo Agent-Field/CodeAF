@@ -65,6 +65,11 @@ func stageChecks(job Job) string {
 	} else {
 		line += " If a failure also occurs on the unchanged base, report the measured comparison separately and leave the check unresolved, unless the owner accepted it or Auto did on an earlier step (listed below, when any)."
 	}
+	if factory.IsCIRepairStage(job.Stage) {
+		line += " Never ask to waive a failing check; report it blocked."
+	} else {
+		line += " Never ask to waive a failing check; report done false."
+	}
 	var accepted []string
 	for _, step := range factory.AcceptedSteps(job.Item) {
 		for _, what := range step.What {

@@ -6,8 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
+	factoryrun "github.com/Agent-Field/codeaf/internal/factory/run"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 	"github.com/Agent-Field/codeaf/internal/factory/verification"
 )
 
@@ -107,5 +112,223 @@ func TestAFailureTheFactoryFoundOnTheBaseDoesNotBlock(t *testing.T) {
 	notes, _, _ = c.VerificationEvidence()
 	if left := unresolvedIn(notes); len(left) == 0 {
 		t.Fatal("a measurement of an earlier checkout cleared this one")
+	}
+}
+
+type owedAskConversation struct {
+	*stageConversation
+	done   chan struct{}
+	cancel context.CancelFunc
+	once   sync.Once
+}
+
+func (c *owedAskConversation) Send(context.Context, string) error { return nil }
+func (c *owedAskConversation) Note(context.Context, string) error { return nil }
+func (c *owedAskConversation) Spent() float64                     { return 0 }
+func (c *owedAskConversation) Model() string                      { return "" }
+func (c *owedAskConversation) LastModel() string                  { return "" }
+func (c *owedAskConversation) Captions(context.Context) <-chan string {
+	return nil
+}
+func (c *owedAskConversation) Wait(ctx context.Context) error {
+	select {
+	case <-c.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+func (c *owedAskConversation) Close() {
+	c.once.Do(func() {
+		if c.verification != nil {
+			c.verification.closeVerification()
+		}
+		if c.cancel != nil {
+			c.cancel()
+		}
+	})
+}
+
+type owedAskMaker struct {
+	open func(ctx context.Context, spec factoryrun.ConversationSpec) (factoryrun.Conversation, error)
+}
+
+func (m owedAskMaker) Open(ctx context.Context, spec factoryrun.ConversationSpec) (factoryrun.Conversation, error) {
+	return m.open(ctx, spec)
+}
+
+func TestStepWithOwedCheckCannotAskPersonToWaiveAndGetsEngineDecisionCard(t *testing.T) {
+	root, file, run := repairCheckFixture(t)
+	bin := t.TempDir()
+	// A build/vet error (not a failing named Go test): MeasureBase cannot clear
+	// it automatically, so a person must decide.
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte("#!/bin/sh\necho '# examples/go_agent_nodes'\necho 'missing go.sum entry for module'\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	base := strings.TrimSpace(gitT(t, root, "rev-parse", "HEAD"))
+	if err := os.WriteFile(filepath.Join(root, "code.txt"), []byte("change"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var askMu sync.Mutex
+	var askReply string
+	var askErr error
+	var brief string
+
+	maker := owedAskMaker{open: func(ctx context.Context, spec factoryrun.ConversationSpec) (factoryrun.Conversation, error) {
+		askMu.Lock()
+		brief = spec.Brief
+		askMu.Unlock()
+		door := &receiptStageDoor{
+			StageDoor:      spec.Stage,
+			file:           file,
+			dir:            root,
+			repair:         spec.VerifyRepair,
+			requireFresh:   spec.VerifyChecks,
+			baselineCommit: spec.BaselineCommit,
+			accepted:       spec.AcceptedFailures,
+		}
+		turnCtx, cancel := context.WithCancel(ctx)
+		conv := &owedAskConversation{
+			stageConversation: &stageConversation{file: file, dir: root, verification: door},
+			done:              make(chan struct{}),
+			cancel:            cancel,
+		}
+		go func() {
+			defer close(conv.done)
+			run("export PATH=" + repairShellQuote(bin) + ":\"$PATH\"; go test ./...")
+			if err := door.Report(turnCtx, factory.StageResult{Done: true, Output: "own tests pass"}); err == nil {
+				t.Errorf("guard accepted done:true despite owed go test failure")
+				return
+			}
+			said, err := door.Ask(turnCtx, factory.Asked{
+				Question: "Is the pre-existing go_agent_nodes go test ./... failure accepted as out of scope so the test step can go green?",
+				Options:  []string{"Accept as out of scope (recommended)", "Allow go.sum repair in the PR", "Leave test step blocked"},
+				Pick:     "Accept as out of scope (recommended)",
+				Person:   true,
+			})
+			askMu.Lock()
+			askReply, askErr = said, err
+			askMu.Unlock()
+		}()
+		return conv, nil
+	}}
+
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := factoryrun.New(factoryrun.Options{
+		Store:   st,
+		Workdir: func(factory.Item) (string, error) { return root, nil },
+		Exec:    map[factory.StageKind]factoryrun.Executor{factory.StageChat: factoryrun.NewChatExecutor(maker)},
+	})
+
+	stage := factory.Stage{Name: "test", Kind: factory.StageChat, Until: factory.UntilNoNewFailures, Max: 3, On: true, Ask: "run tests"}
+	id, err := st.Add(context.Background(), factory.Item{
+		Kind:       factory.KindIssue,
+		Num:        1181,
+		Title:      "fix example check",
+		Repo:       "Agent-Field/agentfield",
+		Assignee:   "abirabbas",
+		Tier:       factory.TierOwner,
+		ChangeBase: base,
+		Stages:     []factory.Stage{stage},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runner.Stop(id) })
+	if err := runner.Launch(id); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	var held factory.Item
+	for time.Now().Before(deadline) {
+		it, err := st.Get(id)
+		if err == nil && (it.State == factory.StateNeedsYou || it.State == factory.StateLanded) {
+			held = it
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if held.State != factory.StateNeedsYou {
+		t.Fatalf("job state = %q, want %q (question=%q qkind=%q)", held.State, factory.StateNeedsYou, held.Question, held.QKind)
+	}
+	if held.QKind != factory.QKindOutOfAttempts {
+		t.Fatalf("qkind = %q, want %q (step question was offered instead of engine decision card: question=%q asking=%+v)", held.QKind, factory.QKindOutOfAttempts, held.Question, held.Asking)
+	}
+	if held.Asking != nil {
+		t.Fatalf("step question was kept on item: %+v", held.Asking)
+	}
+	if !factory.OffersAccept(held) {
+		t.Fatalf("engine decision card does not offer Accept as is: question=%q phase=%+v", held.Question, held.Stream.Phases[0])
+	}
+	if held.Stream.Phases[0].Round != 1 {
+		t.Fatalf("round = %d, want 1 (engine card should appear at once)", held.Stream.Phases[0].Round)
+	}
+	askMu.Lock()
+	gotReply, gotErr, gotBrief := askReply, askErr, brief
+	askMu.Unlock()
+	if gotErr != nil || !strings.HasPrefix(gotReply, "nothing was asked and the person saw no question:") {
+		t.Fatalf("ask reply = %q err = %v; want refusal", gotReply, gotErr)
+	}
+	if !strings.Contains(gotBrief, "Never ask to waive a failing check") {
+		t.Fatalf("test brief does not warn against calling ask to waive failing checks:\n%s", gotBrief)
+	}
+
+	if err := runner.Answer(id, true, factory.ChoiceAccept); err != nil {
+		t.Fatalf("accept failed: %v", err)
+	}
+	var landed factory.Item
+	for time.Now().Before(deadline) {
+		it, err := st.Get(id)
+		if err == nil && it.State == factory.StateLanded {
+			landed = it
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if landed.State != factory.StateLanded {
+		t.Fatalf("after Accept as is: state = %q, want %q", landed.State, factory.StateLanded)
+	}
+	ph := landed.Stream.Phases[0]
+	if ph.Accepted == nil || ph.Accepted.By != factory.AcceptedByOwner || ph.Accepted.Handle != "abirabbas" || len(ph.Accepted.Checks) != 1 {
+		t.Fatalf("recorded acceptance = %+v, want owner acceptance bound to 1 check", ph.Accepted)
+	}
+	if got := factory.AcceptedFailures(landed); len(got) != 1 || !strings.Contains(got[0], "go") {
+		t.Fatalf("AcceptedFailures = %q, want 1 accepted go test failure", got)
+	}
+	if val := factory.AcceptedValidation(landed); !strings.Contains(val, "accepted by the owner as it stands") || !strings.Contains(val, "go test ./...") {
+		t.Fatalf("AcceptedValidation = %q, want owner acceptance listing go test ./...", val)
+	}
+}
+
+func TestVerificationStepWithoutOwedChecksCanStillAsk(t *testing.T) {
+	root, file, run := repairCheckFixture(t)
+	parent := &repairReportDoor{}
+	door := &receiptStageDoor{StageDoor: parent, file: file, dir: root, requireFresh: true}
+
+	// Before any check fails, Ask forwards normally.
+	if got, err := door.Ask(t.Context(), factory.Asked{Question: "Which fixture?"}); err != nil || got != "manager answered" {
+		t.Fatalf("ask before failing check = %q %v, want manager answered", got, err)
+	}
+
+	// Passing check: Ask still forwards normally.
+	run("cargo test --test cli ok")
+	if got, err := door.Ask(t.Context(), factory.Asked{Question: "Which fixture?"}); err != nil || got != "manager answered" {
+		t.Fatalf("ask after passing check = %q %v, want manager answered", got, err)
+	}
+
+	// Failing check already accepted by the owner on an earlier step: Ask still forwards.
+	run("CHECK_EXIT=1 cargo test --test cli known")
+	notes, _, _ := (&stageConversation{file: file, dir: root, verification: door}).VerificationEvidence()
+	door.accepted = unresolvedIn(notes)
+	if len(door.accepted) != 1 {
+		t.Fatalf("fixture: unresolved %q", door.accepted)
+	}
+	if got, err := door.Ask(t.Context(), factory.Asked{Question: "Which fixture?"}); err != nil || got != "manager answered" {
+		t.Fatalf("ask after accepted check = %q %v, want manager answered", got, err)
 	}
 }

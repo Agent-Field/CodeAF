@@ -270,3 +270,43 @@ func TestVerificationRetryRetainsReasonAndRejectedRound(t *testing.T) {
 		t.Fatal("corrected round was not accepted")
 	}
 }
+
+func TestVerificationOwedDecisionPausesImmediatelyWithAcceptAsIs(t *testing.T) {
+	var rounds atomic.Int32
+	g := newRig(t, map[factory.StageKind]Executor{factory.StageChat: ExecutorFunc(func(ctx context.Context, j Job) (factory.StageResult, error) {
+		rounds.Add(1)
+		return factory.StageResult{
+			Done:               false,
+			Exit:               1,
+			NeedsCheckDecision: true,
+			Output:             "Step asked for a decision while verification checks remain owed.",
+			Notes: []string{
+				`Check receipt: {"check":["go","test","./..."],"cwd":"/work/examples/go_agent_nodes","exit":1,"outcome":"failed","before":{"head":"abc","fingerprint":"fp1"},"after":{"head":"abc","fingerprint":"fp1"}}`,
+				verification.FailurePrefix + " 'go' 'test' './...' (in /work/examples/go_agent_nodes) · failed",
+			},
+		}, nil
+	})}, nil)
+	stage := chat("test")
+	stage.Max, stage.Until = 3, factory.UntilNoNewFailures
+	id := g.add("owed check decision", stage)
+	if err := g.r.Launch(id); err != nil {
+		t.Fatal(err)
+	}
+	held := g.waitState(id, factory.StateNeedsYou)
+	if held.QKind != factory.QKindOutOfAttempts || held.Asking != nil || !factory.OffersAccept(held) {
+		t.Fatalf("held = qkind:%q asking:%+v offersAccept:%v question:%q", held.QKind, held.Asking, factory.OffersAccept(held), held.Question)
+	}
+	if rounds.Load() != 1 || held.Stream.Phases[0].Round != 1 {
+		t.Fatalf("ran %d rounds (phase round %d), want 1", rounds.Load(), held.Stream.Phases[0].Round)
+	}
+	if err := g.r.Answer(id, true, factory.ChoiceAccept); err != nil {
+		t.Fatal(err)
+	}
+	final := g.waitState(id, factory.StateLanded)
+	if ph := final.Stream.Phases[0]; ph.Accepted == nil || ph.Accepted.By != factory.AcceptedByOwner || len(ph.Accepted.Checks) != 1 {
+		t.Fatalf("accepted = %+v, want owner acceptance with 1 check", ph.Accepted)
+	}
+	if val := factory.AcceptedValidation(final); !strings.Contains(val, "accepted by the owner as it stands") {
+		t.Fatalf("AcceptedValidation = %q", val)
+	}
+}
