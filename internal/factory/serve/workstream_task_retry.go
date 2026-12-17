@@ -19,6 +19,8 @@ type taskRetryQuote struct {
 	ws, task, person string
 	rev              int
 	wsRev            int
+	hosted           bool
+	price            float64
 	input            api.TaskRetry
 	fileRevs         []int
 	packet           taskRunPacket
@@ -29,7 +31,7 @@ type taskRetryQuote struct {
 
 func (q taskRetryQuote) matches(other taskRetryQuote) bool {
 	return q.ws == other.ws && q.task == other.task && q.person == other.person &&
-		q.rev == other.rev && q.wsRev == other.wsRev && q.sourceScopeKey == other.sourceScopeKey && q.input.Model == other.input.Model &&
+		q.rev == other.rev && q.wsRev == other.wsRev && q.hosted == other.hosted && q.sourceScopeKey == other.sourceScopeKey && q.input.Model == other.input.Model &&
 		q.input.CapUSD == other.input.CapUSD && q.input.Scope == other.input.Scope &&
 		slices.Equal(q.input.FileRequirements, other.input.FileRequirements) &&
 		slices.Equal(q.input.FileIDs, other.input.FileIDs) && slices.Equal(q.fileRevs, other.fileRevs)

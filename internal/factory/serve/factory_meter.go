@@ -999,6 +999,56 @@ func (st *factoryMeterState) end(job int) {
 	st.dropLocked(job)
 }
 
+// jobHeld is the total quote currently in flight against job's own budget.
+func (st *factoryMeterState) jobHeld(job int) float64 {
+	if st == nil {
+		return 0
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.held["job:"+strconv.Itoa(job)]
+}
+
+// syncBudget updates a live grant's job budget from the store's current Cap
+// after a budget raise or hosted retry admission, clearing a stale job-budget
+// cap without invalidating the runner's active tokens or reverting a newer raise.
+func (st *factoryMeterState) syncBudget(src *store.Store, job int, clearAnyCap bool) {
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	g := st.grants[job]
+	if g == nil {
+		return
+	}
+	if src == nil {
+		src = st.keep
+	}
+	if src == nil {
+		return
+	}
+	cur, _, err := src.GetReadOnly(job)
+	if err != nil {
+		log.Printf("factory model: job %d: could not read budget for grant sync: %v", job, err)
+		return
+	}
+	oldBudget := g.BudgetUSD
+	g.BudgetUSD = max(cur.Cap, 0)
+	if clearAnyCap || (g.limit == api.FactoryLimitJob && g.BudgetUSD > oldBudget) {
+		g.capped, g.limit, g.quote = "", "", 0
+	}
+	if st.keep != nil {
+		body, _ := json.Marshal(g.FactoryModelGrant)
+		if err := st.keep.SaveFactoryGrant(store.FactoryGrantRow{
+			Job: job, Grant: string(body), Expires: g.expires.UTC().Format(time.RFC3339Nano),
+			Capped: g.capped, Limit: g.limit,
+		}); err != nil {
+			log.Printf("factory model: job %d: could not update its kept grant", job)
+		}
+	}
+}
+
 func (st *factoryMeterState) dropLocked(job int) {
 	if st.keep != nil {
 		if err := st.keep.DropFactoryGrant(job); err != nil {

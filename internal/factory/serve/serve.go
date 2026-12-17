@@ -1112,6 +1112,14 @@ func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		jobs[0].Can.ProofSendBack = h.offersProofSendBack(r, it, handle)
+		if (it.Failure != nil || run.LegacyQueuedHostedRetryStep(it) != "") &&
+			(h.mode() == api.FactorySolo || it.Person() == factory.NormalizeHandle(handle)) {
+			if route, refusal := h.jobRetryRoute(it); refusal == "" {
+				jobs[0].RetryModels = route.models
+			} else if h.config.FactoryMeter != nil {
+				jobs[0].RetryModels = []string{}
+			}
+		}
 	}
 	h.write(w, http.StatusOK, struct {
 		Factory api.Factory `json:"factory"`

@@ -302,6 +302,77 @@ func RetryFailedStep(it *factory.Item, model string, capUSD float64, now time.Ti
 	return nil
 }
 
+// LegacyQueuedHostedRetryStep returns the pending conversation step when it is
+// queued with an unused pre-upgrade ModelQuote. A hosted runner cannot enforce
+// a provider quote, so a fresh Try again clears that stale quote and requeues
+// the step inside the job's own budget.
+func LegacyQueuedHostedRetryStep(it factory.Item) string {
+	if it.State != factory.StateQueued || it.Failure != nil || factory.RecoveryPaused(it) ||
+		it.ModelQuote == nil || it.ModelQuote.ChargedUSD > 0 || it.ModelQuote.Hold != "" ||
+		it.Stream == nil || it.Stream.Cur < 0 || it.Stream.Cur >= len(it.Stream.Phases) {
+		return ""
+	}
+	p := it.Stream.Phases[it.Stream.Cur]
+	if p.State != factory.PhasePending {
+		return ""
+	}
+	at := factory.StageIndex(it.Stages, p.Name)
+	if at < 0 || kindOf(it.Stages[at]) != factory.StageChat {
+		return ""
+	}
+	return p.Name
+}
+
+// RetryHostedFailedStep prepares a Try again for a hosted runner whose calls
+// are metered against the job's own budget at the organization's model door.
+// It keeps the job's existing budget unchanged, clears any stale provider quote
+// and retry-model pin, and sets the step's model to the hosted runner's model
+// when one is known and the step is not fixed.
+func RetryHostedFailedStep(it *factory.Item, model string, now time.Time) error {
+	model = strings.TrimSpace(model)
+	if model != "" && !factory.ModelID(model) {
+		return StepControlRefusal(factory.ErrModelID.Error())
+	}
+	legacyStep := LegacyQueuedHostedRetryStep(*it)
+	step := legacyStep
+	if step == "" {
+		if it.Failure == nil || it.Failure.Step == "" || factory.UnderWay(*it) || factory.RecoveryPaused(*it) {
+			return StepControlRefusal("retry needs a settled failed step")
+		}
+		step = it.Failure.Step
+	}
+	at := factory.StageIndex(it.Stages, step)
+	if at < 0 || kindOf(it.Stages[at]) != factory.StageChat {
+		return StepControlRefusal("a quoted model retry needs a failed conversation step")
+	}
+	if it.Cap > 0 && factory.JobLifetimeSpent(*it) >= it.Cap {
+		return StepControlRefusal("This job has no budget left for a retry. Raise the job's budget and try again.")
+	}
+	factory.ClearPersonStop(it)
+	oldQuoteModel := ""
+	if it.ModelQuote != nil {
+		oldQuoteModel = it.ModelQuote.Model
+	}
+	stepModel := model
+	if it.Stages[at].Fixed {
+		stepModel = ""
+	}
+	if legacyStep == "" {
+		if err := StepRerun(it, step, "", stepModel, now); err != nil {
+			return err
+		}
+	} else if stepModel != "" {
+		it.Stages[at].Model, it.Stages[at].By = stepModel, factory.ByYou
+	}
+	if stepModel == "" && !it.Stages[at].Fixed && oldQuoteModel != "" && it.Stages[at].Model == oldQuoteModel {
+		it.Stages[at].Model = ""
+	}
+	it.ModelQuote = nil
+	p := &it.Stream.Phases[it.Stream.Cur]
+	p.RetryModel, p.Chat, p.Carry, p.State = "", "", nil, factory.PhasePending
+	return nil
+}
+
 // QuotedProofSendBack queues a new prove round under the approved model. The
 // job's existing budget and any remaining earlier quote still bound the action.
 func QuotedProofSendBack(it *factory.Item, model, words string, capUSD float64, now time.Time) error {

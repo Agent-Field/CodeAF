@@ -214,6 +214,28 @@ func (d *Doors) RetryFailedStep(id, revision int, model string, capUSD float64, 
 	})
 }
 
+// RetryHostedFailedStep admits an unquoted retry for a hosted runner under the
+// exact job revision and worker lease lock. The organization's model door holds
+// every call of the job to its existing budget.
+func (d *Doors) RetryHostedFailedStep(id, revision int, model string, approve func(time.Time) error) error {
+	return d.updateAt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
+		if held != nil {
+			return false, run.StepControlRefusal("retry needs a settled failed step")
+		}
+		if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+			return false, err
+		}
+		if err := approve(now); err != nil {
+			return false, err
+		}
+		if err := run.RetryHostedFailedStep(it, model, now); err != nil {
+			return false, err
+		}
+		delete(doc.Signals, id)
+		return true, nil
+	})
+}
+
 // SendBackProof commits the quoted prove round under the same lease and
 // document locks used for a quoted retry.
 func (d *Doors) SendBackProof(id, revision int, model, words string, capUSD float64, quoteID string, approve func(time.Time) error) error {
