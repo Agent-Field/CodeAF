@@ -38,6 +38,16 @@ func (d *Doors) StepRerunExpected(id int, name, words, model, from string, revis
 	})
 }
 
+// StepRerunHostedExpected is [Doors.StepRerunExpected] on an organization's
+// hosted runner route, clearing an unused stale ModelQuote under the same lock
+// and revision check ([run.StepRerunHostedFrom]).
+func (d *Doors) StepRerunHostedExpected(id int, name, words, model, from string, revision *int) error {
+	return d.rewind(id, revision, true, func(it *factory.Item, now time.Time) error {
+		factory.ClearPersonStop(it)
+		return run.StepRerunHostedFrom(it, name, words, model, from, now)
+	})
+}
+
 // rewind applies one step control under the item lock and revokes the old
 // lease with it.
 func (d *Doors) rewind(id int, revision *int, rerun bool, control func(it *factory.Item, now time.Time) error) error {
