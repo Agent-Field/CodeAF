@@ -511,12 +511,14 @@ func TestReleaseClearsOnlyThePersonsTake(t *testing.T) {
 	}
 }
 
-// PRIORITY ORDERS EXECUTION. With Jobs at once 1 and two older p2 jobs
-// queued, a newer p0 job runs next; a job a person said to start now still
-// runs before it, and the two p2 jobs then run oldest first, whether p2
-// came from a label or a mark.
+// Queue positions must agree with what workers actually take. Start now
+// outranks urgent, and unmarked jobs tie with p2 regardless of source.
 func TestPriorityOrdersExecutionAtOneJobAtOnce(t *testing.T) {
 	f := setup(t)
+	low := f.add(t, factory.Item{Assignee: "sam", Labels: []string{"p3"}})
+	f.now = f.now.Add(time.Second)
+	unmarked := f.add(t, factory.Item{Assignee: "sam"})
+	f.now = f.now.Add(time.Second)
 	older := f.add(t, factory.Item{Assignee: "sam", Labels: []string{"p2"}})
 	f.now = f.now.Add(time.Second)
 	newer := f.add(t, factory.Item{Assignee: "sam", Priority: &factory.JobPriority{Value: "medium"}})
@@ -524,9 +526,13 @@ func TestPriorityOrdersExecutionAtOneJobAtOnce(t *testing.T) {
 	urgent := f.add(t, factory.Item{Assignee: "sam", Priority: &factory.JobPriority{Value: "urgent", SetBy: "sam"}})
 	f.now = f.now.Add(time.Second)
 	marked := f.add(t, factory.Item{Assignee: "sam", Marked: true})
+	positions := lease.QueuePositions([]factory.Item{low, unmarked, older, newer, urgent, marked})
 	// Each pull is one computer running one job at once: the job it takes is
 	// the head of the queue, and the next computer takes the one after it.
-	for i, want := range []int{marked.ID, urgent.ID, older.ID, newer.ID} {
+	for i, want := range []int{marked.ID, urgent.ID, unmarked.ID, older.ID, newer.ID, low.ID} {
+		if got := positions[want]; got != i+1 {
+			t.Fatalf("job %d: position %d, want %d", want, got, i+1)
+		}
 		w := lease.Worker{ID: fmt.Sprintf("w%d", i), Machine: fmt.Sprintf("mac-%d", i), Handle: "sam", Slots: 1}
 		held, err := f.desk.Pull(w)
 		if err != nil || held.Job != want {

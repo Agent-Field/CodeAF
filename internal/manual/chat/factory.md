@@ -874,13 +874,15 @@ The routing table (see "routing rules") is kept by the factory itself, on a team
 
 ## priority orders the queue — which job runs next, p0 before p1, urgent first, priority labels, why a newer job ran first
 
-Priority is not only a mark on the job: **it decides which queued job a computer takes next.** The order is:
+**Normal (`p2`) is the default queue priority.** A computer takes the next eligible job in this order.
 
-1. a job a person said to **Start now**, before every other;
-2. then priority: `p0` (urgent) before `p1` (high) before `p2` (medium) before `p3` (low), and every job with a priority before one with none;
-3. then the oldest first, and the lower job number between two made in the same moment.
+1. **Start now** goes first.
+2. Urgent (`p0`) precedes High (`p1`), then Normal (`p2`), then Low (`p3`).
+3. At the same priority, the oldest job goes first. If two jobs arrived together, the lower job number wins.
 
-A job's priority is a person's mark when it has one, else the one a routing rule gave it, else its `p0`..`p3` or `priority:urgent` / `priority:high` / `priority:medium` / `priority:low` label. A `bug` label is a type, not a priority. So with Jobs at once set to 1 and two older `p2` jobs waiting, a new `p0` job runs next. A job already running is never stopped to make room.
+Your priority choice takes precedence over a routing rule, then the source's priority, then the issue's `p0` to `p3` or `priority:urgent`, `priority:high`, `priority:medium` or `priority:low` label. The label for Normal stays `priority:medium`. An issue with only a `bug` label runs at Normal by default. The default leaves the issue unmarked for routing rules.
+
+With Jobs at once set to 1 and two older `p2` jobs waiting, a new `p0` job runs next. A job already running keeps its place.
 
 ## go-aheads — let a group of jobs start on their own when what they wait on merges, a cap and an end date
 

@@ -73,12 +73,15 @@ func JobKey(it Item) string {
 
 func ValidPriority(value string) bool { return PriorityShort(value) != "" }
 
+// The queue calls the existing p2 level Normal. Keep its wire and label spelling.
+const normalPriority = "medium"
+
 // priorityLevels is THE ONE TABLE of priority spellings, most urgent first:
 // the value a person's mark keeps, the priority:* label and the p0..p3 short
 // form. A level's position is its place in the queue ([PriorityRank]).
 var priorityLevels = []struct{ value, label, short string }{
 	{"urgent", "priority:urgent", "p0"}, {"high", "priority:high", "p1"},
-	{"medium", "priority:medium", "p2"}, {"low", "priority:low", "p3"},
+	{normalPriority, "priority:medium", "p2"}, {"low", "priority:low", "p3"},
 }
 
 // PriorityFor never consults AI ranking: a person's persisted mark wins over
@@ -123,15 +126,17 @@ func PriorityFromShort(short string) (string, bool) {
 	return "", false
 }
 
-// PriorityRank is the job's place in the queue by priority alone: 0 for urgent
-// (p0) through 3 for low (p3), and 4 for a job with no priority, which runs
-// after every job that has one.
+// PriorityRank orders urgent (p0) through low (p3). An unmarked job runs
+// alongside p2 jobs. This default belongs to scheduling so it never creates
+// a mark for a routing rule to match or overrides a later issue label.
 func PriorityRank(it Item) int {
+	value := normalPriority
 	if p := PriorityFor(it); p != nil {
-		for i, level := range priorityLevels {
-			if level.value == p.Value {
-				return i
-			}
+		value = p.Value
+	}
+	for i, level := range priorityLevels {
+		if level.value == value {
+			return i
 		}
 	}
 	return len(priorityLevels)

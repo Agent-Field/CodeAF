@@ -279,11 +279,8 @@ func (d *Desk) Release(id int, handle string) error {
 	})
 }
 
-// runsBefore is THE QUEUE'S ORDER: whether a runs before b. A job a person
-// said to start now (Marked) runs before every other; then priority, p0
-// before p1 before p2 before p3 before a job with none ([factory.PriorityRank]:
-// a person's mark, a routing rule's, or a p0..p3 / priority:* label); then
-// the oldest, and the lower number between two made in the same instant.
+// runsBefore puts Start now (Marked) first, then uses [factory.PriorityRank]
+// with p2 as the default. Ties go to the oldest job, then the lower number.
 func runsBefore(a, b factory.Item) bool {
 	return runsBeforeRanked(a, b, factory.PriorityRank(a), factory.PriorityRank(b))
 }

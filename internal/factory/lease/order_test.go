@@ -7,7 +7,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 )
 
-// runsBefore is the queue's whole order: Marked, then p0..p3, then none, then
+// runsBefore is the queue's whole order: Marked, then p0..p3 (default p2), then
 // oldest, then the lower number.
 func TestRunsBefore(t *testing.T) {
 	t0 := time.Date(2026, 11, 6, 9, 0, 0, 0, time.UTC)
@@ -20,8 +20,10 @@ func TestRunsBefore(t *testing.T) {
 	}{
 		{"marked beats p0", factory.Item{ID: 2, Created: t1, Marked: true}, factory.Item{ID: 1, Created: t0, Priority: mark("urgent")}, true},
 		{"p0 beats older p2", factory.Item{ID: 2, Created: t1, Priority: mark("urgent")}, factory.Item{ID: 1, Created: t0, Labels: []string{"p2"}}, true},
-		{"p3 beats none", factory.Item{ID: 2, Created: t1, Labels: []string{"priority:low"}}, factory.Item{ID: 1, Created: t0}, true},
-		{"none after p3", factory.Item{ID: 1, Created: t0}, factory.Item{ID: 2, Created: t1, Labels: []string{"p3"}}, false},
+		{"unmarked runs before older low", factory.Item{ID: 2, Created: t1}, factory.Item{ID: 1, Created: t0, Labels: []string{"priority:low"}}, true},
+		{"unmarked runs after newer high", factory.Item{ID: 1, Created: t0}, factory.Item{ID: 2, Created: t1, Labels: []string{"p1"}}, false},
+		{"unmarked ties with explicit normal", factory.Item{ID: 1, Created: t0}, factory.Item{ID: 2, Created: t1, Priority: mark("medium")}, true},
+		{"unmarked ties with labelled normal", factory.Item{ID: 2, Created: t1}, factory.Item{ID: 1, Created: t0, Labels: []string{"p2"}}, false},
 		{"a mark wins over a label", factory.Item{ID: 2, Created: t1, Priority: mark("low"), Labels: []string{"p0"}}, factory.Item{ID: 1, Created: t0, Labels: []string{"p1"}}, false},
 		{"same priority, oldest first", factory.Item{ID: 2, Created: t0, Labels: []string{"p1"}}, factory.Item{ID: 1, Created: t1, Labels: []string{"p1"}}, true},
 		{"same instant, lower number", factory.Item{ID: 1, Created: t0}, factory.Item{ID: 2, Created: t0}, true},
