@@ -1,6 +1,7 @@
 ---
 kind: fixed
 title: File shortcuts omit targets from projects or canvases the viewer cannot see
+pr: 3151
 surface: [factory]
 invalidates:
   - "Listing a workstream's files returned file shortcuts with their stored target file name and target project and file ids even when the viewer could not see the target project. Listings and direct file operations now omit or refuse shortcuts whose target project or target canvas the viewer cannot view."
