@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -189,6 +190,19 @@ func (r *recordingBeltCompleter) CompleteWithMessages(ctx context.Context, msgs 
 }
 
 func TestDefaultDoRunEngineStampsUnwatchedWithoutChangingRole(t *testing.T) {
+	// The default do command runs in its own process. Another test's open
+	// conversation also counts as a watcher, even with the terminal and
+	// person-at-the-door flags cleared. Exercise both modes in a fresh CLI.
+	const child = "GO_TEST_DO_ROLE_CHILD"
+	if os.Getenv(child) != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.timeout=3m")
+		cmd.Env = append(os.Environ(), child+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("do role test: %v\n%s", err, out)
+		}
+		return
+	}
+
 	t.Run("without terminal", func(t *testing.T) {
 		beforeTTY := typedDoorIsTerminal
 		beforePerson := provider.PersonAtTheDoor()

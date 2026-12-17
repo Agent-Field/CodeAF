@@ -1661,8 +1661,9 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			// change: going on with none ends in a public comment on the issue,
 			// which the person decides.
 			// A team manager can first send actionable findings back to
-			// Write. Keep ordinary advisory checks on the original path.
-			if !managed && acceptable && auto && factory.VerifiesWork(st) && st.Kind != factory.StagePost {
+			// Write. If a step asked to waive an unresolved check, the
+			// factory must still show its decision card, even in Auto.
+			if !managed && !owedDecision && acceptable && auto && factory.VerifiesWork(st) && st.Kind != factory.StagePost {
 				return lp.accept(c, i, name, "Auto: "+factory.StuckReason(q), factory.AcceptedByAuto)
 			}
 			q += " · " + stepChoices(back, acceptable)

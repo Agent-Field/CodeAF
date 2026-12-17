@@ -232,6 +232,7 @@ func TestStepWithOwedCheckCannotAskPersonToWaiveAndGetsEngineDecisionCard(t *tes
 		Repo:       "Agent-Field/agentfield",
 		Assignee:   "abirabbas",
 		Tier:       factory.TierOwner,
+		Autonomy:   factory.AutonomyAuto,
 		ChangeBase: base,
 		Stages:     []factory.Stage{stage},
 	})

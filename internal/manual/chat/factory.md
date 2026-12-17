@@ -1289,7 +1289,9 @@ instructions when you know what would help.
 In Auto, when Test, Review or Proof runs out of rounds and is eligible for
 acceptance, the job continues. The pull request records the shortfall as
 “accepted in Auto mode”. A step whose checks could not finish still needs
-attention. You retain the merge decision.
+attention. If a step tries to ask you to waive an outstanding check, Factory
+stops and shows its own decision card immediately, even in Auto. You retain
+the merge decision.
 
 For an Auto job that writes and publishes to GitHub, a warning at the start
 means the runner has no GitHub connection or is using the wrong account.
