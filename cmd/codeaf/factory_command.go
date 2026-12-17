@@ -379,6 +379,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 			return factoryFollowSummary(ctx, home.Dir(), key, model, text, ceiling)
 		},
 		OrgRecallModel: factoryOrgRecallModel(st, home.Dir()),
+		OrgModels:      factoryOrgModels(home.Dir()),
 		AfiSources: serve.AfiSourceConfig{Key: env.Get("CODEAF_AFI_SOURCE_KEY"),
 			RedirectOrigin: env.Get("CODEAF_AFI_REDIRECT_ORIGIN"),
 			GoogleID:       env.Get("CODEAF_AFI_GOOGLE_CLIENT_ID"), GoogleSecret: env.Get("CODEAF_AFI_GOOGLE_CLIENT_SECRET"),

@@ -61,6 +61,9 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.config.Store != nil {
 		out.Features = append(out.Features, api.FeatureOrgScope)
+		if h.orgModelsServed() {
+			out.Features = append(out.Features, api.FeatureOrgModels)
+		}
 		// One conditional access write (access_batch.go): grants and a
 		// workstream's shares together, kept only while what they were worked
 		// out from still holds. Its row lists as long as the item's rows, and

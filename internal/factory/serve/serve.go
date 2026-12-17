@@ -56,8 +56,10 @@ type JobFolders interface {
 type Config struct {
 	// OrgRecallModel resolves the configured organization model and text rates.
 	OrgRecallModel OrgRecallModel
-	Push           phonepush.Sender
-	PhoneAside     phoneaside.Model
+	// OrgModels lists the text models offered by the organization's provider.
+	OrgModels  func(ctx context.Context, key string) ([]api.OrgModel, error)
+	Push       phonepush.Sender
+	PhoneAside phoneaside.Model
 	// PassJudge answers the condition of a `manager when …` approve step for
 	// Auto ([factory.PassOf]): the factory's AI filter, on its default model.
 	// Nil leaves every such approval to a person, with the reason said.
@@ -308,6 +310,7 @@ type Handler struct {
 	stopAfi                 func()
 	organizePlans           orgOrganizePlans
 	orgRecall               orgRecallState
+	orgModelsCache          orgModelsCache
 	afiOAuth                afiOAuthState
 	afiRefresh              chan struct{}
 	projectTemplatePreviews projectTemplatePreviews
@@ -538,6 +541,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.docRoutes()
 	h.orgKeyRoutes()
 	h.orgScopeRoutes()
+	h.orgModelsRoutes()
 	h.agentRoutes()
 	// Settles the task runs a restart cut off, and those that went quiet.
 	h.startTaskSweep()

@@ -583,3 +583,35 @@ func TestAOneModelPinWinsOverAModelATurnNames(t *testing.T) {
 		t.Fatalf("the refused quote still asked %q", asked[len(sent):])
 	}
 }
+
+func TestFactoryOrgModelsListsTextModelsWithoutKey(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"data":[
+			{"id":"anthropic/claude-sonnet-4.5","name":"Claude Sonnet 4.5","context_length":200000,"pricing":{"prompt":"0.000003","completion":"0.000015"},"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}},
+			{"id":"openrouter/auto","name":"Auto","pricing":{"prompt":"-1","completion":"-1"},"architecture":{"input_modalities":["text"],"output_modalities":["text"]}},
+			{"id":"vendor/painter","name":"Painter","context_length":32000,"pricing":{"prompt":"0.000001","completion":"0.000002"},"architecture":{"input_modalities":["text"],"output_modalities":["image"]}},
+			{"id":"openai/whisper-large-v3","name":"Whisper","pricing":{"prompt":"0.000001","completion":"0.000002"},"architecture":{"input_modalities":["audio"],"output_modalities":["text"]}}
+		]}`)
+	}))
+	t.Cleanup(server.Close)
+	base := factoryWorkstreamAgentBase
+	factoryWorkstreamAgentBase = server.URL
+	t.Cleanup(func() { factoryWorkstreamAgentBase = base })
+
+	models, err := factoryOrgModels(t.TempDir())(t.Context(), "")
+	if err != nil {
+		t.Fatalf("factoryOrgModels with empty key: %v", err)
+	}
+	if len(models) != 2 {
+		t.Fatalf("got %d text models %+v, want 2", len(models), models)
+	}
+	if models[0].ID != "anthropic/claude-sonnet-4.5" || models[0].Name != "Claude Sonnet 4.5" || models[0].ContextLength != 200000 ||
+		models[0].PromptUSDPerMTok == nil || *models[0].PromptUSDPerMTok != 3 ||
+		models[0].CompletionUSDPerMTok == nil || *models[0].CompletionUSDPerMTok != 15 {
+		t.Fatalf("first model = %+v", models[0])
+	}
+	if models[1].ID != "openrouter/auto" || models[1].PromptUSDPerMTok != nil || models[1].CompletionUSDPerMTok != nil || models[1].ContextLength != 0 {
+		t.Fatalf("auto model = %+v, want nil prices and zero context", models[1])
+	}
+}
