@@ -25,6 +25,7 @@ def test():
             if key in env:
                 assert 'secretKeyRef' in env[key].get('valueFrom', {}), (name, key)
         assert pod['automountServiceAccountToken'] is False
+        assert pod['enableServiceLinks'] is False, name
         assert pod['containers'][0]['securityContext']['seccompProfile']['type'] == 'RuntimeDefault'
         assert workloads[name]['kind'] == ('Deployment' if name in ('modelstub', 'gitstub') else 'StatefulSet')
     for name in ('agentfield', 'codeaf', 'relay', 'sessionhost', 'pr-af'):
