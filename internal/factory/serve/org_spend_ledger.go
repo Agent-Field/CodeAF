@@ -19,14 +19,13 @@ import (
 // the same receipts the monthly caps count, and each Factory job's spend in
 // the month its ledger places it.
 //
-// READING EVERYONE'S MONEY IS NOT READING EVERYONE'S WORK. The operator's rows
-// name the project, the chat and the job, as they always have. A member named
-// an administrator reads every person's rows and amounts too, but a row about
-// someone else's work names only what that administrator could open anyway: a
-// project they can see, a chat in it they may view. A private project or chat
-// of another person stays a person, a kind and an amount, so being named an
-// administrator tells nobody that it exists (my-space.md says the same of the
-// projects and canvases themselves).
+// READING EVERYONE'S MONEY IS NOT READING EVERYONE'S WORK. Every administrator
+// — the operator and any member named an administrator — reads every person's
+// rows and amounts, but a row about someone else's work names only what that
+// viewer could open anyway: a project they can see, a chat in it they may view.
+// A private project or private chat of another person stays a person, a kind
+// and an amount, so spending totals never reveal that private work exists
+// (item_access.go, my-space.md).
 func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
 	if !h.requireVerb(w, h.spacesServed()) {
 		return
@@ -57,15 +56,22 @@ func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// seesProject and seesChat decide what a row says besides its person and
-	// amount. The operator and the person whose row it is are told all of it.
+	// amount. The person whose row it is sees all of it; every administrator,
+	// including the operator, names only the projects and chats they may view.
 	operator := h.isOperator(r)
 	v, err := h.wsViewer(r)
-	if !operator && h.failed(w, err) {
-		return
+	if err != nil {
+		if !operator {
+			h.failed(w, err)
+			return
+		}
+		v = h.viewerOf("")
+		v.Solo = h.mode() == api.FactorySolo
+		v.Operator = true
 	}
 	seen, chatsSeen := map[string]bool{}, map[string]map[string]bool{}
 	seesProject := func(ws factory.OrgWorkstream, person string) bool {
-		if operator || person == me && me != "" {
+		if person == me && me != "" {
 			return true
 		}
 		ok, asked := seen[ws.ID]
@@ -76,7 +82,7 @@ func (h *Handler) orgSpendLedger(w http.ResponseWriter, r *http.Request) {
 		return ok
 	}
 	seesChat := func(ws factory.OrgWorkstream, person, chat string) bool {
-		if operator || person == me && me != "" || chat == "" {
+		if person == me && me != "" || chat == "" {
 			return true
 		}
 		if chatsSeen[ws.ID] == nil {
