@@ -23,6 +23,21 @@ func publicationSentence(s string) string {
 	return s
 }
 
+// repoRelative is s as whoever reads the pull request sees it: the job's work
+// folder ([WorkFolderName]) under any absolute path is spelled from the
+// repository it holds. `cd <abs>/<folder> && ` goes away, since the command
+// runs at the repository root; `<abs>/<folder>/` goes away, so a command run
+// in a package reads `cd sdk/go && go test`; and a bare `<abs>/<folder>` is
+// `.`. A path that does not end in this job's folder (`agentfield-11845`) is
+// kept as it is.
+func repoRelative(it Item, s string) string {
+	folder := regexp.QuoteMeta(WorkFolderName(it))
+	abs := `(?:/[^\s/"\x27]+)+/` + folder
+	s = regexp.MustCompile(`cd `+abs+`/? && `).ReplaceAllString(s, "")
+	s = regexp.MustCompile(abs+`/`).ReplaceAllString(s, "")
+	return regexp.MustCompile(abs+`([^A-Za-z0-9_-]|$)`).ReplaceAllString(s, ".$1")
+}
+
 // PublishBody is shared by the pre-publish preview and the actual GitHub write.
 func PublishBody(it Item, trailer string) string {
 	var b strings.Builder
@@ -61,7 +76,7 @@ func PublishBody(it Item, trailer string) string {
 						Outcome string `json:"outcome"`
 					}
 					if json.Unmarshal([]byte(raw), &receipt) == nil {
-						command := strings.Join(strings.Fields(receipt.Command), " ")
+						command := repoRelative(it, strings.Join(strings.Fields(receipt.Command), " "))
 						if len(command) <= 500 {
 							commands = append(commands, command)
 							lastOutcome[command] = receipt.Outcome
@@ -86,7 +101,7 @@ func PublishBody(it Item, trailer string) string {
 		summaries = append(summaries[:2], summaries[len(summaries)-1])
 	}
 	for _, s := range summaries {
-		fmt.Fprintf(&b, "- %s\n", s)
+		fmt.Fprintf(&b, "- %s\n", repoRelative(it, s))
 	}
 	if it.Change != nil && it.Change.Stat != nil {
 		fmt.Fprintf(&b, "- Final change: %d files, +%d/−%d.\n", it.Change.Stat.Files, it.Change.Stat.Added, it.Change.Stat.Removed)
@@ -99,7 +114,8 @@ func PublishBody(it Item, trailer string) string {
 	b.WriteString(AcceptedValidation(it))
 	acceptedClaims := make(map[string]bool)
 	for _, claim := range it.Proof {
-		if text, by := publicationSentence(claim.Text), findingAcceptedBy(it, OverrideProof, claim); text != "" && !acceptedClaims[text] && by != "" {
+		text, by := repoRelative(it, publicationSentence(claim.Text)), findingAcceptedBy(it, OverrideProof, claim)
+		if text != "" && !acceptedClaims[text] && by != "" {
 			acceptedClaims[text] = true
 			fmt.Fprintf(&b, "- Unproven claim accepted by the %s: %s\n", by, text)
 		}
@@ -125,7 +141,7 @@ func PublishBody(it Item, trailer string) string {
 	fmt.Fprintf(&b, "- Proof · %d of %d claims shown locally. GitHub CI is checked after publishing.\n", shown, len(claims))
 	listed := 0
 	for _, cl := range claims {
-		text := publicationSentence(cl.Text)
+		text := repoRelative(it, publicationSentence(cl.Text))
 		lower := strings.ToLower(text)
 		if !cl.OK || text == "" || strings.Contains(lower, "pre-change") || strings.Contains(lower, "before the change") || strings.Contains(lower, "baseline") {
 			continue
