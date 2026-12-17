@@ -1157,6 +1157,9 @@ What it leaves for you:
   a name and an HTTPS proxy ("Trying it on one machine"); a real deployment serves HTTPS on a name.
 - GitHub sign-in (`CODEAF_GITHUB_CLIENT_ID`, through the shared or your own App, see "GitHub App") and invitation mail
   (`CODEAF_SMTP_URL`) are optional; username and password is the default way in.
+  The Afi source variables (`CODEAF_AFI_SOURCE_KEY`, `CODEAF_AFI_REDIRECT_ORIGIN`, `CODEAF_AFI_GOOGLE_CLIENT_ID`,
+  `CODEAF_AFI_GOOGLE_CLIENT_SECRET`, `CODEAF_AFI_SLACK_CLIENT_ID` and `CODEAF_AFI_SLACK_CLIENT_SECRET`) are optional too; without
+  them Afi's Gmail, Calendar and Slack sources say the organization has not set them up.
 - `scripts/serve.sh` writes the organization server's host config from the environment on every start, so a setting with
   no variable here, such as `loopback_trust` (always off for this team server; see "Claim the organization"), cannot be
   changed in this stack, and a hand edit of the file is replaced.

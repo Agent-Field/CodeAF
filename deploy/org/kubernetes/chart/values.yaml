@@ -64,6 +64,8 @@ networkPolicy:
   enabled: true
   # Add non-RFC1918 Pod/Service CIDRs here. Internet rules exclude private networks.
   extraPrivateCidrs: []
+  # Outbound mail for invitations; [] closes it.
+  smtpPorts: [587, 465]
   # Runners may reach the public internet on TCP 443/80, so a job can fetch packages and run its tests.
   # To allow only some sites or to log the traffic, use the cloud provider's firewall on the runner node pool.
   # false seals runners: they reach only DNS, codeaf and AgentField.

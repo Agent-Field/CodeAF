@@ -135,10 +135,52 @@ def test():
     # codeaf.publicUrl must be https://<host> with no port and no path (served on 443).
     for bad_url in ('https://org.example.com:8443', 'https://org.example.com/path', 'http://org.example.com'):
         refused('--set', f'codeaf.publicUrl={bad_url}', expect=('publicurl',))
+    smtp_egress()
+    afi_secret_refs()
     secret_env_render()
     secret_env_refusals()
     secret_env_no_plaintext()
-    print('PASS chart: compose environment parity, secrets, storage, identities, fencing, runner placement, policies, refusals, secretEnv and all values')
+    print('PASS chart: compose environment parity, secrets, storage, identities, fencing, runner placement, policies, mail egress, refusals, secretEnv and all values')
+
+def smtp_egress():
+    # Only the codeaf policy reaches the internet on networkPolicy.smtpPorts (invitation mail), with the private
+    # ranges excepted; no other policy gains those ports, and an empty list removes the rule.
+    docs = render('--set', 'stub.enabled=true,stub.git.enabled=true,sessionhost.enabled=true')
+    policies = {d['metadata']['name']: d['spec'] for d in docs if d and d['kind'] == 'NetworkPolicy'}
+    mail = [e for e in policies['codeaf']['egress'] if {'protocol': 'TCP', 'port': 587} in e.get('ports', [])]
+    assert len(mail) == 1, mail
+    assert mail[0]['ports'] == [{'protocol': 'TCP', 'port': 587}, {'protocol': 'TCP', 'port': 465}], mail[0]
+    block = mail[0]['to'][0]['ipBlock']
+    assert block['cidr'] == '0.0.0.0/0', block
+    assert {'10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10'} <= set(block['except']), block
+    for name, spec in policies.items():
+        if name != 'codeaf':
+            assert not [e for e in spec.get('egress', []) if {'protocol': 'TCP', 'port': 587} in e.get('ports', [])], (name, 'mail port leaked')
+    for args in (('--set-json', 'networkPolicy.smtpPorts=[]'), ('--set', 'networkPolicy.smtpPorts=null')):
+        sealed = {d['metadata']['name']: d['spec'] for d in render(*args) if d and d['kind'] == 'NetworkPolicy'}
+        for name, spec in sealed.items():
+            assert not [e for e in spec.get('egress', []) if {'protocol': 'TCP', 'port': 587} in e.get('ports', [])], (name, args)
+    wider = render('--set', 'networkPolicy.extraPrivateCidrs[0]=10.8.0.0/16,networkPolicy.smtpPorts[0]=2525')
+    codeaf = next(d for d in wider if d and d['kind'] == 'NetworkPolicy' and d['metadata']['name'] == 'codeaf')['spec']
+    rule = next(e for e in codeaf['egress'] if {'protocol': 'TCP', 'port': 2525} in e.get('ports', []))
+    assert '10.8.0.0/16' in rule['to'][0]['ipBlock']['except'], rule
+    for bad in (('--set', 'networkPolicy.smtpPorts[0]=70000'), ('--set', 'networkPolicy.smtpPorts=587')):
+        out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), *bad], capture_output=True, text=True)
+        assert out.returncode and 'smtpPorts' in out.stderr, (bad, out.stderr)
+
+
+def afi_secret_refs():
+    # Afi's Gmail, Calendar and Slack sources: the three secrets render as optional refs to the release's Secret,
+    # and the three plain values render as empty env entries, never as secrets.
+    codeaf = next(d for d in render() if d and d['kind'] == 'StatefulSet' and d['metadata']['name'] == 'codeaf')
+    env = {e['name']: e for e in codeaf['spec']['template']['spec']['containers'][0]['env']}
+    for name in ('CODEAF_AFI_SOURCE_KEY', 'CODEAF_AFI_GOOGLE_CLIENT_SECRET', 'CODEAF_AFI_SLACK_CLIENT_SECRET'):
+        assert env[name]['valueFrom']['secretKeyRef'] == {'name': 'codeaf-org', 'key': name, 'optional': True}, (name, env.get(name))
+    for name in ('CODEAF_AFI_REDIRECT_ORIGIN', 'CODEAF_AFI_GOOGLE_CLIENT_ID', 'CODEAF_AFI_SLACK_CLIENT_ID'):
+        assert env[name] == {'name': name, 'value': ''}, (name, env.get(name))
+    for name in ('swe-af', 'pr-af', 'relay', 'runner', 'agentfield'):
+        pod = next(d for d in render() if d and d['kind'] in ('StatefulSet', 'Deployment') and d['metadata']['name'] == name)
+        assert not [e for e in pod['spec']['template']['spec']['containers'][0]['env'] if e['name'].startswith('CODEAF_AFI_')], name
 
 # Operators wire extra secret env vars from their own Secrets through <service>.secretEnv; the chart's own wiring wins.
 SECRET_ENV = ('--set-json', 'agentfield.secretEnv={"SOME_WEBHOOK_SECRET":{"name":"hooks","key":"webhook-secret"},'

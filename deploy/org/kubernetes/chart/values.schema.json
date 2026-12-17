@@ -478,6 +478,19 @@
         "Never"
       ]
     },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "smtpPorts": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          }
+        }
+      }
+    },
     "stub": {
       "type": "object",
       "properties": {
