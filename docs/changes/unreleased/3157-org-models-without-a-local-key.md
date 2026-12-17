@@ -1,6 +1,7 @@
 ---
 kind: fixed
 title: An organization admin can list and choose the organization's model without a local provider key
+pr: 3157
 surface: [factory, app]
 invalidates:
   - "Was true: factory.spending_set checked default_model and repo_models against the local app's models.list on every connection, so an organization operator whose Mac had no local provider key could not pick or change the organization's model. Is true: a team organization server now exposes GET /v1/org/models (feature org_models, operator-only, cached for 10 minutes), checks default_model and repo_models on PATCH /v1/spending against that catalog when available (normalizing case and falling open on catalog outage), appwire exposes factory.org_models with hello feature org_models, and factory.spending_set skips the local models.list check for team organization connections while keeping it for local and solo factories."
