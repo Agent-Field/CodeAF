@@ -1,6 +1,7 @@
 ---
 kind: fixed
 title: Verification steps with owed checks show the factory decision card instead of asking to waive
+pr: 3162
 surface: [factory]
 ---
 
