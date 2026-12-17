@@ -1459,7 +1459,7 @@ Its complexity replaces the read's, and its questions become the job's when the 
 
 The read runs on the `insight_factory_read` role and the look on `insight_factory_scout`; unpinned, each follows `insight` (DeepSeek V4.1 Flash by default), then the small-work model. Under one model, both use that model.
 
-Limits: $10 of looks a month per factory (`Monthly limit for AI reached`) and 20 looks a day per repository (`Daily limit for this repo reached`). A repository that is not checked out cannot be looked at.
+Limits: $10 of looks a month per factory (`Monthly limit for AI reached`) and 20 looks a day per repository (`Daily limit for this repo reached`). On a team server with no checkout, a look reads from GitHub using your own GitHub access; a solo factory with no checkout cannot look.
 
 ## read new issues as they arrive — automatic issue read, Read N new issues, read one issue, look before an automatic start
 

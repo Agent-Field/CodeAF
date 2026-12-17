@@ -131,35 +131,9 @@ var head40 = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // Read answers one look at the checkout in dir. The answer's Factory, Repo
 // and Job are the caller's to fill.
 func Read(ctx context.Context, dir string, req Request) (api.RepoRead, error) {
-	out := api.RepoRead{Op: req.Op, Untrusted: true, At: "main"}
-	p, err := cleanPath(req.Path)
+	out, re, err := validateRequest(req)
 	if err != nil {
 		return out, err
-	}
-	out.Path = p
-	if p != "" && Denied(p) {
-		return out, ErrDenied
-	}
-	var re *regexp.Regexp
-	switch req.Op {
-	case OpTree:
-	case OpGrep:
-		if re, err = pattern(req.Pattern); err != nil {
-			return out, err
-		}
-		out.Pattern = req.Pattern
-	case OpRead:
-		if p == "" {
-			return out, BadInput("read needs a file's path")
-		}
-		if req.From < 0 || req.To < 0 || (req.To > 0 && req.To < max(req.From, 1)) {
-			return out, BadInput("from and to must be line numbers, from no later than to")
-		}
-	default:
-		return out, BadInput("op must be tree, grep or read")
-	}
-	if req.Head != "" && !head40.MatchString(req.Head) {
-		return out, BadInput("a job's head must be a 40-character commit")
 	}
 	ctx, cancel := context.WithTimeout(ctx, opTime)
 	defer cancel()
@@ -178,6 +152,52 @@ func Read(ctx context.Context, dir string, req Request) (api.RepoRead, error) {
 		err = readFile(ctx, dir, req, &out)
 	}
 	return out, err
+}
+
+// HasCheckout says whether dir is the top of a git checkout with a readable
+// default branch commit.
+func HasCheckout(ctx context.Context, dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, opTime)
+	defer cancel()
+	_, _, err := commitOf(ctx, dir, "")
+	return err == nil
+}
+
+func validateRequest(req Request) (api.RepoRead, *regexp.Regexp, error) {
+	out := api.RepoRead{Op: req.Op, Untrusted: true, At: "main"}
+	p, err := cleanPath(req.Path)
+	if err != nil {
+		return out, nil, err
+	}
+	out.Path = p
+	if p != "" && Denied(p) {
+		return out, nil, ErrDenied
+	}
+	var re *regexp.Regexp
+	switch req.Op {
+	case OpTree:
+	case OpGrep:
+		if re, err = pattern(req.Pattern); err != nil {
+			return out, nil, err
+		}
+		out.Pattern = req.Pattern
+	case OpRead:
+		if p == "" {
+			return out, nil, BadInput("read needs a file's path")
+		}
+		if req.From < 0 || req.To < 0 || (req.To > 0 && req.To < max(req.From, 1)) {
+			return out, nil, BadInput("from and to must be line numbers, from no later than to")
+		}
+	default:
+		return out, nil, BadInput("op must be tree, grep or read")
+	}
+	if req.Head != "" && !head40.MatchString(req.Head) {
+		return out, nil, BadInput("a job's head must be a 40-character commit")
+	}
+	return out, re, nil
 }
 
 // cleanPath is p relative to the repository's root, slash-separated, with
@@ -347,6 +367,10 @@ func readFile(ctx context.Context, dir string, req Request, out *api.RepoRead) e
 	}
 	defer func() { cancel(); _ = cmd.Wait() }()
 	r := bufio.NewReaderSize(pipe, 64<<10)
+	return readLines(r, req, out)
+}
+
+func readLines(r *bufio.Reader, req Request, out *api.RepoRead) error {
 	if head, _ := r.Peek(sniffBytes); bytes.IndexByte(head, 0) >= 0 {
 		return ErrBinary
 	}
