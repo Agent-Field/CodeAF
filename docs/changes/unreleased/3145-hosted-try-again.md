@@ -1,7 +1,7 @@
 ---
 kind: fixed
 title: Try again on hosted runners spends inside the job's own budget with no quote
-pr: 0
+pr: 3145
 surface: [factory, docs]
 invalidates:
   - "Try again on an organization's hosted runner used to attach a direct OpenRouter ModelQuote and retry-model pin, which failed immediately with ErrQuoteUnsupported or a one-model conflict; hosted Try again now requeues the failed step with no ModelQuote on the runner's one model inside the job's own budget enforced by the model door."
