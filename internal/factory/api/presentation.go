@@ -12,6 +12,15 @@ const ConcurrencySettingsHint = "Change Jobs at once in Settings → Organizatio
 // offline or asleep: no runner or Jobs at once setting can start it elsewhere.
 const WaitingForComputer = "waiting_for_computer"
 
+// WaitingForAssignee is a queued job with nobody on it on a team
+// organization, where every job runs as the person it belongs to, so no
+// runner takes it until someone is on it.
+const (
+	WaitingForAssignee       = "waiting_for_assignee"
+	WaitingForAssigneeTitle  = "Waiting for an assignee"
+	WaitingForAssigneeDetail = "Nobody is on this job, and jobs here run as the person they belong to. Assign it to someone to start it."
+)
+
 // The two holds a Backlog job can wait under with nothing else to say so,
 // as [Job.Hold] spells them and as a person reads them. Each detail names the
 // one thing that releases it.
@@ -83,6 +92,10 @@ func PresentJob(j *Job) {
 		// until the run reports, a few seconds at most.
 		node, _, _ := strings.Cut(strings.TrimSpace(j.RunOn), ".")
 		p.Title, p.Detail = "Starting", "Starting on AgentField · "+node+"."
+	case j.State == StateQueued && j.StatePresentation.Kind == WaitingForAssignee:
+		// Jobs here run as the person they belong to, so Start now cannot
+		// start an unassigned job either.
+		p = j.StatePresentation
 	case j.State == StateQueued && j.OverLimit:
 		p.Kind, p.Title, p.Detail = "waiting_for_runner", "Starting now", "Starting now, above Jobs at once this one time."
 	case j.State == StateQueued || (j.NeedsYou != nil && j.NeedsYou.Kind == factory.NeedsRunnerOffline):
