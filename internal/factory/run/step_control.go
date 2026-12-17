@@ -28,6 +28,10 @@ func StepControl(it *factory.Item, name string, rerun bool, words string, now ti
 // for the one it had. The log line names a new model, and a step moving to one
 // never resumes a conversation the old model held.
 func stepControl(it *factory.Item, name string, rerun bool, words, model string, now time.Time) error {
+	return stepControlWith(it, name, rerun, words, model, false, now)
+}
+
+func stepControlWith(it *factory.Item, name string, rerun bool, words, model string, legacyHosted bool, now time.Time) error {
 	if rerun && factory.RecoveryPaused(*it) {
 		return StepControlRefusal(factory.DecisionPauseDetail(*it))
 	}
@@ -60,7 +64,7 @@ func stepControl(it *factory.Item, name string, rerun bool, words, model string,
 	// pending here. Refusing its rerun as "not run yet" left the job with a
 	// runner holding results nobody would take and no door that moved it.
 	unsaved := it.State == factory.StateNeedsYou && it.QKind == "results_not_saved" && index == s.Cur
-	if rerun && s.Phases[index].State == factory.PhasePending && !failedClaim && !unsaved {
+	if rerun && s.Phases[index].State == factory.PhasePending && !failedClaim && !unsaved && !legacyHosted {
 		return StepControlRefusal("step has not run yet")
 	}
 	if rerun && it.Cap > 0 && factory.JobLifetimeSpent(*it) >= it.Cap {
@@ -220,10 +224,24 @@ func StepRerun(it *factory.Item, name, words, model string, now time.Time) error
 // left for it: no last result and no open conversation, as on the step's
 // first round.
 func StepRerunFrom(it *factory.Item, name, words, model, from string, now time.Time) error {
+	return stepRerunFrom(it, name, words, model, from, false, now)
+}
+
+// StepRerunHostedFrom is [StepRerunFrom] on an organization's hosted runner
+// route: when the job carries an unused provider ModelQuote (nothing charged
+// and no hold), it clears that stale quote, clears RetryModel on the rerun step
+// and every phase after it, and undoes any step model copied from that quote
+// unless this rerun explicitly names a model.
+func StepRerunHostedFrom(it *factory.Item, name, words, model, from string, now time.Time) error {
+	return stepRerunFrom(it, name, words, model, from, true, now)
+}
+
+func stepRerunFrom(it *factory.Item, name, words, model, from string, clearStaleQuote bool, now time.Time) error {
 	if !factory.RerunFromKnown(from) {
 		return StepControlRefusal(factory.ErrRerunFrom.Error())
 	}
-	model = strings.TrimSpace(model)
+	namedModel := strings.TrimSpace(model)
+	model = namedModel
 	i := factory.StageIndex(it.Stages, name)
 	if model != "" {
 		switch {
@@ -240,7 +258,12 @@ func StepRerunFrom(it *factory.Item, name, words, model, from string, now time.T
 	if i >= 0 && it.Stages[i].Model == model {
 		model = ""
 	}
-	if err := stepControl(it, name, true, words, model, now); err != nil {
+	staleQuote := clearStaleQuote && it.ModelQuote != nil && it.ModelQuote.ChargedUSD == 0 && it.ModelQuote.Hold == ""
+	oldQuoteModel := ""
+	if staleQuote {
+		oldQuoteModel = it.ModelQuote.Model
+	}
+	if err := stepControlWith(it, name, true, words, model, staleQuote && LegacyQueuedHostedRetryStep(*it) == name, now); err != nil {
 		return err
 	}
 	if from == factory.RerunFromStart {
@@ -249,6 +272,20 @@ func StepRerunFrom(it *factory.Item, name, words, model, from string, now time.T
 	if model != "" {
 		st := &it.Stages[i]
 		st.Model, st.By, st.Why = model, factory.ByYou, oneLine(words)
+	}
+	if staleQuote {
+		it.ModelQuote = nil
+		for k := it.Stream.Cur; k < len(it.Stream.Phases); k++ {
+			it.Stream.Phases[k].RetryModel = ""
+			if k == it.Stream.Cur && namedModel != "" {
+				continue
+			}
+			if oldQuoteModel != "" {
+				if at := factory.StageIndex(it.Stages, it.Stream.Phases[k].Name); at >= 0 && !it.Stages[at].Fixed && it.Stages[at].Model == oldQuoteModel {
+					it.Stages[at].Model = ""
+				}
+			}
+		}
 	}
 	return nil
 }

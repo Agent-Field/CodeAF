@@ -514,3 +514,185 @@ func TestHostedStartNowHandoffOmitsQuoteAndDirectKeepsIt(t *testing.T) {
 		t.Fatalf("offline org handoff pull = job=%d quote=%+v", offlinePulled.Lease.Job, offlinePulled.Job.ModelQuote)
 	}
 }
+
+func createQueuedQuotedJob(t *testing.T, o *wsOrg, capUSD, spentBefore float64, machine string, quote *factory.JobModelQuote) factory.Item {
+	t.Helper()
+	it, err := o.st.Create(factory.Item{
+		Repo: "acme/api", Title: "Queued legacy quote", State: factory.StateQueued, Assignee: "abir",
+		Cap: capUSD, SpentBefore: spentBefore, WorktreeMachine: machine, OverLimit: true,
+		ModelQuote: quote,
+		Stages: []factory.Stage{
+			{Name: "plan", Kind: factory.StageChat, On: true},
+			{Name: "write", Kind: factory.StageChat, On: true, Model: quote.Model},
+		},
+		Stream: &factory.Stream{Cur: 1, Phases: []factory.Phase{
+			{Name: "plan", Kind: factory.StageChat, State: factory.PhaseDone, Round: 1},
+			{Name: "write", Kind: factory.StageChat, State: factory.PhasePending, RetryModel: quote.Model, Round: 2},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return it
+}
+
+func TestHostedStepRerunClearsUnusedQuoteAndLeases(t *testing.T) {
+	o := newHostedRetryOrg(t, 0.05, nil)
+	server1, server2 := attachOrgRunner(t, o, 1), attachOrgRunner(t, o, 2)
+
+	// Queued legacy job with unused ModelQuote + RetryModel + OverLimit:
+	// hosted runner cannot pull it until step rerun clears the stale quote.
+	fromPlan := createQueuedQuotedJob(t, o, 3.0, 0.10, "org-runner", &factory.JobModelQuote{
+		ID: "stale-plan", Model: "wrong/model", USD: 0.2, BeforeUSD: 0.1,
+	})
+	pullWorker(t, o, server1.Credential, 204, nil)
+
+	view := readJob(t, o, fromPlan.ID)
+	o.do(t, "abir", "POST", fmt.Sprintf("/v1/jobs/%d/steps/plan/rerun", fromPlan.ID), -1,
+		map[string]any{"expect": map[string]any{"version": view.Version}}, 200, nil)
+	got, err := o.st.Get(fromPlan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ModelQuote != nil || got.Stream.Phases[0].RetryModel != "" || got.Stream.Phases[1].RetryModel != "" ||
+		got.Stages[1].Model != "" || got.State != factory.StateQueued {
+		t.Fatalf("after hosted plan rerun: state=%s quote=%+v retry=(%q,%q) writeModel=%q",
+			got.State, got.ModelQuote, got.Stream.Phases[0].RetryModel, got.Stream.Phases[1].RetryModel, got.Stages[1].Model)
+	}
+	var pulled api.WorkerPull
+	pullWorker(t, o, server1.Credential, 200, &pulled)
+	if pulled.Lease.Job != fromPlan.ID || pulled.Job.ModelQuote != nil ||
+		pulled.Job.Steps[0].RetryModel != "" || pulled.Job.Steps[1].RetryModel != "" {
+		t.Fatalf("hosted pull after plan rerun = job=%d quote=%+v retry=(%q,%q)",
+			pulled.Lease.Job, pulled.Job.ModelQuote, pulled.Job.Steps[0].RetryModel, pulled.Job.Steps[1].RetryModel)
+	}
+
+	// Rerun directly on the queued pending step also clears the stale quote and keeps plan done.
+	fromWrite := createQueuedQuotedJob(t, o, 3.0, 0.10, "org-runner", &factory.JobModelQuote{
+		ID: "stale-write", Model: "wrong/model", USD: 0.2, BeforeUSD: 0.1,
+	})
+	pullWorker(t, o, server2.Credential, 204, nil)
+	wview := readJob(t, o, fromWrite.ID)
+	o.do(t, "abir", "POST", fmt.Sprintf("/v1/jobs/%d/steps/write/rerun", fromWrite.ID), -1,
+		map[string]any{"expect": map[string]any{"version": wview.Version}}, 200, nil)
+	got2, err := o.st.Get(fromWrite.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got2.ModelQuote != nil || got2.Stream.Phases[0].State != factory.PhaseDone ||
+		got2.Stream.Phases[1].RetryModel != "" || got2.Stages[1].Model != "" {
+		t.Fatalf("after hosted write rerun: quote=%+v plan=%s retry=%q writeModel=%q",
+			got2.ModelQuote, got2.Stream.Phases[0].State, got2.Stream.Phases[1].RetryModel, got2.Stages[1].Model)
+	}
+	pullWorker(t, o, server2.Credential, 200, &pulled)
+	if pulled.Lease.Job != fromWrite.ID || pulled.Job.ModelQuote != nil || pulled.Job.Steps[1].RetryModel != "" {
+		t.Fatalf("hosted pull after write rerun = job=%d quote=%+v retry=%q",
+			pulled.Lease.Job, pulled.Job.ModelQuote, pulled.Job.Steps[1].RetryModel)
+	}
+
+	// A model explicitly named in the rerun still wins (even when it matches the old quote model).
+	named := createFailedChatJob(t, o, 2.0, 0.20, "org-runner")
+	if err := o.st.Update(named.ID, func(it *factory.Item) error {
+		it.Stages[1].Model, it.Stream.Phases[1].RetryModel = "wrong/model", "wrong/model"
+		it.ModelQuote = &factory.JobModelQuote{ID: "stale-named", Model: "wrong/model", USD: 0.2, BeforeUSD: 0.2}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	o.do(t, "abir", "POST", fmt.Sprintf("/v1/jobs/%d/steps/write/rerun", named.ID), -1,
+		map[string]any{"model": "org/one-model"}, 200, nil)
+	gotNamed, _ := o.st.Get(named.ID)
+	if gotNamed.ModelQuote != nil || gotNamed.Stream.Phases[1].RetryModel != "" || gotNamed.Stages[1].Model != "org/one-model" {
+		t.Fatalf("named model rerun = quote=%+v retry=%q stageModel=%q",
+			gotNamed.ModelQuote, gotNamed.Stream.Phases[1].RetryModel, gotNamed.Stages[1].Model)
+	}
+
+	sameAsOld := createFailedChatJob(t, o, 2.0, 0.20, "org-runner")
+	if err := o.st.Update(sameAsOld.ID, func(it *factory.Item) error {
+		it.Stages[1].Model, it.Stream.Phases[1].RetryModel = "wrong/model", "wrong/model"
+		it.ModelQuote = &factory.JobModelQuote{ID: "stale-same", Model: "wrong/model", USD: 0.2, BeforeUSD: 0.2}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	o.do(t, "abir", "POST", fmt.Sprintf("/v1/jobs/%d/steps/write/rerun", sameAsOld.ID), -1,
+		map[string]any{"model": "wrong/model"}, 200, nil)
+	gotSame, _ := o.st.Get(sameAsOld.ID)
+	if gotSame.ModelQuote != nil || gotSame.Stream.Phases[1].RetryModel != "" || gotSame.Stages[1].Model != "wrong/model" {
+		t.Fatalf("named same-as-old rerun = quote=%+v retry=%q stageModel=%q",
+			gotSame.ModelQuote, gotSame.Stream.Phases[1].RetryModel, gotSame.Stages[1].Model)
+	}
+
+	// Exhausted budget keeps today's refusal and clears nothing.
+	exhausted := createQueuedQuotedJob(t, o, 1.0, 1.0, "org-runner", &factory.JobModelQuote{
+		ID: "stale-exhausted", Model: "wrong/model", USD: 0.2, BeforeUSD: 1.0,
+	})
+	o.do(t, "abir", "POST", fmt.Sprintf("/v1/jobs/%d/steps/plan/rerun", exhausted.ID), -1, map[string]any{}, 409, nil)
+	gotEx, _ := o.st.Get(exhausted.ID)
+	if gotEx.ModelQuote == nil || gotEx.ModelQuote.ID != "stale-exhausted" ||
+		gotEx.Stream.Phases[1].RetryModel != "wrong/model" || gotEx.Stages[1].Model != "wrong/model" {
+		t.Fatalf("exhausted budget mutated quote: quote=%+v retry=%q stageModel=%q",
+			gotEx.ModelQuote, gotEx.Stream.Phases[1].RetryModel, gotEx.Stages[1].Model)
+	}
+}
+
+func TestHostedStepRerunKeepsDirectAndUsedQuotes(t *testing.T) {
+	// Direct route (live personal runner): step rerun keeps ModelQuote intact.
+	directOrg := newHostedRetryOrg(t, 0.05, nil)
+	var direct api.WorkerAttached
+	directOrg.request(t, "POST", "/v1/workers/attach", directOrg.tokens["abir"], api.WorkerAttach{
+		Name: "abir mac", Machine: "abir-mac", Handle: "abir", Slots: 2, Slot: 1,
+	}, 201, &direct)
+	directJob := createQueuedQuotedJob(t, directOrg, 3.0, 0.10, "abir-mac", &factory.JobModelQuote{
+		ID: "direct-quote", Model: "direct/model", USD: 0.5, BeforeUSD: 0.1,
+	})
+	directOrg.do(t, "abir", "POST", fmt.Sprintf("/v1/jobs/%d/steps/plan/rerun", directJob.ID), -1, map[string]any{}, 200, nil)
+	gotDirect, _ := directOrg.st.Get(directJob.ID)
+	if gotDirect.ModelQuote == nil || gotDirect.ModelQuote.ID != "direct-quote" || gotDirect.Stages[1].Model != "direct/model" {
+		t.Fatalf("direct rerun dropped quote: quote=%+v writeModel=%q", gotDirect.ModelQuote, gotDirect.Stages[1].Model)
+	}
+	var pulled api.WorkerPull
+	pullWorker(t, directOrg, direct.Credential, 200, &pulled)
+	if pulled.Lease.Job != directJob.ID || pulled.Job.ModelQuote == nil || pulled.Job.ModelQuote.ID != "direct-quote" {
+		t.Fatalf("direct pull after rerun = job=%d quote=%+v", pulled.Lease.Job, pulled.Job.ModelQuote)
+	}
+
+	// Direct route on a failed step also keeps RetryModel and ModelQuote.
+	directFailed := createFailedChatJob(t, directOrg, 3.0, 0.10, "abir-mac")
+	if err := directOrg.st.Update(directFailed.ID, func(it *factory.Item) error {
+		it.Stages[1].Model, it.Stream.Phases[1].RetryModel = "direct/model", "direct/model"
+		it.ModelQuote = &factory.JobModelQuote{ID: "direct-failed", Model: "direct/model", USD: 0.5, BeforeUSD: 0.1}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	directOrg.do(t, "abir", "POST", fmt.Sprintf("/v1/jobs/%d/steps/write/rerun", directFailed.ID), -1, map[string]any{}, 200, nil)
+	gotDirectFailed, _ := directOrg.st.Get(directFailed.ID)
+	if gotDirectFailed.ModelQuote == nil || gotDirectFailed.ModelQuote.ID != "direct-failed" ||
+		gotDirectFailed.Stream.Phases[1].RetryModel != "direct/model" {
+		t.Fatalf("direct failed rerun dropped quote/retry: quote=%+v retry=%q",
+			gotDirectFailed.ModelQuote, gotDirectFailed.Stream.Phases[1].RetryModel)
+	}
+
+	// Hosted-only org: a charged quote (ChargedUSD > 0) or held quote (Hold != "") is never cleared silently.
+	hostedOrg := newHostedRetryOrg(t, 0.05, nil)
+	attachOrgRunner(t, hostedOrg, 1)
+
+	charged := createQueuedQuotedJob(t, hostedOrg, 3.0, 0.10, "org-runner", &factory.JobModelQuote{
+		ID: "charged-quote", Model: "wrong/model", USD: 0.5, BeforeUSD: 0.1, ChargedUSD: 0.05,
+	})
+	hostedOrg.do(t, "abir", "POST", fmt.Sprintf("/v1/jobs/%d/steps/plan/rerun", charged.ID), -1, map[string]any{}, 200, nil)
+	gotCharged, _ := hostedOrg.st.Get(charged.ID)
+	if gotCharged.ModelQuote == nil || gotCharged.ModelQuote.ID != "charged-quote" || gotCharged.ModelQuote.ChargedUSD != 0.05 {
+		t.Fatalf("charged quote was cleared: quote=%+v", gotCharged.ModelQuote)
+	}
+
+	held := createQueuedQuotedJob(t, hostedOrg, 3.0, 0.10, "org-runner", &factory.JobModelQuote{
+		ID: "held-quote", Model: "wrong/model", USD: 0.5, BeforeUSD: 0.1, Hold: "in-flight",
+	})
+	hostedOrg.do(t, "abir", "POST", fmt.Sprintf("/v1/jobs/%d/steps/plan/rerun", held.ID), -1, map[string]any{}, 200, nil)
+	gotHeld, _ := hostedOrg.st.Get(held.ID)
+	if gotHeld.ModelQuote == nil || gotHeld.ModelQuote.ID != "held-quote" || gotHeld.ModelQuote.Hold != "in-flight" {
+		t.Fatalf("held quote was cleared: quote=%+v", gotHeld.ModelQuote)
+	}
+}

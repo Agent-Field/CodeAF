@@ -406,6 +406,14 @@ func (h *Handler) refuseHostedProof(w http.ResponseWriter, it factory.Item) bool
 	return true
 }
 
+// hostedRoute reports whether a job belongs to the organization's hosted
+// runners using the same route decision as Try again and Start now handoffs.
+func (h *Handler) hostedRoute(it factory.Item) bool {
+	route, refusal := h.jobRetryRoute(it)
+	return (route.hosted && refusal == "") ||
+		(refusal != "" && refusal != bothRunnersRefusalWords && refusal != factoryLimitCheck && h.hostedProof(it))
+}
+
 // hostedProof says whether a landed proof belongs to the organization's hosted
 // runners, refusing Send back even if the runner is momentarily offline.
 func (h *Handler) hostedProof(it factory.Item) bool {
