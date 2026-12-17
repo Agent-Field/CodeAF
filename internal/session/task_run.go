@@ -1057,7 +1057,11 @@ type TaskGraph struct {
 	plan   *planState
 	planMu sync.Mutex
 	// planSpend joins the off-road writes after their workers have stopped.
-	planSpend sync.WaitGroup
+	// Its Add happens under `mu` only while spendSealed is false, and the stop
+	// sets spendSealed under `mu` before it waits, so no Add can race a Wait
+	// that has begun (the WaitGroup rule for a counter at zero).
+	planSpend   sync.WaitGroup
+	spendSealed bool
 	// pagePlan is the store as the task pages read it when the switch is off
 	// ([TaskGraph.planForPages]); it is never the plan any worker runs on.
 	pagePlan *planState
@@ -1920,6 +1924,9 @@ func (g *TaskGraph) stopAll(grace time.Duration) {
 	}
 	g.mu.Lock()
 	g.quitting = true
+	// Sealed here, under the same lock recordPlanSpend counts under, so that
+	// the Wait below never races an Add (see planSpend).
+	g.spendSealed = true
 	if g.extCancel != nil {
 		g.extCancel()
 	}
@@ -1951,6 +1958,17 @@ func (g *TaskGraph) stopAll(grace time.Duration) {
 		close(landed)
 	}()
 	waitDone(landed, grace)
+
+	// THE PLAN'S SPEND ROWS ARE OFF-ROAD WRITES TO THE RUN'S STORE, banked by
+	// workers that have now stopped. Joining them here, under the same grace,
+	// keeps a row from being written into a session folder that the session's
+	// owner is about to remove (#2814).
+	spent := make(chan struct{})
+	go func() {
+		g.planSpend.Wait()
+		close(spent)
+	}()
+	waitDone(spent, grace)
 }
 
 // doomedDependencies is the proposal-time half of [readinessLocked]: which of

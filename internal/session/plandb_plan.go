@@ -1032,15 +1032,21 @@ func (a *Agent) recordPlanSpend(used Usage, model string) {
 			break
 		}
 	}
+	// Counted under the graph's lock and only before the stop seals the count:
+	// a row banked after the seal is dropped, because the session is already
+	// being torn down and its store may be on its way out.
+	counted := planID != "" && !g.spendSealed
+	if counted {
+		g.planSpend.Add(1)
+	}
 	g.mu.Unlock()
-	if planID == "" {
+	if !counted {
 		return
 	}
 	role := "work"
 	if children {
 		role = "plan"
 	}
-	g.planSpend.Add(1)
 	go func() {
 		defer g.planSpend.Done()
 		g.planRecordSpend(planID, model, role, used.CostUSD, used.Input, used.Output)
