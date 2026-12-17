@@ -99,6 +99,11 @@ spec:
         checksum/agentfield-config: {{ toYaml $root.Values.agentfield.config | sha256sum | quote }}
     spec:
       automountServiceAccountToken: false
+      # No Docker-style service links: Kubernetes would put AGENTFIELD_PORT=tcp://<ip>:8080,
+      # AGENTFIELD_SERVICE_HOST and the like into every container, so a job's commands on a
+      # runner saw them, and AgentField's own programs read AGENTFIELD_PORT as their port.
+      # The services are reached by name.
+      enableServiceLinks: false
       terminationGracePeriodSeconds: 30
       {{- with $v.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
