@@ -762,9 +762,11 @@ func (d *receiptStageDoor) owedChecks() []string {
 		return nil
 	}
 	notes, _, _ := (&stageConversation{file: d.file, dir: d.dir, verification: d}).VerificationEvidence()
-	d.mu.Lock()
-	refused := d.refused > 0
-	d.mu.Unlock()
+	refused := func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.refused > 0
+	}()
 	running := d.workRunning != nil && d.workRunning()
 	var owed []string
 	for _, note := range notes {
@@ -794,36 +796,39 @@ func (d *receiptStageDoor) owedChecks() []string {
 func (d *receiptStageDoor) stopOwedAsk(owed []string, q factory.Asked) string {
 	list := strings.Join(owed, " | ")
 	refusal := "nothing was asked and the person saw no question: a step cannot ask to waive or decide unresolved verification checks (owed: " + list + "). The factory is asking the person directly with its own decision card."
-	d.mu.Lock()
-	if d.closed || d.stopped {
-		d.mu.Unlock()
-		return refusal
-	}
-	d.stopped = true
-	if d.timer != nil {
-		d.timer.Stop()
-		d.timer = nil
-	}
 	reason := "Step asked for a decision while verification checks remain owed: " + list + "."
 	if question := strings.Join(strings.Fields(q.Question), " "); question != "" {
 		reason += " Step question: " + question
 	}
-	if d.stop == nil {
-		d.stop = make(chan string, 1)
-	}
-	stop := d.stop
-	if d.StageDoor != nil {
-		d.recoveryFinal = d.StageDoor.Report(context.Background(), factory.StageResult{
-			Done:               false,
-			Exit:               1,
-			Output:             reason,
-			NeedsCheckDecision: true,
-		}) == nil
-	}
-	d.mu.Unlock()
-	select {
-	case stop <- reason:
-	default:
+	stop := func() chan string {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.closed || d.stopped {
+			return nil
+		}
+		d.stopped = true
+		if d.timer != nil {
+			d.timer.Stop()
+			d.timer = nil
+		}
+		if d.stop == nil {
+			d.stop = make(chan string, 1)
+		}
+		if d.StageDoor != nil {
+			d.recoveryFinal = d.StageDoor.Report(context.Background(), factory.StageResult{
+				Done:               false,
+				Exit:               1,
+				Output:             reason,
+				NeedsCheckDecision: true,
+			}) == nil
+		}
+		return d.stop
+	}()
+	if stop != nil {
+		select {
+		case stop <- reason:
+		default:
+		}
 	}
 	return refusal
 }
