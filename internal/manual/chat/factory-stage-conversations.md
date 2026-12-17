@@ -600,8 +600,10 @@ the job's own budget at the organization's model door. Nothing raises the job's 
 automatically. If no budget is left (or not enough for another step), the server says
 "This job has no budget left for a retry. Raise the job's budget and try again." or
 "This job does not have enough budget left for another step. Raise the job's budget
-and try again." If both an organization runner and a personal runner can take the job,
-Try again refuses until only one route applies.
+and try again." A job that only ran on a personal runner still retries there (or
+refuses with "This job ran on a personal runner. Reconnect that runner and try again."
+when only hosted runners are online); otherwise, if both an organization runner and a
+personal runner can take the job, Try again refuses until only one route applies.
 
 **Send back** for a landed proof is not available on the organization's hosted runners
 yet; the server says "Sending a proof back isn't available on the organization's

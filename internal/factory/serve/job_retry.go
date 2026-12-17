@@ -22,6 +22,7 @@ const (
 	hostedNoBudgetWords        = "This job has no budget left for a retry. Raise the job's budget and try again."
 	hostedTooLittleBudgetWords = "This job does not have enough budget left for another step. Raise the job's budget and try again."
 	hostedProofRefusalWords    = "Sending a proof back isn't available on the organization's runners yet. Try again works."
+	bothRunnersRefusalWords    = "Both an organization runner and a personal runner can take this job. Pause or disconnect one runner and try again."
 )
 
 var errHostedTooLittleBudget = errors.New(hostedTooLittleBudgetWords)
@@ -352,11 +353,14 @@ func (h *Handler) jobRetryRoute(it factory.Item) (retryRoute, string) {
 		return retryRoute{}, factoryLimitCheck
 	}
 	switch {
-	case ranDirect && !ranHosted:
+	case ranDirect && !ranHosted && (liveDirect || !liveHosted):
 		return retryRoute{}, ""
 	case liveHosted && liveDirect:
-		return retryRoute{}, "Both an organization runner and a personal runner can take this job. Pause or disconnect one runner and try again."
+		return retryRoute{}, bothRunnersRefusalWords
 	case liveHosted:
+		if ranDirect && !ranHosted {
+			return retryRoute{}, "This job ran on a personal runner. Reconnect that runner and try again."
+		}
 		if len(hostedModels) > 1 {
 			return retryRoute{}, "The organization's runners disagree on their model. Give them the same model and try again."
 		}

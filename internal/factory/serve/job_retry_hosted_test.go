@@ -248,6 +248,23 @@ func TestDirectRunnerKeepsQuotedRetryAndAmbiguousRouteRefuses(t *testing.T) {
 	if pulled.Lease.Job != job.ID || pulled.Job.ModelQuote == nil || pulled.Job.ModelQuote.ID != est.QuoteID {
 		t.Fatalf("direct pull = job=%d quote=%+v", pulled.Lease.Job, pulled.Job.ModelQuote)
 	}
+
+	// Personal-only history with only the org runner live refuses with reconnect guidance.
+	o.request(t, "POST", "/v1/runners/presence", direct.Credential, api.RunnerPresence{Asleep: true}, 200, nil)
+	personalOffline := createFailedChatJob(t, o, 4.0, 0, "")
+	if err := o.st.Update(personalOffline.ID, func(it *factory.Item) error {
+		it.ReportReceipts = []factory.WorkerReportReceipt{{Digest: "p2", Handle: "abir"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pov := readJob(t, o, personalOffline.ID)
+	porev := pov.Version
+	msg = o.request(t, "POST", fmt.Sprintf("/v1/jobs/%d/retry/estimate", personalOffline.ID), o.tokens["abir"],
+		api.JobRetry{Rev: &porev, Model: "test/retry", CapUSD: 0.2}, 409, nil)
+	if !strings.Contains(msg, "This job ran on a personal runner. Reconnect that runner and try again.") || readJob(t, o, personalOffline.ID).Version != pov.Version {
+		t.Fatalf("personal-only hosted-only refusal = %q", msg)
+	}
 }
 
 func TestLegacyHostedStaleQuoteBecomesRetryable(t *testing.T) {
@@ -464,4 +481,36 @@ func TestHostedStartNowHandoffOmitsQuoteAndDirectKeepsIt(t *testing.T) {
 		t.Fatalf("ambiguous handoff = quote=%+v err=%v", aitem.ModelQuote, err)
 	}
 	pullWorker(t, directOrg, ambigServer.Credential, 204, nil)
+
+	// Org runner registered but asleep: omit ModelQuote so it pulls once awake.
+	asleepOrg := newHostedRetryOrg(t, 0.05, nil)
+	asleepServer := attachOrgRunner(t, asleepOrg, 1)
+	asleepOrg.request(t, "POST", "/v1/runners/presence", asleepServer.Credential, api.RunnerPresence{Asleep: true}, 200, nil)
+	sq, smade := handoff(t, asleepOrg, "3f5f8c8a-8f0a-4a51-9b30-2c4df00e9c11")
+	sitem, err := asleepOrg.st.Get(smade.ID)
+	if err != nil || sitem.State != factory.StateQueued || sitem.Cap != sq.CapUSD || sitem.ModelQuote != nil {
+		t.Fatalf("asleep org handoff = state=%s cap=%g quote=%+v err=%v", sitem.State, sitem.Cap, sitem.ModelQuote, err)
+	}
+	asleepOrg.request(t, "POST", "/v1/runners/presence", asleepServer.Credential, api.RunnerPresence{Asleep: false}, 200, nil)
+	var asleepPulled api.WorkerPull
+	pullWorker(t, asleepOrg, asleepServer.Credential, 200, &asleepPulled)
+	if asleepPulled.Lease.Job != smade.ID || asleepPulled.Job.ModelQuote != nil {
+		t.Fatalf("asleep org handoff pull = job=%d quote=%+v", asleepPulled.Lease.Job, asleepPulled.Job.ModelQuote)
+	}
+
+	// Org runner registered but past runnerOfflineAfter: omit ModelQuote so it pulls once live again.
+	offlineOrg := newHostedRetryOrg(t, 0.05, nil)
+	offlineServer := attachOrgRunner(t, offlineOrg, 1)
+	offlineOrg.now = offlineOrg.now.Add(2 * offlineOrg.h.runnerOfflineAfter())
+	oq, omade := handoff(t, offlineOrg, "8b9a32a2-9e6a-45e1-96f1-52b891dc24a4")
+	oitem, err := offlineOrg.st.Get(omade.ID)
+	if err != nil || oitem.State != factory.StateQueued || oitem.Cap != oq.CapUSD || oitem.ModelQuote != nil {
+		t.Fatalf("offline org handoff = state=%s cap=%g quote=%+v err=%v", oitem.State, oitem.Cap, oitem.ModelQuote, err)
+	}
+	offlineOrg.request(t, "POST", "/v1/runners/presence", offlineServer.Credential, api.RunnerPresence{}, 200, nil)
+	var offlinePulled api.WorkerPull
+	pullWorker(t, offlineOrg, offlineServer.Credential, 200, &offlinePulled)
+	if offlinePulled.Lease.Job != omade.ID || offlinePulled.Job.ModelQuote != nil {
+		t.Fatalf("offline org handoff pull = job=%d quote=%+v", offlinePulled.Lease.Job, offlinePulled.Job.ModelQuote)
+	}
 }
