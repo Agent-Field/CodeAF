@@ -123,17 +123,14 @@ func (s accessSession) hasGitHubAccess(now time.Time) bool {
 // for its credential may open a key or consume a rotating refresh token.
 func (h *Handler) runnerGitHubAccess() (map[string]bool, error) {
 	access := make(map[string]bool)
-	if hc := h.config.Hosted; hc != nil && hc.state != nil {
-		hs := hc.state
-		if hs.keys == nil && hs.keysErr != nil {
-			return nil, hs.keysErr
-		}
-		if hs.keys != nil {
-			var err error
-			access, err = hs.keys.GitHubKeyHolders(h.clock())
-			if err != nil {
-				return nil, err
-			}
+	if h.personKeys == nil && h.personKeysErr != nil {
+		return nil, h.personKeysErr
+	}
+	if h.personKeys != nil {
+		var err error
+		access, err = h.personKeys.GitHubKeyHolders(h.clock())
+		if err != nil {
+			return nil, err
 		}
 	}
 	h.sessions.mu.Lock()

@@ -264,14 +264,11 @@ func (h *Handler) hostedRoutes() {
 	}
 	h.config.Hosted = &own
 	h.hostedLoadBearers(own.state)
-	h.hostedOpenKeys(own.state, own.ServerKey)
 	h.route("/v1/hosted/sessions", map[string]http.HandlerFunc{http.MethodGet: h.hostedList, http.MethodPost: h.hostedCreate})
 	h.route("/v1/hosted/sessions/{id}", map[string]http.HandlerFunc{http.MethodGet: h.hostedGet, http.MethodDelete: h.hostedDelete})
 	h.route("/v1/hosted/sessions/{id}/stop", map[string]http.HandlerFunc{http.MethodPost: h.hostedStop})
 	h.hostedProjectRoutes()
 	h.read("/v1/hosted/sessions/{id}/wire", h.hostedWire)
-	h.route("/v1/hosted/keys", map[string]http.HandlerFunc{http.MethodGet: h.hostedKeyList})
-	h.route("/v1/hosted/keys/{provider}", map[string]http.HandlerFunc{http.MethodPut: h.hostedKeyPut, http.MethodDelete: h.hostedKeyDelete})
 	h.hostedGitRoutes()
 	h.startHostedRemovals()
 }
@@ -984,7 +981,7 @@ func (h *Handler) hostedPush(w http.ResponseWriter, r *http.Request, hs *hostedS
 	}
 	_ = json.Unmarshal(data, &row)
 	// Only the owner's request can supply a sign-in credential for this chat.
-	if hs.keys != nil {
+	if h.personKeys != nil {
 		if requester, err := h.callerHandle(r); err == nil && factory.NormalizeHandle(requester) == person {
 			h.keepSignInGitHub(r, person)
 		}

@@ -308,6 +308,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 	// setting that is half written stops the start with a sentence instead of
 	// running chats on a secret nobody checked.
 	var hosted *serve.HostedConfig
+	var serverKey string
 	if servedBy == "factory" && !host.appHosted {
 		hosted, err = serve.ParseHostedConfig(env.Get("CODEAF_HOSTED_URL"), env.Get("CODEAF_HOSTED_SECRET"),
 			env.Get("CODEAF_HOSTED_MODEL_URL"), env.Get("CODEAF_HOSTED_MODEL_UPSTREAM"), env.Get("CODEAF_HOSTED_MODEL_KEY"), true)
@@ -316,6 +317,12 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		}
 		if hosted != nil {
 			if err := hostedFactorySettings(hosted, st, env.Get); err != nil {
+				return nil, err
+			}
+			serverKey = hosted.ServerKey
+		} else if mode == api.FactoryTeam {
+			serverKey = strings.TrimSpace(env.Get("CODEAF_SERVER_KEY"))
+			if err := serve.CheckServerKey(serverKey, st); err != nil {
 				return nil, err
 			}
 		}
@@ -357,7 +364,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		// A drop deletes the job's local branch and folder on this machine,
 		// and the conversations and crew kept on this machine, never anything
 		// on GitHub, so the team server does it too.
-		Folders: newFactoryJobFolders(st), DeleteChats: factoryDeleteJobChats(config.ProfileDir(), st), Mode: mode, OperatorLogin: host.OperatorLogin, TrustedProxies: secure.proxies, Hosted: hosted, HSTSSubdomains: host.HSTSIncludeSubdomains, Name: host.Name, GitHubClientID: host.GitHubClientID, RelayURL: host.RelayURL, Team: host.Team, Address: public, AccessToken: token, TokensPath: tokensPath, Store: st, Root: st.Root(), Record: history,
+		Folders: newFactoryJobFolders(st), DeleteChats: factoryDeleteJobChats(config.ProfileDir(), st), Mode: mode, OperatorLogin: host.OperatorLogin, TrustedProxies: secure.proxies, ServerKey: serverKey, AppHosted: host.appHosted, Hosted: hosted, HSTSSubdomains: host.HSTSIncludeSubdomains, Name: host.Name, GitHubClientID: host.GitHubClientID, RelayURL: host.RelayURL, Team: host.Team, Address: public, AccessToken: token, TokensPath: tokensPath, Store: st, Root: st.Root(), Record: history,
 		ServedBy: servedBy, PollingEvery: poll, GitHubLimit: host.githubLimit.resets,
 		Scout: factoryScoutLook(st, config.Load), Read: factoryClickRead(st, config.Load),
 		// The organization's workstream agents, when the operator runs them

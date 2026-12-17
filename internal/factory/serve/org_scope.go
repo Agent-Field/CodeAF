@@ -71,10 +71,5 @@ func (h *Handler) orgScope(w http.ResponseWriter, r *http.Request) {
 // personalKeysServed says a person may keep their own key here: the
 // /v1/hosted/keys routes are mounted and the sealed store can keep one.
 func (h *Handler) personalKeysServed() bool {
-	hc := h.config.Hosted
-	if hc == nil || hc.state == nil {
-		return false
-	}
-	hs := hc.state
-	return hs.keys != nil && !hs.keys.Locked() && hs.keysErr == nil
+	return h.personKeys != nil && !h.personKeys.Locked() && h.personKeysErr == nil
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
@@ -122,24 +123,16 @@ func hostedGitOrigins(cfg *HostedConfig) []string {
 	return out
 }
 
-// Check is the start-up gate for what this file adds, and it never changes a
+// CheckServerKey is the start-up gate for CODEAF_SERVER_KEY and never changes a
 // file. It refuses, in the operator's words, a server key that does not parse,
-// keys that people stored with no server key to open them, a server key that is
-// not the one the stored keys were sealed with, and a git host that is not an
-// origin. st may be nil, which leaves only the settings to check.
-func (hc *HostedConfig) Check(st *store.Store) error {
-	if hc == nil {
-		return nil
-	}
-	for _, raw := range hc.GitHosts {
-		if _, err := normalizeGitOrigin(raw); err != nil {
-			return err
-		}
-	}
+// keys that people stored with no server key to open them, and a server key
+// that is not the one the stored keys were sealed with. st may be nil, which
+// checks only the key's form.
+func CheckServerKey(serverKey string, st *store.Store) error {
 	var kek []byte
-	if strings.TrimSpace(hc.ServerKey) != "" {
+	if strings.TrimSpace(serverKey) != "" {
 		var err error
-		if kek, err = parseServerKey(hc.ServerKey); err != nil {
+		if kek, err = parseServerKey(serverKey); err != nil {
 			return err
 		}
 		defer wipe(kek)
@@ -160,10 +153,49 @@ func (hc *HostedConfig) Check(st *store.Store) error {
 	return nil
 }
 
+// Check is the start-up gate for what this file adds, and it never changes a
+// file. It refuses, in the operator's words, a server key that does not parse,
+// keys that people stored with no server key to open them, a server key that is
+// not the one the stored keys were sealed with, and a git host that is not an
+// origin. st may be nil, which leaves only the settings to check.
+func (hc *HostedConfig) Check(st *store.Store) error {
+	if hc == nil {
+		return nil
+	}
+	for _, raw := range hc.GitHosts {
+		if _, err := normalizeGitOrigin(raw); err != nil {
+			return err
+		}
+	}
+	return CheckServerKey(hc.ServerKey, st)
+}
+
 func wipe(b []byte) {
 	for i := range b {
 		b[i] = 0
 	}
+}
+
+// personalKeyRoutes opens the sealed personal key store and mounts the key
+// routes on a team organization server with a store, whether or not hosted
+// chats are on. Solo and in-app servers keep no personal keys.
+func (h *Handler) personalKeyRoutes() {
+	hc := h.config.Hosted
+	hostedOn := hc != nil && hc.state != nil
+	if !hostedOn && (h.config.Store == nil || h.mode() != api.FactoryTeam || h.config.AppHosted || h.config.ServedBy == "app") {
+		return
+	}
+	var hs *hostedState
+	serverKey := h.config.ServerKey
+	if hostedOn {
+		hs = hc.state
+		if strings.TrimSpace(hc.ServerKey) != "" {
+			serverKey = hc.ServerKey
+		}
+	}
+	h.hostedOpenKeys(hs, serverKey)
+	h.route("/v1/hosted/keys", map[string]http.HandlerFunc{http.MethodGet: h.hostedKeyList})
+	h.route("/v1/hosted/keys/{provider}", map[string]http.HandlerFunc{http.MethodPut: h.hostedKeyPut, http.MethodDelete: h.hostedKeyDelete})
 }
 
 // hostedOpenKeys opens the sealed store for a handler. It never fails the
@@ -172,15 +204,22 @@ func wipe(b []byte) {
 // sentence and makes a key that exists refuse a call instead of being replaced
 // (the start-up check has already stopped a real server in those cases).
 func (h *Handler) hostedOpenKeys(hs *hostedState, serverKey string) {
+	h.personKeys = nil
+	h.personKeysErr = nil
+	if hs != nil {
+		hs.keys = nil
+		hs.keysErr = nil
+	}
 	st := h.config.Store
 	if st == nil {
 		return
 	}
 	var kek []byte
+	var keysErr error
 	if strings.TrimSpace(serverKey) != "" {
 		var err error
 		if kek, err = parseServerKey(serverKey); err != nil {
-			hs.keysErr = err
+			keysErr = err
 		}
 	}
 	defer wipe(kek)
@@ -188,16 +227,21 @@ func (h *Handler) hostedOpenKeys(hs *hostedState, serverKey string) {
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrWrongServerKey):
-		hs.keysErr = errWrongServerKey
+		keysErr = errWrongServerKey
 		keys, _ = store.OpenPersonKeys(st, nil)
 	default:
-		hs.keysErr = err
+		keysErr = err
 		keys, _ = store.OpenPersonKeys(st, nil)
 	}
-	if keys != nil && keys.Locked() && hs.keysErr == nil {
-		hs.keysErr = errNoServerKey
+	if keys != nil && keys.Locked() && keysErr == nil {
+		keysErr = errNoServerKey
 	}
-	hs.keys = keys
+	h.personKeys = keys
+	h.personKeysErr = keysErr
+	if hs != nil {
+		hs.keys = keys
+		hs.keysErr = keysErr
+	}
 }
 
 // hostedKeyFor is the key a call for person goes out with: the person's own key
@@ -207,20 +251,18 @@ func (h *Handler) hostedOpenKeys(hs *hostedState, serverKey string) {
 // refuse, never fall back to the organization's key. Keys are looked up by the
 // exact normalized handle, so no other person's key can be returned.
 func (h *Handler) hostedKeyFor(person, provider string) (key string, own bool, err error) {
-	hc := h.config.Hosted
-	if hc == nil || hc.state == nil || h.config.Store == nil {
+	if h.config.Store == nil {
 		return "", false, nil
 	}
-	hs := hc.state
-	if hs.keys == nil {
+	if h.personKeys == nil {
 		// A file the store could not even open: whether this person has a key
 		// is unknown, and unknown is not "no".
-		return "", false, hs.keysErr
+		return "", false, h.personKeysErr
 	}
 	person = factory.NormalizeHandle(person)
-	secret, found, expires, err := hs.keys.GetWithSignIn(person, provider)
-	if found && hs.keysErr != nil {
-		return "", false, hs.keysErr
+	secret, found, expires, err := h.personKeys.GetWithSignIn(person, provider)
+	if found && h.personKeysErr != nil {
+		return "", false, h.personKeysErr
 	}
 	if err != nil || !found {
 		return "", false, err
@@ -241,8 +283,7 @@ func (h *Handler) hostedKeyFor(person, provider string) (key string, own bool, e
 // credential after sign-out. An explicit key takes precedence. Failure to
 // save the credential does not prevent the chat from opening.
 func (h *Handler) keepSignInGitHub(r *http.Request, person string) {
-	hs := h.config.Hosted.state
-	if hs.keys == nil || hs.keys.Locked() || hs.keysErr != nil {
+	if h.personKeys == nil || h.personKeys.Locked() || h.personKeysErr != nil {
 		return
 	}
 	session, ok := h.credential(r)
@@ -253,12 +294,12 @@ func (h *Handler) keepSignInGitHub(r *http.Request, person string) {
 	if len(token) < 8 || len(token) > 512 || strings.IndexFunc(token, func(c rune) bool { return c < 0x21 || c > 0x7e }) >= 0 {
 		return
 	}
-	if held, found, old, err := hs.keys.GetWithSignIn(person, "github"); err == nil && found {
+	if held, found, old, err := h.personKeys.GetWithSignIn(person, "github"); err == nil && found {
 		if old == nil || held == token && old.Equal(session.githubExpires) {
 			return
 		}
 	}
-	_ = hs.keys.PutGitHubSignIn(person, token, h.clock(), session.githubExpires)
+	_ = h.personKeys.PutGitHubSignIn(person, token, h.clock(), session.githubExpires)
 }
 
 // hostedKeyRow is one stored key as the person's screen may see it.
@@ -276,7 +317,7 @@ func (h *Handler) hostedKeyList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows := []hostedKeyRow{}
-	if keys := h.config.Hosted.state.keys; keys != nil {
+	if keys := h.personKeys; keys != nil {
 		for _, row := range keys.List(person) {
 			rows = append(rows, hostedKeyRow{Provider: row.Provider, Last4: row.Last4, At: row.At.UTC().Format(time.RFC3339), Source: row.Source})
 		}
@@ -304,8 +345,7 @@ func (h *Handler) hostedKeyPut(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusNotFound, hostedKeysNoSuchKey)
 		return
 	}
-	hs := h.config.Hosted.state
-	if hs.keys == nil || hs.keys.Locked() || hs.keysErr != nil {
+	if h.personKeys == nil || h.personKeys.Locked() || h.personKeysErr != nil {
 		h.fail(w, http.StatusConflict, hostedKeysCannotKeep)
 		return
 	}
@@ -337,7 +377,7 @@ func (h *Handler) hostedKeyPut(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, fmt.Sprintf("That does not look like a valid key: one word of %d to 512 characters.", least))
 		return
 	}
-	if err := hs.keys.Put(person, provider, key, store.PersonKeyOwn, h.clock()); err != nil {
+	if err := h.personKeys.Put(person, provider, key, store.PersonKeyOwn, h.clock()); err != nil {
 		log.Printf("hosted chats: a personal key could not be stored: %v", err)
 		h.fail(w, http.StatusInternalServerError, hostedKeysNotStored)
 		return
@@ -357,20 +397,19 @@ func (h *Handler) hostedKeyDelete(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusNotFound, hostedKeysNoSuchKey)
 		return
 	}
-	hs := h.config.Hosted.state
-	if hs.keys == nil {
+	if h.personKeys == nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if has, _ := hs.keys.Has(person, provider); !has {
+	if has, _ := h.personKeys.Has(person, provider); !has {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if hs.keys.Locked() || hs.keysErr != nil {
+	if h.personKeys.Locked() || h.personKeysErr != nil {
 		h.fail(w, http.StatusConflict, hostedKeysCannotKeep)
 		return
 	}
-	if _, err := hs.keys.Delete(person, provider); err != nil {
+	if _, err := h.personKeys.Delete(person, provider); err != nil {
 		log.Printf("hosted chats: a personal key could not be removed: %v", err)
 		h.fail(w, http.StatusInternalServerError, hostedKeysNotStored)
 		return
