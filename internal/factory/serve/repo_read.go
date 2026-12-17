@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
+	factorygithub "github.com/Agent-Field/codeaf/internal/factory/github"
 	"github.com/Agent-Field/codeaf/internal/factory/reporead"
 )
 
@@ -62,12 +64,36 @@ func (h *Handler) repoRead(w http.ResponseWriter, r *http.Request) {
 		dir = h.config.Store.CheckoutDir(repo)
 	}
 	out, err := reporead.Read(r.Context(), dir, req)
+	if errors.Is(err, reporead.ErrNotCloned) {
+		out, err = h.repoReadGitHub(r.Context(), repo, req)
+	}
 	if err != nil {
 		h.repoReadFail(w, repo, err)
 		return
 	}
 	out.Factory, out.Repo, out.Job = h.factory, repo, job
 	h.write(w, http.StatusOK, out)
+}
+
+// repoReadGitHub reads a repository straight from GitHub when an organization
+// server keeps no local checkout, using only the caller's own GitHub access.
+func (h *Handler) repoReadGitHub(ctx context.Context, repo string, req reporead.Request) (api.RepoRead, error) {
+	token, member, err := factorygithub.Member(ctx)
+	if !member {
+		return api.RepoRead{}, reporead.ErrNotCloned
+	}
+	if err != nil {
+		return api.RepoRead{}, err
+	}
+	if strings.TrimSpace(token) == "" {
+		return api.RepoRead{}, factory.NeedsGitHubAccess{Repo: repo}
+	}
+	client := h.githubClient()
+	reader, err := reporead.NewGitHubReader(repo, reporead.GitHubOptions{Token: token, Client: &client})
+	if err != nil {
+		return api.RepoRead{}, err
+	}
+	return reader.Read(ctx, req)
 }
 
 // repoJob is job id of repo when the caller may read it.
@@ -90,7 +116,10 @@ func (h *Handler) repoJob(r *http.Request, repo string, id int) (factory.Item, b
 func (h *Handler) repoReadFail(w http.ResponseWriter, repo string, err error) {
 	var missing reporead.NotFound
 	var bad reporead.BadInput
+	var noAccess factory.NeedsGitHubAccess
 	switch {
+	case errors.As(err, &noAccess):
+		h.refuse(w, http.StatusConflict, noAccess.Error(), api.ReasonGitHubAccess, "", nil, "")
 	case errors.Is(err, reporead.ErrNotCloned):
 		h.refuse(w, http.StatusConflict, repo+" has no git checkout on the factory's machine", api.ReasonNotCloned, "", nil, "")
 	case errors.Is(err, reporead.ErrDenied):

@@ -1,14 +1,18 @@
 package serve
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
@@ -336,5 +340,142 @@ func TestRepoReadOfARepositoryTheCallerCannotSeeIsNotFound(t *testing.T) {
 	w := identityRequest(h, "GET", "/v1/repos/acme/api/read?op=read&path=README.md", "", priya, nil)
 	if w.Code != 404 || !strings.Contains(w.Body.String(), "repository not found") || strings.Contains(w.Body.String(), "retry") {
 		t.Fatalf("hidden repo = %d %s", w.Code, w.Body)
+	}
+}
+
+func fakeGitHubRepoTransport(t *testing.T, commit string, files map[string]string, seenTokens *[]string, seenPaths *[]string) http.RoundTripper {
+	t.Helper()
+	var mu sync.Mutex
+	blobs := make(map[string]string, len(files))
+	type treeRow struct {
+		Path string `json:"path"`
+		Mode string `json:"mode"`
+		Type string `json:"type"`
+		SHA  string `json:"sha"`
+		Size int    `json:"size"`
+	}
+	var tree []treeRow
+	dirs := map[string]bool{}
+	i := 0
+	for p, body := range files {
+		i++
+		sha := fmt.Sprintf("%040x", i)
+		blobs[sha] = body
+		parts := strings.Split(p, "/")
+		for j := 1; j < len(parts); j++ {
+			dir := strings.Join(parts[:j], "/")
+			if !dirs[dir] {
+				dirs[dir] = true
+				tree = append(tree, treeRow{Path: dir, Mode: "040000", Type: "tree", SHA: fmt.Sprintf("d%039x", len(dirs))})
+			}
+		}
+		tree = append(tree, treeRow{Path: p, Mode: "100644", Type: "blob", SHA: sha, Size: len(body)})
+	}
+	respond := func(status int, v any) *http.Response {
+		raw, _ := json.Marshal(v)
+		return &http.Response{
+			StatusCode: status,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(string(raw))),
+		}
+	}
+	return githubTransport(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		*seenTokens = append(*seenTokens, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		*seenPaths = append(*seenPaths, r.URL.Path)
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/repos/acme/api":
+			return respond(http.StatusOK, map[string]any{"default_branch": "main"}), nil
+		case "/repos/acme/api/git/ref/heads/main":
+			return respond(http.StatusOK, map[string]any{"object": map[string]any{"sha": commit}}), nil
+		case "/repos/acme/api/git/trees/" + commit:
+			return respond(http.StatusOK, map[string]any{"sha": commit, "truncated": false, "tree": tree}), nil
+		}
+		if sha, ok := strings.CutPrefix(r.URL.Path, "/repos/acme/api/git/blobs/"); ok {
+			if body, ok := blobs[sha]; ok {
+				return respond(http.StatusOK, map[string]any{
+					"sha":      sha,
+					"size":     len(body),
+					"encoding": "base64",
+					"content":  base64.StdEncoding.EncodeToString([]byte(body)),
+				}), nil
+			}
+		}
+		return respond(http.StatusNotFound, map[string]any{"message": "Not Found"}), nil
+	})
+}
+
+func TestTeamRepoReadWithoutCheckoutReadsFromGitHubAsMember(t *testing.T) {
+	commit := strings.Repeat("a", 40)
+	sc := newOrgRepoScene(t)
+	sc.turnOn(t, "acme/api")
+	var tokens, paths []string
+	sc.h.config.GitHubHTTPClient = &http.Client{
+		Transport: fakeGitHubRepoTransport(t, commit, map[string]string{
+			"README.md":       "# api\nretry the delivery\n",
+			"src/delivery.go": "package src\n\nfunc Retry() {}\n// retry twice\n",
+			".env":            "TOKEN=secret-never-fetch\n",
+		}, &tokens, &paths),
+	}
+	memberGitHub(t, map[string]string{"abir": "gh-abir"})
+
+	// A member with GitHub access reads tree, file and grep straight from GitHub.
+	w := sc.do("GET", "/v1/repos/acme/api/read?op=tree", sc.abir, nil, "")
+	tree := readOK(t, w)
+	if tree.Commit != commit || !tree.Untrusted || tree.At != "main" {
+		t.Fatalf("tree = %+v", tree)
+	}
+	if len(tree.Entries) != 2 {
+		t.Fatalf("entries (denied .env must be absent) = %+v", tree.Entries)
+	}
+	w = sc.do("GET", "/v1/repos/acme/api/read?op=read&path=src/delivery.go&from=2&to=4", sc.abir, nil, "")
+	file := readOK(t, w)
+	if file.From != 2 || file.To != 4 || !strings.Contains(file.Text, "func Retry()") {
+		t.Fatalf("read = %+v", file)
+	}
+	w = sc.do("GET", "/v1/repos/acme/api/read?op=grep&pattern=Retry", sc.abir, nil, "")
+	found := readOK(t, w)
+	if len(found.Hits) != 1 || found.Hits[0].Path != "src/delivery.go" || found.Hits[0].Line != 3 {
+		t.Fatalf("grep = %+v", found.Hits)
+	}
+	// Denied paths are refused before GitHub is asked for their blob.
+	beforeDenied := len(paths)
+	refusedWith(t, sc.do("GET", "/v1/repos/acme/api/read?op=read&path=.env", sc.abir, nil, ""), 403, api.ReasonDenied)
+	if len(paths) != beforeDenied {
+		t.Fatalf("denied path reached GitHub: %v", paths[beforeDenied:])
+	}
+	if len(tokens) == 0 {
+		t.Fatal("expected GitHub calls for abir")
+	}
+	for _, tok := range tokens {
+		if tok != "gh-abir" {
+			t.Fatalf("GitHub called with %q; want abir's own access", tok)
+		}
+	}
+
+	// A member without GitHub access gets the words refusal, not not_cloned, and GitHub is not asked.
+	beforeKim := len(tokens)
+	w = sc.do("GET", "/v1/repos/acme/api/read?op=tree", sc.kim, nil, "")
+	body := w.Body.String()
+	if w.Code != http.StatusConflict || !strings.Contains(body, "Add your GitHub access to start jobs on acme/api") || !strings.Contains(body, `"reason":"`+api.ReasonGitHubAccess+`"`) {
+		t.Fatalf("kim without GitHub access = %d %s", w.Code, body)
+	}
+	if len(tokens) != beforeKim {
+		t.Fatalf("kim without GitHub access reached GitHub: %v", tokens[beforeKim:])
+	}
+
+	// A server WITH a local checkout still reads the checkout and never calls GitHub.
+	r := newReadRepo(t)
+	if err := sc.st.SetCheckout("acme/api", r.dir); err != nil {
+		t.Fatal(err)
+	}
+	beforeLocal := len(tokens)
+	local := readOK(t, sc.do("GET", "/v1/repos/acme/api/read?op=read&path=README.md", sc.abir, nil, ""))
+	if local.Commit != r.main || !strings.Contains(local.Text, "retry the delivery") {
+		t.Fatalf("local checkout read = %+v", local)
+	}
+	if len(tokens) != beforeLocal {
+		t.Fatalf("local checkout read called GitHub: %v", tokens[beforeLocal:])
 	}
 }
