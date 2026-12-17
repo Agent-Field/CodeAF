@@ -135,7 +135,92 @@ def test():
     # codeaf.publicUrl must be https://<host> with no port and no path (served on 443).
     for bad_url in ('https://org.example.com:8443', 'https://org.example.com/path', 'http://org.example.com'):
         refused('--set', f'codeaf.publicUrl={bad_url}', expect=('publicurl',))
-    print('PASS chart: compose environment parity, secrets, storage, identities, fencing, runner placement, policies, refusals and all values')
+    secret_env_render()
+    secret_env_refusals()
+    secret_env_no_plaintext()
+    print('PASS chart: compose environment parity, secrets, storage, identities, fencing, runner placement, policies, refusals, secretEnv and all values')
+
+# Operators wire extra secret env vars from their own Secrets through <service>.secretEnv; the chart's own wiring wins.
+SECRET_ENV = ('--set-json', 'agentfield.secretEnv={"SOME_WEBHOOK_SECRET":{"name":"hooks","key":"webhook-secret"},'
+              '"OTHER_TOKEN":{"name":"hooks","key":"other-token","optional":true}},'
+              'codeaf.secretEnv={"ADDON_TOKEN":{"name":"addons","key":"shared-token"}}')
+
+
+def secret_env_render():
+    pods = {d['metadata']['name']: d['spec']['template']['spec']['containers'][0]['env']
+            for d in render(*SECRET_ENV) if d and d['kind'] in ('StatefulSet', 'Deployment')}
+    for name, expected in (('agentfield', {'SOME_WEBHOOK_SECRET': ('hooks', 'webhook-secret', False),
+                                           'OTHER_TOKEN': ('hooks', 'other-token', True)}),
+                           ('codeaf', {'ADDON_TOKEN': ('addons', 'shared-token', False)})):
+        refs = {e['name']: e['valueFrom']['secretKeyRef'] for e in pods[name]
+                if 'valueFrom' in e and 'secretKeyRef' in e['valueFrom']}
+        for var, (secret, key, optional) in expected.items():
+            assert refs[var] == {'name': secret, 'key': key, 'optional': optional}, (name, var, refs.get(var))
+        # Entries render after the chart's own env and secrets, in sorted key order, and nowhere else.
+        names = [e['name'] for e in pods[name]]
+        ours = [n for n in names if refs.get(n, {}).get('name') in ('hooks', 'addons')]
+        assert ours == sorted(expected), (name, ours)
+        built_in_secrets = yaml.safe_load((ROOT / 'chart/files/workloads.yaml').read_text())[name]['secrets']
+        assert names.index(ours[0]) > max(names.index(k) for k in built_in_secrets), (name, names)
+    for name, env in pods.items():
+        if name not in ('agentfield', 'codeaf'):
+            assert not [e for e in env if e.get('valueFrom', {}).get('secretKeyRef', {}).get('name') in ('hooks', 'addons')], name
+    # An entry with only name and key renders optional: false; the schema refuses anything else.
+    plain = render('--set-json', 'relay.secretEnv={"RELAY_TOKEN":{"name":"relay","key":"token"}}')
+    relay = next(d for d in plain if d and d['kind'] == 'StatefulSet' and d['metadata']['name'] == 'relay')['spec']['template']['spec']['containers'][0]['env']
+    assert next(e for e in relay if e['name'] == 'RELAY_TOKEN')['valueFrom']['secretKeyRef'] == {
+        'name': 'relay', 'key': 'token', 'optional': False}
+    for bad in ('{"X":{"name":"s","key":"k","extra":1}}', '{"X":{"name":"s"}}', '{"X":"s-k"}', '{"X":{"name":1,"key":"k"}}'):
+        out = subprocess.run(['helm', 'lint', str(ROOT / 'chart'), '--set-json', 'relay.secretEnv=' + bad],
+                             capture_output=True, text=True)
+        assert out.returncode and 'secretEnv' in out.stdout + out.stderr, (bad, out.stdout + out.stderr)
+
+
+def secret_env_refusals():
+    # A bad env var name, a missing key, and a collision with a built-in secret or plain env var each fail
+    # with a message naming the service and key.
+    # Each refusal is the template's own message, with or without the values schema in front of it.
+    for service, value, word in (
+        ('agentfield', '{"lower-case":{"name":"s","key":"k"}}', 'lower-case'),
+        ('agentfield', '{"1BAD":{"name":"s","key":"k"}}', '1BAD'),
+        ('codeaf', '{"GOOD_NAME":{"name":"s","key":""}}', 'GOOD_NAME'),
+        ('codeaf', '{"GOOD_NAME":{"name":"","key":"k"}}', 'GOOD_NAME'),
+        ('agentfield', '{"AGENTFIELD_API_KEY":{"name":"s","key":"k"}}', 'AGENTFIELD_API_KEY'),
+        ('codeaf', '{"OPENROUTER_API_KEY":{"name":"s","key":"k"}}', 'OPENROUTER_API_KEY'),
+        ('codeaf', '{"CODEAF_ORG_NAME":{"name":"s","key":"k"}}', 'CODEAF_ORG_NAME'),
+        ('relay', '{"CODEAF_RELAY_STATUS":{"name":"s","key":"k"}}', 'CODEAF_RELAY_STATUS'),
+    ):
+        for extra in ((), ('--skip-schema-validation',)):
+            out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), *extra, '--set-json', service + '.secretEnv=' + value],
+                                 capture_output=True, text=True)
+            assert out.returncode and service + '.secretEnv.' + word in out.stderr, (service, value, extra, out.stderr)
+    # A non-object entry is a shape error: the schema names it, and the template names it when the schema is skipped.
+    for extra, expected in (((), 'relay/secretEnv/X'), (('--skip-schema-validation',), 'relay.secretEnv.X')):
+        out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), *extra, '--set-json', 'relay.secretEnv={"X":"s-k"}'],
+                             capture_output=True, text=True)
+        assert out.returncode and expected in out.stderr, (extra, out.stderr)
+
+
+def secret_env_no_plaintext():
+    # Every secret env var is a reference; no manifest carries a secret value, whichever keys are wired.
+    # The chart's own contract names which env vars are secrets; the operator's secretEnv entries join them.
+    built_in = {key for service in yaml.safe_load((ROOT / 'chart/files/workloads.yaml').read_text()).values()
+                for key in service.get('secrets', {})}
+    for args in (SECRET_ENV, ('--set', 'stub.enabled=true,stub.git.enabled=true,sessionhost.enabled=true')):
+        docs = render(*args)
+        for d in docs:
+            if not d or d['kind'] not in ('StatefulSet', 'Deployment'):
+                continue
+            for e in d['spec']['template']['spec']['containers'][0]['env']:
+                if e['name'] in built_in or e.get('valueFrom', {}).get('secretKeyRef', {}).get('name') in ('hooks', 'addons'):
+                    assert 'value' not in e and e['valueFrom']['secretKeyRef']['key'], (d['metadata']['name'], e)
+                    assert set(e['valueFrom']['secretKeyRef']) <= {'name', 'key', 'optional'}, e
+    # Rendered as text, the manifests name secret keys but never carry their values.
+    text = subprocess.check_output(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), *SECRET_ENV], text=True)
+    assert 'webhook-secret' in text and 'shared-token' in text
+    for plaintext in ('value: ' + 'cfs_', 'value: ' + 'sk-or-', 'BEGIN ' + 'PRIVATE KEY'):
+        assert plaintext not in text, plaintext
+
 
 def refused(*args, expect=('singleton', 'multiinstance')):
     out = subprocess.run(['helm', 'template', 'codeaf-org', str(ROOT / 'chart'), *args], capture_output=True, text=True)

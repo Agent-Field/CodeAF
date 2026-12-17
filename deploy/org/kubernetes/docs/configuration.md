@@ -30,6 +30,7 @@ The `local`, `existing-cluster`, and `gke/app` Terraform roots all expose an `ov
 | `codeaf.publicUrl` | Public HTTPS URL (`https://<host>`, no port and no path, served on 443); its host sets `CODEAF_PUBLIC_DOMAIN`. The chart refuses a port, path, or non-HTTPS scheme. Empty locally. |
 | `codeaf.orgName`, `codeaf.relayUrl`, `codeaf.trustedProxies` | Organization display name, public relay URL (with scheme and its own hostname—never a path prefix), and comma-separated proxy CIDRs for `X-Forwarded-For`. |
 | `<service>.env` | Non-secret Compose environment overrides. YAML keys are `sweAf` and `prAf`; all other service names match their pod names. Dedicated values above take precedence where provided. Secret-like names (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`) are rejected here. |
+| `<service>.secretEnv` | Optional map of extra secret environment variables, wired from your own Secrets: `{SOME_NAME: {name: <Secret>, key: <data key>, optional: false}}`. Each entry renders a `secretKeyRef` after the chart's own secret variables. Names must match `^[A-Z_][A-Z0-9_]*$` and may not repeat a variable the chart already wires; both are errors. |
 | `agentfield.config` | Non-secret YAML mounted at `/etc/agentfield/agentfield.yaml`. Storage remains local SQLite/Bolt; this recipe does not deploy PostgreSQL. |
 | `<service>.replicas` | `1` by default. Five singleton services (`codeaf`, `agentfield`, `relay`, `sessionhost`, `prAf`) refuse values above `1`. Runners get distinct pod-derived IDs and PVCs. |
 | `sweAf.multiInstance` | `false`. Multiple `sweAf` replicas require explicit `true` **and** an AgentField control plane with node instances; otherwise a second `swe-planner` replaces the first node link. |
@@ -49,6 +50,7 @@ The `local`, `existing-cluster`, and `gke/app` Terraform roots all expose an `ov
 ## Secret keys
 
 Secrets use the same variable names as Compose's `.env`. Never put secret values in Helm values files or `overrides`.
+Extra secret environment variables come from your own Secrets through `<service>.secretEnv`, which names a Secret and its key; their values never enter values files or `overrides`.
 
 - **Required generated keys** (created by [`scripts/create-secret.sh`](../scripts/create-secret.sh) or `modules/org-release`):
   - `AGENTFIELD_API_KEY` (64 hex characters)

@@ -40,6 +40,12 @@
         },
         "storageSize": {
           "type": "string"
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
+          }
         }
       }
     },
@@ -81,6 +87,12 @@
         },
         "storageSize": {
           "type": "string"
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
+          }
         }
       }
     },
@@ -122,6 +134,12 @@
         },
         "storageSize": {
           "type": "string"
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
+          }
         }
       }
     },
@@ -243,6 +261,12 @@
               ]
             }
           }
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
+          }
         }
       }
     },
@@ -295,6 +319,12 @@
         },
         "storageSize": {
           "type": "string"
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
+          }
         }
       }
     },
@@ -336,6 +366,12 @@
         },
         "storageSize": {
           "type": "string"
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
+          }
         }
       }
     },
@@ -377,6 +413,12 @@
         },
         "storageSize": {
           "type": "string"
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
+          }
         }
       }
     },
@@ -464,6 +506,33 @@
         },
         "storageSize": {
           "type": "string"
+        },
+        "secretEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/secretEnvEntry"
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "secretEnvEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "key"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "optional": {
+          "type": "boolean"
         }
       }
     }
