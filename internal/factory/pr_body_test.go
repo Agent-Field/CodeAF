@@ -86,3 +86,16 @@ func TestWorkFolderName(t *testing.T) {
 		}
 	}
 }
+
+func TestAcceptedCheckKeepsItsRepositoryFolder(t *testing.T) {
+	it := workFolderItem()
+	for _, tc := range []struct{ in, want string }{
+		{"'go' 'test' './...' (in /data/codeaf/v3/factory/work/agentfield-1184/examples/go_agent_nodes) · failed", "go test ./... (in examples/go_agent_nodes) · failed"},
+		{"'go' 'test' './...' (in /data/codeaf/v3/factory/work/agentfield-1184) · failed", "go test ./... · failed"},
+		{"'go' 'test' './...' (in /work/codeaf-1758) · failed", "go test ./... · failed"},
+	} {
+		if got := publicAccepted(it, tc.in); got != tc.want {
+			t.Errorf("publicAccepted(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

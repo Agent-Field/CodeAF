@@ -175,7 +175,7 @@ func AcceptedValidation(it Item) string {
 				fmt.Fprintf(&b, "  - and %d more\n", len(s.What)-i)
 				break
 			}
-			fmt.Fprintf(&b, "  - `%s`\n", strings.ReplaceAll(publicAccepted(w), "`", "'"))
+			fmt.Fprintf(&b, "  - `%s`\n", strings.ReplaceAll(publicAccepted(it, w), "`", "'"))
 		}
 	}
 	return b.String()
@@ -184,12 +184,22 @@ func AcceptedValidation(it Item) string {
 // acceptedListMost is how many accepted shortfalls one step lists.
 const acceptedListMost = 8
 
-var acceptedCheckDir = regexp.MustCompile(` \(in [^)]*\)`)
+var acceptedCheckDir = regexp.MustCompile(` \(in ([^)]*)\)`)
 
 // publicAccepted is an accepted shortfall as a stranger reads it: the check's
-// own words without the machine's checkout path or shell quoting.
-func publicAccepted(w string) string {
-	w = acceptedCheckDir.ReplaceAllString(w, "")
+// own words without the machine's checkout path or shell quoting. A check run
+// in a folder of the repository keeps that folder ("go test ./... (in
+// examples/go_agent_nodes)"), so it can't read as the repository's whole
+// suite; one run at the root, or anywhere outside the job's checkout, names
+// none.
+func publicAccepted(it Item, w string) string {
+	w = acceptedCheckDir.ReplaceAllStringFunc(w, func(m string) string {
+		dir := repoRelative(it, acceptedCheckDir.FindStringSubmatch(m)[1])
+		if dir == "" || dir == "." || strings.HasPrefix(dir, "/") {
+			return ""
+		}
+		return " (in " + dir + ")"
+	})
 	w = strings.ReplaceAll(w, "'", "")
 	if r := []rune(w); len(r) > 300 {
 		w = string(r[:300]) + "…"

@@ -12,3 +12,6 @@ could not tell what in the repository had run. Those paths are now relative to
 the repository: `cd sdk/go && go test ./...`, `sdk/go/ai/x_test.go`, and a
 command run at the root reads `make test`. A path outside the job's folder is
 kept as it was.
+An unresolved check the owner accepted keeps the repository folder it ran in
+(`go test ./... (in examples/go_agent_nodes)`), so it no longer reads as the
+whole suite next to a passing `go test ./...`.
