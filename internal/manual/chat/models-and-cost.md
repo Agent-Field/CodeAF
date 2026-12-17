@@ -90,8 +90,8 @@ work owns that execution limit even when the two catalog caches differ.
 
 ## Desktop chat model picker: main and fallback models
 
-A chat that has used Gmail or Calendar can continue on OpenRouter or a local
-model. See [why Gmail or Calendar will not work with another model](accounts.md#why-gmail-or-calendar-will-not-work-with-deepseek-or-another-model).
+A chat that has used Gmail or Calendar can continue with a Claude, GPT or Gemini
+model through OpenRouter, or a local model. See [why Gmail or Calendar will not work with another model](accounts.md#why-gmail-or-calendar-will-not-work-with-deepseek-or-another-model).
 
 Each desktop conversation has its own Main and Fallback model. Both use the
 searchable model list in the same dropdown; Fallback can be None. The default
@@ -1243,7 +1243,9 @@ pin. The task's crew line says which worker it got.
 
 Your prompts, files and command output go to the model provider serving the call.
 For every OpenRouter request, codeaf sets `data_collection` to `deny` and asks only
-for providers that do not collect or train on user data. This covers chat, tasks,
+for providers that do not collect or train on user data. Requests carrying Gmail or
+Calendar data also ask OpenRouter for Zero Data Retention endpoints only (`zdr: true`)
+and are limited to Claude, GPT (excluding `openai/gpt-oss`), and Gemini models. This covers chat, tasks,
 memory, images, speech, transcription, video, music and document reading. The rule
 applies only to OpenRouter and is always on. A service you connected directly
 follows its own policy and your account settings there. codeaf's usage counts
@@ -1411,8 +1413,8 @@ Spending lists each background call by its role (`title`, `reflex`, `router`,
 **Afi mail triage** is off until you turn it on in the desktop app's Settings
 or in **Settings → Privacy** in terminal chat.
 When it is on and Google is connected, Afi sends new mail's sender, recipients,
-subject and text to the `afi` role's model through OpenRouter or your local
-model to sort and summarize it. The brain's status names the model in use.
+subject and text to the `afi` role's model through a Claude, GPT or Gemini model
+on OpenRouter (with Zero Data Retention), or your local model to sort and summarize it. The brain's status names the model in use.
 
 ## When does the Library build? Memory calls that keep running after I stop chatting — they wait until a chat goes quiet, and whose spending they are
 

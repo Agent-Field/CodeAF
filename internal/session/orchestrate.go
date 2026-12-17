@@ -1265,6 +1265,7 @@ func (e *orchestrateExec) newChild(dir string, node orchestrate.Node) (*Agent, e
 		connectHub:          parent.connectHub,
 		Media:               parent.Media,
 		MediaGoogleSafe:     parent.MediaGoogleSafe,
+		MediaRoute:          parent.MediaRoute,
 		MediaModel:          parent.MediaModel,
 		MediaPick:           parent.MediaPick,
 		DocumentEngine:      parent.DocumentEngine,

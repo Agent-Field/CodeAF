@@ -131,6 +131,9 @@ func (a *Agent) generateVideoTool(client MediaGenerator, defaultModel string) ba
 			if refusal != "" {
 				return rejectToolArguments(callCtx, "Invalid arguments: "+refusal), true, nil
 			}
+			if err := a.googleMediaRefusal(model); err != nil {
+				return err.Error(), true, nil
+			}
 			if parsed.Duration < 0 {
 				return rejectToolArguments(callCtx, "Invalid arguments: duration is a number of seconds and cannot be negative"), true, nil
 			}
@@ -168,6 +171,9 @@ func (a *Agent) generateVideoTool(client MediaGenerator, defaultModel string) ba
 			started, ctx, err := a.jobs.startRender(videoLabel, prompt)
 			if err != nil {
 				return "Could not start the video render: " + err.Error(), true, nil
+			}
+			if a.hasGoogleData() {
+				ctx = provider.WithGoogleData(ctx)
 			}
 			if err := a.jobs.beginRender(started, "video", model, runIdentity(callCtx), callIDFrom(callCtx)); err != nil {
 				if started.stop != nil {

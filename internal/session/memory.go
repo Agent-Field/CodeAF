@@ -1074,6 +1074,9 @@ func (a *Agent) reflexClient() reflex.Completer {
 		return nil
 	}
 	fallback := reflex.FallbackModel(reader.Source(), model)
+	if a.hasGoogleData() && fallback != "" && !a.googleModelSafe(fallback) {
+		fallback = ""
+	}
 	routed := a.routedCompleter()
 	if routed == nil {
 		return nil

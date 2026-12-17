@@ -1361,6 +1361,7 @@ func v3ConfigFor(proc *v3Process, opts v3Options, workspace string, place sessio
 			model, _ := roles.SplitEffort(mediaSettings.Model)
 			route, _ := mediaSettings.Sources.OrDefault(mediaSettings.APIKey, mediaSettings.BaseURL).For(model)
 			cfg.MediaGoogleSafe = googleroute.Safe(route)
+			cfg.MediaRoute = route
 		}
 		cfg.MediaModel = v3MediaModel(activeModels, settings.ProfileDir, cfg.RolesSource, cfg.OneModel)
 		cfg.MediaPick = v3MediaPick(activeModels)

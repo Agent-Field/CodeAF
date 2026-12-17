@@ -25,7 +25,7 @@ import (
 
 func afiTestRoute(context.Context) (afiRoute, error) {
 	return afiRoute{
-		Client: provider.Config{Model: "deepseek/deepseek-v4.1-flash", SourceID: modelsource.DefaultID, BaseURL: "https://openrouter.ai/api/v1"},
+		Client: provider.Config{Model: "google/gemini-3.5-flash", SourceID: modelsource.DefaultID, BaseURL: "https://openrouter.ai/api/v1"},
 		Rates:  catalog.TextRates{Input: 0.051e-6, Output: 0.48e-6},
 	}, nil
 }
@@ -70,7 +70,7 @@ func TestAfiCompleterPricesBeforeItSpends(t *testing.T) {
 	if asked < 0.000144 || asked > 0.01 {
 		t.Fatalf("priced at %v", asked)
 	}
-	if quoted == nil || !quoted.StrictLimit || quoted.USD != asked || quoted.Model != "deepseek/deepseek-v4.1-flash" {
+	if quoted == nil || !quoted.StrictLimit || quoted.USD != asked || quoted.Model != "google/gemini-3.5-flash" {
 		t.Fatalf("quote %+v, priced %v", quoted, asked)
 	}
 	if text != `{"ok":true}` || cost != charged {

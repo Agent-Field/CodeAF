@@ -141,6 +141,8 @@ type ImageGen struct {
 	// Automatic models were passed over, and what to say when this one does
 	// not answer. Nil for every other door, which keeps its old words.
 	routing *pictureRouting
+	// beforeModel, when set, gates the resolved model before any attempt or send.
+	beforeModel func(string) error
 }
 
 // generateImageTool wraps the shared road ([generateImage]) in the belt's
@@ -171,6 +173,9 @@ func (a *Agent) generateImageTool(client MediaGenerator, defaultModel string) ba
 				resolvedDefault = admission.Model
 				parsed.Model = "" // The invocation's exact choice was already resolved.
 			}
+			if a.hasGoogleData() {
+				ctx = provider.WithGoogleData(ctx)
+			}
 			text, failed := GenerateImage(ctx, a.imageGen(ctx, client, resolvedDefault), parsed)
 			return text, failed, nil
 		},
@@ -188,8 +193,9 @@ func (a *Agent) imageGen(ctx context.Context, client MediaGenerator, model strin
 		Workspace:    a.config.Workspace,
 		Directory:    ImagesDir(a.config.Place, a.config.Workspace),
 
-		Account: a.accountImageRung,
-		attempt: a.imageAttemptDoor(),
+		Account:     a.accountImageRung,
+		attempt:     a.imageAttemptDoor(),
+		beforeModel: a.googleMediaRefusal,
 		RecordMedia: func(path, prompt string, fact MediaFact) {
 			a.recordImageMedia(path, prompt, fact.WithMade(madeBy(ctx, nil)))
 		},
@@ -258,6 +264,11 @@ func GenerateImage(ctx context.Context, gen ImageGen, parsed GenerateImageArgs) 
 	model, refusal := mediaPickWith(gen.Pick, modalityImage, parsed.Model, gen.DefaultModel)
 	if refusal != "" {
 		return rejectToolArguments(ctx, "Invalid arguments: "+refusal), true
+	}
+	if gen.beforeModel != nil {
+		if err := gen.beforeModel(model); err != nil {
+			return err.Error(), true
+		}
 	}
 	// The references are read BEFORE the request is sent, so a picture that
 	// cannot be read costs nothing: a refusal here is a typo the model can

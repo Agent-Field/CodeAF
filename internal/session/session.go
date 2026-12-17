@@ -2151,6 +2151,9 @@ type Config struct {
 	MediaModel func(modality string) string
 	// MediaGoogleSafe records the route of the fixed media client at construction.
 	MediaGoogleSafe bool
+	// MediaRoute records the fixed media client's resolved source so Google-data
+	// checks judge each media model against the route it will actually use.
+	MediaRoute modelsource.Connected
 	// MediaAdmission optionally keeps connected generation capabilities explainable
 	// when no safe default exists. It is evaluated for the actual invocation.
 	MediaAdmission func(modality, word string) MediaAdmission

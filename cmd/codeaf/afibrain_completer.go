@@ -70,8 +70,8 @@ func afiRouteNow() (string, bool) {
 		return "", false
 	}
 	bare, _ := roles.SplitEffort(model)
-	service, _ := settings.Sources.OrDefault(settings.APIKey, settings.BaseURL).For(bare)
-	return model, googleroute.Safe(service)
+	service, wire := settings.Sources.OrDefault(settings.APIKey, settings.BaseURL).For(bare)
+	return model, googleroute.SafeModel(service, wire)
 }
 
 // afiMaxOutput bounds one brain call's output.
@@ -89,7 +89,7 @@ func afiClientSafe(client provider.Config) bool {
 	if client.SourceID == modelsource.DefaultID && client.Direct {
 		return false
 	}
-	return googleroute.SafeAddress(client.SourceID, client.BaseURL)
+	return googleroute.SafeAddressModel(client.SourceID, client.BaseURL, client.Model)
 }
 
 // afiCompleter is the host's wire.Completer.
@@ -231,6 +231,7 @@ func afiProviderSend(ctx context.Context, r afiRoute, q *provider.QuoteBudget, m
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
+	ctx = provider.WithGoogleData(ctx)
 	ctx = provider.WithQuoteBudget(provider.WithCallTag(provider.WithRole(ctx, lane.RoleAuxiliary), "afi_brain"), q)
 	// The quote bounds completion tokens; a reasoning default could spend
 	// the whole allowance before any answer.

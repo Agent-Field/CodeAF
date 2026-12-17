@@ -924,12 +924,12 @@ func (a *Agent) healthyModelFor(ctx context.Context, purpose callPurpose, model 
 func (c Config) routeGate(send, wire string) func(context.Context, string, string) error {
 	dir := c.ProfileDir
 	return func(ctx context.Context, model, tag string) error {
-		if googleDataOnRequest(ctx, c.googleData) && !googleClientSafe(c.serviceFor(send)) {
-			return googleRouteRefusal{}
-		}
 		asked := strings.TrimSpace(model)
 		if asked == "" || asked == wire {
 			asked = send
+		}
+		if err := c.googleRouteGate(ctx, send, asked); err != nil {
+			return err
 		}
 		if admit, _ := ctx.Value(budgetAdmissionKey{}).(func(context.Context, string) error); admit != nil {
 			if err := admit(ctx, asked); err != nil {
@@ -959,6 +959,21 @@ func (c Config) routeGate(send, wire string) func(context.Context, string, strin
 
 // errRouteResting is a call the route gate did not send.
 type errRouteResting struct{ model string }
+
+func (c Config) googleRouteGate(ctx context.Context, send, asked string) error {
+	if !googleDataOnRequest(ctx, c.googleData) {
+		return nil
+	}
+	service, bare := c.serviceAndModelFor(send)
+	checkModel := bare
+	if asked != send {
+		checkModel = asked
+	}
+	if !googleClientSafe(service, checkModel) {
+		return googleRouteRefusal{}
+	}
+	return nil
+}
 
 func (e errRouteResting) Error() string {
 	return e.model + " was not asked: its route refused it recently and is resting"
@@ -1365,7 +1380,17 @@ func (a *Agent) moveCrewSeat(run *beltRun, key, current string, kind provider.Ro
 			noteHeldFailureLocked(crew, seat, pick, kind)
 			continue
 		}
-		rung, ok := crew.takeRungLocked(seat, config.AutomaticCrewRungs(a.config.ProfileDir, rescueLadderLocked(a, run, crew, decision, seat)))
+		rungs := config.AutomaticCrewRungs(a.config.ProfileDir, rescueLadderLocked(a, run, crew, decision, seat))
+		if a.hasGoogleData() {
+			filtered := rungs[:0]
+			for _, candidate := range rungs {
+				if a.googleModelSafe(candidate.Send) {
+					filtered = append(filtered, candidate)
+				}
+			}
+			rungs = filtered
+		}
+		rung, ok := crew.takeRungLocked(seat, rungs)
 		if !ok {
 			continue
 		}

@@ -2387,7 +2387,7 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 				}
 			}
 		}
-		next, haveFallback := a.nextFallback(ctx, origin, hopped)
+		next, haveFallback, googleBlocked := a.nextFallbackCandidate(ctx, origin, hopped)
 		// AND A PERSON WHO HAS NAMED A MODEL IS SOMEWHERE LEFT TO GO. This reading
 		// is what the boundary is told about whether the step can move at all, and
 		// a step with an empty chain used to end the turn on "there is nowhere else
@@ -2396,7 +2396,7 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 		// same model again, and a word taken by a move that never happened would be
 		// a word the person never got (steer.go's [Agent.peekModelWord]).
 		standing, standingSaid := a.peekModelWord()
-		haveFallback = haveFallback || standingSaid
+		haveFallback = haveFallback || standingSaid || googleBlocked
 		// The hop, bound to THIS attempt's facts — which model comes next, and
 		// whether the thing that failed was a cut. See the declaration above.
 		moveOn = func(verdict taxonomy.Verdict) {
@@ -2645,6 +2645,11 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 			}
 			continue
 		case verdict.Hops():
+			if next == "" && googleBlocked {
+				if word, said := a.peekModelWord(); !said || word == "" {
+					return nil, model, googleRouteRefusal{}
+				}
+			}
 			moveOn(verdict)
 			continue
 		}
@@ -2915,12 +2920,21 @@ func retryNews(model string, spent int, verdict taxonomy.Verdict, cut *provider.
 // A context with no record answers nothing, and the fold is what makes that
 // safe: `hopped` alone still bounds the walk exactly as it always did.
 func (a *Agent) nextFallback(ctx context.Context, origin string, hopped []string) (string, bool) {
+	next, ok, _ := a.nextFallbackCandidate(ctx, origin, hopped)
+	return next, ok
+}
+
+func (a *Agent) nextFallbackCandidate(ctx context.Context, origin string, hopped []string) (string, bool, bool) {
+	googleData := googleDataOnRequest(ctx, a.config.googleData)
 	if pair, ok := requestConversationModels(ctx); ok {
 		fallback := strings.TrimSpace(pair.Fallback)
 		if a.fallbackRefused() || fallback == "" || fallback == origin || len(hopped) > 0 {
-			return "", false
+			return "", false, false
 		}
-		return fallback, true
+		if googleData && !a.googleModelSafe(fallback) {
+			return "", false, true
+		}
+		return fallback, true, false
 	}
 	// AND `--one-model` IS A PERSON SAYING NO TO THIS, in the one file that has
 	// to honour it rather than only in the door that empties the chain. The flag
@@ -2932,11 +2946,11 @@ func (a *Agent) nextFallback(ctx context.Context, origin string, hopped []string
 	// being enforced nowhere in it. It is the same guard the checker's failover
 	// keeps for the same reason (taxonomy_boundary.go's failoverCheckerModel).
 	if !a.automaticModelsAllowed() {
-		return "", false
+		return "", false, false
 	}
-	options, ok := a.modelFallbackChain(origin)
+	options, ok := a.rawModelFallbackChain(origin)
 	if !ok {
-		return "", false
+		return "", false, false
 	}
 	// AND THE CHAIN IS STILL BOUNDED BY ITS OWN LENGTH. A turn may move as many
 	// times as the chain is long and no further — the cap is the adapter's
@@ -2944,7 +2958,7 @@ func (a *Agent) nextFallback(ctx context.Context, origin string, hopped []string
 	// question whose every fallback has been asked has nowhere left to go, which
 	// is what makes the difference between moving on and giving up.
 	if len(hopped) >= len(options) {
-		return "", false
+		return "", false, false
 	}
 	tried := map[string]bool{normalizeHop(origin): true}
 	for _, model := range hopped {
@@ -2953,12 +2967,18 @@ func (a *Agent) nextFallback(ctx context.Context, origin string, hopped []string
 	for _, model := range provider.ModelsTried(ctx) {
 		tried[normalizeHop(model)] = true
 	}
+	googleBlocked := false
 	for _, model := range options {
-		if !tried[normalizeHop(model)] {
-			return model, true
+		if tried[normalizeHop(model)] {
+			continue
 		}
+		if googleData && !a.googleModelSafe(model) {
+			googleBlocked = true
+			continue
+		}
+		return model, true, false
 	}
-	return "", false
+	return "", false, googleBlocked
 }
 
 // normalizeHop folds a model id the way a comparison between two records of it
@@ -3996,7 +4016,7 @@ func (a *Agent) dispatchTool(ctx context.Context, ep *episode, hub *eventHub, ca
 	}
 	switch call.Function.Name {
 	case "generate_image", "generate_video", "generate_music", "speak":
-		if err := a.googleMediaRefusal(); err != nil {
+		if err := a.googleMediaRefusal(""); err != nil {
 			return toolResult{text: err.Error(), isError: true, harness: true}
 		}
 	}
@@ -5609,10 +5629,10 @@ func (a *Agent) compactWithPolicyResult(ctx context.Context, hub *eventHub, poli
 		plan, short, ok := a.planSummaryLocked(policy)
 		if ok && a.hasGoogleData() {
 			healthy := a.healthyModelFor(ctx, purposeSummary, plan.model, func() string { return a.model })
-			if googleClientSafe(a.googleServiceLocked(healthy)) {
+			if googleClientSafe(a.googleRouteLocked(healthy)) {
 				plan.model = healthy
 				plan.address, plan.source = a.summaryEndpointLocked(healthy)
-			} else if !googleClientSafe(a.googleServiceLocked(plan.model)) {
+			} else if !googleClientSafe(a.googleRouteLocked(plan.model)) {
 				ok = false
 			}
 		}
