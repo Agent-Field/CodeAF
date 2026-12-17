@@ -274,6 +274,11 @@ type Config struct {
 	// FactoryMeter turns on the Factory's model door, its grants and its
 	// spend reads (factory_meter.go). Nil, the default, registers nothing.
 	FactoryMeter *FactoryMeterConfig
+	// ServerModelKey is the server's own provider key from its environment
+	// (CODEAF_FACTORY_MODEL_KEY, else OPENROUTER_API_KEY): what the server's own
+	// AI features call models with when Settings holds no key. It is never
+	// answered by any route, not even its tail.
+	ServerModelKey string
 }
 
 // Handler keeps the seam and host identity together for every response.

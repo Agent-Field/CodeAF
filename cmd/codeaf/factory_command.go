@@ -328,11 +328,23 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 			return nil, err
 		}
 	}
+	// The server's own AI features (briefs, asks, planning, agents, recall,
+	// ...) call models with the key saved in Settings, else with the key the
+	// deployment gave the server itself: the same sources the model door
+	// reads just above.
+	var serverModelKey string
+	if servedBy == "factory" && !host.appHosted {
+		serverModelKey = strings.TrimSpace(env.Get("CODEAF_FACTORY_MODEL_KEY"))
+		if serverModelKey == "" {
+			serverModelKey = strings.TrimSpace(os.Getenv(config.APIKeyEnv))
+		}
+	}
 	handlerConfig := serve.Config{
-		Push:          phonepush.FromEnvironment(),
-		FactoryMeter:  factoryMeter,
-		GitHubToken:   jobWrites.Token,
-		LoopbackTrust: host.LoopbackTrust,
+		Push:           phonepush.FromEnvironment(),
+		FactoryMeter:   factoryMeter,
+		ServerModelKey: serverModelKey,
+		GitHubToken:    jobWrites.Token,
+		LoopbackTrust:  host.LoopbackTrust,
 
 		ProfileDir:     home.Dir(),
 		ChangeAssignee: jobWrites.Assign,
