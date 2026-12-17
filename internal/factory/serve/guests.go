@@ -57,6 +57,15 @@ func (h *Handler) guestRouteAllowed(r *http.Request) bool {
 		return true
 	case p == "/v1/searchref/workstreams/{id}", strings.HasPrefix(p, "/v1/searchref/workstreams/{id}/"):
 		return method == http.MethodGet
+	// A page of their project opens through its project's shares (pageDocAccess),
+	// and presence asks the same of its item. A guest is never a member, so an
+	// organization-wide share reaches neither. The feature list names no data.
+	case p == "/v1/docs/{rest...}":
+		return true
+	case p == "/v1/presence":
+		return method == http.MethodPost
+	case p == "/v1/features":
+		return method == http.MethodGet
 	}
 	return false
 }

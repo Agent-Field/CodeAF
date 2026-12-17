@@ -86,3 +86,29 @@ func TestGuestWorkstreamMemberRoutes(t *testing.T) {
 		})
 	}
 }
+
+// A guest opens the pages of the project they were invited to, says they are
+// there, and reads the feature list; a page of a project they weren't invited
+// to stays absent, and presence on it is refused.
+func TestAGuestOpensTheirProjectsPages(t *testing.T) {
+	o := newInviteOrg(t)
+	f := o.f
+	_, gate := o.invite(t, o.priya, api.InviteNew{Name: "Vera", Guest: true, Workstreams: []string{o.summit.ID}}, 201)
+	vera := signInHandle(t, f.h, o.g, &f.now, "vera", gate)
+	var summit, product api.Workstream
+	f.request(t, "GET", "/v1/workstreams/"+o.summit.ID, o.priya, nil, 200, &summit)
+	f.request(t, "GET", "/v1/workstreams/"+o.product.ID, o.priya, nil, 200, &product)
+	if len(summit.Pages) == 0 || len(product.Pages) == 0 {
+		t.Fatalf("pages: summit %d, product %d", len(summit.Pages), len(product.Pages))
+	}
+	f.request(t, "GET", "/v1/docs/ws/"+o.summit.ID+"/page/"+summit.Pages[0].ID, vera, nil, 200, nil)
+	f.request(t, "GET", "/v1/docs/ws/"+o.product.ID+"/page/"+product.Pages[0].ID, vera, nil, 404, nil)
+	f.request(t, "GET", "/v1/features", vera, nil, 200, nil)
+	f.request(t, "POST", "/v1/presence", vera, map[string]any{"item": map[string]string{"kind": "workstream", "id": o.summit.ID}}, 200, nil)
+	if w := identityRequest(f.h, "POST", "/v1/presence", `{"item":{"kind":"workstream","id":"`+o.product.ID+`"}}`, vera, nil); w.Code < 400 {
+		t.Fatalf("presence on an uninvited project = %d %s", w.Code, w.Body)
+	}
+	// Still no organization routes.
+	f.request(t, "GET", "/v1/members", vera, nil, 403, nil)
+	f.request(t, "GET", "/v1/events", vera, nil, 403, nil)
+}
