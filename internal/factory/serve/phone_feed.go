@@ -127,11 +127,12 @@ func factoryDecisionRow(it factory.Item, job api.Job) phonefeed.Row {
 			row.Choices = append(row.Choices, phonefeed.Choice{ID: option, Label: phonefeed.DisplayText(option, 96)})
 		}
 	}
+	// A merge needs the person's review on the job page, so the phone never offers one (mergeJob refuses it with MergeReviewRequired).
 	for _, act := range []struct {
 		allowed bool
 		name    string
 	}{
-		{can.Answer, "answer"}, {can.RequestChanges, "request_changes"}, {can.Approve, "approve"}, {can.Reject, "reject"}, {can.RejectPlan, "reject_plan"}, {can.Merge, "merge"}, {can.SpendAnswer, "spend_answer"},
+		{can.Answer, "answer"}, {can.RequestChanges, "request_changes"}, {can.Approve, "approve"}, {can.Reject, "reject"}, {can.RejectPlan, "reject_plan"}, {can.SpendAnswer, "spend_answer"},
 	} {
 		if act.allowed {
 			row.Actions = append(row.Actions, act.name)
