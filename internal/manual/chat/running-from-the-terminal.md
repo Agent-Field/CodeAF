@@ -323,7 +323,7 @@ it, and there are five kinds:
 
 ```
 talk to it              chat · resume
-hand it work            do "<task>" · exec "<prompt>" · run <program>
+hand it work            do "<task>" · exec "<prompt>" · scout "<question>" · run <program>
 look at what happened   why self · why <task-id> · notebook · competence · services ·
                         logs · models · doctor · manual · version
 housekeeping            connect · disconnect · cache · cache clean · rebuild ·
@@ -1396,6 +1396,25 @@ written, a wall that arrived, a provider that gave up at turn nine. It is **not*
 `error` means the run could not be started at all, and every one of those started. A run
 that was cut short leaves `error` empty, puts what it managed in `answer`, names the reason
 in `stop`, and says the sentence in `incomplete`.
+
+## codeaf scout — ask a read-only code question with path:line citations
+
+Run `codeaf scout "Where is the timeout set?" --dir . --json` for a quick
+lookup. Choose a connected model with `--model slug`. The defaults are
+`--max-turns 12` and `--timeout 5m`.
+
+One worker searches and reads files and can inspect local Git history and
+the index. It has no shell, edits, web tools or delegates. It skips planning,
+builds, tests and workspace snapshots. The prompt asks for at most 200 words
+and a `path:line` citation for each claim.
+
+Plain output prints the answer with corrected line numbers. In `--json`,
+inspect each entry in `citations`. Its `ok` checks the file and line range.
+When the model puts a backticked identifier beside a citation, it must appear
+within ten lines. A more distant match moves the citation to the nearest
+occurrence and records the original line in `corrected_from` (otherwise zero).
+The top-level `ok` says whether the worker finished. A citation can still be
+unverified, and a valid location alone cannot prove the claim.
 
 ## Which model runs codeaf exec with a model panel
 
