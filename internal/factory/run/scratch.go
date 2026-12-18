@@ -57,8 +57,14 @@ func scratchBrief(scratch string) string {
 	if scratch == "" {
 		return ""
 	}
-	return "scratch: " + scratch + " is this job's folder outside the checkout for copies of the repository, experiments, logs and other throwaway files. Make none of them inside the checkout: everything left there is published with the change."
+	return "scratch: " + scratch + " is this job's folder outside the checkout for copies of the repository, experiments, logs and other throwaway files. Make none of them inside the checkout: everything left there is published with the change.\n" + scratchCopies
 }
+
+// scratchCopies is how a step gets another copy of the repository. A copy of
+// the checkout folder itself (`cp -R`) keeps the checkout's .git file, so git
+// run in the copy moves the job's own folder: on 2026-12-15 a checkout of the
+// base in such a copy took job 36 off its branch (onbranch.go).
+const scratchCopies = "For a copy at another commit, run `git worktree add --detach <scratch>/<name> <commit>` and `git worktree remove --force <scratch>/<name>` when done. Never copy the checkout folder itself: the copy shares the checkout's git state, so git run in it moves the job's own branch."
 
 // repoCopies is the folders among the job's added files that are a copy of
 // the repository rather than a change to it: a top-level folder that did not

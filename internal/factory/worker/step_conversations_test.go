@@ -68,7 +68,7 @@ func TestStepMessageReceiptsAreKeptOnceAndSettled(t *testing.T) {
 	}
 	runner := run.New(run.Options{Store: st})
 	j := &job{id: 1, o: Options{Runner: runner, Mirror: st}, admits: api.ReportAdmits{StepMessages: true}}
-	if err := j.stepMessage("m1", "write", "use the new loader"); err != nil {
+	if err := j.stepMessage("m1", "write", "use the new loader", 1); err != nil {
 		t.Fatal(err)
 	}
 	got := j.owedStepReceipts()
@@ -76,18 +76,18 @@ func TestStepMessageReceiptsAreKeptOnceAndSettled(t *testing.T) {
 		t.Fatalf("receipt: %+v", got)
 	}
 	// Handed again before the report landed: still one receipt.
-	if err := j.stepMessage("m1", "write", "use the new loader"); err != nil || len(j.owedStepReceipts()) != 1 {
+	if err := j.stepMessage("m1", "write", "use the new loader", 1); err != nil || len(j.owedStepReceipts()) != 1 {
 		t.Fatalf("a second hand-over: %v %+v", err, j.owedStepReceipts())
 	}
 	j.settleStepReceipts([]string{"m1"})
 	if len(j.owedStepReceipts()) != 0 {
 		t.Fatal("an acknowledged receipt is still owed")
 	}
-	if err := j.stepMessage("m1", "write", "use the new loader"); err != nil || len(j.owedStepReceipts()) != 0 {
+	if err := j.stepMessage("m1", "write", "use the new loader", 1); err != nil || len(j.owedStepReceipts()) != 0 {
 		t.Fatal("a settled message was handed to the runner again")
 	}
 	older := &job{id: 1, o: Options{Runner: runner, Mirror: st}}
-	if err := older.stepMessage("m2", "write", "hi"); err != nil || len(older.owedStepReceipts()) != 0 {
+	if err := older.stepMessage("m2", "write", "hi", 0); err != nil || len(older.owedStepReceipts()) != 0 {
 		t.Fatal("an older factory's job kept a receipt")
 	}
 }

@@ -20,15 +20,24 @@ const ChoiceAccept = "accept"
 // record says the manager took it ([AcceptedByManager]).
 const ChoiceAcceptManager = "accept as manager"
 
-// Who took a step as it stands ([StepAcceptance.By]). ONLY THE OWNER'S
-// ACCEPTANCE COUNTS for what comes after: a later guard skipping the accepted
-// check, a claim carried as accepted, a finding taken as it stands. The main
-// agent's lets the run go on and is kept as its own; a record that names
-// nobody (one written before this field) counts as no one's.
+// Who took a step as it stands ([StepAcceptance.By]). The owner's and Auto's
+// acceptances bind later checks, claims and findings. A manager's decision
+// is recorded separately. Older records without an actor confer no acceptance.
 const (
 	AcceptedByOwner   = "owner"
 	AcceptedByManager = "manager"
+	// AcceptedByAuto is Auto's own acceptance: in Auto a verifying step that
+	// ends short is taken as it stands and the job goes on, its shortfall
+	// listed on the pull request (the owner's decision, 2026-12-16: checks
+	// advise in Auto; a repository's CI and the person's merge are the gates).
+	// It binds as the owner's does, because Auto is the mode the person chose,
+	// and is recorded as its own so nobody reads it as the person's word.
+	AcceptedByAuto = "auto"
 )
+
+// bindingAcceptance says an acceptance by holds without a person's
+// reapproval: the owner's, or Auto's.
+func bindingAcceptance(by string) bool { return by == AcceptedByOwner || by == AcceptedByAuto }
 
 // AcceptedByOf is who an accept answer's words say took the step.
 func AcceptedByOf(words string) string {
@@ -67,9 +76,10 @@ const unresolvedCheckPrefix = "Unresolved verification command failed:"
 
 // OffersAccept says whether the person may accept the step the job waits on.
 // Only a step that judges the work and reported what it found can be
-// accepted: Test, Review and Proof, before anything is published. A step
-// that makes the work (plan, write), one that never reported, a check the
-// machine could not finish, and everything after publish cannot.
+// accepted: Test, Review and Proof, before anything is published, and a
+// Write that left no change ([WriteUnchanged]). A step that makes the work
+// otherwise, one that never reported, a check the machine could not finish,
+// and everything after publish cannot.
 func OffersAccept(it Item) bool {
 	if StoppedByPerson(it) || it.State != StateNeedsYou || it.QKind != QKindOutOfAttempts || it.Stream == nil ||
 		it.Stream.Cur < 0 || it.Stream.Cur >= len(it.Stream.Phases) || it.Stream.Phases[it.Stream.Cur].State != PhaseWaiting {
@@ -88,27 +98,82 @@ func AcceptableStep(it Item, i int) bool {
 		return false
 	}
 	ph := it.Stream.Phases[i]
-	if ph.Result == nil || (ph.Verification != nil && ph.Verification.State == "incomplete") {
+	if ph.Result == nil || ph.Result.Checkpoint || ph.Result.ExecutionBlocked != "" || (ph.Verification != nil && ph.Verification.State == "incomplete") {
 		return false
 	}
 	if ph.Kind != "" && ph.Kind != StageChat {
 		return false
 	}
-	until := ""
-	if j := StageIndex(it.Stages, ph.Name); j >= 0 {
-		st := it.Stages[j]
-		if (st.Kind != "" && st.Kind != StageChat) || IsCIRepairStage(st) {
-			return false
-		}
-		until = strings.TrimSpace(st.Until)
+	j := StageIndex(it.Stages, ph.Name)
+	if j < 0 {
+		return false
 	}
-	switch until {
-	case UntilGreen, UntilNoNewFailures, UntilClean, UntilProven:
-	default:
+	st := it.Stages[j]
+	if (st.Kind != "" && st.Kind != StageChat) || IsCIRepairStage(st) {
 		return false
 	}
 	r := ph.Result
-	return r.Done || r.Findings > 0 || len(r.Claims) > 0 || len(unresolvedChecks(r.Notes)) > 0
+	if strings.EqualFold(strings.TrimSpace(st.Name), "write") {
+		// A WRITE THAT LEFT NO CHANGE CAN GO ON WITH NONE. Until 2026-12-16 its
+		// only answers were another round, which finds the same checkout, or a
+		// stop (factory-playground#1, job 36). Taken as it stands, the steps
+		// after it check that nothing was needed, and a run that changed
+		// nothing ends with a comment on the issue, not a pull request.
+		return !r.Done && r.UnchangedWriteBase != "" && r.UnchangedWriteBase == it.ChangeBase &&
+			(it.Change == nil || len(it.Change.Files) == 0)
+	}
+	return VerifiesWork(st) && (r.Done || r.Findings > 0 || len(r.Claims) > 0 || len(unresolvedChecks(r.Notes)) > 0)
+}
+
+// WriteUnchanged is the first line of a write round that left the checkout
+// as the run found it (internal/factory/run's change.go writes it).
+const WriteUnchanged = "the checkout has no change from where the run began"
+
+// SameChecksWaiting ends the note of a step stopped because another round
+// found the same checks failing on the unchanged checkout (its name opens it).
+const SameChecksWaiting = " is waiting because the same checks failed on the unchanged checkout"
+
+// RetryCannotHelp says that step i, stopped out of rounds, cannot get further
+// by another round, so taking it as it stands is the answer that works: its
+// Write left no change, its checks failed the same on an unchanged checkout,
+// or every claim it did not show is one this environment can never show
+// ([Claim.CannotShow]). Only a step that may be accepted ([AcceptableStep]).
+// A surface recommends Accept for it rather than another paid round
+// (playground jobs 13 and 36, 2026-12-16).
+func RetryCannotHelp(it Item, i int) bool {
+	if !AcceptableStep(it, i) {
+		return false
+	}
+	ph := it.Stream.Phases[i]
+	if ph.Result.UnchangedWriteBase != "" || strings.HasSuffix(strings.TrimSpace(ph.Note), SameChecksWaiting) {
+		return true
+	}
+	unshown := 0
+	for _, cl := range ph.Result.Claims {
+		if cl.OK {
+			continue
+		}
+		if strings.TrimSpace(cl.CannotShow) == "" {
+			return false
+		}
+		unshown++
+	}
+	return unshown > 0
+}
+
+// VerifiesWork says a step is judged on what it leaves (until green, no new
+// failures, clean or proven). A custom rule cannot turn Plan or Write into
+// an advisory check.
+func VerifiesWork(st Stage) bool {
+	switch strings.ToLower(strings.TrimSpace(st.Name)) {
+	case "plan", "write":
+		return false
+	}
+	switch strings.TrimSpace(st.Until) {
+	case UntilGreen, UntilNoNewFailures, UntilClean, UntilProven:
+		return true
+	}
+	return false
 }
 
 // OutOfAttemptChoices are the answers this job's stuck step takes, with
@@ -126,7 +191,8 @@ func OutOfAttemptChoices(it Item) []string {
 // [AcceptStep] writes one, and it holds only while the step stays done on
 // that round ([acceptanceOf]).
 type StepAcceptance struct {
-	// By is who accepted: [AcceptedByOwner] or [AcceptedByManager].
+	// By is who accepted: [AcceptedByOwner], [AcceptedByManager] or
+	// [AcceptedByAuto].
 	By string `json:",omitempty"`
 	// Handle is the owner's handle when the acceptance was written by a
 	// door that knows the caller ([ReapproveStep]).
@@ -143,7 +209,7 @@ type StepAcceptance struct {
 	Waived []string `json:",omitempty"`
 }
 
-// AcceptedCheck is one failing check the owner accepted: its exact command
+// AcceptedCheck is one failing check taken as it stands: its exact command
 // and the guard's own line for it, and, from the factory's receipt of it, its
 // ID ([CheckCommand] of the exact command the receipt measured) and the tree
 // it was measured on (Revision: head and fingerprint). A check with no receipt
@@ -260,10 +326,11 @@ func checkCwd(words string) (string, bool) {
 	return cwd, ok
 }
 
-// ownersAcceptanceOf is the step's acceptance while it holds and only when
-// the owner took it ([AcceptedByOwner]).
-func ownersAcceptanceOf(ph Phase) *StepAcceptance {
-	if a := acceptanceOf(ph); a != nil && a.By == AcceptedByOwner {
+// bindingAcceptanceOf is the step's acceptance while it holds and only when
+// it binds: the owner took it ([AcceptedByOwner]), or Auto did
+// ([AcceptedByAuto]).
+func bindingAcceptanceOf(ph Phase) *StepAcceptance {
+	if a := acceptanceOf(ph); a != nil && bindingAcceptance(a.By) {
 		return a
 	}
 	return nil
@@ -310,12 +377,13 @@ func acceptedResult(r *StageResult) string {
 		return ""
 	}
 	raw, _ := json.Marshal(struct {
-		Done     bool
-		Exit     int
-		Findings int
-		Claims   []Claim
-		Output   string
-	}{r.Done, r.Exit, r.Findings, r.Claims, r.Output})
+		Done               bool
+		Exit               int
+		Findings           int
+		Claims             []Claim
+		Output             string
+		UnchangedWriteBase string `json:",omitempty"`
+	}{r.Done, r.Exit, r.Findings, r.Claims, r.Output, r.UnchangedWriteBase})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -361,14 +429,15 @@ func StuckReason(question string) string {
 	return q
 }
 
-// AcceptedStep is one finished step the person accepted short of its rule.
+// AcceptedStep names a finished step, who accepted it and what fell short.
 type AcceptedStep struct {
 	Step string
+	By   string
 	What []string
 }
 
-// AcceptedSteps lists every owner's acceptance that holds on the job's
-// finished steps ([ownersAcceptanceOf]), in step order: each check accepted, word for word,
+// AcceptedSteps lists every binding acceptance that holds on the job's
+// finished steps ([bindingAcceptanceOf]), in step order: each check accepted, word for word,
 // or why when none was. A note saying a step was accepted is not one.
 func AcceptedSteps(it Item) []AcceptedStep {
 	if it.Stream == nil {
@@ -376,7 +445,7 @@ func AcceptedSteps(it Item) []AcceptedStep {
 	}
 	var out []AcceptedStep
 	for _, ph := range it.Stream.Phases {
-		a := ownersAcceptanceOf(ph)
+		a := bindingAcceptanceOf(ph)
 		if a == nil {
 			continue
 		}
@@ -388,7 +457,7 @@ func AcceptedSteps(it Item) []AcceptedStep {
 			what = append(what, a.Why)
 		}
 		if len(what) > 0 {
-			out = append(out, AcceptedStep{Step: ph.Name, What: what})
+			out = append(out, AcceptedStep{Step: ph.Name, By: a.By, What: what})
 		}
 	}
 	return out
@@ -416,7 +485,7 @@ func unresolvedChecks(notes []string) []string {
 
 // ── AN ACCEPTANCE THAT IS NOT THE OWNER'S WAITS FOR THE OWNER ──────────────
 //
-// Only the owner's acceptance counts ([ownersAcceptanceOf]). Two others
+// The owner's and Auto's acceptances bind ([bindingAcceptanceOf]). Two others
 // reach a landed job: the main agent's, which let the run go on, and one
 // kept before the record named who accepted (in a step's note only, or in a
 // record that names nobody), which nothing can tell from the main agent's.
@@ -460,7 +529,7 @@ func legacyAcceptance(it Item, i int) bool {
 	}
 	if ph.Accepted != nil {
 		a := acceptanceOf(ph)
-		return a != nil && a.By != AcceptedByOwner && !(a.By == AcceptedByManager && acceptsUnshownProof(it, ph))
+		return a != nil && !bindingAcceptance(a.By) && !(a.By == AcceptedByManager && acceptsUnshownProof(it, ph))
 	}
 	return len(acceptedNotes(ph.Result.Notes)) > 0
 }
@@ -565,8 +634,8 @@ func findingAcceptedBy(it Item, kind string, cl Claim) string {
 		return ""
 	}
 	if cl.Medium == MediumAccepted {
-		if CarriedHolds(it, cl) {
-			return AcceptedByOwner
+		if a := carriedAcceptance(it, cl); a != nil {
+			return a.By
 		}
 		return ""
 	}
@@ -594,7 +663,7 @@ func findingAcceptedBy(it Item, kind string, cl Claim) string {
 	}
 	ph := it.Stream.Phases[last]
 	a := acceptanceOf(ph)
-	if a == nil || (a.By != AcceptedByOwner && !(a.By == AcceptedByManager && acceptsUnshownProof(it, ph))) {
+	if a == nil || (!bindingAcceptance(a.By) && !(a.By == AcceptedByManager && acceptsUnshownProof(it, ph))) {
 		return ""
 	}
 	return a.By
@@ -608,13 +677,13 @@ func acceptsUnshownProof(it Item, ph Phase) bool {
 		})
 }
 
-// ── A FAILURE THE OWNER ACCEPTED IS CARRIED INTO LATER STEPS AS ACCEPTED ────
+// ── AN ACCEPTED FAILURE IS CARRIED INTO LATER STEPS AS ACCEPTED ────
 //
 // Test accepted as it stands with a required check failing on base too, and
 // Proof restated that failure as a failing claim, filed as a repository
 // policy row, which no acceptance reaches: Proof could never pass (live round
 // 6). A failing claim that restates a check accepted on an earlier step is
-// the owner's acceptance, not a new finding.
+// covered by that acceptance.
 
 // MediumAccepted marks a claim the factory carried as accepted
 // ([CarryAccepted]). Only the factory sets it: a step's report that names it
@@ -622,7 +691,7 @@ func acceptsUnshownProof(it Item, ph Phase) bool {
 const MediumAccepted = "accepted"
 
 // CarriedAcceptance is where a claim carried as accepted was accepted: the
-// earlier step and round the owner accepted, the exact check, and the tree it
+// earlier step and round that were accepted, the exact check, and the tree it
 // was measured on. Only [CarryAccepted] writes one; [CarriedHolds] checks it
 // against the job's own record wherever the claim is read.
 type CarriedAcceptance struct {
@@ -638,13 +707,13 @@ type CarriedAcceptance struct {
 }
 
 // CarryAccepted is step i's claims with each failing one tied to a check the
-// owner accepted carried as accepted: medium [MediumAccepted], with evidence
+// owner or Auto accepted carried as accepted: medium [MediumAccepted], with evidence
 // saying where it was accepted and [Claim.Carried] saying exactly what. A
 // claim is tied by its [Claim.Check] alone, never its text, and only when:
 //
 //   - this step's own factory receipt measured that exact command failing as
 //     an accepted one, on a tree;
-//   - an EARLIER step holds the owner's acceptance ([ownersAcceptanceOf]) of
+//   - an EARLIER step holds a binding acceptance ([bindingAcceptanceOf]) of
 //     that same exact command, bound to one receipt ([acceptedCheck]) and
 //     measured in that same folder on that same tree.
 //
@@ -663,7 +732,7 @@ func CarryAccepted(it Item, i int, res StageResult) []Claim {
 			if j >= i {
 				break
 			}
-			if a := ownersAcceptanceOf(ph); a != nil {
+			if a := bindingAcceptanceOf(ph); a != nil {
 				for _, c := range a.Checks {
 					if c.ID != "" && c.Revision != "" && c.Receipt != "" && !c.Ambiguous {
 						checks = append(checks, held{ph.Name, a.Round, c})
@@ -707,7 +776,7 @@ func CarryAccepted(it Item, i int, res StageResult) []Claim {
 }
 
 // CarriedHolds says a claim carried as accepted is held by the job's own
-// record: an earlier step of that name holds the owner's acceptance on that
+// record: an earlier step of that name holds a binding acceptance on that
 // round, of that exact check measured on that tree, and the later step the
 // carry names (By, on ByRound) reported the claim with the factory's own
 // receipt, in its stored notes, of that exact check failing as an accepted
@@ -715,16 +784,21 @@ func CarryAccepted(it Item, i int, res StageResult) []Claim {
 // reported it says nothing; the receipt is the evidence. A claim marked
 // accepted that is not so held is a failing claim like any other.
 func CarriedHolds(it Item, cl Claim) bool {
+	return carriedAcceptance(it, cl) != nil
+}
+
+// A carried claim takes its actor from the original binding acceptance.
+func carriedAcceptance(it Item, cl Claim) *StepAcceptance {
 	c := cl.Carried
 	if cl.OK || cl.Medium != MediumAccepted || it.Stream == nil || c.Step == "" || c.Check == "" || c.Revision == "" ||
 		c.Check != cl.Check || c.By == "" || c.By == c.Step {
-		return false
+		return nil
 	}
 	for j, ph := range it.Stream.Phases {
 		if ph.Name != c.Step {
 			continue
 		}
-		a := ownersAcceptanceOf(ph)
+		a := bindingAcceptanceOf(ph)
 		if a == nil || a.Round != c.Round {
 			continue
 		}
@@ -742,11 +816,11 @@ func CarriedHolds(it Item, cl Claim) bool {
 			if slices.ContainsFunc(checkReceipts(later.Result.Notes), func(r checkReceipt) bool {
 				return r.Accepted && r.Outcome != "passed" && CheckCommand(r.Check) == c.Check && r.Cwd == cwd && r.Before.text() == c.Revision
 			}) {
-				return true
+				return a
 			}
 		}
 	}
-	return false
+	return nil
 }
 
 // WithoutUnheldCarries is claims with every carried mark the job's record

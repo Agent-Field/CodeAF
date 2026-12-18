@@ -1,12 +1,14 @@
 package lease
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"slices"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/record"
 	"github.com/Agent-Field/codeaf/internal/factory/run"
 	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
@@ -86,7 +88,8 @@ type Signal struct {
 	Decision  string `json:"decision,omitempty"`
 	By        string `json:"by,omitempty"`
 	// Step is the step a [SignalStepMessage] is for.
-	Step string `json:"step,omitempty"`
+	Step  string `json:"step,omitempty"`
+	Round int    `json:"round,omitempty"`
 }
 
 // Drain hands the holder of lease id every signal waiting for its job, oldest
@@ -142,7 +145,7 @@ func (d *Desk) drain(id, worker string, publishing bool, acknowledged ...[]strin
 		}
 		for _, m := range it.StepMessages {
 			if m.State == factory.StepMessagePending {
-				s := Signal{Verb: SignalStepMessage, ID: m.ID, Step: m.Step, Words: m.Text, By: m.From}
+				s := Signal{Verb: SignalStepMessage, ID: m.ID, Step: m.Step, Round: m.Round, Words: m.Text, By: m.From}
 				if reliable {
 					s.Delivery = held.ID + "/step/" + m.ID
 				}
@@ -156,6 +159,11 @@ func (d *Desk) drain(id, worker string, publishing bool, acknowledged ...[]strin
 		stopped := factory.StoppedByPerson(it)
 		var rejected *Signal
 		for _, s := range doc.Signals[held.Job] {
+			// An assignment change may have withdrawn a queued merge before
+			// this worker collected it. Do not hand it to a later run.
+			if publishing && s.Verb == SignalMerge && it.Merging == nil {
+				continue
+			}
 			if received(s.Delivery) {
 				if s.Verb == SignalAgentField && s.Decision == factory.AgentFieldRejected {
 					s := s
@@ -318,23 +326,29 @@ func (d *Desk) restorePublish(doc *document, job int) error {
 		}
 	}
 	if held := find(doc, job); held != nil && held.Merge != "" {
-		it, err := d.store.GetSaved(job)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-		// A merge whose runner vanished before reporting goes back as it was
-		// asked; the next runner reads the pull request first, so a merge that
-		// did happen is seen as merged and never sent twice.
-		if m := it.Merging; m != nil && (m.State == factory.MergeQueued || m.State == factory.MergeMerging) {
-			signal(doc, job, Signal{Verb: SignalMerge, Words: held.Merge})
-			_ = d.store.Update(job, func(it *factory.Item) error {
-				if it.Merging != nil && it.Merging.State == factory.MergeMerging {
-					cp := *it.Merging
-					cp.State = factory.MergeQueued
-					it.Merging = &cp
+		// The merge report can arrive before the final lease release. Keep
+		// that outcome. A missing report may hide a write, so never replay it.
+		unchanged := errors.New("factory lease: merge already settled")
+		err := d.store.Update(job, func(cur *factory.Item) error {
+			m := cur.Merging
+			if m != nil && m.Commit != held.Merge {
+				return unchanged
+			}
+			if m != nil && (m.State == factory.MergeQueued || m.State == factory.MergeMerging) {
+				cp := *m
+				cp.State, cp.Why = factory.MergeFailed, "The runner disconnected. Check the pull request before confirming a new merge."
+				cur.Merging = &cp
+				if d.record != nil {
+					_, _ = d.record.Append(context.Background(), record.Event{Kind: record.MergeRefused, Job: job, Handle: m.By, Commit: m.Commit, Detail: m.Target() + " · " + cp.Why})
 				}
-				return nil
-			})
+			} else if cur.State != factory.StateRunning {
+				return unchanged
+			}
+			cur.State = factory.StateShipped
+			return nil
+		})
+		if !errors.Is(err, store.ErrNotFound) && !errors.Is(err, unchanged) {
+			return err
 		}
 	}
 	return nil

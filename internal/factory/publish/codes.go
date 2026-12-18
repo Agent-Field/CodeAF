@@ -2,7 +2,6 @@
 package publish
 
 import (
-	"encoding/hex"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -165,13 +164,7 @@ func ErrorCode(err error) string {
 }
 
 // ValidCommit accepts the complete object name, never an ambiguous short SHA.
-func ValidCommit(commit string) bool {
-	if len(commit) != 40 && len(commit) != 64 {
-		return false
-	}
-	_, err := hex.DecodeString(commit)
-	return err == nil && commit == strings.ToLower(commit)
-}
+func ValidCommit(commit string) bool { return factory.ValidCommit(commit) }
 
 // ErrorDetail keeps the forge's full message separate from the log's first line.
 func ErrorDetail(err error) string {

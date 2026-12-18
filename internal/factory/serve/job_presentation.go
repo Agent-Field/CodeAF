@@ -60,6 +60,7 @@ const waitingForOtherWork = "Waiting for other work."
 // reply goes through here; only the worker pull skips the withholding.
 func (h *Handler) presentJob(r *http.Request, j *api.Job) {
 	h.presentWorkerJob(r, j)
+	api.PlainStepNotes(j)
 	if h.mode() != api.FactorySolo {
 		r = h.withJobSight(r)
 		unreadable := func(id int) bool { return !h.jobIDReadable(r, id) }
@@ -232,7 +233,6 @@ func (h *Handler) recoveryPauseAvailable() bool {
 func (h *Handler) presentWorkerJob(r *http.Request, j *api.Job) {
 	api.PresentJob(j)
 	h.pickUpOffHold(r, j)
-	api.PlainStepNotes(j)
 	h.redactMachines(r, j)
 	active := j.State == api.StateRunning || j.State == api.StateQueued || j.State == api.StateNeedsYou
 	owner := j.Can.Stop || j.Can.Run || j.Can.RunAgain || j.Can.CancelJob
@@ -262,7 +262,15 @@ func (h *Handler) presentWorkerJob(r *http.Request, j *api.Job) {
 	// An AgentField run's Reject goes to its control plane through the app's
 	// own door (factory.AgentFieldPause), never through this plan revision.
 	afPause := j.NeedsYou != nil && j.NeedsYou.Question != nil && j.NeedsYou.Question.Kind == factory.QKindAgentField
-	j.Can.RejectPlan = j.Can.RejectPlan && (afPause || h.servesPlanRevision())
+	j.Can.RejectPlan = j.Can.RejectPlan && (afPause || h.servesCheckedAnswer())
+	if j.NeedsYou != nil && j.NeedsYou.Question != nil && j.NeedsYou.Question.FromStep == factory.FollowPRStep && j.NeedsYou.Question.Kind == factory.QuestionText {
+		j.Can.Answer = j.Can.Answer && h.servesCheckedAnswer() && (h.mode() == api.FactorySolo || j.AssignedTo != "")
+	}
+	if f := j.FollowUp; f != nil && f.CanRetryReadiness && (!j.Can.Answer || j.NeedsYou == nil) {
+		view := *f
+		view.CanRetryReadiness = false
+		j.FollowUp = &view
+	}
 	j.Can.SpendAnswer = j.Can.SpendAnswer && h.seam.SpendAnswer != nil
 	j.Can.Hold = j.Can.Hold && h.seam.Hold != nil && (j.State != api.StateNeedsYou || h.recoveryPauseAvailable())
 	j.Can.Resume = j.Can.Resume && h.seam.Hold != nil

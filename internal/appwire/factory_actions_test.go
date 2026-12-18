@@ -108,7 +108,7 @@ var factoryActionGood = map[string]string{
 	"factory.job_create":          `{"factory":"f","repo":"o/r","title":"Fix it"}`,
 	"factory.job_step_stop":       `{"factory":"f","job":1,"step":"build",` + guard + `}`,
 	"factory.job_step_rerun":      `{"factory":"f","job":1,"step":"build",` + guard + `}`,
-	"factory.job_merge":           `{"factory":"f","job":1,"commit":"abc1234",` + guard + `}`,
+	"factory.job_merge":           `{"factory":"f","job":1,"confirmed":true,"repo":"acme/api","pr":7,"base_branch":"main","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",` + guard + `}`,
 	"factory.job_set_model":       `{"factory":"f","job":1,"model":"deepseek/deepseek-v4-flash",` + guard + `}`,
 }
 
@@ -152,6 +152,10 @@ func TestFactoryActionsAbsentWithoutActor(t *testing.T) {
 func TestFactoryActionsRefuseBadRequestsBeforeTheEngine(t *testing.T) {
 	eng := &actorEngine{}
 	bad := []struct{ name, params string }{
+		// Old job_merge requests and confirmations missing their reviewed target fail closed.
+		{"factory.job_merge", `{"factory":"f","job":1,"commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",` + guard + `}`},
+		{"factory.job_merge", `{"factory":"f","job":1,"confirmed":true,"repo":"acme/api","pr":7,"commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",` + guard + `}`},
+		{"factory.job_merge", `{"factory":"f","job":1,"confirmed":true,"repo":"acme/api","pr":7,"base_branch":"main","commit":"abcdef0",` + guard + `}`},
 		// Writes other than Stop require the version the person read.
 		{"factory.job_start", `{"factory":"f","job":1}`},
 		{"factory.job_stop", `{"factory":"f","job":1,"expect":{}}`},

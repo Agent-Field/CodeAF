@@ -282,12 +282,8 @@ func TestTheRepairRequestQuotesEachFindingAsItsRowHolds(t *testing.T) {
 	}
 }
 
-// ONLY A VERDICT THE LATEST ROUND STILL REPORTS BLOCKS (the owner's decision
-// of 2026-11-17). On job 31's record the replaced changelog row neither
-// pauses Auto, reads failing (what the proof approval counts), nor holds the
-// automatic merge; the same row still reported by Follow PR's latest round
-// does all three as before; and a record that cannot tell (a step that ran kept no result, or
-// no result carries claims) blocks as before.
+// Only current findings pause execution. Even a clean final review cannot
+// authorize a merge, including on a legacy pipeline with auto-merge enabled.
 func TestOnlyAFindingTheLatestRoundStillReportsBlocks(t *testing.T) {
 	mergeReady := func(it Item) Item {
 		it.FollowUp.State = "watching"
@@ -304,8 +300,8 @@ func TestOnlyAFindingTheLatestRoundStillReportsBlocks(t *testing.T) {
 	if pauses(replaced) || len(FailingFindings(replaced)) != 0 {
 		t.Fatalf("a replaced finding pauses Auto: %q", AutonomyBlockReason(replaced))
 	}
-	if v := MergeGate(replaced, MergeAsk{Auto: true}); !v.OK {
-		t.Fatalf("a replaced finding holds the merge: %+v", v)
+	if v := MergeGate(replaced, MergeAsk{Auto: true}); v.OK {
+		t.Fatalf("a replaced finding enabled auto-merge: %+v", v)
 	}
 	if !FindingReplaced(replaced, OverridePolicy, replaced.Policy[0]) || FindingReplaced(replaced, OverridePolicy, replaced.Policy[1]) {
 		t.Fatal("only the failing row no latest round reports is replaced")
@@ -318,7 +314,7 @@ func TestOnlyAFindingTheLatestRoundStillReportsBlocks(t *testing.T) {
 	if !pauses(live) || len(FailingFindings(live)) != 1 {
 		t.Fatalf("a standing finding does not pause Auto: %q", AutonomyBlockReason(live))
 	}
-	if v := MergeGate(live, MergeAsk{Auto: true}); v.OK || !strings.Contains(v.Why, "every claim proven") {
+	if v := MergeGate(live, MergeAsk{Auto: true}); v.OK || v.Why != MergeReviewRequired {
 		t.Fatalf("a standing finding does not hold the merge: %+v", v)
 	}
 

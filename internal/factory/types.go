@@ -718,6 +718,8 @@ type JobModelQuote struct {
 }
 
 type Item struct {
+	// FirstExecutedAt persists across requeues, later attempts and discarded streams.
+	FirstExecutedAt time.Time `json:",omitzero"`
 	// CreateMarker binds a recoverable HTTP create to the first job write.
 	CreateMarker string `json:",omitempty"`
 	// RunOn is an AgentField reasoner, "<node>.<reasoner>", that runs this job

@@ -169,7 +169,7 @@ func (h *Handler) finishReaderLocked(r *http.Request, hash string) error {
 	if err != nil {
 		return err
 	}
-	if existing.SessionID != s.id && (s.readerEventPending || readerIdentity(existing) != s.readerPredecessor) {
+	if existing.Disconnected || existing.SessionID != s.id && (s.readerEventPending || readerIdentity(existing) != s.readerPredecessor) {
 		s.clearReader()
 		h.sessions.ids[hash] = s
 		return h.saveSessions()
@@ -346,4 +346,98 @@ func (h *Handler) sharedAppView(ctx context.Context, grant gh.ReadGrant) *github
 		app.Problem = "GitHub could not finish listing repositories. Check the App installation and try again in Add repos."
 	}
 	return app
+}
+
+// A reversible reader is either this operator's shared App grant or an
+// explicit disconnection. Never overwrite an administrator's token or a
+// separate read grant that the sign-in cannot restore.
+func (h *Handler) canChangeReader(s accessSession, grant gh.ReadGrant) bool {
+	now := h.now()
+	if h.mode() != api.FactoryTeam || h.config.TokensPath == "" || gh.ServerApp() != nil ||
+		strings.TrimSpace(env.Value("GH_TOKEN")) != "" || strings.TrimSpace(env.Value("GITHUB_TOKEN")) != "" ||
+		!strings.HasPrefix(s.id, "session_") || profileHandle(s) == "" || profileHandle(s) != h.operatorLogin(nil) ||
+		s.githubClientID == "" || s.githubClientID != h.config.GitHubClientID || s.githubExpired ||
+		s.githubRefresh == "" || s.githubToken == "" || !now.Before(s.githubExpires) ||
+		(!s.refreshExpires.IsZero() && !now.Before(s.refreshExpires)) || len(s.profile.Scopes) > 0 {
+		return false
+	}
+	return grant.Disconnected || grant.ClientID == s.githubClientID && grant.Login == profileHandle(s)
+}
+
+// The server runner publishes as the job's member. Only check the caller's
+// own access when that runner is online. A busy runner still owns its queue.
+func (h *Handler) githubAccountFacts(r *http.Request, grant gh.ReadGrant) (bool, string) {
+	if h.mode() != api.FactoryTeam {
+		return false, ""
+	}
+	s, ok := h.credential(r)
+	if !ok || !strings.HasPrefix(s.id, "session_") || profileHandle(s) == "" {
+		return false, ""
+	}
+	change := h.canChangeReader(s, grant)
+	if h.workers == nil {
+		return change, ""
+	}
+	limit := h.runnerOfflineAfter()
+	h.workers.mu.RLock()
+	online := h.organizationOnlineLocked(limit)
+	h.workers.mu.RUnlock()
+	if !online {
+		return change, ""
+	}
+	key, err := h.memberGitHub(profileHandle(s))
+	switch {
+	case errors.Is(err, errGitHubExpired), errors.Is(err, gh.ErrGrantExpired):
+		return change, "expired"
+	case err != nil:
+		return change, "unavailable"
+	case key == "":
+		return change, "missing"
+	default:
+		return change, "available"
+	}
+}
+
+// The operator can explicitly reconnect using a verified GitHub App session.
+// A personal publishing credential never crosses this door.
+func (h *Handler) setGitHubReader(w http.ResponseWriter, r *http.Request) {
+	if !h.requireOperator(w, r) || !h.requireVerb(w, h.mode() == api.FactoryTeam && h.config.TokensPath != "") {
+		return
+	}
+	operator := h.signedInOperator(r)
+	if operator == "" {
+		h.fail(w, http.StatusForbidden, "Sign in as the organization operator to change repository access.")
+		return
+	}
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !h.decode(w, r, &body, false) {
+		return
+	}
+	if body.Enabled == nil {
+		h.fail(w, http.StatusBadRequest, "Choose Connect or Disconnect.")
+		return
+	}
+	current, err := gh.LoadReadGrant(gh.GrantPath(h.config.TokensPath))
+	if h.failed(w, err) {
+		return
+	}
+	s, ok := h.credential(r)
+	if !ok || !h.canChangeReader(s, current) {
+		h.fail(w, http.StatusConflict, "This sign-in cannot restore the organization’s reader. Ask the administrator to manage GitHub access.")
+		return
+	}
+	if verified, _ := h.verifyReader(r, s); !verified {
+		h.fail(w, http.StatusConflict, "Check the organization's GitHub App access and sign in again.")
+		return
+	}
+	grant := gh.ReadGrant{Disconnected: true}
+	if *body.Enabled {
+		grant = gh.ReadGrant{Token: s.githubToken, Login: operator, GrantedAt: h.now(), Refresh: s.githubRefresh, Expires: s.githubExpires, RefreshExpires: s.refreshExpires, ClientID: s.githubClientID, SessionID: s.id}
+	}
+	if h.failed(w, h.replaceReadGrant(r, grant, s)) {
+		return
+	}
+	h.write(w, http.StatusOK, struct{}{})
 }

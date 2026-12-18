@@ -73,7 +73,7 @@ const stepNotRunningWhy = "the step was not running when its runner was handed t
 
 // stepMessage carries one step message signal through the runner. It answers
 // an error only when the message should be handed again on a later beat.
-func (j *job) stepMessage(id, step, words string) error {
+func (j *job) stepMessage(id, step, words string, round int) error {
 	j.mu.Lock()
 	_, held := j.stepReceipts[id]
 	settled := j.stepSettled[id]
@@ -84,7 +84,7 @@ func (j *job) stepMessage(id, step, words string) error {
 		return nil
 	}
 	receipt := factory.StepMessageReceipt{ID: id, State: factory.StepMessageDelivered}
-	switch err := j.o.Runner.StepMessage(j.id, step, words); {
+	switch err := j.o.Runner.StepMessage(j.id, step, words, round); {
 	case err == nil:
 	case errors.Is(err, factory.ErrStepNotRunning):
 		receipt.State, receipt.Why = factory.StepMessageUndelivered, stepNotRunningWhy

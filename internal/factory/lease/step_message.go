@@ -13,7 +13,7 @@ import (
 // worker running it hears them ([factory.QueueStepMessage]); the worker is
 // handed them as [SignalStepMessage] on its next beat. It answers the
 // message's id. The job's chat rule applies, as to a reply to its manager.
-func (d *Desk) StepMessage(id int, from, step, words string) (string, error) {
+func (d *Desk) StepMessage(id int, from, step, words string, round int) (string, error) {
 	var token [16]byte
 	if _, err := rand.Read(token[:]); err != nil {
 		return "", err
@@ -27,7 +27,7 @@ func (d *Desk) StepMessage(id int, from, step, words string) (string, error) {
 			if err := factory.RefuseDropped(*it); err != nil {
 				return err
 			}
-			return factory.QueueStepMessage(it, factory.StepMessage{ID: msg, Step: step, From: from, Text: words, At: now})
+			return factory.QueueStepMessage(it, factory.StepMessage{ID: msg, Step: step, Round: round, From: from, Text: words, At: now})
 		})
 	})
 	if err != nil {

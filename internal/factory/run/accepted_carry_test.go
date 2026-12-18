@@ -68,3 +68,17 @@ func TestAStepsReportCannotWriteTheFactorysLines(t *testing.T) {
 		t.Fatalf("the report kept %q; want only the step's own sentence", got)
 	}
 }
+
+func TestCheckBriefIdentifiesWhoAcceptedEachCheck(t *testing.T) {
+	var phases []factory.Phase
+	for _, by := range []string{factory.AcceptedByAuto, factory.AcceptedByOwner} {
+		ph := factory.Phase{Name: "test-" + by, State: factory.PhaseDone, Round: 1, Result: &factory.StageResult{Notes: []string{verification.FailurePrefix + " check-" + by}}}
+		factory.AcceptStep(&ph, "", by, time.Time{})
+		phases = append(phases, ph)
+	}
+	job := Job{Stage: proofStep(1), Item: factory.Item{Stream: &factory.Stream{Phases: phases}}}
+	brief := stageBrief(job)
+	if !strings.Contains(brief, "accepted in Auto mode: check-auto") || !strings.Contains(brief, "accepted by the owner: check-owner") || strings.Contains(brief, "The owner accepted these") {
+		t.Fatalf("brief does not distinguish Auto's check from the owner's:\n%s", brief)
+	}
+}

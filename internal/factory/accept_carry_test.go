@@ -111,3 +111,16 @@ func TestOnlyTheAcceptDoorsRecordIsAnAcceptance(t *testing.T) {
 		t.Fatalf("a step run again is still accepted: %v", got)
 	}
 }
+
+func TestAutoKeepsCreditForCarriedFailuresInPublication(t *testing.T) {
+	test := testAcceptedBy(AcceptedByAuto, time.Now())
+	it := Item{Stream: &Stream{Phases: []Phase{test, {Name: "proof", Round: 1, State: PhaseDone}}}}
+	res := StageResult{Claims: []Claim{{Text: "The base suite still fails.", Check: CheckCommand(acceptedArgs)}}, Notes: []string{measuredAt(acceptedArgs, true, treeA, treeA)}}
+	res.Claims = CarryAccepted(it, 1, res)
+	it.Stream.Phases[1].Result = &res
+	it.Proof = res.Claims
+	body := PublishBody(it, "")
+	if !strings.Contains(body, "test: accepted in Auto mode") || !strings.Contains(body, "Unproven claim accepted in Auto mode: The base suite still fails.") || strings.Contains(body, "accepted by the owner") {
+		t.Fatalf("wrong attribution for Auto's check or its carried claim:\n%s", body)
+	}
+}

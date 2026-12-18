@@ -129,6 +129,8 @@ func (h *Handler) moved(w http.ResponseWriter, r *http.Request, it factory.Item,
 	var by string
 	var at *time.Time
 	switch {
+	case verb == "merge":
+		sentence = "The job changed. Review the pull request again before merging."
 	case verb == "take" && it.Person() != "":
 		sentence = "already taken by @" + it.Person()
 		by = "@" + it.Person()
@@ -352,6 +354,10 @@ func reasonFor(status int) string {
 // classify turns a door's error into a status a person can tell apart from a
 // crash. Unknown errors stay 500 and carry no reason.
 func classify(err error) (int, string) {
+	var mergeRefusal factory.MergeRefusal
+	if errors.As(err, &mergeRefusal) {
+		return http.StatusConflict, "merge_refused"
+	}
 	var closeRefusal lease.CloseRefusal
 	if errors.As(err, &closeRefusal) {
 		return http.StatusConflict, "conflict"

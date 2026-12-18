@@ -188,13 +188,21 @@ func (h *Handler) runnerGitHubAccess() (map[string]bool, error) {
 	return access, unknown
 }
 
-func (h *Handler) askGitHubAccess(asks map[int]bool) {
-	if h.config.Store == nil {
+type githubAccessAsk struct {
+	person, machine string
+}
+
+func (h *Handler) askGitHubAccess(asks map[int]githubAccessAsk) {
+	if h.config.Store == nil || len(asks) == 0 {
 		return
 	}
-	for id := range asks {
+	cutoff := h.workers.now().Add(-h.runnerOfflineAfter())
+	for id, ask := range asks {
+		if h.personalFallbackOnline(ask.person, ask.machine, cutoff) {
+			continue
+		}
 		_ = h.config.Store.Update(id, func(it *factory.Item) error {
-			if !factory.AskGitHubAccess(it) {
+			if it.Person() != ask.person || it.WorktreeMachine != ask.machine || !factory.AskGitHubAccess(it) {
 				return errGitHubAskStale
 			}
 			return nil
@@ -338,6 +346,7 @@ func (h *Handler) jobDoorOpen(w http.ResponseWriter, r *http.Request, job int, r
 		http.Error(w, jobGitOtherRepo, http.StatusForbidden)
 		return "", false
 	}
+	call.StartedBy = factory.NormalizeHandle(it.Person())
 	key, err = h.memberGitHub(it.Person())
 	if err != nil && !errors.Is(err, errGitHubExpired) {
 		http.Error(w, gitAccessUnreadable, http.StatusForbidden)

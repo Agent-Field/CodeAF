@@ -59,6 +59,17 @@ func isOutOfRounds(it *factory.Item) {
 	it.Stream.Phases[2].Result = &factory.StageResult{Done: true}
 }
 
+// The same custom rule on Proof can be accepted. Write has no measured
+// unchanged checkout here, so it can only be retried or sent back.
+func proofOutOfRounds(it *factory.Item) {
+	isOutOfRounds(it)
+	it.Stages = factory.CopyStages(it.Stages)
+	it.Stages[2].Name = "proof"
+	it.Stream.Phases[2].Name = "proof"
+	it.Stream.Phases[2].Result.Claims = []factory.Claim{{Text: "Refunds are counted once"}}
+	it.Question = "proof is not proven after 3 rounds · try again, send it back, accept as is, or stop the job?"
+}
+
 func isHeld(it *factory.Item) {
 	asksAStepQuestion(it)
 	it.State, it.QKind, it.Question, it.Asking = factory.StateRunning, "", "", nil
@@ -132,10 +143,9 @@ func TestEachFactoryManagerPressSendsItsVerbAndBody(t *testing.T) {
 		{"out of rounds, once more", isOutOfRounds, session.FloorPress{Action: factory.DoAnswer, Choice: "try_once_more"}, "answer", `{"choice":"try_once_more"}`, "try_once_more"},
 		{"out of rounds, sent back", isOutOfRounds, session.FloorPress{Action: factory.DoAnswer, Choice: "send_back", Words: "the plan misses refunds"}, "answer",
 			`{"choice":"send_back","reason":"the plan misses refunds"}`, "send_back (the plan misses refunds)"},
-		{"out of rounds, accepted", isOutOfRounds, session.FloorPress{Action: factory.DoAcceptStep}, "answer", `{"choice":"accept"}`, "accepted as it stands, as the person"},
+		{"out of rounds, accepted", proofOutOfRounds, session.FloorPress{Action: factory.DoAcceptStep}, "answer", `{"choice":"accept"}`, "accepted as it stands, as the person"},
 		{"acts approved", hasProposedActs, session.FloorPress{Action: factory.DoActsApprove}, "acts_approve", `{}`, "are approved, as the person"},
 		{"acts declined", hasProposedActs, session.FloorPress{Action: factory.DoActsDecline, Words: "not before the release"}, "acts_decline", `{"words":"not before the release"}`, "are declined. Nothing was sent."},
-		{"merge", hasMergeablePullRequest, session.FloorPress{Action: factory.DoMerge}, "merge", `{"commit":"abc"}`, "Merge pressed for pull request #161 of {ref}, as the person."},
 		{"ready", hasDraftPullRequest, session.FloorPress{Action: factory.DoMarkReady}, "pr-ready", `{}`, "Pull request #161 of {ref} is marked ready for review."},
 		{"publish again", failedToPublish, session.FloorPress{Action: factory.DoRetryPublish}, "retry_publish", `{}`, "queued to be tried again, as the person"},
 		{"a held job", isHeld, session.FloorPress{Action: factory.DoResume}, "resume", `{}`, "{ref} resumed, as the person."},
@@ -233,12 +243,12 @@ func TestTheFactoryManagerPressesOnlyWhatAJobOffersAndOnlyOnThePersonsWord(t *te
 	// signed-in connection says so.
 	fakePress(t, func(string) error { return errors.New("the pull request has no approving review") })
 	merge, _ := managedJob(t, st, hasMergeablePullRequest)
-	if _, err := hand.Press(context.Background(), merge, session.FloorPress{Action: factory.DoMerge}, "merge it"); err == nil || err.Error() != "Nothing changed: the pull request has no approving review" {
+	if _, err := hand.Press(context.Background(), merge, session.FloorPress{Action: factory.DoMerge}, "merge it"); err == nil || err.Error() != factory.ManagerMergeRefusal {
 		t.Errorf("a merge the factory refused = %v", err)
 	}
 	prev := appLocalPress.Swap(nil)
 	t.Cleanup(func() { appLocalPress.Store(prev) })
-	if _, err := hand.Press(context.Background(), merge, session.FloorPress{Action: factory.DoMerge}, "merge it"); !errors.Is(err, errNoPress) {
+	if _, err := hand.Press(context.Background(), merge, session.FloorPress{Action: factory.DoMerge}, "merge it"); err == nil || err.Error() != factory.ManagerMergeRefusal {
 		t.Errorf("a merge with no connection = %v", err)
 	}
 }
@@ -257,7 +267,9 @@ func TestTheFactoryManagersAnswerTakesOnlyWhatTheQuestionTakes(t *testing.T) {
 		press session.FloorPress
 		want  string
 	}{
-		{isOutOfRounds, session.FloorPress{Action: factory.DoAnswer, Words: "try it with the race detector on"}, "takes one of these choices and no other words: try_once_more, send_back, accept."},
+		{isOutOfRounds, session.FloorPress{Action: factory.DoAcceptStep}, "does not accept accept_step now"},
+		{isOutOfRounds, session.FloorPress{Action: factory.DoAnswer, Choice: "accept"}, "takes one of these choices and no other words: try_once_more, send_back."},
+		{proofOutOfRounds, session.FloorPress{Action: factory.DoAnswer, Words: "try it with the race detector on"}, "takes one of these choices and no other words: try_once_more, send_back, accept."},
 		{isOutOfRounds, session.FloorPress{Action: factory.DoAnswer, Choice: "cancel_job"}, "Stopping a job is done on the job page"},
 		{isOutOfRounds, session.FloorPress{Action: factory.DoAnswer, Choice: "send_back"}, "send_back needs the person's words for why"},
 		{waitsOnPlanApproval, session.FloorPress{Action: factory.DoAnswer, Words: "yes"}, "waits on an approval, not an answer. Press approve when the person says yes"},
@@ -453,7 +465,7 @@ func TestTheFactoryManagerPassesThePersonsWordsToAJobsMainAgent(t *testing.T) {
 		fmt.Sprintf("%d The person told the Factory manager, for you: Rebase on main, then run the ledger tests.\n\n", id),
 		"The factory started this turn to pass that on.",
 		"the turn does not carry their own words",
-		"merging, and outside Auto approving publication, marking the pull request ready and approving public acts, stay theirs",
+		"merging always needs their confirmation on the job page. Outside Auto, publication approval, marking ready and approving public acts stay theirs too.",
 		"The Factory manager reads your answer back to them.",
 	} {
 		if !strings.Contains((*asked)[0], want) {
@@ -675,10 +687,10 @@ func TestTheFactorysDoorsReadEveryBodyTheFactoryManagerSends(t *testing.T) {
 		{"a step's question", asksAStepQuestion, session.FloorPress{Action: factory.DoAnswer, Choice: "half even", Words: "as the bank does"}, true, ""},
 		{"out of rounds, once more", isOutOfRounds, session.FloorPress{Action: factory.DoAnswer, Choice: "try_once_more"}, true, ""},
 		{"out of rounds, sent back", isOutOfRounds, session.FloorPress{Action: factory.DoAnswer, Choice: "send_back", Words: "the plan misses refunds"}, true, ""},
-		{"out of rounds, accepted", isOutOfRounds, session.FloorPress{Action: factory.DoAcceptStep}, true, ""},
+		{"out of rounds, accepted", proofOutOfRounds, session.FloorPress{Action: factory.DoAcceptStep}, true, ""},
 		{"acts approved", hasProposedActs, session.FloorPress{Action: factory.DoActsApprove}, false, "Sign in to GitHub first"},
 		{"acts declined", hasProposedActs, session.FloorPress{Action: factory.DoActsDecline, Words: "not before the release"}, true, ""},
-		{"merge", hasMergeablePullRequest, session.FloorPress{Action: factory.DoMerge}, true, ""},
+		{"merge", hasMergeablePullRequest, session.FloorPress{Action: factory.DoMerge}, false, factory.ManagerMergeRefusal},
 		{"ready", hasDraftPullRequest, session.FloorPress{Action: factory.DoMarkReady}, false, "Sign in to GitHub before marking this job ready"},
 		{"publish again", failedToPublish, session.FloorPress{Action: factory.DoRetryPublish}, false, "job is not waiting for Retry publishing"},
 		{"a held job", isHeld, session.FloorPress{Action: factory.DoResume}, true, ""},

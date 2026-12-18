@@ -461,6 +461,15 @@ func youWait(it Item) Wait {
 	if resultsNotSaved(it) {
 		return you(ActRetry, it.Question)
 	}
+	if FollowDecision(it) {
+		if why := FollowInstructionBlock(it); why != "" {
+			if !budgetLeft(it) {
+				return you(ActBudget, why)
+			}
+			return you(ActDecide, why)
+		}
+		return you(ActAnswer, FollowPrompt(it))
+	}
 	if k := QuestionKind(it); (k == NeedsQuestion || k == NeedsOutOfAttempts) && (strings.TrimSpace(it.Question) != "" || it.Asking != nil) {
 		words := it.Question
 		if words == "" && it.Asking != nil {
@@ -645,6 +654,9 @@ func OffersOf(it Item) []Offer {
 		add(OfferByYou, DoSpendAnswer)
 		answer = true
 	}
+	if FollowDecision(it) {
+		answer = FollowInstructionBlock(it) == ""
+	}
 	if answer && it.State == StateNeedsYou && !resultsNotSaved(it) {
 		add(OfferByYou, DoAnswer)
 		if _, ok := PlanSendsBack(it); ok {
@@ -681,6 +693,9 @@ func OffersOf(it Item) []Offer {
 		// queues a Follow PR round on an open pull request whatever stopped
 		// the last one, and hands a taken-over job back.
 		open := it.PullRequest != nil && it.PullRequest.State == PROpen
+		if FollowDecision(it) {
+			open = CanRetryReadiness(it)
+		}
 		if state == "needs_you" && (it.Manual || open || resultsNotSaved(it)) {
 			add(OfferByYou, DoResumePipeline)
 		}

@@ -190,6 +190,13 @@ func nothingChanged(j *Job) bool {
 // FOR A READER'S JOB ONLY: a worker's report carries the note back as the
 // step's, so the stored note is never changed.
 func PlainStepNotes(j *Job) {
+	// The worker needs the exact scope. Keep local commands and paths out
+	// of the extra follow-up metadata shown to a reader.
+	if f := j.FollowUp; f != nil && len(f.Unmeasured) != 0 {
+		reader := *f
+		reader.Unmeasured = nil
+		j.FollowUp = &reader
+	}
 	for i := range j.Steps {
 		s := &j.Steps[i]
 		note := strings.TrimSpace(s.Note)

@@ -398,9 +398,19 @@ type StageResult struct {
 	// VerificationFailureKey identifies measured blockers on the current checkout.
 	// It is collected by the engine and carries no authority to pass a step.
 	VerificationFailureKey string `json:",omitempty"`
+	// UnchangedWriteBase is the base the runner compared a Write against
+	// and found unchanged. Only the checkout measurement sets it.
+	UnchangedWriteBase string `json:",omitempty"`
 
-	PublishSummary []string        `json:",omitempty"`
-	Repair         *CIRepairResult `json:",omitempty"`
+	PublishSummary []string `json:",omitempty"`
+	// Limitations are what the step could not check here and why (no device,
+	// a check the sandbox refuses), apart from its claims: a claim not shown
+	// stops the job for a person, and a limitation never does. The PR lists
+	// them for its reviewer ([PublishBody]). Until 2026-12-16 a step had only
+	// an unshown claim to say this with. A step writes one as a note that
+	// opens with [LimitationPrefix].
+	Limitations []string        `json:",omitempty"`
+	Repair      *CIRepairResult `json:",omitempty"`
 	// Tests is absent when the command did not report individual outcomes.
 	Tests *TestCounts `json:",omitempty"`
 	// Cases is each test the command named, with its verdict, time and

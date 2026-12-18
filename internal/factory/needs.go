@@ -451,7 +451,7 @@ func QuestionForm(it Item) (kind string, options []string, who string) {
 		// Under a pull request's own wait (a conflict, changes requested) the
 		// answer door takes only the job's person (serve's mayAnswer reads
 		// [JobPersonOnly] of [NeedsKind]), so the question says so.
-		if NeedsKind(it) != NeedsQuestion {
+		if NeedsKind(it) != NeedsQuestion || FollowDecision(it) {
 			who = WhoJobPerson
 		}
 		var opts []string
@@ -781,6 +781,9 @@ func MayAct(it Item, caller string) Acts {
 	switch asked {
 	case NeedsQuestion:
 		answer = asked == NeedsKind(it) || owner
+		if FollowDecision(it) {
+			answer = owner && FollowInstructionBlock(it) == ""
+		}
 	case NeedsApproveStart, NeedsApprovePlan, NeedsApproveStep, NeedsApproveProof, NeedsSpendingLimit, NeedsOutOfAttempts, NeedsRunnerOffline:
 		answer = owner
 	}

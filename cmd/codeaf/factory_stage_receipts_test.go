@@ -283,9 +283,11 @@ func TestFactoryObserverSetupFailureRemainsBlockingWithoutReceiptFiles(t *testin
 	}
 }
 
+// The folder is missing inside the checkout: a cd out of it is a run elsewhere
+// (TestARunInTheBasesWorktreeIsNotTheStepsFailure), not this step's blocker.
 func TestCompactedToolResultsContributeOneBlocker(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "session.jsonl")
-	rows := `{"role":"assistant","toolCalls":[{"id":"once","function":{"name":"bash","arguments":"{\"command\":\"cd /missing && go test ./...\"}"}}]}` + "\n" + `{"role":"tool","toolCallId":"once","content":"cd failed"}` + "\n"
+	rows := `{"role":"assistant","toolCalls":[{"id":"once","function":{"name":"bash","arguments":"{\"command\":\"cd missing && go test ./...\"}"}}]}` + "\n" + `{"role":"tool","toolCallId":"once","content":"cd failed"}` + "\n"
 	if err := os.WriteFile(file, []byte(strings.Repeat(rows, 4)), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -409,5 +411,47 @@ func TestReceiptReportRefusalsWithdrawEarlierTerminalCandidate(t *testing.T) {
 	d.RejectReport()
 	if parent.rejects != 1 {
 		t.Fatal("parser rejection was not forwarded")
+	}
+}
+
+// Job 13 (2026-12-16) compared with the base the way its brief asked, in a
+// detached worktree at the pinned base, and called pytest through the job's
+// virtualenv by path. No check was observed, and the base's exit 1 blocked
+// Proof three rounds as the step's own failure. A command that opens with a
+// literal cd out of the checkout is a diagnostic; the same failure inside the
+// checkout still blocks.
+func TestARunInTheBasesWorktreeIsNotTheStepsFailure(t *testing.T) {
+	root := t.TempDir()
+	base := filepath.Join(t.TempDir(), "codeaf-scratch", "base2")
+	for name, tc := range map[string]struct {
+		command string
+		blocks  bool
+	}{
+		"in the base's worktree": {"cd " + base + " && PYTHONPATH=src " + root + "/.venv/bin/python -m pytest -q tests/test_utils.py", false},
+		"in the checkout":        {"cd " + root + " && PYTHONPATH=src " + root + "/.venv/bin/python -m pytest -q tests/test_utils.py", true},
+		"in no cd":               {"PYTHONPATH=src " + root + "/.venv/bin/python -m pytest -q tests/test_utils.py", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			args, _ := json.Marshal(map[string]string{"command": tc.command})
+			call, _ := json.Marshal(map[string]any{"role": "assistant", "toolCalls": []any{map[string]any{"id": "p1", "function": map[string]string{"name": "bash", "arguments": string(args)}}}})
+			result, _ := json.Marshal(map[string]string{"role": "tool", "toolCallId": "p1", "content": "FAILED tests/test_utils.py::test_echo_via_pager - PermissionError\n1 failed, 40 passed\nCommand exited with code 1"})
+			file := filepath.Join(t.TempDir(), "transcript.jsonl")
+			if err := os.WriteFile(file, []byte(string(call)+"\n"+string(result)+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			c := stageConversation{file: file, dir: root}
+			notes, _ := c.ExecutionNotes()
+			blocked, kept := false, false
+			for _, n := range notes {
+				blocked = blocked || strings.HasPrefix(n, verification.FailurePrefix)
+				kept = kept || (strings.HasPrefix(n, "Diagnostic check retained outside job requirements:") && strings.Contains(n, "ran in "+base))
+			}
+			if blocked != tc.blocks {
+				t.Fatalf("blocked = %v, want %v:\n%s", blocked, tc.blocks, strings.Join(notes, "\n"))
+			}
+			if !tc.blocks && !kept {
+				t.Fatalf("the base's failure was dropped rather than kept as a diagnostic:\n%s", strings.Join(notes, "\n"))
+			}
+		})
 	}
 }

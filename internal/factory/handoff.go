@@ -165,7 +165,9 @@ func ManagerStop(it Item) string {
 
 // stopKind is [ManagerStop] for the wait w.
 func stopKind(it Item, w Wait) string {
-	if w.Who != WaitYou || w.PutAway || it.Manual || StoppedByPerson(it) {
+	// Follow PR's question to its person can start paid work. The manager
+	// may neither answer it nor dismiss missing evidence by waiting on GitHub.
+	if w.Who != WaitYou || w.PutAway || it.Manual || StoppedByPerson(it) || FollowDecision(it) {
 		return ""
 	}
 	if st := it.Stall; st != nil && st.GaveUp {
@@ -256,7 +258,11 @@ func decisionsFor(it Item, kind string) []string {
 		}
 		out = append(out, DecideRerun)
 		if OffersAccept(it) {
-			out = append(out, DecideAccept)
+			// Only a person may continue with no change after Write.
+			stage, _ := PhaseStage(it, it.Stream.Phases[it.Stream.Cur])
+			if VerifiesWork(stage) {
+				out = append(out, DecideAccept)
+			}
 		}
 	case StopFailed, StopUnsaved:
 		out = append(out, DecideRerun)
@@ -568,7 +574,7 @@ func ManagerDecisionLine(decision, why string) string {
 // the one stop [WaitOnGitHub] may lift.
 func followStopped(it Item) bool {
 	f, pr := it.FollowUp, it.PullRequest
-	return f != nil && pr != nil && pr.State == PROpen && f.State == "needs_you" && f.BlockedBy != FollowBlockedBudget &&
+	return f != nil && pr != nil && pr.State == PROpen && f.State == "needs_you" && f.BlockedBy != FollowBlockedBudget && !FollowDecision(it) &&
 		!it.Publishing && !publishFailed(it) && it.Failure == nil
 }
 
@@ -617,4 +623,39 @@ func followReviewKey(pr *PullRequest) string {
 	review.ReadinessKey, review.HeadSHA, review.BaseSHA = "", "", ""
 	review.CheckRuns, review.Checks, review.Conflict = nil, PRChecks{}, false
 	return followEvent(&review, "")
+}
+
+// TeamManagerCanHelp limits an unattended organization turn to a new,
+// actionable verification stop. A transient runner loss is already handled
+// by PlanStepRecovery. Never turn a failed test into a public approval.
+func TeamManagerCanHelp(it Item) bool {
+	return ManagedFindings(it) && it.Stream.Phases[it.Stream.Cur].State == PhaseWaiting &&
+		ManagerStop(it) == StopRounds && ManagerDecides(it, DecideSendBack) == nil
+}
+
+// ManagedFindings is also checked by a leased runner before automatic
+// acceptance. Only a server advertising a manager can request a handoff.
+// The server rechecks the actual stop and authority under the lease lock.
+func ManagedFindings(it Item) bool {
+	s := it.Stream
+	if !Automatic(it) || it.Manual || !IsIssueJob(it) || it.RefusesWrite() || s == nil || s.Paused ||
+		it.Publishing || it.Merging != nil || it.Recovery != nil || it.Failure != nil ||
+		it.Cap <= JobLifetimeSpent(it) || it.DoneHow != "" || StoppedByPerson(it) {
+		return false
+	}
+	i := s.Cur
+	if i <= 0 || i >= len(s.Phases) {
+		return false
+	}
+	p := s.Phases[i]
+	// Disabled and inapplicable stages are absent from the running phases.
+	j := StageIndex(it.Stages, p.Name)
+	if j < 0 {
+		return false
+	}
+	stage := it.Stages[j]
+	prev := PreviousWork(s.Phases, i)
+	return prev >= 0 && s.Phases[prev].Kind == StageChat && strings.EqualFold(s.Phases[prev].Name, "write") &&
+		stage.On && p.Name == stage.Name && VerifiesWork(stage) && stage.Kind != StagePost &&
+		p.Result != nil && p.Result.Findings > 0 && p.Result.ExecutionBlocked == "" && (p.Verification == nil || p.Verification.State != "incomplete")
 }

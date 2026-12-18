@@ -224,7 +224,9 @@ _codeaf_clean_detached_base() {
  _codeaf_ignored=$(command git -C "$_codeaf_root" ls-files --others --ignored --exclude-standard --directory 2>/dev/null) || return 1
  [ -z "$_codeaf_ignored" ]
 }
-_codeaf_check() {
+# Bash 3.2 may exec the first external "command" in a background
+# function, skipping the test and its exit. Isolate the complete observer.
+_codeaf_check() (
  local _codeaf_file _codeaf_status _codeaf_cwd _codeaf_root _codeaf_scope _codeaf_base_clean=no
  _codeaf_file=$(command mktemp ` + quote(shell.ListPath(filepath.Join(dir, "check-XXXXXX"))) + `) || return 125
  _codeaf_cwd=$(pwd -P) || return 125
@@ -263,8 +265,8 @@ _codeaf_check() {
  fi
  printf '%s\n' "$_codeaf_status" > "$_codeaf_file.exit.tmp" && ` + atomicMoveCommand() + ` "$_codeaf_file.exit.tmp" "$_codeaf_file.exit" || return 125
  return "$_codeaf_status"
-}
-` + observerFunctions() + `fi
+)
+` + observerFunctions() + pathObservers(command) + `fi
 `
 	return originalCommandPrefix + base64.StdEncoding.EncodeToString([]byte(command)) + "\n" + prefix + command, nil
 }

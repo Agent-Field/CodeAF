@@ -159,3 +159,34 @@ func TestAFactoryLeadHasTheTeamsReadsAlone(t *testing.T) {
 		t.Fatal("a door that cannot say made a factory lead")
 	}
 }
+
+// A FACTORY STEP REPORTS THROUGH stage_result ALONE. Until 2026-12-16 a step
+// was a managed member of its item's team: its brief said "You have no
+// team_post tool", its role said to report with team_post, and the tool was on
+// its belt. Now the belt and the role agree with the brief.
+func TestAFactoryStepHasNoTeamPostAndIsNotToldToUseIt(t *testing.T) {
+	roles := []teamRole{{id: "t1", name: "#12 · fix the ledger", handle: "write", managed: true}}
+	step := &Agent{config: Config{Workspace: t.TempDir(), Stage: &fakeStageDoor{}}}
+	step.tools = step.belt()
+	step.armTeamTools(roles, false)
+	for _, tool := range step.offeredTools() {
+		if tool.Name == teamPostToolName {
+			t.Fatal("a factory step carries team_post")
+		}
+	}
+	role := teamStageRoleBlock(roles)
+	if strings.Contains(role, "team_post") || !strings.Contains(role, "Report only through stage_result") || !strings.Contains(role, "@write") {
+		t.Fatalf("role = %q", role)
+	}
+	// AN ORDINARY MEMBER keeps its post.
+	member := &Agent{config: Config{Workspace: t.TempDir()}}
+	member.tools = member.belt()
+	member.armTeamTools(roles, false)
+	posts := false
+	for _, tool := range member.offeredTools() {
+		posts = posts || tool.Name == teamPostToolName
+	}
+	if !posts {
+		t.Fatal("an ordinary member lost team_post")
+	}
+}

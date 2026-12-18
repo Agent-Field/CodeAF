@@ -185,6 +185,16 @@ func TestEveryFieldRoundTrips(t *testing.T) {
 	want.Items[0].Stream.Log[0].Tone = "tool"
 	want.Items[0].Stream.Log[0].Text = "bash go test"
 	got := wire(t, want)
+	// Old snapshots can still contain automatic merge authority. Only the
+	// method may cross the wire. Keep checking every other field below.
+	for i := range want.Items {
+		policy := got.Items[i].MergePolicy
+		if policy == nil || policy.Auto || len(policy.Rules) != 0 {
+			t.Fatalf("item %d: expected only the merge method, got %+v", i, policy)
+		}
+		want.Items[i].MergePolicy.Auto = false
+		want.Items[i].MergePolicy.Rules = nil
+	}
 	for _, d := range diff(reflect.ValueOf(want), reflect.ValueOf(got), "Snapshot") {
 		t.Error(d)
 	}

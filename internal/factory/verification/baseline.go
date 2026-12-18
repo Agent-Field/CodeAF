@@ -137,20 +137,31 @@ func directBaselineGoTest(check Check) bool {
 var baselineShellFragment = regexp.MustCompile("^(?:'([^']*)'|\"([^\"\\\\$`!]*)\"|([^ \\t\\x00-\\x1f\"'\\\\$`;|&<>(){}*?\\[\\]~#!]+))")
 
 func baselineShellWords(command string) []string {
+	words, literal := literalPrefix(command)
+	if !literal {
+		return nil
+	}
+	return words
+}
+
+// literalPrefix reads complete literal arguments up to the first expansion
+// or redirection. Only classification can use a partial list. Verification
+// still requires every word to be literal.
+func literalPrefix(command string) ([]string, bool) {
 	var words []string
 	for command = strings.TrimLeft(command, " \t"); command != ""; command = strings.TrimLeft(command, " \t") {
 		var word strings.Builder
 		for command != "" && command[0] != ' ' && command[0] != '\t' {
 			parts := baselineShellFragment.FindStringSubmatch(command)
 			if parts == nil {
-				return nil
+				return words, false
 			}
 			word.WriteString(parts[1] + parts[2] + parts[3])
 			command = command[len(parts[0]):]
 		}
 		words = append(words, word.String())
 	}
-	return words
+	return words, true
 }
 
 func baselineGoArgs(args []string) bool {

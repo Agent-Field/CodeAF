@@ -19,15 +19,16 @@ import (
 )
 
 type factoryHostConfig struct {
-	Mode           string   `yaml:"mode,omitempty"`
-	LoopbackTrust  *bool    `yaml:"loopback_trust,omitempty"`
-	OperatorLogin  string   `yaml:"operator_login,omitempty"`
-	Name           string   `yaml:"name,omitempty"`
-	Listen         string   `yaml:"listen"`
-	AccessToken    string   `yaml:"access_token"`
-	Repos          []string `yaml:"repos"`
-	GitHubClientID string   `yaml:"github_client_id,omitempty"`
-	Team           []string `yaml:"team,omitempty"`
+	OrganizationRunnersOnly bool     `yaml:"organization_runners_only,omitempty"`
+	Mode                    string   `yaml:"mode,omitempty"`
+	LoopbackTrust           *bool    `yaml:"loopback_trust,omitempty"`
+	OperatorLogin           string   `yaml:"operator_login,omitempty"`
+	Name                    string   `yaml:"name,omitempty"`
+	Listen                  string   `yaml:"listen"`
+	AccessToken             string   `yaml:"access_token"`
+	Repos                   []string `yaml:"repos"`
+	GitHubClientID          string   `yaml:"github_client_id,omitempty"`
+	Team                    []string `yaml:"team,omitempty"`
 	// RelayURL is the address of the relay the organization runs for its members' computers, with its scheme
 	// (https://relay.example.com). The server tells it to every signed-in person (GET /v1/org) and uses it for nothing else.
 	RelayURL string `yaml:"relay_url,omitempty"`
@@ -61,6 +62,9 @@ func (cfg factoryHostConfig) MarshalYAML() (any, error) {
 	doc := map[string]any{"listen": cfg.Listen, "access_token": cfg.AccessToken}
 	if cfg.Mode != "" {
 		doc["mode"] = cfg.Mode
+	}
+	if cfg.OrganizationRunnersOnly {
+		doc["organization_runners_only"] = true
 	}
 	if cfg.LoopbackTrust != nil {
 		doc["loopback_trust"] = *cfg.LoopbackTrust

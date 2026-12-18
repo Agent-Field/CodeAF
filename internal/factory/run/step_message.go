@@ -20,6 +20,7 @@ import (
 // StepMessageRequest is one step message on its way to a running chat stage:
 // Done receives nil once the step's conversation took it, or why not.
 type StepMessageRequest struct {
+	Round int
 	Step  string
 	Words string
 	Done  chan<- error
@@ -52,7 +53,7 @@ func (lp *floorLoop) stepMessagesOf(c *loopCtl) chan StepMessageRequest {
 // machine. It answers [factory.ErrStepNotRunning] when that step is not the
 // one running, and [ErrStepNotListening] when the step runs but did not take
 // the words in time.
-func (r *Runner) StepMessage(id int, step, words string) error {
+func (r *Runner) StepMessage(id int, step, words string, round int) error {
 	words = strings.TrimSpace(words)
 	if words == "" {
 		return nil
@@ -66,14 +67,14 @@ func (r *Runner) StepMessage(id int, step, words string) error {
 	if err != nil {
 		return err
 	}
-	if ph, ok := factory.RunningPhase(it); !ok || ph.Name != step {
+	if ph, ok := factory.RunningPhase(it); !ok || ph.Name != step || (round != 0 && round != max(1, ph.Round)) {
 		return factory.ErrStepNotRunning
 	}
 	done := make(chan error, 1)
 	handoff := time.NewTimer(stepMessageHandoff)
 	defer handoff.Stop()
 	select {
-	case lp.stepMessagesOf(c) <- StepMessageRequest{Step: step, Words: words, Done: done}:
+	case lp.stepMessagesOf(c) <- StepMessageRequest{Step: step, Round: round, Words: words, Done: done}:
 	case <-handoff.C:
 		return ErrStepNotListening
 	case <-c.ctx.Done():

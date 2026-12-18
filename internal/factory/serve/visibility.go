@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/record"
+	"github.com/Agent-Field/codeaf/internal/guard"
 )
 
 // repoVisibilityTTL is how long one GitHub answer is reused. A queue paint
@@ -178,6 +180,14 @@ type repoSightOf struct {
 // doors that ask more of a repository reached through the organization alone
 // (a new job on one is made in a workstream the caller can edit).
 func (h *Handler) repoSight(r *http.Request, keys []string) (repoSightOf, bool) {
+	return h.repoSightBatched(r, keys, 1)
+}
+
+// Only repository inventory and picker reads fan out. Keep the normal single-key checks and
+// the other readers' ordering, including their handling of partial visibility.
+const inventoryBatch = 8
+
+func (h *Handler) repoSightBatched(r *http.Request, keys []string, batch int) (repoSightOf, bool) {
 	if call, _ := agentCallOf(r); call.bot != "" {
 		// Workstream tasks can include jobs. A bot can see the organization's
 		// repositories there without using any person's GitHub credential.
@@ -217,17 +227,7 @@ func (h *Handler) repoSight(r *http.Request, keys []string) (repoSightOf, bool) 
 		org = h.orgRepos(r, session.profile.Handle)
 	}
 	sight := repoSightOf{allow: map[string]bool{}, viaOrg: map[string]bool{}}
-	seen := map[string]bool{}
-	for _, key := range keys {
-		key = strings.ToLower(strings.TrimSpace(key))
-		if key == "" || strings.Count(key, "/") != 1 || seen[key] {
-			continue
-		}
-		seen[key] = true
-		own, known := false, true
-		if token != "" {
-			own, known = h.repoAllowed(r, token, key)
-		}
+	record := func(key string, own, known bool) {
 		sight.allow[key] = own || org[key]
 		if !own && org[key] {
 			sight.viaOrg[key] = true
@@ -238,8 +238,62 @@ func (h *Handler) repoSight(r *http.Request, keys []string) (repoSightOf, bool) 
 			}
 			sight.unknown[key] = true
 		}
+	}
+	seen := map[string]bool{}
+	var pending []string
+	for _, key := range keys {
+		key = strings.ToLower(strings.TrimSpace(key))
+		if key == "" || strings.Count(key, "/") != 1 || seen[key] {
+			continue
+		}
+		seen[key] = true
+		if token != "" && batch > 1 {
+			pending = append(pending, key)
+			continue
+		}
+		own, known := false, true
+		if token != "" {
+			own, known = h.repoAllowed(r, token, key)
+		}
+		record(key, own, known)
 		if state, ok := r.Context().Value(authErrorKey{}).(*authErrorState); ok && state.err != nil {
 			break
+		}
+	}
+	// Only inventory reads batch the viewer's GitHub checks. Other readers,
+	// including event replay, keep the synchronous cached path above.
+	for group := range slices.Chunk(pending, batch) {
+		if r.Context().Err() != nil {
+			break
+		}
+		// A check can expire a sign-in or record a rate limit. Keep mutable
+		// error state private, then merge on the request goroutine.
+		type decision struct {
+			own, known bool
+			auth       authErrorState
+		}
+		decisions := make([]decision, len(group))
+		var wg sync.WaitGroup
+		for i, key := range group {
+			d := &decisions[i]
+			wg.Add(1)
+			guard.Go("factory/repository visibility", func() {
+				defer wg.Done()
+				req := r.WithContext(context.WithValue(r.Context(), authErrorKey{}, &d.auth))
+				d.own, d.known = h.repoAllowed(req, token, key)
+			})
+		}
+		wg.Wait()
+		for i, key := range group {
+			d := decisions[i]
+			if d.auth.err != nil {
+				h.setAuthError(r, d.auth.err)
+				return sight, true
+			}
+			if !d.auth.githubRetryAt.IsZero() {
+				h.githubLimitMet(r, d.auth.githubRetryAt)
+			}
+			record(key, d.own, d.known)
 		}
 	}
 	return sight, true

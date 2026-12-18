@@ -53,7 +53,7 @@ func TestFactoryMeasuredOnlyPublication(t *testing.T) {
 		want                  bool
 	}{
 		{"hidden_command_failure", "go test ./a; CHECK_EXIT=7 command go test ./b || true", pass, true, []int{0}, false},
-		{"hidden_absolute", "go test ./a; ABS_GO test ./b", pass, true, []int{0}, false},
+		{"hidden_absolute", "go test ./a; ABS_GO test ./b", pass, true, []int{0, 0}, false},
 		{"semicolon_a_true", "go test ./a; true", pass, true, []int{0}, false},
 		{"quoted_semicolon", "go test -run 'A;B' ./...", pass, true, []int{0}, true},
 		{"cd_and", "cd . && go test ./...", pass, true, []int{0}, true},
@@ -63,7 +63,7 @@ func TestFactoryMeasuredOnlyPublication(t *testing.T) {
 		{"pipe_or_tail_failure", "go test ./... || true | tail -5", pass, true, []int{7}, false},
 		{"pipe_group_tee_failure", "(go test ./... || true) | tee log", pass, true, []int{7}, false},
 		{"pipe_cargo_failure", "cargo test --test cli regression | tail -5", pass, true, []int{7}, false},
-		{"pipe_absolute_failure", "CHECK_EXIT=7 ABS_GO test ./... | tail -5", pass, true, nil, false},
+		{"pipe_absolute_failure", "CHECK_EXIT=7 ABS_GO test ./... | tail -5", pass, true, []int{7}, false},
 		{"tail_pipe", "go test ./... | tail -5", pass, true, []int{0}, true},
 		{"semicolon_mask", "CHECK_EXIT=7 go test ./... ; true", pass, true, []int{7}, false},
 		{"or_mask", "CHECK_EXIT=7 go test ./... || true", pass, true, []int{7}, false},
@@ -86,7 +86,8 @@ func TestFactoryMeasuredOnlyPublication(t *testing.T) {
 		{"ok_unmeasured_blank", "go test ./...", "", false, nil, false},
 		{"ok_unmeasured_FAIL", "go test ./...", "FAIL\nPASS\n", false, nil, false},
 		{"ok_unmeasured_exit_text", "go test ./...", "PASS\nCommand exited with code 7", false, nil, false},
-		{"absolute_uninstrumented", "ABS_GO test ./...", pass, true, nil, false},
+		{"absolute_uninstrumented", "ABS_GO test ./...", pass, false, nil, false},
+		{"absolute_measured", "ABS_GO test ./...", pass, true, []int{0}, true},
 	} {
 		status := "ok"
 		if strings.HasPrefix(tc.name, "old_") {
@@ -151,6 +152,11 @@ func TestFactoryMeasuredOnlyPublication(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				if tc.name == "background" {
+					// Wait for the observer to finish before reading its exit.
+					// The recorded command remains a background launch.
+					wrapped += "\nwait \"$!\""
+				}
 				run := exec.Command("bash", "-c", "set +o pipefail\n"+wrapped)
 				run.Dir = root
 				exitEnv := "0"
@@ -202,7 +208,7 @@ func TestFactoryMeasuredOnlyPublication(t *testing.T) {
 				}
 			}
 			notes, _ := (&stageConversation{file: file, dir: root}).ExecutionNotes()
-			if strings.HasPrefix(tc.name, "pipe_") && tc.name != "pipe_absolute_failure" {
+			if strings.HasPrefix(tc.name, "pipe_") {
 				for _, cmd := range commands {
 					found := false
 					for _, note := range notes {

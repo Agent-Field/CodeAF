@@ -30,6 +30,7 @@ const MaxStepMessageBytes = factory.MessageTextMost
 
 // FactoryJobStepMessageParams is words for one step of one job.
 type FactoryJobStepMessageParams struct {
+	Round   int    `json:"round,omitempty"` // Zero for senders targeting the current round.
 	Factory string `json:"factory"`
 	Job     int    `json:"job"`
 	Step    string `json:"step"`

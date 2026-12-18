@@ -800,6 +800,24 @@ func TestManagerJoinRerunOnAFailedStep(t *testing.T) {
 	}
 }
 
+// A scope question belongs to the person. A manager cannot spend a new
+// round or dismiss the question on the person's behalf.
+func TestManagerJoinFollowPRScopeStaysWithPerson(t *testing.T) {
+	j := newJoin(t, factory.AutonomyAuto, "write", "proof")
+	j.s.Open()
+	j.s.Delegate.Next(factory.FollowPRStep, factorytest.Round{Result: factorytest.NeedsYou("The failing dependency audit predates this change; it needs a scope decision.")})
+	kept := j.decideOnStops(func(factory.Item) []session.ManagerPress {
+		return []session.ManagerPress{joinDecision(session.ActionWaitGitHub, "", "Keep waiting.")}
+	})
+	it := j.s.Do("a check fails and Follow PR asks what is in scope", func() {
+		j.s.GitHub.SetChecks(1, 1, 0)
+		j.s.Poll()
+	})
+	if turns, _, _ := kept.all(); turns != 0 || !factory.FollowDecision(it) || it.Wait.Who != factory.WaitYou || it.Wait.Action != factory.ActAnswer || it.Question == "" {
+		t.Fatalf("scope question went to %s after %d manager turns\n%s", factorytest.WaitKey(it), turns, j.s.Story())
+	}
+}
+
 // A FOLLOW PR STOP is resumed with instructions, or put back to waiting on
 // GitHub, through `factory_answer`.
 func TestManagerJoinDecisionsOnAFollowPRStop(t *testing.T) {
@@ -808,12 +826,14 @@ func TestManagerJoinDecisionsOnAFollowPRStop(t *testing.T) {
 		t.Run(decision, func(t *testing.T) {
 			j := newJoin(t, factory.AutonomyAuto, "write", "proof")
 			j.s.Open()
-			j.s.Delegate.Next(factory.FollowPRStep, factorytest.Round{Result: factorytest.NeedsYou("The failing dependency audit predates this change; it needs a scope decision.")})
+			// Exhausting the repair limit is a manager decision. A fresh
+			// request for instructions goes directly to the person.
+			j.s.Change(func(it *factory.Item) { it.FollowUp.Attempt = it.FollowUp.Limit })
 			kept := j.decideOnStops(func(factory.Item) []session.ManagerPress {
 				return []session.ManagerPress{joinDecision(session.ActionAccept, "", words), joinDecision(decision, "", words)}
 			})
 			rounds := j.s.Delegate.Rounds(factory.FollowPRStep)
-			it := j.s.Do("a check fails and Follow PR asks what is in scope", func() {
+			it := j.s.Do("another check fails after the last repair attempt", func() {
 				j.s.GitHub.SetChecks(1, 1, 0)
 				j.s.Poll()
 			})
@@ -823,12 +843,12 @@ func TestManagerJoinDecisionsOnAFollowPRStop(t *testing.T) {
 			}
 			ran := j.s.Delegate.Rounds(factory.FollowPRStep) - rounds
 			if decision == session.ActionWaitGitHub {
-				if it.Wait.Who != factory.WaitGitHub || ran != 1 || it.Question != "" || !joinLogged(it, "Main agent: went back to waiting on GitHub") {
+				if it.Wait.Who != factory.WaitGitHub || ran != 0 || it.Question != "" || !joinLogged(it, "Main agent: went back to waiting on GitHub") {
 					t.Fatalf("after wait_github: %s, %d rounds, question %q\n%s", factorytest.WaitKey(it), ran, it.Question, j.s.Story())
 				}
 				return
 			}
-			if ran != 2 || !j.s.Delegate.Heard(factory.FollowPRStep, 0, words) || !joinLogged(it, "Main agent: resumed the pipeline · "+words) {
+			if ran != 1 || !j.s.Delegate.Heard(factory.FollowPRStep, 0, words) || !joinLogged(it, "Main agent: resumed the pipeline · "+words) {
 				t.Fatalf("after resume_pipeline: %d rounds\n%s", ran, j.s.Story())
 			}
 			if it.State != factory.StateShipped || it.PullRequest.HeadSHA != it.HeadCommit {
@@ -872,7 +892,9 @@ func TestManagerJoinRetryPublishOnAFailedPublish(t *testing.T) {
 // own card then works. After two extra rounds the third is refused: the next
 // move is the person's.
 func TestManagerJoinHandToPersonAndTheRoundsLimit(t *testing.T) {
-	j := newJoin(t, factory.AutonomyAuto, "write", "test", "proof")
+	// Manual keeps the failed check open for a decision. Auto records
+	// advisory findings and continues without requesting extra rounds.
+	j := newJoin(t, factory.AutonomyManual, "write", "test", "proof")
 	j.s.Delegate.Always("test", factorytest.Round{Result: joinNotGreen()})
 	const why = "Both failing tests assert the old rounding rule; someone has to say which rule is right."
 	hand := false
@@ -1002,14 +1024,13 @@ func TestManagerJoinTheAuthorityTableInManual(t *testing.T) {
 	if it = j.s.Do("time passes", j.s.Tick); it.Merging != nil || writesOf(j.s, "merge ") != 0 || it.Wait.Action != factory.ActMerge {
 		t.Fatalf("the manager's own merge moved the job: %+v\n%s", it.Merging, j.s.Story())
 	}
-	it = j.s.Do("the person says to merge, and the manager presses Merge", func() {
-		line := j.turn("merge it now").must(session.ManagerPress{Action: session.ActionMerge, Words: "they said to merge it now"})
-		if !strings.Contains(line, "Merge pressed for pull request #7, as the person") {
-			t.Errorf("the tool read back %q", line)
-		}
-	})
+	j.turn("merge it now").refused(session.ManagerPress{Action: session.ActionMerge, Words: "they said to merge it now"}, factory.ManagerMergeRefusal)
+	if it = j.s.Do("time passes", j.s.Tick); it.Merging != nil || writesOf(j.s, "merge ") != 0 {
+		t.Fatal("chat triggered merge")
+	}
+	it = j.s.Do("the person reviews the PR and confirms on the job page", func() { j.s.MustPress(factory.DoMerge) })
 	if it.Wait.Who != factory.WaitDone || writesOf(j.s, "merge ") != 1 {
-		t.Fatalf("the person's word did not merge it: %s\n%s", factorytest.WaitKey(it), j.s.Story())
+		t.Fatalf("the person's confirmation did not merge it: %s\n%s", factorytest.WaitKey(it), j.s.Story())
 	}
 	// A FINISHED JOB takes nothing more, and says so.
 	engine().refused(joinTask(joinTaskWords, false), "This job is finished, so it takes no more tasks.")
@@ -1046,11 +1067,13 @@ func TestManagerJoinTheAuthorityTableInAuto(t *testing.T) {
 	if it = j.s.Do("time passes", j.s.Tick); it.Merging != nil || writesOf(j.s, "merge ") != 0 {
 		t.Fatalf("Auto's manager merged by itself: %+v\n%s", it.Merging, j.s.Story())
 	}
-	it = j.s.Do("the person says to merge, and the manager presses Merge", func() {
-		j.turn("merge it").must(session.ManagerPress{Action: session.ActionMerge, Words: "they said to merge it"})
-	})
+	j.turn("merge it now").refused(session.ManagerPress{Action: session.ActionMerge, Words: "they said to merge it now"}, factory.ManagerMergeRefusal)
+	if it = j.s.Do("time passes", j.s.Tick); it.Merging != nil || writesOf(j.s, "merge ") != 0 {
+		t.Fatal("chat triggered merge")
+	}
+	it = j.s.Do("the person reviews the PR and confirms on the job page", func() { j.s.MustPress(factory.DoMerge) })
 	if it.Wait.Who != factory.WaitDone || writesOf(j.s, "merge ") != 1 {
-		t.Fatalf("the person's word did not merge it: %s\n%s", factorytest.WaitKey(it), j.s.Story())
+		t.Fatalf("the person's confirmation did not merge it: %s\n%s", factorytest.WaitKey(it), j.s.Story())
 	}
 }
 
@@ -1187,7 +1210,6 @@ func TestAPressTheFactoryDidNotTakeReadsAsItsSentence(t *testing.T) {
 		{Action: session.ActionDeclineActs},
 		{Action: session.ActionMarkReady, Words: "ready", Said: "mark it ready"},
 		{Action: session.ActionOfferMerge},
-		{Action: session.ActionMerge, Words: "merge", Said: "merge it"},
 	}
 	for _, c := range []struct {
 		answer *appwire.Error

@@ -7,7 +7,7 @@ package session
 // (tools_floor.go), and on the person's word it does two more things here:
 //
 //   - `press` presses, as the person, ONE action the job's stored offers list
-//     for them now: approve, answer, merge, and the rest of [floorPresses].
+//     for them now: approve, answer, and the rest of [floorPresses].
 //   - `tell` gives the job's main agent one turn of its own conversation with
 //     the person's words, and answers what it said.
 //
@@ -58,12 +58,12 @@ type FloorPress struct {
 	TurnAt time.Time `json:"-"`
 }
 
-// floorPresses is every action a job can offer its person, in the order the
+// floorPresses excludes merge, which requires an explicit review, in the order the
 // schema and the description say them. The names are the offers' own
 // ([factory.Offer]), so the word a row lists is the word to press.
 var floorPresses = []string{
 	factory.DoApprove, factory.DoAnswer, factory.DoRejectPlan, factory.DoAcceptStep,
-	factory.DoActsApprove, factory.DoActsDecline, factory.DoMerge, factory.DoMarkReady,
+	factory.DoActsApprove, factory.DoActsDecline, factory.DoMarkReady,
 	factory.DoRetryPublish, factory.DoResume, factory.DoResumePipeline, factory.DoResumeAuto,
 	factory.DoRerunStep, factory.DoStart, factory.DoTask, factory.DoRaiseBudget,
 	factory.DoSpendAnswer, factory.DoPublishAnyway, factory.DoReapprove,

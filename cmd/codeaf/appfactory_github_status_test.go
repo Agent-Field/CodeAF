@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	forge "github.com/Agent-Field/codeaf/internal/praf/github"
 	"strings"
 	"testing"
 
@@ -36,10 +39,34 @@ func TestFactoryGitHubStatusCarriesTheOrganizationsApp(t *testing.T) {
 func TestFactoryGitHubStatusSharedApp(t *testing.T) {
 	stub := newEditStub(t, api.Me{Mode: api.FactoryTeam})
 	r := newEditWire(t, stub, false, api.FactoryTeam, prToken)
-	stub.other = serveRaw(`{"via":"shared_app","granted_by":"owner","app":{"name":"Field","problem":"install it","manage_url":"https://github.com/apps/field/installations/new"}}`)
+	stub.other = serveRaw(`{"via":"shared_app","granted_by":"owner","can_change_reader":true,"server_publishing":"available","app":{"name":"Field","problem":"install it","manage_url":"https://github.com/apps/field/installations/new"}}`)
 	var got appwire.FactoryGitHubStatus
 	r.must("factory.github_status", appwire.FactoryRef{Factory: r.id}, &got)
-	if got.Via != "shared_app" || got.GrantedBy != "owner" || got.App == nil || got.App.Name != "Field" || got.App.Problem != "install it" || got.App.ManageURL != "https://github.com/apps/field/installations/new" {
+	if !got.CanChangeReader || got.ServerPublishing != "available" || got.Via != "shared_app" || got.GrantedBy != "owner" || got.App == nil || got.App.Name != "Field" || got.App.Problem != "install it" || got.App.ManageURL != "https://github.com/apps/field/installations/new" {
 		t.Fatal("shared App status lost")
+	}
+}
+
+func TestPublishingAccountIsNotTheOrganizationGrant(t *testing.T) {
+	for _, tc := range []struct {
+		token, login string
+		err          error
+		want         string
+	}{
+		{"", "", nil, "missing"}, {"fake", "me", nil, "verified"}, {"fake", "", nil, "denied"},
+		{"fake", "", &forge.APIError{StatusCode: 401}, "expired"},
+		{"fake", "", &forge.APIError{StatusCode: 403}, "denied"},
+		{"fake", "", &forge.APIError{StatusCode: 403, RateLimited: true}, "unavailable"},
+		{"fake", "", errors.New("offline"), "unavailable"},
+	} {
+		got := publishingAccount(context.Background(), tc.token, func(context.Context) (string, error) {
+			if tc.token == "" {
+				t.Fatal("looked up a removed account")
+			}
+			return tc.login, tc.err
+		})
+		if got.State != tc.want || got.Login != tc.login {
+			t.Errorf("got %+v, want %s", got, tc.want)
+		}
 	}
 }

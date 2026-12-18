@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/verification"
 )
 
 // Diff is what a worker reports after its runner moved a job from prev to
@@ -244,6 +245,20 @@ func stepsMoved(prev, cur []factory.Phase) []factory.StageReport {
 		if ph.State != factory.PhaseSkipped && ph.Result != nil && (!seen || !reflect.DeepEqual(old.Result, ph.Result)) {
 			res := *ph.Result
 			res.Edit = nil
+			// The service decides Auto on its own copy. Send the original
+			// unresolved checks, including their receipts, so it can bind
+			// them to that result or leave them unresolved after a mode change.
+			if a := ph.Accepted; a != nil && a.By == factory.AcceptedByAuto && ph.State == factory.PhaseDone {
+				res.Notes = nil
+				for _, note := range ph.Result.Notes {
+					if _, accepted := factory.CutAccepted(note); !accepted {
+						res.Notes = append(res.Notes, note)
+					}
+				}
+				for _, check := range a.Checks {
+					res.Notes = append(res.Notes, verification.FailurePrefix+" "+check.Words)
+				}
+			}
 			step.Result = &res
 		}
 		if len(ph.Rounds) > 0 && (!seen || !reflect.DeepEqual(old.Rounds, ph.Rounds)) {

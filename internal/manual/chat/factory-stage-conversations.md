@@ -208,8 +208,8 @@ round ran for two hours (or an idle Plan could not finish reporting within its t
   codeaf could not make the report;
 - `write ran out of time without reporting · …`
 - `plan did not finish: <what it said> · …` when it reported that it could not;
-- `write did not finish: the checkout has no change from where the run began · …` when write
-  reported done but changed nothing;
+- `write did not finish: the checkout has no change from where the run began · …` when Write
+  reports without a change. You can confirm **Continue with no change** if none is needed.
 - `test is not proven: 1 of 2 claims shown · …` for a step that runs once;
 - `review is not clean after 3 rounds: 1 finding · …` only for a step that loops;
 - `test is not green after 3 rounds: 2 checks it ran were not confirmed to pass · …` when its
@@ -219,6 +219,17 @@ round ran for two hours (or an idle Plan could not finish reporting within its t
 Rounds are named only for a step that loops. `send it back` is offered only when a finished
 step before this one can take the work back; plan, the first step, never offers it. Try again
 runs the step once more with the words you add; stop the job is the job's own Stop.
+
+## what a step could not check here
+
+A Factory step reports through `stage_result`. A note beginning with
+`Not checked here:` describes a limitation that appears on the pull request.
+The note alone does not stop the job. Proof still reports whether it could
+demonstrate each claim.
+
+For a comparison with the pinned base, run the same check in a separate
+clean worktree at that commit. A check in the base worktree is diagnostic.
+A new failure in the job checkout still counts against the step.
 
 ## a step that reports again — the latest report stands, updated, not cut off after reporting
 
@@ -938,6 +949,22 @@ rerun. Missing or unreadable evidence requires a rerun, never an assumed pass.
 A locally checked repair can be pushed while the old remote head is red: fresh CI
 must run on the new commit. Publishing clears old CI evidence; current-head green
 checks, complete PR reads and the final review are still required for readiness.
+
+## Why did Follow PR pause for missing Python test results?
+
+Factory records the exit of a supported Bash check called by a literal path,
+including `.venv/bin/python -m pytest` and absolute paths to a virtual environment.
+Keep the interpreter path simple, without spaces or shell expansions. A filter
+such as `-k` is part of the check. Running another selection or another
+interpreter cannot fill in its missing result. A command that only says
+`completed` has no measured pass, even if the worker or GitHub reports success.
+
+After the current round's correction opportunities, missing local results pause
+Follow PR for a decision. For an older wait, give instructions to obtain fresh
+measurements of the named checks on this checkout. Another round can use the
+job budget and Auto may push fixes after the checks pass. The guard compares measured
+results with the original scope. It never runs a saved command on its own.
+The original report remains in the prior conversation.
 
 ## Corrected checks, Cargo discovery and repeated verification rejections
 

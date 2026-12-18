@@ -55,7 +55,7 @@ var managerPressHow = map[string]string{
 
 // The refusals, said once so the tests and the manual quote the same words.
 const (
-	ManagerMergeRefusal    = "Nothing changed: merging is the person's alone, in Manual and in Auto, and nothing in this turn came from them. They merge with the Merge card on the job page, or by telling you here to merge it."
+	ManagerMergeRefusal    = "Nothing changed: merging is the person's alone, in Manual and in Auto, and chat cannot confirm a merge. Review the pull request and confirm the merge on the job page."
 	ManagerResumeRefusal   = "Nothing changed: only the person can tell Auto to carry on, and nothing in this turn came from them."
 	managerModeRefusal     = "Nothing changed: this job is not in Auto, so %s is the person's, and nothing in this turn came from them. %s"
 	managerAutoStopRefusal = "Nothing changed: Auto stopped here for the person, and nothing in this turn came from them. %s"
@@ -72,13 +72,13 @@ const (
 // read as not Auto ([Automatic]), so an unknown mode never widens what the
 // manager may do.
 func ManagerMay(it Item, act string, said bool) error {
+	if act == ManagerMerge {
+		return errors.New(ManagerMergeRefusal)
+	}
 	if said {
 		return nil
 	}
-	switch act {
-	case ManagerMerge:
-		return errors.New(ManagerMergeRefusal)
-	case ManagerResumeAuto:
+	if act == ManagerResumeAuto {
 		return errors.New(ManagerResumeRefusal)
 	}
 	words, ruled := managerPressWords[act]

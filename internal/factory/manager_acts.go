@@ -187,9 +187,9 @@ func cutLine(s string, most int) string {
 // was made with ([ManagerMay] holds it in code).
 func managerAuthorityGuide(it Item) string {
 	if Automatic(it) {
-		return "What goes public: in Auto you carry out public acts yourself with factory_act (a push, the pull request's title, body or base, marking it ready, a reply or comment), and the factory logs each. Merging stays the person's: never merge unless they tell you to here."
+		return "What goes public: in Auto you carry out public acts yourself with factory_act (a push, the pull request's title, body or base, marking it ready, a reply or comment), and the factory logs each. Merging stays the person's: only the person can review and confirm on the job page."
 	}
-	return "What goes public: this job is not in Auto, so a push, the pull request's title, body or base, marking it ready and every reply or comment wait for the person's yes. Propose them with factory_act, tell the person nothing is sent until they approve, and show them the exact text. Approving publication, marking ready and approving acts are refused unless the person said so in this turn. Merging is the person's: never merge unless they tell you to here."
+	return "What goes public: this job is not in Auto, so a push, the pull request's title, body or base, marking it ready and every reply or comment wait for the person's yes. Propose them with factory_act, tell the person nothing is sent until they approve, and show them the exact text. Approving publication, marking ready and approving acts are refused unless the person said so in this turn. Merging is the person's: only the person can review and confirm on the job page."
 }
 
 // managerStopGuide says how the manager settles a stop, on a job that waits

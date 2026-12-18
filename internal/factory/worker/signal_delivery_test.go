@@ -197,7 +197,7 @@ func TestEverySignalSurvivesALostHeartbeatReply(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				pulled, ok, err := wc.Pull(t.Context())
+				pulled, ok, err := wc.PullQuotedRetry(t.Context())
 				if !ok || err != nil || len(pulled.Signals) != 1 || pulled.Signals[0].Verb != verb {
 					t.Fatalf("lost deferred pull: %+v %t %v", pulled, ok, err)
 				}
@@ -221,6 +221,10 @@ func TestEverySignalSurvivesALostHeartbeatReply(t *testing.T) {
 				if verb == "recheck" {
 					if checks.Load() != 2 {
 						t.Fatalf("recheck executions=%d, want initial check plus one recheck", checks.Load())
+					}
+				} else if verb == "merge" {
+					if writes.Load() != 0 {
+						t.Fatal("an unconfirmed legacy merge reached the forge")
 					}
 				} else if writes.Load() != 1 {
 					t.Fatalf("forge operation attempted %d times", writes.Load())

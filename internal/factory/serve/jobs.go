@@ -1050,7 +1050,7 @@ func (h *Handler) undoJob(w http.ResponseWriter, r *http.Request, it factory.Ite
 			cur.Approval = nil
 			return nil
 		}
-		if m := cur.Merging; m != nil && m.State == factory.MergeAsked && now.Before(m.UndoUntil) && m.By == who {
+		if m := cur.Merging; m != nil && m.State == factory.MergeAsked && now.Before(m.UndoUntil) && m.By == factory.NormalizeHandle(who) {
 			cur.Merging = nil
 			return nil
 		}
@@ -1086,7 +1086,11 @@ func (h *Handler) undoJob(w http.ResponseWriter, r *http.Request, it factory.Ite
 		return errors.New("job is not waiting for Undo")
 	})
 	if err == nil && h.config.Record != nil {
-		_, err = h.config.Record.Append(r.Context(), record.Event{Kind: record.Undone, Job: it.ID, Handle: who})
+		receipt := record.Event{Kind: record.Undone, Job: it.ID, Handle: who}
+		if m := it.Merging; m != nil && m.State == factory.MergeAsked {
+			receipt.Commit, receipt.Detail = m.Commit, "Withdrew merge confirmation for "+m.Target()
+		}
+		_, err = h.config.Record.Append(r.Context(), receipt)
 	}
 	h.finish(w, err)
 }
@@ -1161,8 +1165,7 @@ func (h *Handler) approveAs(w http.ResponseWriter, r *http.Request, it factory.I
 	if h.failed(w, h.config.Store.Update(it.ID, func(cur *factory.Item) error {
 		cur.Approval = a
 		if a.Kind == "proof" {
-			// APPROVING THE PROOF PUBLISHES, and the pull request it opens may
-			// merge on its own only if the pipeline said so at this moment.
+			// Proof approval publishes. Only the merge method can be pinned here.
 			cur.MergePolicy = pinned
 			// The same yes covers the public acts that wait beside the push;
 			// they are carried out once it has landed (acts.go).
@@ -1283,7 +1286,7 @@ func (h *Handler) settleFloor(approvalsOnly bool, held []lease.Lease, pull bool)
 		return
 	}
 	sweep := !approvalsOnly
-	if err := h.settleMerges(sweep, pending); err != nil {
+	if err := h.settleMerges(pending); err != nil {
 		return
 	}
 	// THE STALL WATCHDOG LOOKS AFTER THE SCANS ABOVE, at the floor as they

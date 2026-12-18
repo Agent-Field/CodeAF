@@ -573,6 +573,7 @@ func NameTeamRequests(jobs []Job, names map[string]string) {
 
 // Job is one unit of work on the floor (code: [factory.Item]).
 type Job struct {
+	FirstExecutedAt time.Time `json:"first_executed_at,omitzero"`
 	// QueuePosition is the one-based position in the stored scheduler order
 	// before search and worker-specific admission. It is absent when the
 	// caller cannot see the whole floor or this job is outside that order.
@@ -632,6 +633,13 @@ type Job struct {
 	// at /v1/workers/{lease}/claim-files/{id}. A factory older than it decodes
 	// reports strictly and refuses the whole one that carries them.
 	ClaimFiles bool `json:"claim_files,omitempty"`
+	// Limitations advertises, on worker admission only, that this factory
+	// reads a step result's limitations ([factory.StageResult.Limitations]).
+	// A factory older than it decodes reports strictly and refuses the whole
+	// one that carries them.
+	Limitations bool `json:"limitations,omitempty"`
+	// UnchangedWrite admits a runner's verified Write comparison on a report.
+	UnchangedWrite bool `json:"unchanged_write,omitempty"`
 	// RoundModelCosts advertises, on worker admission only, that this factory
 	// reads a step's round_model_costs in a worker's report
 	// ([factory.Phase.RoundModelCosts]). A factory older than it decodes
@@ -1000,13 +1008,19 @@ type NeedsYou struct {
 	// stuck step's last round did not show, in its order; absent when it
 	// reported none unshown. The question's words name the first few.
 	UnshownClaims []string `json:"unshown_claims,omitempty"`
+	// Pick is, on an out_of_rounds wait, the answer the factory expects to
+	// work: "accept" when another round cannot get further
+	// ([factory.RetryCannotHelp]); absent when a retry may.
+	Pick string `json:"pick,omitempty"`
 }
 
 // NeedsQuestion is the ask on a needs-you kind that is a question.
 // who_can_answer is anyone_with_repo or job_person. answered is set once
 // somebody has answered; an open ask leaves it out.
 type NeedsQuestion struct {
-	ID           string   `json:"id"`
+	ID string `json:"id"`
+	// ReadID matches a prior inbox read mark only. Never use it to answer.
+	ReadID       string   `json:"read_id,omitempty"`
 	Kind         string   `json:"kind"`
 	Text         string   `json:"text,omitempty"`
 	Options      []string `json:"options,omitempty"`
@@ -1568,32 +1582,44 @@ type PR struct {
 	FilesHead  string                `json:"files_head,omitempty"`
 }
 
-// JobMerge is a job's merging: the pipeline's settings pinned when its proof
-// was approved (auto, method), the merge on its way or the last one that
-// failed (run), and, when nothing is on its way, blocked: why Merge would be
-// refused now, "" when it would go through.
+// MergeConfirmation captures only what the person reviewed. The authenticated
+// initiator and confirmation time are assigned by the server.
+type MergeConfirmation struct {
+	Confirmed  bool    `json:"confirmed,omitempty"`
+	Repo       string  `json:"repo,omitempty"`
+	PR         int     `json:"pr,omitempty"`
+	BaseBranch string  `json:"base_branch,omitempty"`
+	Commit     string  `json:"commit"`
+	Expect     *Expect `json:"expect"`
+}
+
+// JobMerge carries a method, current or failed attempt, and blockers.
+// Auto and Rules are kept only for compatibility with historical responses.
 type JobMerge struct {
 	Auto    bool         `json:"auto,omitempty"`
 	Method  string       `json:"method,omitempty"`
 	Run     *JobMergeRun `json:"run,omitempty"`
 	Blocked string       `json:"blocked,omitempty"`
 
-	// Rules are the named merge rules pinned with the policy
-	// ([FeatureMergeRules]); absent when the pipeline names none.
+	// Legacy pipeline rules do not authorize merges.
 	Rules []factory.MergeRule `json:"rules,omitempty"`
 }
 
 // JobMergeRun is [factory.MergeRun] on the wire.
 type JobMergeRun struct {
-	State     string     `json:"state"`
-	By        string     `json:"by,omitempty"`
-	Auto      bool       `json:"auto,omitempty"`
-	Rule      string     `json:"rule,omitempty"`
-	Why       string     `json:"why,omitempty"`
-	Commit    string     `json:"commit,omitempty"`
-	Method    string     `json:"method,omitempty"`
-	At        *time.Time `json:"at,omitempty"`
-	UndoUntil *time.Time `json:"undo_until,omitempty"`
+	Confirmed  bool       `json:"confirmed,omitempty"`
+	Repo       string     `json:"repo,omitempty"`
+	PR         int        `json:"pr,omitempty"`
+	BaseBranch string     `json:"base_branch,omitempty"`
+	State      string     `json:"state"`
+	By         string     `json:"by,omitempty"`
+	Auto       bool       `json:"auto,omitempty"`
+	Rule       string     `json:"rule,omitempty"`
+	Why        string     `json:"why,omitempty"`
+	Commit     string     `json:"commit,omitempty"`
+	Method     string     `json:"method,omitempty"`
+	At         *time.Time `json:"at,omitempty"`
+	UndoUntil  *time.Time `json:"undo_until,omitempty"`
 
 	// RuleName is the named merge rule that let this automatic merge
 	// through ([FeatureMergeRules]); absent for a person's merge and an

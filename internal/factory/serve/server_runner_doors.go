@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -236,7 +237,45 @@ func (h *Handler) jobGitHub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(rec, r.Body, jobAPIRequestCap)
+	if r.Method == http.MethodPut && strings.HasPrefix(rest, "repos/"+repo+"/pulls/") {
+		if call.By != FactoryRunner || !h.prepareJobMerge(r, rest, call) {
+			http.Error(rec, factory.MergeReviewRequired, http.StatusForbidden)
+			return
+		}
+	}
 	h.proxyJobAPI(rec, r, rest, key)
+}
+
+// The only PUT the runner sends for a pull request is a merge. Rebuild its
+// body so GitHub receives exactly the head checked against the lease, even
+// when an input contains duplicate or differently cased JSON keys.
+func (h *Handler) prepareJobMerge(r *http.Request, rest string, call *api.FactoryGitCall) bool {
+	parts := strings.Split(rest, "/")
+	if len(parts) != 6 || parts[5] != "merge" || r.URL.RawQuery != "" {
+		return false
+	}
+	number, err := strconv.Atoi(parts[4])
+	if err != nil || number <= 0 || strconv.Itoa(number) != parts[4] {
+		return false
+	}
+	var body struct {
+		SHA    string `json:"sha"`
+		Method string `json:"merge_method,omitempty"`
+	}
+	data, err := io.ReadAll(r.Body)
+	if err != nil || json.Unmarshal(data, &body) != nil || body.Method != "" && !slices.Contains(factory.MergeMethods, body.Method) {
+		return false
+	}
+	target := factory.MergeRun{By: call.StartedBy, Repo: call.Repo, PR: number, Commit: body.SHA, Method: body.Method}
+	if h.workers.desk.CheckServerMerge(call.Job, target) != nil {
+		return false
+	}
+	payload, _ := json.Marshal(body)
+	r.Body = io.NopCloser(bytes.NewReader(payload))
+	r.ContentLength = int64(len(payload))
+	r.Header.Del("Content-Length")
+	r.Header.Set("Content-Type", "application/json")
+	return true
 }
 
 // proxyJobAPI sends r to GitHub's API at rest with key, the starter's access.

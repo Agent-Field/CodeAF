@@ -84,8 +84,8 @@ func hasMergeablePullRequest(it *factory.Item) {
 // THE AUTHORITY TABLE IS HELD AT THE MANAGER'S DOOR, EVERY CELL, whichever
 // tool asks. Outside Auto, approving publication, marking the pull request
 // ready and approving public acts are pressed only on a turn the person
-// spoke in; in Auto the manager presses them itself; a merge is pressed only
-// on the person's word in every mode. A refused press sends nothing.
+// spoke in; in Auto the manager presses them itself.
+// Chat cannot merge in any mode. A refused press sends nothing.
 func TestTheManagersDoorHoldsTheAuthorityTable(t *testing.T) {
 	st, web, _ := talkLab(t)
 	sent := fakePress(t, nil)
@@ -118,6 +118,10 @@ func TestTheManagersDoorHoldsTheAuthorityTable(t *testing.T) {
 			line, err := door.Press(context.Background(), talk, session.ManagerPress{Action: cell.action, Words: "the person told me to go ahead"})
 			allowed := mode == factory.AutonomyAuto && cell.autoAlone
 			switch {
+			case cell.action == session.ActionMerge:
+				if err == nil || err.Error() != factory.ManagerMergeRefusal || len(*sent) != 0 {
+					t.Fatalf("%s: %v, sent %v", name, err, *sent)
+				}
 			case allowed && (err != nil || len(*sent) != 1 || (*sent)[0].verb != cell.verb || (*sent)[0].job != id):
 				t.Errorf("%s by the manager alone = %q (%v), sent %+v; want %s pressed", name, line, err, *sent, cell.verb)
 			case !allowed && (err == nil || !strings.HasPrefix(err.Error(), "Nothing changed: ") || !strings.Contains(err.Error(), "nothing in this turn came from them") || len(*sent) != 0):
@@ -138,6 +142,12 @@ func TestTheManagersDoorHoldsTheAuthorityTable(t *testing.T) {
 				})
 			}
 			line, err = door.Press(context.Background(), talk, session.ManagerPress{Action: cell.action, Words: "they said yes", Said: "yes, go ahead"})
+			if cell.action == session.ActionMerge {
+				if err == nil || err.Error() != factory.ManagerMergeRefusal || len(*sent) != 0 {
+					t.Fatalf("%s: %v, sent %v", name, err, *sent)
+				}
+				continue
+			}
 			if err != nil || len(*sent) != 1 || (*sent)[0].verb != cell.verb || (*sent)[0].job != id {
 				t.Errorf("%s with the person's words = %q (%v), sent %+v; want %s pressed", name, line, err, *sent, cell.verb)
 			}

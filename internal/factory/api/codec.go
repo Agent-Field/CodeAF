@@ -208,7 +208,8 @@ func FromItem(it factory.Item) Job {
 		factory.MarkPersonStopped(&it)
 	}
 	j := Job{
-		Group: it.Group, Milestone: it.Milestone, Context: mapList(it.Context, fromJobContext),
+		FirstExecutedAt: factory.FirstExecution(it),
+		Group:           it.Group, Milestone: it.Milestone, Context: mapList(it.Context, fromJobContext),
 		FromJob: it.FromJob, SplitFrom: it.SplitFrom, SourceIssue: it.SourceIssue, RunOn: it.RunOn, AgentField: it.AgentField, AgentFieldSteps: it.AgentFieldSteps,
 		WaitsOn: append([]int(nil), it.WaitsOn...), PolicyRun: it.PolicyRun, Blocked: cloneBlocked(it.Blocked),
 		Recovery: it.Recovery, Autonomy: it.Autonomy, AutonomyWhy: factory.AutonomyBlockReason(it), FollowUp: it.FollowUp, Wait: it.Wait, Offers: append([]factory.Offer(nil), it.Offers...), Manual: it.Manual, Effort: it.Effort,
@@ -296,6 +297,23 @@ func FromItem(it factory.Item) Job {
 		}
 	}
 	j.NeedsYou = needsYou(it)
+	if factory.FollowDecision(it) {
+		f := *it.FollowUp
+		f.UnverifiedChecks = factory.FollowMissingChecks(it)
+		f.CanRetryReadiness = factory.CanRetryReadiness(it)
+		if f.UnverifiedChecks > 0 {
+			f.BlockedBy = "verification"
+		}
+		j.FollowUp = &f
+		// A saved wait can still point at a manager or carry the old
+		// full report. Recompute the allowed decisions without writing it.
+		if it.Wait != nil && (it.Wait.Action == factory.ActAnswer || it.Wait.Who == factory.WaitMainAgent) {
+			w := factory.WaitOf(it)
+			w.Since = it.Wait.Since
+			j.Wait = &w
+		}
+		j.Offers = factory.OffersOf(it)
+	}
 	j.SpendingLimit = spendingLimit(it)
 	j.Failure = failureOf(it)
 	j.Ask = jobAsk(it)
@@ -320,7 +338,7 @@ func needsYou(it factory.Item) *NeedsYou {
 		return nil
 	}
 	ny := &NeedsYou{Kind: kind, Since: factory.NeedsSince(it), WhoCanAnswer: factory.WhoCanAnswer(kind)}
-	if it.QKind == factory.QKindSpendStopped || it.QKind == factory.QKindAgentField {
+	if it.QKind == factory.QKindSpendStopped || it.QKind == factory.QKindAgentField || factory.FollowDecision(it) {
 		ny.WhoCanAnswer = factory.WhoJobPerson
 	}
 	if who, path := factory.WaitingApproverPath(it); who != "" && factory.JobPersonOnly(kind) {
@@ -356,9 +374,15 @@ func needsYou(it factory.Item) *NeedsYou {
 	case factory.NeedsOutOfAttempts:
 		ny.BackTo = stuckBackTo(it)
 		ny.UnshownClaims = stuckUnshown(it)
+		if it.Stream != nil && factory.RetryCannotHelp(it, it.Stream.Cur) {
+			ny.Pick = PickAccept
+		}
 	}
 	return ny
 }
+
+// PickAccept is [NeedsYou.Pick] for taking the stuck step as it stands.
+const PickAccept = "accept"
 
 // stuckBackTo is, on a step that stopped short, the finished step before it
 // that could take the work back ([factory.PreviousWork]), "" when there is none:
@@ -416,6 +440,15 @@ func needsQuestion(it factory.Item) *NeedsQuestion {
 	}
 	if a := it.Asking; a != nil {
 		q.Pick, q.Why = a.Pick, a.Why
+	}
+	if factory.FollowDecision(it) && it.FollowUp.HeadSHA != "" && it.Question != "" && it.Question == it.FollowUp.Reason {
+		// Older waits used the report as the question and a key without
+		// the head for inbox marks. The write always uses the bound ID.
+		q.ReadID = questionID(it, "")
+	}
+	if factory.FollowDecision(it) && it.FollowUp.BlockedBy != factory.FollowBlockedCheckAccess {
+		q.Text, q.FromStep = factory.FollowPrompt(it), factory.FollowPRStep
+		q.Pick, q.Why = "", factory.FollowInstructionBlock(it)
 	}
 	return q
 }
@@ -485,10 +518,18 @@ func itQuestionID(id int) string { return fmt.Sprintf("q%d", id) }
 // The key is what the ask is (its kind, words and stage) and when its wait
 // began, so it holds while the question stays open.
 func QuestionID(it factory.Item) string {
+	if factory.FollowDecision(it) {
+		return questionID(it, it.FollowUp.HeadSHA)
+	}
+	return questionID(it, "")
+}
+
+func questionID(it factory.Item, head string) string {
 	asked := struct {
 		Kind, Text, Stage string
+		Head              string `json:",omitempty"`
 		Asked, Since      time.Time
-	}{Kind: it.QKind, Text: it.Question, Since: it.NeedsAt}
+	}{Kind: it.QKind, Text: it.Question, Since: it.NeedsAt, Head: head}
 	if a := it.Asking; a != nil {
 		asked.Stage, asked.Asked = a.Stage, a.At
 		if asked.Text == "" {
@@ -650,10 +691,11 @@ func jobMerge(it factory.Item) *JobMerge {
 	}
 	out := &JobMerge{}
 	if p := it.MergePolicy; p != nil {
-		out.Auto, out.Method, out.Rules = p.Auto, p.Method, p.Rules
+		out.Method = p.Method
 	}
 	if m := it.Merging; m != nil {
-		run := &JobMergeRun{State: m.State, By: m.By, Auto: m.Auto, Rule: m.Rule, RuleName: m.RuleName, Why: m.Why, Commit: m.Commit, Method: m.Method}
+		run := &JobMergeRun{Confirmed: m.Confirmed, Repo: m.Repo, PR: m.PR, BaseBranch: m.BaseBranch,
+			State: m.State, By: m.By, Auto: m.Auto, Rule: m.Rule, RuleName: m.RuleName, Why: m.Why, Commit: m.Commit, Method: m.Method}
 		if !m.At.IsZero() {
 			at := m.At
 			run.At = &at
@@ -688,7 +730,8 @@ func unmerge(m *JobMerge) (*factory.MergePolicy, *factory.MergeRun) {
 	if r == nil {
 		return policy, nil
 	}
-	run := &factory.MergeRun{State: r.State, By: r.By, Auto: r.Auto, Rule: r.Rule, RuleName: r.RuleName, Why: r.Why, Commit: r.Commit, Method: r.Method}
+	run := &factory.MergeRun{Confirmed: r.Confirmed, Repo: r.Repo, PR: r.PR, BaseBranch: r.BaseBranch,
+		State: r.State, By: r.By, Auto: r.Auto, Rule: r.Rule, RuleName: r.RuleName, Why: r.Why, Commit: r.Commit, Method: r.Method}
 	if r.At != nil {
 		run.At = *r.At
 	}
@@ -738,7 +781,7 @@ func ToItem(j Job) factory.Item {
 		Group: j.Group, Milestone: j.Milestone, Context: mapList(j.Context, toJobContext),
 		FromJob: j.FromJob, SplitFrom: j.SplitFrom, SourceIssue: j.SourceIssue, RunOn: j.RunOn, AgentField: j.AgentField, AgentFieldSteps: j.AgentFieldSteps,
 		WaitsOn: append([]int(nil), j.WaitsOn...), PolicyRun: j.PolicyRun, PolicyGroup: d.PolicyGroup, Blocked: cloneBlocked(j.Blocked),
-		Recovery: j.Recovery, Autonomy: j.Autonomy, FollowUp: j.FollowUp, Wait: j.Wait, Offers: append([]factory.Offer(nil), j.Offers...), Manual: j.Manual, Effort: j.Effort,
+		FirstExecutedAt: j.FirstExecutedAt, Recovery: j.Recovery, Autonomy: j.Autonomy, FollowUp: j.FollowUp, Wait: j.Wait, Offers: append([]factory.Offer(nil), j.Offers...), Manual: j.Manual, Effort: j.Effort,
 		Acts:      cloneActs(j.Acts),
 		SetupHeld: j.SetupHeld, StopAfterStep: j.StopAfterStep,
 		Owners: append([]string(nil), j.Owners...),
@@ -1846,7 +1889,9 @@ func acceptedPass(a factory.StepAcceptance) *StepPassed {
 	switch a.By {
 	case factory.AcceptedByOwner:
 		by = factory.PassedByPerson
-	case factory.AcceptedByManager:
+	case factory.AcceptedByManager, factory.AcceptedByAuto:
+		// AUTO PASSES AS THE MANAGER DOES: Auto's plan approval already reads
+		// "passed by the manager", and its acceptance names Auto in Why.
 		by = factory.PassedByManager
 	default:
 		return nil

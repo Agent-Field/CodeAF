@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	forge "github.com/Agent-Field/codeaf/internal/praf/github"
@@ -21,6 +22,13 @@ type merger interface {
 // names. The gate ([factory.MergeGate]) has already passed on fresh facts;
 // this is the forge's own last word, and GitHub refuses a head that moved.
 func (s *Source) mergePull(ctx context.Context, owner, name string, a factory.Action) (forge.Posted, error) {
+	review := a.Item.Merging
+	if err := review.CheckReview(a.Item, a.Commit); err != nil {
+		return forge.Posted{}, err
+	}
+	if review.State != factory.MergeMerging || !strings.EqualFold(owner+"/"+name, review.Repo) || a.BeforeWrite == nil {
+		return forge.Posted{}, errors.New(factory.MergeReviewRequired)
+	}
 	m, ok := s.api.(merger)
 	if !ok {
 		return forge.Posted{}, fmt.Errorf("this github client cannot merge: %w", factory.ErrReadOnly)
@@ -43,10 +51,25 @@ func (s *Source) mergePull(ctx context.Context, owner, name string, a factory.Ac
 		}
 		method = allowed[0]
 	}
-	if a.BeforeWrite != nil {
-		if err := a.BeforeWrite(ctx); err != nil {
-			return forge.Posted{}, err
-		}
+	// Check after method lookup and again after the final network read.
+	// The lease or approval can be withdrawn while GitHub answers.
+	if err := a.BeforeWrite(ctx); err != nil {
+		return forge.Posted{}, err
+	}
+	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	fresh, err := s.api.Pull(readCtx, owner, name, pr.Number)
+	if err != nil {
+		return forge.Posted{}, err
+	}
+	if err := readCtx.Err(); err != nil {
+		return forge.Posted{}, err
+	}
+	if fresh.Number != review.PR || fresh.Base != review.BaseBranch || fresh.HeadSHA != review.Commit || fresh.Draft || pullFollowState(fresh) != factory.PROpen || fresh.Mergeable == nil || !*fresh.Mergeable {
+		return forge.Posted{}, errors.New("the pull request changed. Review it again before merging")
+	}
+	if err := a.BeforeWrite(ctx); err != nil {
+		return forge.Posted{}, err
 	}
 	merged, err := m.MergePullRequest(ctx, owner, name, pr.Number, a.Commit, method)
 	if err != nil {

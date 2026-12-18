@@ -347,11 +347,12 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 		}
 	}
 	handlerConfig := serve.Config{
-		Push:           phonepush.FromEnvironment(),
-		FactoryMeter:   factoryMeter,
-		ServerModelKey: serverModelKey,
-		GitHubToken:    jobWrites.Token,
-		LoopbackTrust:  host.LoopbackTrust,
+		Push:                    phonepush.FromEnvironment(),
+		FactoryMeter:            factoryMeter,
+		ServerModelKey:          serverModelKey,
+		GitHubToken:             jobWrites.Token,
+		LoopbackTrust:           host.LoopbackTrust,
+		OrganizationRunnersOnly: host.OrganizationRunnersOnly,
 
 		ProfileDir:     home.Dir(),
 		ChangeAssignee: jobWrites.Assign,
@@ -414,6 +415,7 @@ func startFactoryService(ctx context.Context, st *store.Store, seam factory.Seam
 	if servedBy == "factory" && mode == api.FactoryTeam {
 		// THE TEAM SERVER NEVER WRITES TO GITHUB, even with a host override.
 		handlerConfig.ChangeAssignee = nil
+		st.AskMainAgent(factory.TeamManagerCanHelp)
 	}
 	// An organization's server mails its invites only when told how to send
 	// mail; without it an invite is a link to copy, and People says so.

@@ -105,6 +105,8 @@ func enrich(e *Event) {
 			e.Verb = "revoked access link"
 		case OperatorClaimed:
 			e.Verb = "claimed factory"
+		case GitHubDisconnected:
+			e.Verb = "disconnected GitHub read access"
 		case GitHubGranted:
 			e.Verb = "granted GitHub read access"
 		case SessionsRevoked:

@@ -296,3 +296,19 @@ func TestNewStageTurnRequiresItsOwnFinalAssessment(t *testing.T) {
 		t.Fatalf("new valid final assessment was invalidated by its own turn: %+v", last)
 	}
 }
+
+// A note that says what was not checked here is also a limitation: a step
+// says what it could not check without making it a claim that stops the job,
+// and the schema, at its byte budget, carries no field for it.
+func TestStageResultReadsLimitationsFromItsNotes(t *testing.T) {
+	r, invalid := parseStageResult(json.RawMessage(`{"done":true,"notes":["keep the header","Not checked here:  frame rate on an\niPhone 12 ","Not checked here: "],"claims":[{"text":"renders","ok":true,"evidence":"shot"}]}`))
+	if invalid != "" {
+		t.Fatal(invalid)
+	}
+	if len(r.Limitations) != 1 || r.Limitations[0] != "frame rate on an iPhone 12" || len(r.Claims) != 1 || len(r.Notes) != 3 {
+		t.Fatalf("result = %+v", r)
+	}
+	if strings.Contains(stageResultSchemaJSON(false, false), "limitations") {
+		t.Fatal("the schema grew a limitations field")
+	}
+}

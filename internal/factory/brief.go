@@ -438,7 +438,7 @@ func briefLabel(name string) string {
 }
 
 func proofFact(st Stage, p Phase) (BriefFact, bool) {
-	if !IsProofStage(st) {
+	if !IsProofStage(st) || len(p.Result.Claims) == 0 {
 		return BriefFact{}, false
 	}
 	shown := 0
@@ -449,7 +449,7 @@ func proofFact(st Stage, p Phase) (BriefFact, bool) {
 	}
 	total := len(p.Result.Claims)
 	return BriefFact{
-		Value: fmt.Sprintf("%d of %d", shown, total), OK: total > 0 && shown == total,
+		Value: fmt.Sprintf("%d of %d", shown, total), OK: shown == total,
 		Evidence: BriefEvidence{Kind: briefEvidenceClaims},
 	}, true
 }

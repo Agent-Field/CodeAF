@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/jobctx"
+	"github.com/Agent-Field/codeaf/internal/factory/lease"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/stated"
 )
@@ -55,6 +57,14 @@ func (h *Handler) watchHandoff(it factory.Item, now time.Time) bool {
 	due := factory.HandoffDue(it)
 	late := !due.IsZero() && !now.Before(due)
 	switch {
+	case hd.Turns == 0 && h.config.Stopped == nil && h.config.Mode == api.FactoryTeam && h.workers != nil && h.workers.desk != nil && factory.TeamManagerCanHelp(it):
+		if hd.Rounds[factory.ManagerStopStep(it)] > 0 {
+			return h.endHandoff(it.ID, hd, "The verification step still reports findings after a revision. Inspect the failing checks before deciding whether to try again.", true, now)
+		}
+		if late || lease.NewDoors(h.workers.desk).ManageVerification(it.ID, hd) != nil {
+			return h.endHandoff(it.ID, hd, "I couldn't safely send this step back. Check the latest results and job permissions.", true, now)
+		}
+		return true
 	case hd.Turns == 0 && h.config.Stopped == nil:
 		return h.endHandoff(it.ID, hd, factory.HandoffNotAsked, false, now)
 	case hd.Turns == 0 && !busy:

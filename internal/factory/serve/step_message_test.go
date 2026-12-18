@@ -28,8 +28,9 @@ func TestStepMessageReachesTheHoldingRunnerAndSettles(t *testing.T) {
 	}
 	path := fmt.Sprintf("/v1/jobs/%d", one.ID)
 	f.request(t, "POST", path+"/step_message", "", api.StepMessageSend{Step: "review", Text: "look at the loader"}, 409, nil)
+	f.request(t, "POST", path+"/step_message", "", api.StepMessageSend{Step: "write", Round: 2, Text: "different attempt"}, 409, nil)
 	var sent api.StepMessageSent
-	f.request(t, "POST", path+"/step_message", "", api.StepMessageSend{Step: "write", Text: "use the new loader"}, 200, &sent)
+	f.request(t, "POST", path+"/step_message", "", api.StepMessageSend{Step: "write", Round: 1, Text: "use the new loader"}, 200, &sent)
 	if sent.ID == "" || sent.Step != "write" {
 		t.Fatalf("sent: %+v", sent)
 	}
@@ -41,7 +42,7 @@ func TestStepMessageReachesTheHoldingRunnerAndSettles(t *testing.T) {
 	}
 	endpoint := "/v1/workers/leases/" + p.Lease.ID
 	f.request(t, "POST", endpoint+"/heartbeat", first.Credential, nil, 200, &hb)
-	if len(hb.Signals) != 1 || hb.Signals[0].Verb != lease.SignalStepMessage || hb.Signals[0].ID != sent.ID || hb.Signals[0].Step != "write" || hb.Signals[0].Words != "use the new loader" {
+	if len(hb.Signals) != 1 || hb.Signals[0].Verb != lease.SignalStepMessage || hb.Signals[0].ID != sent.ID || hb.Signals[0].Round != 1 || hb.Signals[0].Step != "write" || hb.Signals[0].Words != "use the new loader" {
 		t.Fatalf("step message signal: %+v", hb.Signals)
 	}
 

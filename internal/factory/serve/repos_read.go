@@ -118,6 +118,10 @@ func (h *Handler) reposCredential(ctx context.Context) (string, error) {
 // readRepos keeps the existing identity check in front of every stored read.
 // A missing connection cannot inherit the previous account's repositories.
 func (h *Handler) readRepos(ctx context.Context, refresh bool) ([]string, []factory.RepoInfo, time.Time, error) {
+	return h.readRepoList(ctx, refresh, false)
+}
+
+func (h *Handler) readRepoList(ctx context.Context, refresh, watchedOnly bool) ([]string, []factory.RepoInfo, time.Time, error) {
 	if h.config.Store == nil || h.seam.GitHub == nil {
 		watched, repos, err := h.seam.Repos(ctx)
 		return watched, repos, time.Time{}, err
@@ -148,7 +152,7 @@ func (h *Handler) readRepos(ctx context.Context, refresh bool) ([]string, []fact
 		known := saved.Identity == identity && saved.Credential == key && !saved.ReadAt.IsZero()
 		now := h.clock()
 		sinceStart := now.Sub(h.reposRead.tried)
-		if h.reposRead.walk == nil && !h.reposRead.closed && finished == nil {
+		if !watchedOnly && h.reposRead.walk == nil && !h.reposRead.closed && finished == nil {
 			if refresh {
 				// A CHANGED CONNECTION IS NOT A REPEAT OPEN. The cooldown protects GitHub
 				// from one connection's picker opening again and again; a different
@@ -176,10 +180,15 @@ func (h *Handler) readRepos(ctx context.Context, refresh bool) ([]string, []fact
 		if finished != nil {
 			readErr = finished.err
 		}
-		if known && (!refresh || walk == nil || finished != nil) {
+		// Inventory never waits for discovery. Keep the same sign-in checks,
+		// and only attach metadata from this credential and identity.
+		if watchedOnly || (known && (!refresh || walk == nil || finished != nil)) {
 			watched, err := h.config.Store.Repos()
 			if err == nil && reposSignInRefused(readErr) {
 				err = readErr
+			}
+			if !known {
+				return watched, nil, time.Time{}, err
 			}
 			return watched, saved.Repos, saved.ReadAt, err
 		}

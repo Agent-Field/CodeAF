@@ -520,6 +520,40 @@ func (d *Doors) Answer(id int, yes bool, words string) error {
 	})
 }
 
+// DecideFollow starts a new maintenance or readiness round only for the exact
+// question a person answered. A worker that still owns the previous
+// round must release it before the new round can be queued.
+func (d *Doors) DecideFollow(id, revision int, words string, retryReadiness bool, may func(factory.Item) error) (factory.Item, error) {
+	var before factory.Item
+	err := d.updateAt(id, &revision, false, func(doc *document, held *Lease, it *factory.Item, now time.Time) (bool, error) {
+		if held != nil {
+			return false, run.StepControlRefusal("Follow PR is still saving its results. Refresh the job before sending instructions.")
+		}
+		if why := factory.FollowInstructionBlock(*it); why != "" {
+			return false, run.StepControlRefusal(why)
+		}
+		if err := may(*it); err != nil {
+			return false, err
+		}
+		if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+			return false, err
+		}
+		var err error
+		before, err = copyItem(*it)
+		if err != nil {
+			return false, err
+		}
+		if retryReadiness {
+			if words != "" || !factory.RetryReadiness(it, now) {
+				return false, run.StepControlRefusal("A readiness review is no longer available for this draft.")
+			}
+			return false, nil
+		}
+		return answerLocked(doc, nil, id, it, true, words, now)
+	})
+	return before, err
+}
+
 // answerLocked is the answer's write, under the desk's lock and the item's:
 // a job no worker holds is answered on the document, and a held job has its
 // question taken down and hears the answer through its lease.
@@ -695,16 +729,15 @@ func (d *Doors) Merge(id int, m factory.MergeRun) error {
 		if err := run.CheckWriteAccess(*it, "merge"); err != nil {
 			return false, err
 		}
-		if it.State != factory.StateShipped {
-			return false, fmt.Errorf("%s has not opened its pull request", it.Ref())
+		if it.Merging == nil || *it.Merging != m || m.State != factory.MergeAsked || now.Before(m.UndoUntil) {
+			return false, factory.MergeRefusal(factory.MergeReviewRequired)
+		}
+		if err := m.Recheck(*it, m.Commit); err != nil {
+			return false, err
 		}
 		m.State = factory.MergeQueued
 		m.UndoUntil = time.Time{}
-		if m.At.IsZero() {
-			m.At = now
-		}
-		cp := m
-		it.Merging = &cp
+		it.Merging = &m
 		if held == nil {
 			it.State = factory.StateQueued
 		}

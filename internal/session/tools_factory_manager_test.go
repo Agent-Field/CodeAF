@@ -221,7 +221,7 @@ func TestFactoryAnswerPressesTheDecisionsOnAStop(t *testing.T) {
 	// THE DESCRIPTION SAYS WHAT IS HELD IN CODE, for a job whose brief was
 	// written before it.
 	for _, want := range []string{
-		"merge is pressed only on a turn where the person told you to merge, in Manual and in Auto",
+		"Chat cannot authorize merging in Manual or Auto",
 		"In Manual, approve, mark_ready and approve_acts are pressed only on a turn where the person said so in their own words; in Auto you may press them yourself",
 		"the stop goes to the person with one plain sentence of why, and it is always allowed",
 		"when a step ran out of rounds", "when a step failed or its results were not saved", "when Follow PR stopped (its limit, a scope question, a conflict, a reviewer asking for changes)",

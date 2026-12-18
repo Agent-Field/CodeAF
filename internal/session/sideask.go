@@ -147,7 +147,7 @@ func (a *Agent) sideAsk(ctx context.Context, question string, onText func(string
 	}
 	ctx = provider.WithReasoningEffort(ctx, provider.EffortLow)
 	if onText != nil {
-		ctx = provider.WithRequiredReasoningEffort(ctx, provider.EffortOff)
+		ctx = answerOnlyContext(ctx)
 	}
 	response, answered, err := a.completeWithNamedModel(ctx, purposeSideAsk,
 		[]ai.Message{textMessage("system", sideAskSystem), textMessage("user", ask)}, model)

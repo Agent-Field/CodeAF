@@ -65,10 +65,26 @@ func (h *Handler) signedInOperator(r *http.Request) string {
 }
 
 func (h *Handler) keepReadGrant(r *http.Request, grant factorygithub.ReadGrant) error {
+	return h.replaceReadGrant(r, grant, accessSession{})
+}
+
+func (h *Handler) replaceReadGrant(r *http.Request, grant factorygithub.ReadGrant, verified accessSession) error {
 	h.sessions.mu.Lock()
 	defer h.sessions.mu.Unlock()
 	for {
-		wait, err := factorygithub.ReplaceReadGrant(factorygithub.GrantPath(h.config.TokensPath), grant, h.preserveReader)
+		// Verification happens outside the locks. Check both the session
+		// and the outgoing reader at replacement, including for disconnect.
+		preserve := func(previous factorygithub.ReadGrant) (<-chan struct{}, error) {
+			if verified.id != "" {
+				key := sessionHash(sessionCredential(r))
+				s := h.sessions.ids[key]
+				if s.id != verified.id || s.githubToken != verified.githubToken || !h.sessionUsable(s) || h.sessions.refreshing[key] != nil || !h.canChangeReader(s, previous) {
+					return nil, errors.New("GitHub sign-in or repository access changed. Check again.")
+				}
+			}
+			return h.preserveReader(previous)
+		}
+		wait, err := factorygithub.ReplaceReadGrant(factorygithub.GrantPath(h.config.TokensPath), grant, preserve)
 		if err != nil {
 			return err
 		}
@@ -83,6 +99,9 @@ func (h *Handler) keepReadGrant(r *http.Request, grant factorygithub.ReadGrant) 
 		if err := h.saveSessions(); err != nil {
 			return err
 		}
+	}
+	if grant.Disconnected {
+		return h.operatorEvent(r, record.GitHubDisconnected, "GitHub", "Disconnected organization repository access")
 	}
 	return h.recordReadGrant(r)
 }

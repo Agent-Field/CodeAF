@@ -160,8 +160,8 @@ var factoryFloorDescription = "Read the whole factory, act on one job when the p
 	"Every answer but item and repos says the factory's counts by state on its first line, so a how-many question is answered by one read. " +
 	"start takes one job by the number in its ref and starts it as the job page's Start does. priority is p0 (urgent), p1 (high), p2 (medium) or p3 (low), set on item. " +
 	"press (with item) presses, as the person, one action the job's row says it accepts from them: " + floorPressList + ". With answer, words are the person's answer, and choice is one of the choices when the item lists them (a question with listed choices takes only a choice; send_back also takes words saying why). With reject_plan, acts_decline, task, resume_pipeline, resume_auto and approve, words are what the person said to do or why. With raise_budget, budget is the new budget in USD the person named. " +
-	"A press is refused unless the person's own message in this turn asked for it; never press on your own judgment, and merge only when they say to merge. An action the job does not accept now is refused with what it does accept: tell the person that. Before acts_approve, show the person exactly what would be posted or changed (ask item). " + floorPressElsewhere + " " +
-	"tell (with item) passes the person's words to that job's main agent, gives it one turn of its own conversation, and answers what it said, for you to relay. Use it only when the person asks in this turn; the turn is charged to the job's budget and is stopped after " + strconv.Itoa(int(FloorTellWait/time.Minute)) + " minutes. That turn is the factory's, not the person speaking in the job's conversation: outside Auto the job's main agent cannot push, approve, mark the pull request ready or approve public acts on it, and it never merges on it. Never promise that it will; press those here when the person asks and the job accepts them. " +
+	"A press is refused unless the person's own message in this turn asked for it; never press on your own judgment, and merging always requires review and confirmation on the job page. An action the job does not accept now is refused with what it does accept: tell the person that. Before acts_approve, show the person exactly what would be posted or changed (ask item). " + floorPressElsewhere + " " +
+	"tell (with item) passes the person's words to that job's main agent, gives it one turn of its own conversation, and answers what it said, for you to relay. Use it only when the person asks in this turn; the turn is charged to the job's budget and is stopped after " + strconv.Itoa(int(FloorTellWait/time.Minute)) + " minutes. That turn is the factory's, not the person speaking in the job's conversation: outside Auto the job's main agent cannot push, approve, mark the pull request ready or approve public acts on it, and it never merges on it. Never promise a merge. Direct the person to review and confirm it on the job page. " +
 	"item, mark and unmark take items by the number in their ref (#4 is 4). Only a new item can be selected; selections stay until the person runs or unselects them. The fields are named mark and unmark; the person calls them select and unselect. " +
 	"A message may start with blocks the app writes: <afi-now> is the app's present state as of when it was sent (\"Waiting on you\" there is the person) and <app-places> says where things are in the app; read here for what they do not say. " +
 	"Name items by their ref in everything you say."
@@ -274,6 +274,9 @@ func (a *Agent) factoryFloorCall(ctx context.Context, args json.RawMessage) (str
 	}
 	if (press != "" || tell != "") && parsed.Item <= 0 {
 		return rejectToolArguments(ctx, "Invalid arguments: press and tell need item, the number in the job's ref."), true, nil
+	}
+	if press == factory.DoMerge {
+		return factory.ManagerMergeRefusal, true, nil
 	}
 	if press != "" && !slices.Contains(floorPresses, press) {
 		return rejectToolArguments(ctx, "Invalid arguments: press is one of "+strings.Join(floorPresses, ", ")+"."), true, nil

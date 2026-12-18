@@ -45,7 +45,8 @@ func (c *client) MergePullRequest(ctx context.Context, owner, repo string, numbe
 	if err != nil {
 		return Merged{}, err
 	}
-	data, err := c.request(ctx, http.MethodPut, c.repoURL(owner, repo, "/pulls/"+strconv.Itoa(number)+"/merge"), headers, payload, 60*time.Second)
+	// A repository move must not silently redirect the reviewed write.
+	data, err := c.request(context.WithValue(ctx, noIssueRedirect{}, true), http.MethodPut, c.repoURL(owner, repo, "/pulls/"+strconv.Itoa(number)+"/merge"), headers, payload, 60*time.Second)
 	if err != nil {
 		var apiErr *APIError
 		if errors.As(err, &apiErr) {

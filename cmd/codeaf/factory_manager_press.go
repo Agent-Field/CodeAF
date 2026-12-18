@@ -17,27 +17,10 @@ import (
 
 // ── THE MANAGER PRESSES WHAT THE JOB PAGE OFFERS, AS THE PERSON ────────────
 //
-// On the 2026-11-06 live audit the job page asked "Merge pull request #161?"
-// and the person told the job's manager "approve it"; the manager could not
-// see the card and had no verb to press it. factory_status now carries the
-// decision ([factory.StatusForManager]), and `factory_answer` with
-// action=merge or action=mark_ready presses it here.
-//
-// THE PRESS IS THE JOB PAGE'S OWN: the same POST the desk's Merge and Mark
-// ready buttons send to this machine's factory ([appBackend.FactoryJobMerge],
-// [appBackend.FactoryJobPRReady]), with the same credential, so the factory
-// checks the same ownership, the same merge gate and the same GitHub sign-in.
-// The manager gains nothing the person does not have. A merge pressed here
-// waits out the same Undo window.
-//
-// ONLY THE APP HAS THAT DOOR. A terminal chat or a window over --host has no
-// signed-in factory connection to send it through, and is told so in words.
-//
-// EVERY PRESS GOES THROUGH [seamRunDoor.Press], which holds the owner's
-// authority table of 2026-11-17 before anything is sent: a merge only on the
-// person's word, and outside Auto an approval only on it too. The public
-// acts, the open task and the decisions on a stop are in
-// factory_manager_acts.go.
+// A job manager may offer a pull request review. Only the person can
+// confirm a merge on the job page. Every tool checks the
+// authority table before it sends a public decision.
+// Public acts, open tasks and decisions on a stop live in factory_manager_acts.go.
 
 // localJobPress posts one job verb to this machine's factory as the person.
 type localJobPress func(ctx context.Context, job int, verb string, body any) error
@@ -113,7 +96,7 @@ func (d seamRunDoor) Press(ctx context.Context, conversation string, p session.M
 		return pressAutoResume(ctx, press, it, p.Said)
 	case session.ActionOfferMerge:
 		return pressOfferMerge(ctx, press, it)
-	case session.ActionMerge, session.ActionMarkReady, session.ActionApprove:
+	case session.ActionMarkReady, session.ActionApprove:
 		return pressPRDecisionBy(ctx, press, it, p.Action, strings.TrimSpace(p.Said) != "", reread)
 	case session.ActionAct:
 		return pressActs(ctx, press, it, p.Acts, p.Words, reread)
@@ -291,20 +274,15 @@ func pressPRDecisionBy(ctx context.Context, press *localJobPress, it factory.Ite
 		}
 		return line, nil
 	}
-	return fmt.Sprintf("Merge pressed for pull request #%d, as the person. It waits out its Undo window (%s) on the job page, then the factory checks the gate again and merges the approved commit. This confirms the press, not the merge; read factory_status for the outcome.", pr.Number, factory.MergeUndo), nil
+	return "", errors.New(factory.ManagerMergeRefusal)
 }
 
 // sendPRDecision is the press itself, for every caller that makes it (the
 // job's manager above, the factory's own manager in
 // factory_foreman_press.go): the decision checked against the job as saved,
 // then the one verb with the body its handler expects. An approval names the
-// job's head commit and a merge the pull request's head, so each acts on what
-// was read.
+// job's head commit. Chat cannot confirm any merge.
 func sendPRDecision(ctx context.Context, press *localJobPress, it factory.Item, action string) error {
-	pr := it.PullRequest
-	if pr == nil {
-		pr = &factory.PullRequest{}
-	}
 	switch action {
 	case session.ActionMarkReady:
 		if !factory.OffersMarkReady(it) {
@@ -320,9 +298,7 @@ func sendPRDecision(ctx context.Context, press *localJobPress, it factory.Item, 
 			return errors.New(personOnlyApproval)
 		}
 	case session.ActionMerge:
-		if v := factory.MergeOffered(it); !v.OK {
-			return errors.New("Nothing changed: merge is not offered: " + v.Why)
-		}
+		return errors.New(factory.ManagerMergeRefusal)
 	default:
 		return errors.New("Nothing changed: unknown action")
 	}
@@ -335,11 +311,6 @@ func sendPRDecision(ctx context.Context, press *localJobPress, it factory.Item, 
 		err = (*press)(ctx, it.ID, "pr-ready", guardBody{})
 	case session.ActionApprove:
 		err = (*press)(ctx, it.ID, factoryVerbApprove, api.Approve{Commit: it.HeadCommit})
-	default:
-		err = (*press)(ctx, it.ID, factoryVerbMerge, struct {
-			Commit string      `json:"commit,omitempty"`
-			Expect *api.Expect `json:"expect,omitempty"`
-		}{Commit: pr.HeadSHA})
 	}
 	if err != nil {
 		return pressRefused(err)

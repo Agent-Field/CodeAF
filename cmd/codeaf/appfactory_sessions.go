@@ -46,6 +46,11 @@ func (h *appFactoryHub) forgetKeptLocked(id string) {
 	if id == appLocalID {
 		return
 	}
+	if active := h.registeredRunner; active != nil && active.factory == id {
+		active.cancel()
+	}
+	// Revocation invalidates the key even if the local disk is unavailable.
+	_ = h.saveFallbackLocked(id, "")
 	h.queueLocked(appwire.FactorySessionChange{Factory: id, Removed: true, Device: h.devices[id]})
 }
 
@@ -192,6 +197,13 @@ func (b *appBackend) FactorySessionRestore(ctx context.Context, p appwire.Factor
 			trace.Secret(s.token)
 			if h.tokenLocked(row.ID) == "" {
 				h.sessions[row.ID] = s
+				if row.Fallback != "" {
+					guard.Go("app/restore personal runner", func() {
+						verify, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+						defer cancel()
+						_, _ = b.FactoryMe(verify, row.ID)
+					})
+				}
 			}
 		}
 		return appwire.FactorySessionRestored{Kept: true}, nil

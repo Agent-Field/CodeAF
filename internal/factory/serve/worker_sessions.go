@@ -86,6 +86,10 @@ func (h *Handler) runnerSessionCredential(r *http.Request) (accessSession, bool)
 }
 
 func (h *Handler) runnerSession(w http.ResponseWriter, r *http.Request) {
+	if h.mode() == api.FactoryTeam && h.config.OrganizationRunnersOnly {
+		h.fail(w, http.StatusForbidden, "this organization only allows organization runners")
+		return
+	}
 	session, ok := h.credential(r)
 	if !ok {
 		h.fail(w, http.StatusUnauthorized, "a live person session is required")

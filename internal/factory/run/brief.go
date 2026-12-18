@@ -2,6 +2,8 @@ package run
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -49,30 +51,53 @@ func stageRole(job Job) string {
 
 // stageChecks is how a step that verifies runs its checks: each required
 // command on its own so its exit is a receipt, what to do with a failure the
-// base already had, and the failures the owner accepted. "" for a step that
+// base already had, and the failures already accepted. "" for a step that
 // does not verify.
 func stageChecks(job Job) string {
 	if !checksVerification(job.Stage) || stageLabel(job.Stage) == "" {
 		return ""
 	}
-	line := "Run checks required by the repository and relevant to this change. Run each required command on its own in the foreground in the job checkout to capture its exit; avoid pipes, background jobs and wrappers. Do not change unrelated code to make a check pass."
-	if base := testBaselineCommit(job); base != "" {
+	line := "Run required repository checks. Run each required command on its own in the foreground in the job checkout to capture its exit. Avoid pipes, background jobs and wrappers. Do not change unrelated code to make a check pass."
+	if base := testBaselineCommit(job); base != "" && !goModule(job.Dir) {
+		line += "\n\n" + fmt.Sprintf(briefBaseCompare, base)
+	} else if base != "" {
 		line += "\n\nFor Go tests, run go test -json -count=1 with the relevant package and test arguments. If an assertion fails, run that same command from the same repository-relative directory in a separate clean detached worktree at the pinned base commit " + base + ". Use direct commands, with at most a leading cd. Avoid environment assignments, redirects and pipes. Report any verified base failures separately, keep their failing exit visible, and leave any new or unverified failure unresolved. If you cannot make that comparison, report the failing check as it is and do not work around it: when your round ends the factory runs each failing Go test on the base commit itself, and a failure that is already there does not count against you."
 	} else {
-		line += " Report base failures separately and leave them unresolved unless the owner accepted it below."
+		line += " Report each measured base failure separately and leave it unresolved unless the owner accepted it or Auto did on an earlier step."
 	}
 	if factory.IsCIRepairStage(job.Stage) {
 		line += " Never ask to waive a failing check; report it blocked."
 	} else {
 		line += " Never ask to waive a failing check; report done false."
 	}
-	if accepted := factory.AcceptedFailures(job.Item); len(accepted) > 0 {
+	var accepted []string
+	for _, step := range factory.AcceptedSteps(job.Item) {
+		for _, what := range step.What {
+			accepted = append(accepted, factory.AcceptedByWords(step.By)+": "+what)
+		}
+	}
+	if len(accepted) > 0 {
 		if len(accepted) > acceptedBriefMost {
 			accepted = append(accepted[:acceptedBriefMost:acceptedBriefMost], fmt.Sprintf("and %d more", len(accepted)-acceptedBriefMost))
 		}
-		line += "\n\nThe owner accepted these as they stand on an earlier step. They are not yours to fix, they do not count against this step, and you do not need to run them again. An accepted failure is not a claim for this step to make and never a policy row: leave it out of your claims, and the factory carries it as accepted:\n- " + strings.Join(accepted, "\n- ")
+		line += "\n\nThese failures were accepted on earlier steps. They are not yours to fix, they do not count against this step, and you do not need to run them again. An accepted failure is not a claim for this step to make and never a policy row: leave it out of your claims, and the factory carries it as accepted:\n- " + strings.Join(accepted, "\n- ")
 	}
 	return line
+}
+
+// briefBaseCompare is the base comparison for a repository that is not a Go
+// module. Until 2026-12-16 every repository was told how to run Go tests, and
+// a Python job's steps compared by stashing or copying the checkout (job 36).
+const briefBaseCompare = "If a check fails, run the same command from the same repository-relative directory in a separate clean worktree at the pinned base commit %s, made as the scratch paragraph says. A failure that also happens there is the base's: report it once as a base failure, with both exits, and it does not count against this step; leave any new or unverified failure unresolved, and do not work around it. When a failure is already listed as the base's in the notes, do not prove it again."
+
+// goModule says the job's checkout is a Go module, the one language whose
+// failing tests the factory compares with the base itself.
+func goModule(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, "go.mod"))
+	return err == nil
 }
 
 func testBaselineCommit(job Job) string {

@@ -122,6 +122,25 @@ func HoldQueued(it *factory.Item, now time.Time) error {
 	return nil
 }
 
+// roundAnswerRefusal rechecks the answer on the job being updated. An
+// earlier offer to a manager cannot authorize a different step's decision.
+func roundAnswerRefusal(it factory.Item, yes bool, words string) error {
+	if it.QKind != factory.QKindOutOfAttempts {
+		return nil
+	}
+	switch factory.OutOfAttemptsChoice(yes, words) {
+	case factory.ChoiceAccept:
+		if factory.AcceptedByOf(words) == factory.AcceptedByManager {
+			return factory.ManagerDecides(it, factory.DecideAccept)
+		}
+	case factory.ChoiceTryOnceMore:
+		if s := it.Stream; s != nil && s.Cur >= 0 && s.Cur < len(s.Phases) {
+			return unchangedFollowRefusal(it, s.Phases[s.Cur])
+		}
+	}
+	return nil
+}
+
 // AnswerHeld takes the question down from a job a worker holds: the worker's
 // runner hears the answer through the lease and logs it. An approve step is
 // passed (yes) or sent back to wait (no) here, because only a person's door
@@ -134,7 +153,7 @@ func AnswerHeld(it *factory.Item, yes bool, now time.Time, words ...string) erro
 	if len(words) > 0 {
 		answerWords = words[0]
 	}
-	if err := followAnswerRefusal(*it, yes, answerWords); err != nil {
+	if err := roundAnswerRefusal(*it, yes, answerWords); err != nil {
 		return err
 	}
 	if it.State != factory.StateNeedsYou || strings.TrimSpace(it.Question) == "" {
@@ -157,6 +176,9 @@ func AnswerHeld(it *factory.Item, yes bool, now time.Time, words ...string) erro
 	answer := ""
 	if len(words) > 0 {
 		answer = words[0]
+	}
+	if qkind == factory.QKindOutOfAttempts && factory.OutOfAttemptsChoice(yes, answer) == factory.ChoiceAccept && !factory.OffersAccept(*it) {
+		return AcceptRefusal()
 	}
 	grantAdditionalRound(it, yes, answer)
 	it.State = factory.StateRunning
@@ -239,7 +261,7 @@ func AnswerUnheld(it *factory.Item, yes bool, words string, now time.Time) error
 	if err := factory.CheckPersonStop(*it); err != nil {
 		return err
 	}
-	if err := followAnswerRefusal(*it, yes, words); err != nil {
+	if err := roundAnswerRefusal(*it, yes, words); err != nil {
 		return err
 	}
 	if it.QKind == "cap" && factory.IsContinue(yes, words) {
@@ -423,13 +445,20 @@ func KeepAnswer(it *factory.Item, yes bool, words string, now time.Time) error {
 		return fmt.Errorf("%s is not waiting on you", it.Ref())
 	}
 	follow, question := followAsks(*it), it.Asking.Question
+	if follow {
+		if why := factory.FollowInstructionBlock(*it); why != "" {
+			return StepControlRefusal(why)
+		}
+		if strings.TrimSpace(words) == "" {
+			return StepControlRefusal("Give Follow PR instructions for the next round.")
+		}
+	}
 	word := answeredWord(loopAnswer{yes: yes, words: strings.TrimSpace(words)})
 	if err := keepStored(it, word, now); err != nil {
 		return err
 	}
 	if follow {
-		answerFollow(it, question, word, now)
-		return nil
+		return answerFollow(it, question, word, now)
 	}
 	if it.State == factory.StateRunning && !storedPaused(*it) {
 		it.State = factory.StateQueued
@@ -456,7 +485,7 @@ func followAsks(it factory.Item) bool {
 // question and the answer as what the person asked for. An answer is the
 // person's word for one more round, so a repair count already at its limit
 // gives this one.
-func answerFollow(it *factory.Item, question, answer string, now time.Time) {
+func answerFollow(it *factory.Item, question, answer string, now time.Time) error {
 	f := *it.FollowUp
 	f.State, f.BlockedBy, f.EventKey = "watching", "", ""
 	if f.Limit > 0 && f.Attempt >= f.Limit {
@@ -466,7 +495,10 @@ func answerFollow(it *factory.Item, question, answer string, now time.Time) {
 	it.FollowUp = &f
 	it.Question, it.QKind = "", ""
 	it.State = factory.StateShipped
-	factory.QueueCIFollowUp(it, now)
+	if !factory.QueueCIFollowUp(it, now) || it.State != factory.StateQueued {
+		return StepControlRefusal("Follow PR could not start another round. Refresh the job and check its current status.")
+	}
+	return nil
 }
 
 // DeclineAskFirst is a no to a job that asked before it starts.

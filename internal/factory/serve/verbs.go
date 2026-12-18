@@ -370,7 +370,21 @@ func (h *Handler) answer(w http.ResponseWriter, r *http.Request, it factory.Item
 	} else if h.questionCollision(w, r, it, body.QuestionID, body.Expect) {
 		return
 	}
+	// An unknown opaque ID is stale even when there has never been an
+	// earlier answer. A job's short legacy ID cannot authorize a paid round.
+	if id := body.QuestionID; id != "" && !api.IsJobQuestionID(it, id) && id != api.QuestionID(it) {
+		h.moved(w, r, it, h.withVersion(api.FromItem(it)), "answer")
+		return
+	}
 	if !h.fresh(w, r, it, verb, body.Expect) {
+		return
+	}
+	if factory.FollowDecision(it) {
+		if body.Choice != "" || (body.Yes != nil && !*body.Yes) {
+			h.fail(w, http.StatusUnprocessableEntity, "Follow PR needs instructions in words")
+			return
+		}
+		h.decideFollow(w, r, it, body.QuestionID, strings.TrimSpace(body.Words), body.Expect, false)
 		return
 	}
 	yes, words, ok := h.applyChoice(w, body.Yes, body.Words, body.Choice, body.Reason)
@@ -416,6 +430,43 @@ func (h *Handler) answer(w http.ResponseWriter, r *http.Request, it factory.Item
 		return
 	}
 	h.finish(w, h.recordAnswer(r, it, yes, words))
+}
+
+// decideFollow uses the same revision-checked write and answered
+// receipt as a spending decision. The person's instruction may cost money.
+func (h *Handler) decideFollow(w http.ResponseWriter, r *http.Request, it factory.Item, id, words string, exp *api.Expect, retryReadiness bool) {
+	if (words == "") != retryReadiness || id == "" || exp == nil || exp.State != api.StateNeedsYou || exp.Version == nil || *exp.Version < 1 {
+		h.fail(w, http.StatusUnprocessableEntity, "Follow PR needs a specific decision and the current job state and version.")
+		return
+	}
+	if !h.requireVerb(w, h.servesCheckedAnswer()) || !h.owns(w, r, it) || h.refuseOff(w, factory.RepoOf(it), factory.JobState(it)) {
+		return
+	}
+	caller, err := h.callerHandle(r)
+	if h.failed(w, err) {
+		return
+	}
+	may := h.mayRevise(caller, exp.Step)
+	receipt := words
+	if retryReadiness {
+		receipt = "Retry readiness"
+	}
+	err = h.recordAnswerBy(r, true, receipt, func() (factory.Item, error) {
+		return lease.NewDoors(h.workers.desk).DecideFollow(it.ID, *exp.Version, words, retryReadiness, func(cur factory.Item) error {
+			if api.QuestionID(cur) != id {
+				return errPlanStepMoved
+			}
+			if h.mode() != api.FactorySolo && cur.Person() == "" {
+				return run.StepControlRefusal("Assign this job before starting another round.")
+			}
+			return may(cur)
+		})
+	})
+	if err != nil {
+		h.planRefused(w, r, it, err)
+		return
+	}
+	h.finish(w, nil)
 }
 
 // continueCap answers the cap question it waits on with words, a continue,
@@ -1406,7 +1457,13 @@ func (h *Handler) stopAs(r *http.Request, it factory.Item, handle string) error 
 		return h.config.Store.Update(it.ID, func(cur *factory.Item) error {
 			// The stop's own write took down the approval and the publish
 			// error and recorded the stop; this keeps only what Undo puts back.
-			cur.StopUndo = &factory.StopUndo{By: handle, Until: h.clock().Add(factory.ApprovalUndo), Failure: it.Failure, State: it.State, Question: it.Question, QKind: it.QKind, Stream: prior}
+			// Only the merge was queued or running. Stop removed its signal.
+			// Undo returns to the open PR without queuing another job run.
+			state := it.State
+			if m := it.Merging; m != nil && (m.State == factory.MergeQueued || m.State == factory.MergeMerging) && (state == factory.StateQueued || state == factory.StateRunning) {
+				state = factory.StateShipped
+			}
+			cur.StopUndo = &factory.StopUndo{By: handle, Until: h.clock().Add(factory.ApprovalUndo), Failure: it.Failure, State: state, Question: it.Question, QKind: it.QKind, Stream: prior}
 			return nil
 		})
 	}

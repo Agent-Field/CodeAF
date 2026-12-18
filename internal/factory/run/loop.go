@@ -683,6 +683,8 @@ func (lp *floorLoop) drive(c *loopCtl) {
 		lp.driveRemote(c)
 		return
 	}
+	// A JOB ITS COMPUTER CANNOT PUBLISH IS TOLD SO NOW (github_ready.go).
+	lp.warnGitHub(c)
 	// THE FIRST STAGE RUNS FIRST, with the item's stages as they stand. No
 	// manager turn comes before it (Options says why, at ShapeWait).
 	if lp.r.opts.Talk != nil {
@@ -1471,6 +1473,17 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			lp.mu.Unlock()
 			continue
 		}
+		// A missing local exit is a measurement gap, not a finding to repair.
+		// Keep the draft and report intact. Only an explicit decision may
+		// authorize more paid work after the in-round corrections ran out.
+		if factory.IsCIRepairStage(st) && factory.MissingCheckResults(res.Notes) > 0 {
+			reason := res.Output
+			if res.Repair != nil && res.Repair.Reason != "" {
+				reason = res.Repair.Reason
+			}
+			lp.parkCI(c, i, reason)
+			return false
+		}
 		if res.ExecutionBlocked != "" {
 			// Waiting/reporting exhausted its in-round recovery, not a code
 			// repair round. The person may retry the same bounded round; passing
@@ -1618,7 +1631,7 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			}
 			note, why := stepShort(name, st, round, res)
 			if sameFailedChecks {
-				note, why = name+" is waiting because the same checks failed on the unchanged checkout", "see the step results for the failed checks"
+				note, why = name+factory.SameChecksWaiting, "see the step results for the failed checks"
 			} else if owedDecision {
 				note, why = name+" is waiting for your decision on unresolved checks", verificationReason(res)
 			}
@@ -1631,9 +1644,27 @@ func (lp *floorLoop) runPhase(c *loopCtl, i int) bool {
 			}
 			// ACCEPT IS HEARD ONLY WHERE IT IS OFFERED ([factory.AcceptableStep]):
 			// anywhere else the question is asked again, never read as a stop.
-			acceptable := false
+			acceptable, auto, managed := false, false, false
 			if cur, getErr := lp.r.opts.Store.Get(c.id); getErr == nil {
 				acceptable = factory.AcceptableStep(cur, i)
+				auto = factory.Automatic(cur)
+				if _, ok := lp.r.managers.Load(c.id); ok {
+					managed = factory.ManagedFindings(cur)
+				}
+			}
+			// IN AUTO, CHECKS ADVISE (owner, 2026-12-16). A verifying step that
+			// ends short is taken as it stands, its shortfall carried to the
+			// pull request, and the job goes on; a repository's CI and the
+			// person's merge are the gates. A step that cannot be accepted (one
+			// that makes the work, one whose checks the machine could not
+			// finish) is still asked about below. So is a Write that left no
+			// change: going on with none ends in a public comment on the issue,
+			// which the person decides.
+			// A team manager can first send actionable findings back to
+			// Write. If a step asked to waive an unresolved check, the
+			// factory must still show its decision card, even in Auto.
+			if !managed && !owedDecision && acceptable && auto && factory.VerifiesWork(st) && st.Kind != factory.StagePost {
+				return lp.accept(c, i, name, "Auto: "+factory.StuckReason(q), factory.AcceptedByAuto)
 			}
 			q += " · " + stepChoices(back, acceptable)
 			if st.Kind == factory.StagePost {
@@ -1975,7 +2006,7 @@ func shortfall(res factory.StageResult) string {
 	if reason := verificationReason(res); reason != "" {
 		return "verification blocked: " + reason
 	}
-	if !res.Done && strings.HasPrefix(res.Output, sayWriteUnchanged+"\n") {
+	if !res.Done && res.UnchangedWriteBase != "" {
 		return sayWriteUnchanged
 	}
 	return factory.Shortfall(res)
@@ -2641,7 +2672,15 @@ func (lp *floorLoop) land(c *loopCtl) {
 				lp.failStop(c, "land", err)
 				return
 			}
-			if dir, err := lp.r.opts.Workdir(it); err == nil {
+			dir, dirErr := lp.r.opts.Workdir(it)
+			// A FOLDER OFF ITS BRANCH IS NEVER COMMITTED: the commit would land
+			// on a detached HEAD and the branch would not hold the work.
+			var offBranch OffBranch
+			if errors.As(dirErr, &offBranch) {
+				lp.failStop(c, "land", dirErr)
+				return
+			}
+			if err := dirErr; err == nil {
 				fresh, readErr := lp.r.opts.Store.Get(c.id)
 				if readErr == nil {
 					readErr = lp.r.allowWrite(c.ctx, fresh, factory.Stage{Name: "land", Kind: factory.StageCheck})
@@ -2886,6 +2925,7 @@ func endRun(it *factory.Item, now time.Time, why *factory.Failure) *factory.Step
 	}
 	it.Recovery = nil
 	it.Approval = nil
+	it.WithdrawMerge()
 	it.PublishError = ""
 	it.Publishing = false
 	it.PublishStatus = nil
@@ -3209,7 +3249,7 @@ func (r *Runner) Answer(id int, yes bool, words string) error {
 	if err != nil {
 		return err
 	}
-	if err := followAnswerRefusal(it, yes, words); err != nil {
+	if err := roundAnswerRefusal(it, yes, words); err != nil {
 		return err
 	}
 	if it.State == factory.StateNeedsYou && it.QKind == factory.QKindAskFirst {
@@ -3244,7 +3284,7 @@ func (r *Runner) Answer(id int, yes bool, words string) error {
 	c.pending = ""
 	lp.mu.Unlock()
 	if err := r.opts.Store.Update(id, func(it *factory.Item) error {
-		if err := followAnswerRefusal(*it, yes, words); err != nil {
+		if err := roundAnswerRefusal(*it, yes, words); err != nil {
 			return err
 		}
 		grantAdditionalRound(it, yes, words)
@@ -3921,4 +3961,14 @@ func (lp *floorLoop) driveRemote(c *loopCtl) {
 		return nil
 	})
 	lp.emit(c.id, "", EventLanded, "done")
+}
+
+// SetManager binds this worker lease to a team server that manages findings.
+// It gives the runner no authority to answer the question itself.
+func (r *Runner) SetManager(id int, enabled bool) {
+	if enabled {
+		r.managers.Store(id, true)
+	} else {
+		r.managers.Delete(id)
+	}
 }

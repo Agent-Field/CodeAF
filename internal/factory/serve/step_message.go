@@ -11,7 +11,7 @@ import (
 
 // ── A PERSON'S MESSAGE TO A RUNNING STEP ─────────────────────────────────
 //
-// POST /v1/jobs/{id}/step_message {step, text} is the job page's composer on a
+// POST /v1/jobs/{id}/step_message {step, text, round?} is the job page's composer on a
 // step. The step's chat is on the runner running it, so the factory keeps the
 // message on the job ([factory.QueueStepMessage]) and the runner is handed it
 // on its next beat; its report says whether the step's conversation took it.
@@ -42,7 +42,7 @@ func (h *Handler) stepMessage(w http.ResponseWriter, r *http.Request, it factory
 	if from == "" {
 		from = "user"
 	}
-	id, err := h.workers.desk.StepMessage(it.ID, from, body.Step, body.Text)
+	id, err := h.workers.desk.StepMessage(it.ID, from, body.Step, body.Text, body.Round)
 	if errors.Is(err, factory.ErrStepNotRunning) {
 		h.fail(w, http.StatusConflict, err.Error())
 		return

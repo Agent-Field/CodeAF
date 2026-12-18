@@ -224,26 +224,55 @@ func identified(doc *document, id, worker string) (*Lease, error) {
 // CheckPublish reads the current job under its row lock and the worker's lease.
 // A worker must check again at each push and immediately before its PR request.
 func (d *Desk) CheckPublish(id, worker string) error {
-	var refusal error
-	unchanged := errors.New("factory lease: publication still authorized")
-	err := d.change(func(doc *document, now time.Time) (bool, error) {
+	return d.change(func(doc *document, now time.Time) (bool, error) {
 		held, err := identified(doc, id, worker)
 		if err != nil {
 			return false, err
 		}
-		return false, d.store.Update(held.Job, func(it *factory.Item) error {
-			if err := factory.CheckPersonStop(*it); err != nil {
+		return false, d.checkPublish(held, now, nil)
+	})
+}
+
+// CheckServerMerge binds a request using the service credential to the
+// reviewed merge actually delivered to the current organization lease.
+func (d *Desk) CheckServerMerge(job int, target factory.MergeRun) error {
+	return d.change(func(doc *document, now time.Time) (bool, error) {
+		held := find(doc, job)
+		if held == nil || held.Handle != factory.ServerRunnerHandle || held.Merge == "" || held.Merge != target.Commit {
+			return false, factory.MergeRefusal(factory.MergeReviewRequired)
+		}
+		return false, d.checkPublish(held, now, &target)
+	})
+}
+
+func (d *Desk) checkPublish(held *Lease, now time.Time, target *factory.MergeRun) error {
+	var refusal error
+	unchanged := errors.New("factory lease: publication still authorized")
+	err := d.store.Update(held.Job, func(it *factory.Item) error {
+		if err := factory.CheckPersonStop(*it); err != nil {
+			return err
+		}
+		if err := d.store.CheckJobTeamExecution(*it, ""); err != nil {
+			return err
+		}
+		// The runner's local snapshot may predate a job edit or stop.
+		if held.Merge != "" {
+			m := it.Merging
+			if m == nil || (m.State != factory.MergeQueued && m.State != factory.MergeMerging) {
+				return factory.MergeRefusal(factory.MergeReviewRequired)
+			}
+			if target != nil && (target.By != it.Person() || !strings.EqualFold(target.Repo, m.Repo) || target.PR != m.PR || m.Method != "" && m.Method != target.Method) {
+				return factory.MergeRefusal(factory.MergeReviewRequired)
+			}
+			if err := m.Recheck(*it, held.Merge); err != nil {
 				return err
 			}
-			if err := d.store.CheckJobTeamExecution(*it, ""); err != nil {
-				return err
-			}
-			refusal = run.RefuseWrite(it, "write", now)
-			if refusal == nil {
-				return unchanged
-			}
-			return nil
-		})
+		}
+		refusal = run.RefuseWrite(it, "write", now)
+		if refusal == nil {
+			return unchanged
+		}
+		return nil
 	})
 	if err != nil && !errors.Is(err, unchanged) {
 		return err

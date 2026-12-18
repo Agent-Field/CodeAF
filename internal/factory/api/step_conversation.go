@@ -31,8 +31,9 @@ const StepConversationPageMost = 100
 // StepMessageSend is POST /v1/jobs/{id}/step_message: words for the step
 // running now ([factory.StepMessage]).
 type StepMessageSend struct {
-	Step string `json:"step"`
-	Text string `json:"text"`
+	Round int    `json:"round,omitempty"`
+	Step  string `json:"step"`
+	Text  string `json:"text"`
 }
 
 // StepMessageSent answers a step message the factory took: ID is the

@@ -313,6 +313,12 @@ func (a *Agent) RunErrand(ctx context.Context, ask ErrandAsk) (ErrandAnswer, err
 	if err := a.checkErrandRoute(ask); err != nil {
 		return ErrandAnswer{}, err
 	}
+	// A project draft rewrites the supplied brief into two short fields.
+	// Low effort can still spend thousands of tokens on hidden reasoning.
+	// Keep explicit routing choices and the usual refusal recovery.
+	if ask.Purpose == "afi_project_draft" && ask.Role == string(roles.RoleTitle) && ask.JSON && ask.Effort == "" {
+		ctx = provider.WithRefusedEffortRecovery(answerOnlyContext(ctx))
+	}
 	return a.runErrand(ctx, ask, nil)
 }
 

@@ -32,7 +32,10 @@ func FollowUpUpdateWaiting(it Item) bool {
 // PRFollowUp keeps the publication record and the PR maintenance cursor.
 // Every later tested head receives its own service-side publication approval.
 type PRFollowUp struct {
-	CheckAccessNoted bool `json:"check_access_noted,omitempty"`
+	// UnverifiedChecks is a reader projection from the current round only.
+	UnverifiedChecks  int  `json:"unverified_checks,omitempty"`
+	CanRetryReadiness bool `json:"can_retry_readiness,omitempty"`
+	CheckAccessNoted  bool `json:"check_access_noted,omitempty"`
 
 	Reviewed        map[string]string `json:"reviewed,omitempty"`
 	Inspecting      map[string]string `json:"inspecting,omitempty"`
@@ -56,6 +59,10 @@ type PRFollowUp struct {
 	Request         string            `json:"request,omitempty"`
 	AutoPush        bool              `json:"auto_push,omitempty"`
 	PublishConsent  string            `json:"publish_consent,omitempty"`
+
+	// Unmeasured names exact local checks still owed by the next worker.
+	// Only the execution guard produces these obligations, never a report.
+	Unmeasured []string `json:"unmeasured,omitempty"`
 
 	// Next is the request of the round after the one running now: the tasks
 	// asked for while it ran (task.go). The service keeps it; a runner's
@@ -328,22 +335,7 @@ func QueueCIFollowUp(it *Item, now time.Time) bool {
 	}
 	key := followEvent(pr, f.Request)
 
-	reviewPR := *pr
-	reviewPR.ReadinessKey = ""
-	reviewPR.HeadSHA = ""
-	reviewPR.BaseSHA = ""
-	reviewPR.CheckRuns = nil
-	reviewPR.Checks = PRChecks{}
-	reviewPR.Conflict = false
-	reviewKey := followEvent(&reviewPR, "")
-	// An incomplete reviews, review-policy or feedback read is not new feedback:
-	// its partial facts would change the key now and change it back on recovery,
-	// starting a paid round each time. Wait for a complete read.
-	reviewsKnown := !prProblemIn(pr, "reviews", "review policy", "feedback")
-	needsReview := reviewsKnown && (pr.ReviewDecision == "changes_requested" || pr.Feedback != "") && reviewKey != f.ReviewKey
-	if pr.FeedbackTracked {
-		needsReview = reviewsKnown && unseenReviews(pr, f.Reviewed) > 0
-	}
+	reviewKey, reviewsKnown, needsReview := followFeedback(pr, f)
 	needs := pr.Conflict || needsReview || f.Request != ""
 	// A failed policy/material read must not discard current CI or prevent a
 	// separate, known repair. Do not label incomplete monitoring as healthy.
@@ -451,6 +443,19 @@ func QueueCIFollowUp(it *Item, now time.Time) bool {
 	}
 	i := EnsureFollowPR(it)
 	ph := &it.Stream.Phases[i]
+	if ph.Result != nil {
+		// A retry starts with a new journal. Keep the full set until one
+		// round verifies it on a single checkout. A failure or stale result
+		// must not disappear merely because another check is still missing.
+		if ph.Result.Done && len(unresolvedChecks(ph.Result.Notes)) == 0 {
+			f.Unmeasured = nil
+		}
+		for _, cmd := range unmeasuredCommands(ph.Result.Notes) {
+			if !slices.Contains(f.Unmeasured, cmd) {
+				f.Unmeasured = append(f.Unmeasured, cmd)
+			}
+		}
+	}
 	ph.Round = max(ph.Round+1, 1)
 	ph.State = PhasePending
 	ph.Result = nil
@@ -471,6 +476,21 @@ func QueueCIFollowUp(it *Item, now time.Time) bool {
 	}
 	it.Stream.Log = append(it.Stream.Log, LogLine{At: now, Tone: "said", Text: fmt.Sprintf("Follow PR queued · repair %d · PR #%d", f.Attempt, pr.Number)})
 	return true
+}
+
+// followFeedback reports whether a new review would route an otherwise
+// healthy draft into repair instead of the final readiness review.
+func followFeedback(pr *PullRequest, f *PRFollowUp) (string, bool, bool) {
+	reviewKey := followReviewKey(pr)
+	// An incomplete reviews, review-policy or feedback read is not new feedback:
+	// its partial facts would change the key now and change it back on recovery,
+	// starting a paid round each time. Wait for a complete read.
+	reviewsKnown := !prProblemIn(pr, "reviews", "review policy", "feedback")
+	needsReview := reviewsKnown && (pr.ReviewDecision == "changes_requested" || pr.Feedback != "") && reviewKey != f.ReviewKey
+	if pr.FeedbackTracked {
+		needsReview = reviewsKnown && unseenReviews(pr, f.Reviewed) > 0
+	}
+	return reviewKey, reviewsKnown, needsReview
 }
 
 // Budget is a separate recoverable stop; neither the observation nor a cap edit

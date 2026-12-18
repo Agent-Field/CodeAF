@@ -174,16 +174,12 @@ type FactoryJobBudgetParams struct {
 	Expect  *api.Expect `json:"expect"`
 }
 
-// FactoryJobMergeParams presses Merge on ONE job. Commit is the pull
-// request's head the person saw (api.Job.PR.HeadSHA): the factory refuses a
-// merge of any other head. The factory's merge gate decides; its refusal comes
-// back whole, in the gate's words. A merge waits five seconds with Undo
-// (factory.job_undo) before it is sent.
+// FactoryJobMergeParams confirms one reviewed PR on a versioned job.
+// The runner rechecks the exact repository, PR, target and head before writing.
 type FactoryJobMergeParams struct {
-	Factory string      `json:"factory"`
-	Job     int         `json:"job"`
-	Commit  string      `json:"commit,omitempty"`
-	Expect  *api.Expect `json:"expect"`
+	Factory string `json:"factory"`
+	Job     int    `json:"job"`
+	api.MergeConfirmation
 }
 
 // FactoryJobSetModelParams chooses the model ONE job's steps run on. Model
@@ -651,7 +647,10 @@ func prepMerge(p *FactoryJobMergeParams) error {
 		return err
 	}
 	p.Commit = strings.ToLower(strings.TrimSpace(p.Commit))
-	if p.Commit != "" && !factoryCommit.MatchString(p.Commit) {
+	if !p.Confirmed || strings.TrimSpace(p.Repo) == "" || p.PR <= 0 || strings.TrimSpace(p.BaseBranch) == "" {
+		return Errorf(CodeBadParams, "%s", factory.MergeReviewRequired)
+	}
+	if !factory.ValidCommit(p.Commit) {
 		return Errorf(CodeBadParams, "commit must be the pull request's head commit id the person saw")
 	}
 	return nil

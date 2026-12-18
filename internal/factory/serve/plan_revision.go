@@ -131,9 +131,9 @@ func (h *Handler) planRefused(w http.ResponseWriter, r *http.Request, it factory
 	}
 }
 
-// servesPlanRevision is whether this factory can take a plan revision at all:
-// the route is hung, and the lease desk it writes through is open.
-func (h *Handler) servesPlanRevision() bool {
+// A plan revision or paid Follow PR answer requires a revision-checked
+// write through the worker desk.
+func (h *Handler) servesCheckedAnswer() bool {
 	if h.config.Store == nil || h.seam.Answer == nil || h.workers == nil {
 		return false
 	}

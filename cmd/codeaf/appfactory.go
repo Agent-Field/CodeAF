@@ -91,8 +91,9 @@ type appFactoryRow struct {
 	// Local row, holds no credential, and is cleared by detaching the row. A
 	// row from a release that predates it carries none, so nothing resumes by
 	// inference.
-	Resume bool `json:"resume,omitempty"`
-	Hosted bool `json:"hosted,omitempty"`
+	Resume   bool   `json:"resume,omitempty"`
+	Hosted   bool   `json:"hosted,omitempty"`
+	Fallback string `json:"fallback,omitempty"`
 }
 
 type appFactoryFile struct {
@@ -205,9 +206,12 @@ type appFactoryHub struct {
 	// docFollow is each followed live document, keyed by connection and
 	// document, and docEvent relays what they carry (appfactory_org_docs.go);
 	// a hub with no docEvent follows none.
-	docFollow        map[string]*appDocFollow
-	docEvent         func(name string, data any)
-	jobEvents        *appFactoryJobEvents
+	docFollow map[string]*appDocFollow
+	docEvent  func(name string, data any)
+	jobEvents *appFactoryJobEvents
+	// Serialize election with a release acknowledgement without holding
+	// the hub's general state lock over a network operation.
+	runnerMu         sync.Mutex
 	registeredRunner *appRegisteredRunner
 	closed           bool
 }
@@ -412,7 +416,7 @@ func (h *appFactoryHub) load() error {
 			}
 			haveLocal, id = true, appLocalID
 		}
-		h.rows = append(h.rows, appFactoryRow{ID: id, URL: origin, Name: row.Name, Label: row.Label, Mode: row.Mode, Local: row.Local, Resume: row.Local && row.Resume, Hosted: !row.Local && row.Hosted})
+		h.rows = append(h.rows, appFactoryRow{ID: id, URL: origin, Name: row.Name, Label: row.Label, Mode: row.Mode, Local: row.Local, Resume: row.Local && row.Resume, Hosted: !row.Local && row.Hosted, Fallback: row.Fallback})
 	}
 	// A conflicting saved local marker must never discard an address the
 	// person attached. Keep the manual row; only our own local metadata may
@@ -1176,8 +1180,18 @@ func (b *appBackend) FactoryDetach(_ context.Context, id string) error {
 
 func (b *appBackend) FactoryMe(ctx context.Context, id string) (appwire.FactoryMe, error) {
 	var me api.Me
-	if err := b.factoryHub().read(ctx, id, "/v1/me", appFactorySmall, &me); err != nil {
+	h := b.factoryHub()
+	row, token, err := h.credentialed(ctx, id)
+	if err != nil {
 		return appwire.FactoryMe{}, err
+	}
+	if err := h.readWithCredential(ctx, row, token, "/v1/me", appFactorySmall, &me); err != nil {
+		return appwire.FactoryMe{}, err
+	}
+	if row.Fallback != "" && row.Fallback == b.fallbackKey(row, me, token) && h.registeredRunnerSnapshot() == nil {
+		// Leave the connection usable while another process owns the worker.
+		// A later verified visit retries election without repeating consent.
+		_, _ = h.startRegisteredRunner(ctx, row, token, me, row.Fallback, true)
 	}
 	// The session's id is the factory's handle on a credential, so it never
 	// leaves; NewFactoryMe keeps only whether one existed.
@@ -1207,6 +1221,12 @@ func (b *appBackend) FactoryJob(ctx context.Context, id string, job int) (api.Jo
 
 func (b *appBackend) FactoryRepos(ctx context.Context, id string) (appwire.FactoryRepos, error) {
 	return b.factoryRepos(ctx, id, "/v1/repos")
+}
+
+var _ appwire.FactoryWatchedReader = (*appBackend)(nil)
+
+func (b *appBackend) FactoryWatchedRepos(ctx context.Context, id string) (appwire.FactoryRepos, error) {
+	return b.factoryRepos(ctx, id, "/v1/repos?watched=1")
 }
 
 var _ appwire.FactoryReposRefresher = (*appBackend)(nil)

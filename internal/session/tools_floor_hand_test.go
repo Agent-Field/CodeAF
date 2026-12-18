@@ -286,7 +286,7 @@ func TestTheForemanPressesAndTellsOnlyOnThePersonsWord(t *testing.T) {
 	door := &handFloorDoor{fakeFloorDoor: waitLab(t)}
 	for _, args := range []string{
 		`{"item":1,"press":"approve","words":"the person said yes"}`,
-		`{"item":2,"press":"merge"}`,
+		`{"item":2,"press":"pr_ready"}`,
 	} {
 		if text, bad := handCall(t, door, "", args); !bad || text != FloorPressNoWords {
 			t.Errorf("%s with no person words = %q", args, text)
@@ -298,8 +298,8 @@ func TestTheForemanPressesAndTellsOnlyOnThePersonsWord(t *testing.T) {
 	if len(door.pressed)+len(door.told) != 0 {
 		t.Fatalf("a turn the person did not speak in reached the door: %v %v", door.pressed, door.told)
 	}
-	// With the person's words, each reaches the door as asked.
-	if text, bad := handCall(t, door, "merge #2 please", `{"item":2,"press":"merge"}`); bad || text != "pressed merge" {
+	// Chat cannot confirm a merge even in the person's turn.
+	if text, bad := handCall(t, door, "merge #2 please", `{"item":2,"press":"merge"}`); !bad || text != factory.ManagerMergeRefusal {
 		t.Errorf("a merge the person asked for = %q", text)
 	}
 	if text, bad := handCall(t, door, "send #7 back, the export is wrong", `{"item":7,"press":"answer","choice":"send_back","words":"the export is wrong"}`); bad || text != "pressed answer" {
@@ -312,7 +312,6 @@ func TestTheForemanPressesAndTellsOnlyOnThePersonsWord(t *testing.T) {
 		t.Errorf("words the person sent = %q", text)
 	}
 	want := []string{
-		`2 {"Action":"merge","Words":"","Choice":"","Budget":0} said=merge #2 please`,
 		`7 {"Action":"answer","Words":"the export is wrong","Choice":"send_back","Budget":0} said=send #7 back, the export is wrong`,
 		`1 {"Action":"raise_budget","Words":"","Choice":"","Budget":20} said=give #1 twenty`,
 	}
@@ -344,15 +343,15 @@ func TestTheForemanPressesAndTellsOnlyOnThePersonsWord(t *testing.T) {
 func TestTheForemansPressAndTellRefuseWhatTheyCannotDo(t *testing.T) {
 	door := &handFloorDoor{fakeFloorDoor: waitLab(t)}
 	for args, want := range map[string]string{
-		`{"item":2,"press":"merge","tell":"and say why"}`: "one to a call",
-		`{"start":8,"item":2,"press":"merge"}`:            "one to a call",
-		`{"press":"merge"}`:                               "need item",
-		`{"tell":"rebase it"}`:                            "need item",
-		`{"item":2,"press":"force_merge"}`:                "Invalid arguments",
-		`{"item":2,"words":"go on"}`:                      "go with press",
-		`{"ask":"all","budget":20}`:                       "go with press",
-		`{"item":99,"press":"merge"}`:                     "there is no #99 in the factory",
-		`{"item":99,"tell":"rebase it"}`:                  "there is no #99 in the factory",
+		`{"item":2,"press":"pr_ready","tell":"and say why"}`: "one to a call",
+		`{"start":8,"item":2,"press":"pr_ready"}`:            "one to a call",
+		`{"press":"pr_ready"}`:                               "need item",
+		`{"tell":"rebase it"}`:                               "need item",
+		`{"item":2,"press":"force_merge"}`:                   "Invalid arguments",
+		`{"item":2,"words":"go on"}`:                         "go with press",
+		`{"ask":"all","budget":20}`:                          "go with press",
+		`{"item":99,"press":"pr_ready"}`:                     "there is no #99 in the factory",
+		`{"item":99,"tell":"rebase it"}`:                     "there is no #99 in the factory",
 	} {
 		if text, bad := handCall(t, door, "do it", args); !bad || !strings.Contains(text, want) {
 			t.Errorf("%s = %q, want it to say %q", args, text, want)
@@ -365,7 +364,7 @@ func TestTheForemansPressAndTellRefuseWhatTheyCannotDo(t *testing.T) {
 		t.Fatalf("a refused call reached the door: %v %v", door.pressed, door.told)
 	}
 	// A floor that only reads says so and changes nothing.
-	for _, args := range []string{`{"item":2,"press":"merge"}`, `{"item":3,"tell":"rebase it"}`} {
+	for _, args := range []string{`{"item":2,"press":"pr_ready"}`, `{"item":3,"tell":"rebase it"}`} {
 		if text, bad := handCall(t, waitLab(t), "do it", args); !bad || text != floorNoHand {
 			t.Errorf("%s on a floor with no hand = %q", args, text)
 		}
@@ -381,8 +380,8 @@ func TestFactoryFloorDescribesItsPressesAndTheRelayedTurn(t *testing.T) {
 	tool := (&Agent{config: Config{Workspace: t.TempDir(), Floor: waitLab(t)}}).factoryFloorTool()
 	for _, want := range []string{
 		"needs_you", "what it waits on", "accepts from the person now",
-		"press (with item)", "approve, answer, reject_plan, accept_step, acts_approve, acts_decline, merge, pr_ready, retry_publish, resume, resume_pipeline, resume_auto, rerun_step, start, task, raise_budget",
-		"A press is refused unless the person's own message in this turn asked for it", "merge only when they say to merge",
+		"press (with item)", "approve, answer, reject_plan, accept_step, acts_approve, acts_decline, pr_ready, retry_publish, resume, resume_pipeline, resume_auto, rerun_step, start, task, raise_budget",
+		"A press is refused unless the person's own message in this turn asked for it", "merging always requires review and confirmation on the job page",
 		"The person does spend_answer, publish_anyway and reapprove on the job page",
 		"tell (with item)", "stopped after 3 minutes", "outside Auto the job's main agent cannot push, approve, mark the pull request ready or approve public acts on it, and it never merges on it",
 		"Nothing here stops or drops a job",
@@ -421,6 +420,12 @@ func TestFactoryFloorDescribesItsPressesAndTheRelayedTurn(t *testing.T) {
 		found := false
 		for _, e := range schema.Properties["press"].Enum {
 			found = found || e == action
+		}
+		if action == factory.DoMerge {
+			if found {
+				t.Error("chat offers merge")
+			}
+			continue
 		}
 		if !found {
 			t.Errorf("a job can offer %s, and press does not take it", action)

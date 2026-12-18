@@ -101,7 +101,10 @@ func (d *Doors) RecoverAutomatic(id int) (bool, error) {
 				cp.State, cp.NextAt, cp.Deadline = "queued", time.Time{}, now.Add(factory.RunnerReturnWindow)
 				cp.Attempts++
 				cp.Reason = fmt.Sprintf("Automatic retry %d of %d queued; waiting for the runner.", cp.Attempts, cp.Limit)
-				restarted, detail = true, cp.Reason
+				restarted, detail = true, fmt.Sprintf("Automatic retry %d of %d. Afi queued %s again after a connection interruption.", cp.Attempts, cp.Limit, cp.Step)
+				if it.Stream != nil {
+					it.Stream.Log = append(it.Stream.Log, factory.LogLine{At: now, Tone: "said", Text: detail})
+				}
 			}
 			it.Recovery, changed = &cp, true
 			if cp.State == "exhausted" && it.State == factory.StateQueued {
@@ -119,8 +122,49 @@ func (d *Doors) RecoverAutomatic(id int) (bool, error) {
 	if err == nil {
 		d.desk.recordRunnerLost(id, lost)
 		if restarted && d.desk.record != nil {
-			_, _ = d.desk.record.Append(context.Background(), record.Event{Kind: record.StepRerun, Job: id, Detail: detail})
+			_, _ = d.desk.record.Append(context.Background(), record.Event{Kind: record.StepRerun, Job: id, Actor: record.Actor{Kind: "agent", Name: "Afi"}, Detail: detail})
 		}
 	}
 	return changed, err
+}
+
+// ManageVerification answers one still-current stop under the same locks as
+// a person's answer. Recording the decision in the same write makes a lost
+// response or second timer pass harmless, even on a worker-held question.
+func (d *Doors) ManageVerification(id int, held factory.Handoff) error {
+	var detail string
+	err := d.update(id, func(doc *document, worker *Lease, it *factory.Item, now time.Time) (bool, error) {
+		h := it.Handoff
+		_, active := factory.HandedOver(*it)
+		if !active || h.Wait != held.Wait || !h.At.Equal(held.At) || h.Turns != 0 || !factory.TeamManagerCanHelp(*it) {
+			return false, errors.New("the decision changed")
+		}
+		if err := d.desk.store.CheckJobTeamExecution(*it, ""); err != nil {
+			return false, err
+		}
+		sw, err := d.desk.store.RepoSwitch()
+		if err != nil {
+			return false, err
+		}
+		if sw.Off(factory.RepoOf(*it)) {
+			return false, errors.New("repository is turned off")
+		}
+		step := factory.ManagerStopStep(*it)
+		if h.Rounds[step] > 0 {
+			return false, errors.New("already sent back")
+		}
+		p := it.Stream.Phases[it.Stream.Cur]
+		reason := fmt.Sprintf("Address the %d findings from %s round %d in Write, then rerun %s. Keep the change within the original scope.", p.Result.Findings, step, p.Round, step)
+		dirty, err := answerLocked(doc, worker, id, it, false, factory.ChoiceSendBack+": "+reason, now)
+		if err != nil {
+			return false, err
+		}
+		factory.NoteManagerDecision(it, factory.StopRounds, step, factory.DecideSendBack, reason, now)
+		detail = "Sent back to Write. " + reason
+		return dirty, nil
+	})
+	if err == nil && d.desk.record != nil {
+		_, _ = d.desk.record.Append(context.Background(), record.Event{Kind: record.Answered, Job: id, Actor: record.Actor{Kind: "agent", Name: "Afi"}, Detail: detail})
+	}
+	return err
 }

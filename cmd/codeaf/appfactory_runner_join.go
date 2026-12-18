@@ -68,6 +68,14 @@ func (b *appBackend) FactoryRunnerRegister(ctx context.Context, id string) (appw
 	if !me.RunnerSessionBinding {
 		return appwire.FactoryRunnerRegistration{}, appwire.Errorf(appwire.CodeForbidden, "this Factory did not confirm it can bind a runner to your current sign-in")
 	}
+	return h.startRegisteredRunner(ctx, row, token, me, "", false)
+}
+
+func (h *appFactoryHub) startRegisteredRunner(ctx context.Context, row appFactoryRow, token string, me api.Me, key string, restoring bool) (appwire.FactoryRunnerRegistration, error) {
+	h.runnerMu.Lock()
+	defer h.runnerMu.Unlock()
+	id := row.ID
+	started := appwire.FactoryRunnerRegistration{State: "starting"}
 	root := v3FactoryRoot()
 	if row.Hosted {
 		// An app-hosted organization owns a separate floor and slot pool.
@@ -86,11 +94,25 @@ func (b *appBackend) FactoryRunnerRegister(ctx context.Context, id string) (appw
 	if h.tokenLocked(id) != token {
 		return appwire.FactoryRunnerRegistration{}, appwire.Errorf(appwire.CodeSignedOut, "the sign-in changed; open the Factory again")
 	}
+	remember := func() error {
+		if key == "" {
+			return nil
+		}
+		if restoring {
+			for _, saved := range h.rows {
+				if saved.ID == id && saved.Fallback == key {
+					return nil
+				}
+			}
+			return appwire.Errorf(appwire.CodeForbidden, "personal runner authorization changed")
+		}
+		return h.saveFallbackLocked(id, key)
+	}
 	credential := sha256.Sum256([]byte(token))
 	if active := h.registeredRunner; active != nil {
 		if active.factory == id {
 			if active.credential == credential && active.sessionID == me.SessionID && active.ctx.Err() == nil {
-				return started, nil
+				return started, remember()
 			}
 			active.cancel()
 			return appwire.FactoryRunnerRegistration{}, appwire.Errorf(appwire.CodeBusy, "the previous registration is stopping; retry when it has stopped")
@@ -100,6 +122,10 @@ func (b *appBackend) FactoryRunnerRegister(ctx context.Context, id string) (appw
 	release, ok := floor.TryWorker()
 	if !ok {
 		return appwire.FactoryRunnerRegistration{}, appwire.Errorf(appwire.CodeBusy, "another runner holds this computer's factory worker")
+	}
+	if err := remember(); err != nil {
+		release()
+		return appwire.FactoryRunnerRegistration{}, err
 	}
 	dir, _ := os.Getwd()
 	runCtx, cancel := context.WithCancel(context.Background())

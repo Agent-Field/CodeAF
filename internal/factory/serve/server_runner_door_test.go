@@ -3,6 +3,7 @@ package serve
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
 	forge "github.com/Agent-Field/codeaf/internal/praf/github"
 )
@@ -56,6 +58,16 @@ func newDoorRig(t *testing.T) *doorRig {
 		d.mu.Unlock()
 		if hang {
 			<-r.Context().Done()
+			return
+		}
+		if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/merge") {
+			var body map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["merge_method"] != "squash" {
+				http.Error(w, "missing merge method", http.StatusUnprocessableEntity)
+				return
+			}
+			// Echo the head so the caller can check what crossed the proxy.
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": body["sha"], "merged": true})
 			return
 		}
 		if r.URL.Path == "/graphql" {
@@ -286,6 +298,81 @@ func TestTheJobGitHubAPIDoorOpensUserAndTheJobsRepositoryOnly(t *testing.T) {
 		"api PUT refused 404|api POST refused 404|api PATCH refused 404|api POST refused 404|api POST refused 404"
 	if strings.Join(classes, "|") != want {
 		t.Fatalf("the starter reads %q\nwant %q", strings.Join(classes, "|"), want)
+	}
+}
+
+func TestJobGitHubMergeRequiresTheServerRunnersReviewedLease(t *testing.T) {
+	d := newDoorRig(t)
+	put := func(job, number int, token, body string, want int) {
+		t.Helper()
+		target := fmt.Sprintf("%s%d/repos/acme/api/pulls/%d/merge", api.FactoryGitHubPath, job, number)
+		req := httptest.NewRequest(http.MethodPut, target, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		d.h.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Errorf("merge job %d PR %d: %d %s, want %d", job, number, w.Code, w.Body.String(), want)
+		}
+	}
+	body := `{"sha":"` + mergeTestHead + `","merge_method":"squash"}`
+	put(d.held, 42, d.jobAccess(t, d.held).GitToken, body, 403)
+	put(d.held, 42, testRunnerToken, body, 403)
+
+	worker := attachOrgRunner(t, d.wsOrg, 2)
+	held, err := d.st.Get(d.held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := d.add(t, held.Person())
+	if err := d.st.Update(job.ID, func(it *factory.Item) error {
+		it.State, it.HeadCommit, it.Publish = factory.StateShipped, mergeTestHead, "pr"
+		it.MergePolicy = &factory.MergePolicy{Method: "squash"}
+		it.PullRequest = &factory.PullRequest{Number: 42, State: factory.PROpen, HeadSHA: mergeTestHead, BaseBranch: "main",
+			Mergeable: factory.MergeableYes, ChecksRead: true, Checks: factory.PRChecks{Passed: 1}, ReviewsRead: true}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	job, err = d.st.Get(job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/v1/jobs/%d", job.ID)
+	d.do(t, job.Person(), "POST", path+"/merge", -1, reviewedMerge(t, d.peopleV2Fixture, job), 200, nil)
+	d.now = d.now.Add(factory.MergeUndo)
+	d.do(t, job.Person(), "GET", path, -1, nil, 200, nil)
+	var pull api.RunnerPull
+	pullReviewedMerge(t, d.peopleV2Fixture, worker.Credential, &pull)
+	if pull.Lease.Job != job.ID || len(pull.Signals) != 1 || pull.Signals[0].Words != mergeTestHead {
+		t.Fatalf("wrong merge assignment: %+v", pull.Signals)
+	}
+
+	put(job.ID, 42, d.jobAccess(t, job.ID).GitToken, body, 403)
+	put(job.ID, 43, testRunnerToken, body, 403)
+	put(job.ID, 42, testRunnerToken, "{}", 403)
+	put(job.ID, 42, testRunnerToken, `{"sha":"`+strings.Repeat("2", 40)+`"}`, 403)
+	put(job.ID, 42, testRunnerToken, body+"{}", 403)
+	put(job.ID, 42, testRunnerToken, strings.Replace(body, "squash", "rebase", 1), 403)
+	if got := d.upstream(); len(got) != 0 {
+		t.Errorf("unapproved merges reached GitHub: %v", got)
+	}
+	server := httptest.NewServer(d.h)
+	t.Cleanup(server.Close)
+	client := forge.NewClientAt(testRunnerToken, server.URL+api.FactoryGitHubPath+strconv.Itoa(job.ID))
+	merged, err := client.MergePullRequest(t.Context(), "acme", "api", 42, mergeTestHead, "squash")
+	if err != nil || merged.SHA != mergeTestHead {
+		t.Fatalf("reviewed merge sent head %q: %v", merged.SHA, err)
+	}
+	if err := d.st.Update(job.ID, func(it *factory.Item) error {
+		it.PullRequest.BaseBranch = "other"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	put(job.ID, 42, testRunnerToken, body, 403)
+	if got := d.upstream(); len(got) != 1 || got[0] != "PUT /repos/acme/api/pulls/42/merge gh-"+job.Person() {
+		t.Fatalf("GitHub should see only the reviewed merge: %v", got)
 	}
 }
 

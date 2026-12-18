@@ -13,7 +13,7 @@ import (
 
 // ONE JOB'S WHOLE LIFE WITH ITS MAIN AGENT, IN AUTO AND IN MANUAL. Every part
 // of phase 2 on one job, through the real service, runner and poller: a plan
-// approved, a step out of rounds that the main agent gives another round, a
+// approved, a test step out of rounds, a
 // push, a reviewer's comment that Follow PR repairs, the main agent's reply
 // and resolve carried out as public acts, checks that pass, and the person's
 // merge. After every event the properties hold: the job is never idle without
@@ -70,12 +70,22 @@ func TestScenarioAWholeLifeWithItsMainAgent(t *testing.T) {
 		if it.State != factory.StateShipped || it.PullRequest == nil || !it.PullRequest.Draft || it.Wait.Who != factory.WaitGitHub {
 			t.Fatalf("the job did not open its draft pull request: %s\n%s", waitKey(it), s.Story())
 		}
+		// Auto accepts an advisory test shortfall itself. Neither that
+		// acceptance nor a passing Follow PR can authorize merging.
+		wantTurns := 0
 		stops, said := turns.all()
-		if !slices.Equal(stops, []string{factory.StopRounds + ":" + factory.ActAnswer}) || len(said) != 1 || !said[0].OK() {
-			t.Fatalf("the main agent's turns: %v, its presses: %v\n%s", stops, said, s.Story())
-		}
-		if s.Delegate.Rounds("test") != 4 || !s.Delegate.Heard("test", 4, instructions) || !logged(it, "Main agent: another round · "+instructions) {
-			t.Fatalf("test ran %d rounds, and the fourth heard %v\n%s", s.Delegate.Rounds("test"), s.Delegate.notes(), s.Story())
+		if manual {
+			wantTurns = 1
+			if !slices.Equal(stops, []string{factory.StopRounds + ":" + factory.ActAnswer}) || len(said) != 1 || !said[0].OK() {
+				t.Fatalf("the main agent's turns: %v, its presses: %v\n%s", stops, said, s.Story())
+			}
+			if s.Delegate.Rounds("test") != 4 || !s.Delegate.Heard("test", 4, instructions) || !logged(it, "Main agent: another round · "+instructions) {
+				t.Fatalf("test ran %d rounds, and the fourth heard %v\n%s", s.Delegate.Rounds("test"), s.Delegate.notes(), s.Story())
+			}
+		} else {
+			if !logged(it, "test accepted as it stands: Auto:") || s.Delegate.Rounds("test") != 3 || len(stops) != 0 || len(said) != 0 {
+				t.Fatalf("expected Auto to record the advisory shortfall: %s", s.Story())
+			}
 		}
 
 		// A REVIEWER WITH WRITE ACCESS COMMENTS ON THE CODE, AND FOLLOW PR
@@ -164,12 +174,15 @@ func TestScenarioAWholeLifeWithItsMainAgent(t *testing.T) {
 		if followRounds(s) != rounds+1 || len(s.GitHub.Posted()) != 1 {
 			t.Fatalf("the reply came back as work: %d rounds since, posted %q\n%s", followRounds(s)-rounds, s.GitHub.Posted(), s.Story())
 		}
+		if it.Merging != nil || count(s.GitHub.Writes(), "merge ") != 0 {
+			t.Fatalf("merged without confirmation: %s", s.Story())
+		}
 		it = yes(factory.ActMerge, factory.DoMerge)
 		if it.Wait.Who != factory.WaitDone || count(s.GitHub.Writes(), "merge ") != 1 {
 			t.Fatalf("the person's merge did not finish the job: %s\n%s", waitKey(it), s.Story())
 		}
 		it = rest("GitHub is read after the merge", s.Poll)
-		if it.Wait.Who != factory.WaitDone || len(s.GitHub.Posted()) != 1 || turns.count() != 1 {
+		if it.Wait.Who != factory.WaitDone || len(s.GitHub.Posted()) != 1 || turns.count() != wantTurns {
 			t.Fatalf("the finished job moved: %s, posted %q, %d turns\n%s", waitKey(it), s.GitHub.Posted(), turns.count(), s.Story())
 		}
 

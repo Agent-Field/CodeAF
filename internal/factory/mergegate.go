@@ -2,6 +2,7 @@ package factory
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
@@ -9,12 +10,9 @@ import (
 
 // ── MERGING: ONE GATE, IN CODE ───────────────────────────────────────────
 //
-// A MERGE IS A PERSON OR A RULE, NEVER A MODEL. Nothing on any tool belt
-// merges. A merge happens only when a person presses Merge on a job whose pull
-// request the factory opened, or when that job's pinned pipeline turned
-// auto-merge on and every fact below already holds. Both roads pass through
-// [MergeGate], and the gate is a pure function of the job as stored: the same
-// facts always give the same answer, so a test can pin every refusal.
+// MergeGate reports whether to offer a person review. A positive verdict alone
+// never authorizes a write. Only a separate human confirmation of that job's
+// repository, PR, target branch and exact head can do that (CheckReview).
 //
 // THE GATE FAILS CLOSED. A fact it cannot read (the pull request's head, its
 // mergeability, its checks) refuses the merge and says which fact is missing.
@@ -41,13 +39,12 @@ const (
 // repository settings are tried when the pipeline names none.
 var MergeMethods = []string{MergeMethodMerge, MergeMethodSquash, MergeMethodRebase}
 
-// MergePolicy is a pipeline's `merge:` settings. AUTO-MERGE IS OFF unless the
-// pipeline turns it on, and a personal file may only turn it off.
+// MergePolicy retains older pipeline settings for compatibility. Only Method
+// can affect a merge. Neither Auto nor Rules can authorize one.
 type MergePolicy struct {
 	Auto   bool   `json:",omitempty"`
 	Method string `json:",omitempty"`
-	// Rules, when any, are the named conditions auto-merge also needs one of
-	// ([MergeRule]); the first that holds names the merge. They only narrow.
+	// Rules remain readable so older files and history round-trip.
 	Rules []MergeRule `json:",omitempty"`
 }
 
@@ -65,33 +62,100 @@ const (
 )
 
 // MergeRun is one merge, from the moment it is asked for until the runner
-// reports what the forge did. By is the person who pressed Merge, or "" when
-// the pipeline's auto-merge asked; Rule says which, in words Activity shows.
-// Commit is the exact head the gate passed, and the only commit the forge is
-// asked to merge.
+// reports what the forge did. By names the authenticated initiator, independent
+// of the account GitHub reports. Older records lack a review and cannot run.
 type MergeRun struct {
-	State     string    `json:"state"`
-	By        string    `json:"by,omitempty"`
-	Auto      bool      `json:"auto,omitempty"`
-	Rule      string    `json:"rule,omitempty"`
-	Commit    string    `json:"commit,omitempty"`
-	Method    string    `json:"method,omitempty"`
-	At        time.Time `json:"at"`
-	UndoUntil time.Time `json:"undo_until,omitempty"`
-	Why       string    `json:"why,omitempty"`
+	Confirmed  bool      `json:"confirmed,omitempty"`
+	Repo       string    `json:"repo,omitempty"`
+	PR         int       `json:"pr,omitempty"`
+	BaseBranch string    `json:"base_branch,omitempty"`
+	State      string    `json:"state"`
+	By         string    `json:"by,omitempty"`
+	Auto       bool      `json:"auto,omitempty"`
+	Rule       string    `json:"rule,omitempty"`
+	Commit     string    `json:"commit,omitempty"`
+	Method     string    `json:"method,omitempty"`
+	At         time.Time `json:"at"`
+	UndoUntil  time.Time `json:"undo_until,omitempty"`
+	Why        string    `json:"why,omitempty"`
 	// RuleName is the pipeline's named merge rule that let an automatic
 	// merge through ([MergeRule]); empty for a person's merge, and for an
 	// auto-merge in a pipeline that names no rules.
 	RuleName string `json:"rule_name,omitempty"`
 }
 
-// MergeAsk is who is asking. By is a forge handle when a person pressed
-// Merge; Auto is the pipeline's auto-merge, which no person pressed.
+// WithdrawMerge cancels a confirmation during Undo or before pickup.
+// A running lease can already have the merge while it still says queued.
+// Keep the original review to verify the runner's result.
+func (it *Item) WithdrawMerge() {
+	m := it.Merging
+	if m != nil && (m.State == MergeAsked || m.State == MergeQueued && it.State == StateQueued) {
+		it.Merging = nil
+	}
+}
+
+// MergeRefusal is a decision conflict. A worker must surface it instead of
+// treating it as a transient error while waiting for permission to write.
+type MergeRefusal string
+
+func (why MergeRefusal) Error() string { return string(why) }
+
+// Recheck repeats both review and policy checks at every handoff. Exclude
+// this same attempt when checking for a competing merge.
+func (m *MergeRun) Recheck(it Item, commit string) error {
+	if err := m.CheckReview(it, commit); err != nil {
+		return err
+	}
+	it.Merging = nil
+	// The lease marks a job running while its runner carries the merge.
+	carrying := m.State == MergeQueued || m.State == MergeMerging
+	if v := mergeGate(it, MergeAsk{By: m.By}, carrying); !v.OK {
+		return MergeRefusal(v.Why)
+	}
+	return nil
+}
+
+// CheckReview binds a queued or executing merge to the original human decision.
+// Re-run it against the latest read before writing, including on older jobs.
+func (m *MergeRun) CheckReview(it Item, commit string) error {
+	if m == nil || m.Auto || !m.Confirmed || NormalizeHandle(m.By) == "" || m.At.IsZero() {
+		return MergeRefusal(MergeReviewRequired)
+	}
+	if person := it.Person(); person != "" && person != NormalizeHandle(m.By) {
+		return MergeRefusal("the job's assignee changed. Review the pull request again before merging")
+	}
+	pr := it.PullRequest
+	if pr == nil || m.PR <= 0 || m.PR != pr.Number || m.Repo == "" || !strings.EqualFold(m.Repo, RepoOf(it)) || strings.TrimSpace(m.BaseBranch) == "" || m.BaseBranch != pr.BaseBranch {
+		return MergeRefusal("review the repository, pull request and target branch again before merging")
+	}
+	if !ValidCommit(commit) || commit != m.Commit || commit != pr.HeadSHA || commit != it.HeadCommit {
+		return MergeRefusal("the pull request has commits you did not approve")
+	}
+	return nil
+}
+
+// Target is the reviewed identity recorded with the initiating action and result.
+func (m MergeRun) Target() string {
+	return fmt.Sprintf("%s PR #%d into %s at %s", m.Repo, m.PR, m.BaseBranch, m.Commit)
+}
+
+// ValidCommit rejects short hashes, even if the stored head is also short.
+func ValidCommit(commit string) bool {
+	if len(commit) != 40 && len(commit) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(commit)
+	return err == nil && commit == strings.ToLower(commit)
+}
+
+const MergeReviewRequired = "Review the pull request and confirm the merge on the job page."
+
+// MergeAsk is a request to check availability. Legacy automatic requests
+// always fail, even on jobs with a pinned auto-merge policy.
 type MergeAsk struct {
 	By   string
 	Auto bool
-	// House is the factory's merge conditions ([HouseRules.Merge]); they
-	// bind only an automatic merge.
+	// Older clients may still pass House. It cannot enable automatic merging.
 	House *MergeConditions
 }
 
@@ -128,6 +192,10 @@ func MergeOffered(it Item) MergeVerdict {
 // only the job; the caller is responsible for the facts being fresh enough
 // for the moment it asks.
 func MergeGate(it Item, ask MergeAsk) MergeVerdict {
+	return mergeGate(it, ask, false)
+}
+
+func mergeGate(it Item, ask MergeAsk, carrying bool) MergeVerdict {
 	pr := it.PullRequest
 	switch {
 	case it.Kind == KindPR:
@@ -154,18 +222,25 @@ func MergeGate(it Item, ask MergeAsk) MergeVerdict {
 	if PausedDecision(it) {
 		return refuseMerge(DecisionPauseWords)
 	}
-	if m := it.Merging; m != nil && (m.State == MergeQueued || m.State == MergeMerging) {
+	if m := it.Merging; m != nil && (m.State == MergeAsked || m.State == MergeQueued || m.State == MergeMerging) {
 		return refuseMerge("a merge is already on its way")
 	}
 	if ask.Auto {
-		if it.MergePolicy == nil || !it.MergePolicy.Auto {
-			return refuseMerge("auto-merge is off in this job's pipeline")
-		}
-	} else if NormalizeHandle(ask.By) == "" {
+		return refuseMerge(MergeReviewRequired)
+	}
+	if NormalizeHandle(ask.By) == "" {
 		return refuseMerge("a merge needs the person who pressed it")
 	}
 	if it.FollowUp != nil && (it.FollowUp.State == "queued" || it.FollowUp.State == "running" || it.FollowUp.State == "waiting_approval" || it.FollowUp.State == "needs_you") {
 		return refuseMerge("CI follow-up must finish and its checked changes must be approved")
+	}
+	switch {
+	case StoppedByPerson(it):
+		return refuseMerge(PersonStopReason)
+	case it.Manual:
+		return refuseMerge("Resume the pipeline before merging this pull request")
+	case it.State != StateShipped && !(carrying && it.State == StateRunning):
+		return refuseMerge("Finish the current work before merging this pull request")
 	}
 	approved := strings.TrimSpace(it.HeadCommit)
 	head := strings.TrimSpace(pr.HeadSHA)
@@ -198,11 +273,6 @@ func MergeGate(it Item, ask MergeAsk) MergeVerdict {
 	if n := pr.Checks.Pending; n > 0 {
 		return refuseMerge(plural(n, "check is", "checks are") + " still running")
 	}
-	if ask.Auto && pr.Checks.Passed == 0 {
-		// A repository with no checks may still be merged by a person, who can
-		// see that; auto-merge waits for at least one passing check.
-		return refuseMerge("auto-merge waits for at least one passing check")
-	}
 	if !pr.ReviewsRead {
 		return refuseMerge("cannot read the pull request's reviews")
 	}
@@ -212,41 +282,7 @@ func MergeGate(it Item, ask MergeAsk) MergeVerdict {
 	case pr.Required > 0 && pr.ReviewDecision != "approved":
 		return refuseMerge("the branch needs " + plural(pr.Required, "approving review", "approving reviews"))
 	}
-	if ask.Auto {
-		// A FAILING ROW A LATER ROUND REPLACED IS NOT COUNTED
-		// ([FindingReplaced]): the claim that replaced it in other words is
-		// on the sheet and counts in its place.
-		total, shown := 0, 0
-		for _, list := range []struct {
-			kind   string
-			claims []Claim
-		}{{OverrideProof, it.Proof}, {OverridePolicy, it.Policy}} {
-			for _, c := range list.claims {
-				if FindingReplaced(it, list.kind, c) {
-					continue
-				}
-				total++
-				if c.OK {
-					shown++
-				}
-			}
-		}
-		if total == 0 || shown < total {
-			return refuseMerge(fmt.Sprintf("auto-merge needs every claim proven; %d of %d are", shown, total))
-		}
-		if why := ask.House.holds(pr); why != "" {
-			return refuseMerge(why)
-		}
-		if rules := it.MergePolicy.Rules; len(rules) > 0 {
-			rule, ok := matchingMergeRule(it, rules)
-			if !ok {
-				return refuseMerge("no merge rule matches this pull request")
-			}
-			return MergeVerdict{OK: true, Commit: head, Rule: "rule: " + rule.Name, RuleName: rule.Name}
-		}
-		return MergeVerdict{OK: true, Commit: head, Rule: "auto-merge is on in this job's pipeline"}
-	}
-	return MergeVerdict{OK: true, Commit: head, Rule: "merged by @" + NormalizeHandle(ask.By)}
+	return MergeVerdict{OK: true, Commit: head, Rule: "confirmed by @" + NormalizeHandle(ask.By)}
 }
 
 // holds says why the factory's merge conditions hold an automatic merge of

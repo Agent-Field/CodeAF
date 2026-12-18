@@ -52,7 +52,7 @@ func (h *Handler) saveProjectFactoryPolicy(w http.ResponseWriter, r *http.Reques
 		}
 		body.ProofRecipients = &recipients
 	}
-	// Auto-merge takes the same lock before reading and sending a merge.
+	// Keep project policy updates serialized with consent dispatch.
 	unlock, err := h.lockConsent()
 	if h.failed(w, err) {
 		return false
@@ -82,14 +82,4 @@ func (h *Handler) saveProjectFactoryPolicy(w http.ResponseWriter, r *http.Reques
 	}
 	h.publishWorkstreamPart(*ws, api.PartWorkstream, "", h.orgActor(r), ws.Rev, false)
 	return true
-}
-
-func (h *Handler) projectManualMergeOnly(job int) (bool, error) {
-	st := h.config.Store
-	id, found, err := st.WorkstreamOfJob(job)
-	if err != nil || !found {
-		return false, err
-	}
-	ws, _, err := st.Workstream(id)
-	return ws.ManualMergeOnly, err
 }

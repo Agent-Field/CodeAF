@@ -105,15 +105,19 @@ const EveryRepo = "*"
 type Worker struct {
 	// PullDeadline bounds this request even when policy or item locks contend.
 	PullDeadline    time.Time `json:"-"`
+	ReviewedMerge   bool      `json:"-"`
 	ModelQuote      bool      `json:"-"`
 	ID              string
 	Machine         string
 	Handle          string
 	TakesUnassigned map[string]bool
 	// Team refuses unassigned work even when an older client offers consent.
-	Team  bool
-	Solo  bool
-	Slots int
+	// PreferOrganization is decided by the service on this pull, never by
+	// a worker. An existing checkout must still be serviced on its machine.
+	PreferOrganization bool `json:"-"`
+	Team               bool
+	Solo               bool
+	Slots              int
 	// Slot is which of its runner's slots this worker is, one-based; zero
 	// when the worker never said. A lease it takes records it.
 	Slot int
@@ -275,11 +279,8 @@ func (d *Desk) Release(id int, handle string) error {
 	})
 }
 
-// runsBefore is THE QUEUE'S ORDER: whether a runs before b. A job a person
-// said to start now (Marked) runs before every other; then priority, p0
-// before p1 before p2 before p3 before a job with none ([factory.PriorityRank]:
-// a person's mark, a routing rule's, or a p0..p3 / priority:* label); then
-// the oldest, and the lower number between two made in the same instant.
+// runsBefore puts Start now (Marked) first, then uses [factory.PriorityRank]
+// with p2 as the default. Ties go to the oldest job, then the lower number.
 func runsBefore(a, b factory.Item) bool {
 	return runsBeforeRanked(a, b, factory.PriorityRank(a), factory.PriorityRank(b))
 }
@@ -633,23 +634,18 @@ func (d *Desk) Expire() ([]Lease, error) {
 // so another person's machines cannot inherit a disconnected person's bill.
 func (d *Desk) Requeue(id int, worker string) error {
 	return d.change(func(doc *document, now time.Time) (bool, error) {
-		if _, err := holder(doc, id, worker); err != nil {
+		held, err := holder(doc, id, worker)
+		if err != nil {
 			return false, err
 		}
-		if err := d.queue(id); err != nil {
-			return false, err
-		}
-		if err := d.restorePublish(doc, id); err != nil {
-			return false, err
-		}
-		return true, d.keepPublish(doc, id)
+		return d.releaseHeld(doc, held)
 	})
 }
 
 // HandBack gives back the hold named id, which worker holds, because its
 // process is ending cleanly. It is [Desk.Requeue] by the hold's identity: a
-// running job is queued again with no failure stamped, a publish or a merge
-// the hold carried waits for the next pull, and the hold is released.
+// running job is queued again without a failure. A carried publish waits
+// for the next pull. A carried merge needs another human review.
 //
 // A QUIT IS NOT A LOST MACHINE. Before, a runner that quit let its holds run
 // out, so the job sat on a dead hold for the lease's whole silence (a minute)
@@ -666,21 +662,32 @@ func (d *Desk) HandBack(id, worker string) error {
 		if err != nil {
 			return false, err
 		}
-		job := held.Job
-		if err := d.queue(job); err != nil {
-			return false, err
-		}
-		if err := d.restorePublish(doc, job); err != nil {
-			return false, err
-		}
-		return true, d.keepPublish(doc, job)
+		return d.releaseHeld(doc, held)
 	})
 }
 
+func (d *Desk) releaseHeld(doc *document, held *Lease) (bool, error) {
+	// A merge consumes a human decision. A clean disconnect, like expiry,
+	// must settle that decision without scheduling another worker round.
+	if held.Merge == "" {
+		if err := d.queue(held.Job); err != nil {
+			return false, err
+		}
+	}
+	if err := d.restorePublish(doc, held.Job); err != nil {
+		return false, err
+	}
+	return true, d.keepPublish(doc, held.Job)
+}
+
 func eligible(it factory.Item, worker Worker) bool {
+	if m := it.Merging; !worker.ReviewedMerge && m != nil && (m.State == factory.MergeQueued || m.State == factory.MergeMerging) {
+		return false
+	}
 	// A hosted server runner reaches models through the organization's model
 	// door and cannot enforce a direct provider ModelQuote.
-	if !owesStop(it) && it.ModelQuote != nil && (ServerRunner(worker) || !worker.ModelQuote || it.ModelQuote.Hold != "" && !approvedWriteOnly(it)) {
+	directQuote := !owesStop(it) && it.ModelQuote != nil
+	if directQuote && (ServerRunner(worker) || !worker.ModelQuote || it.ModelQuote.Hold != "" && !approvedWriteOnly(it)) {
 		return false
 	}
 	if factory.StoppedByPerson(it) && !pendingReply(it) && !owesStop(it) {
@@ -716,6 +723,11 @@ func eligible(it factory.Item, worker Worker) bool {
 	// the personal runners' consented rule below.
 	if ServerRunner(worker) {
 		return it.Person() != ""
+	}
+	// A direct quote already binds the job to a personal runner, even
+	// before it has a checkout. The server runner cannot enforce that quote.
+	if worker.Team && worker.PreferOrganization && it.WorktreeMachine == "" && !directQuote {
+		return false
 	}
 	if owner := it.Person(); owner != "" {
 		return owner == worker.Handle
@@ -936,8 +948,12 @@ func (d *Desk) expire(doc *document, now time.Time) ([]Lease, error) {
 			kept = append(kept, held)
 			continue
 		}
-		if err := d.queueJob(held.Job, now, held.Machine); err != nil {
-			return nil, fmt.Errorf("factory lease: requeue job %d: %w", held.Job, err)
+		// Losing a merge interrupts no step. The merge outcome is settled
+		// below without recording a failure or retry on completed work.
+		if held.Merge == "" {
+			if err := d.queueJob(held.Job, now, held.Machine); err != nil {
+				return nil, fmt.Errorf("factory lease: requeue job %d: %w", held.Job, err)
+			}
 		}
 		expired = append(expired, held)
 		if err := d.restorePublish(doc, held.Job); err != nil {
