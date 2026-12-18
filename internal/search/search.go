@@ -121,6 +121,10 @@ type Options struct {
 	// per minute, and a key only raises that ceiling. So it does NOT gate
 	// availability — jina is a zero-key plug that happens to take a key.
 	JinaKey string
+	// AimlapiKey is the AI/ML API key. It gates the aimlapi plugs only together
+	// with a pin naming them: every Toolbox run is paid, so a key alone never
+	// moves search there.
+	AimlapiKey string
 	// HTTPClient is the client every plug makes its requests with. Nil means
 	// the package default. A caller that wants a proxy, a custom transport
 	// or a recording client in a test sets it here.
@@ -427,6 +431,11 @@ func Status(opts Options) string {
 			return name + " · key not set — searches fail"
 		}
 		return name + " · with your key"
+	case "aimlapi":
+		if strings.TrimSpace(opts.AimlapiKey) == "" {
+			return name + " · key not set — searches fail"
+		}
+		return name + " · with your key, paid per run"
 	case "firecrawl":
 		if strings.TrimSpace(opts.FirecrawlKey) != "" {
 			return name + " · with your key"

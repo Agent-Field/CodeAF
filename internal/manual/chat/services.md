@@ -83,8 +83,8 @@ not the local profile the panel could write.
 
 ## Use my own DeepSeek key — connecting DeepSeek, GLM, Kimi, Qwen, MiniMax or OpenCode Go directly
 
-Open `/connect` and choose the vendor in the `providers` group. DeepSeek, MiniMax and
-OpenCode Go open `your key` directly. Z.ai, Moonshot and Alibaba Qwen first open
+Open `/connect` and choose the vendor in the `providers` group. DeepSeek, MiniMax,
+OpenCode Go and AI/ML API open `your key` directly. Z.ai, Moonshot and Alibaba Qwen first open
 `your region` as a choice with `International` under the cursor and `China` below it;
 a region is never typed. Up and down, or `ctrl+p` and `ctrl+n`, move the cursor. A
 letter jumps to a region whose name starts with it, enter takes the row under the
@@ -94,7 +94,10 @@ in `/settings`. Z.ai is the direct provider for GLM, Moonshot is the direct prov
 for Kimi and OpenCode Go is the subscription for the models OpenCode tests. MiniMax,
 Ollama and **Custom OpenAI-compatible API** are single-door providers. MiniMax makes
 no plan claim because its plan and metered traffic currently have no wire-level
-difference codeaf can use to prove which balance answered.
+difference codeaf can use to prove which balance answered. **AI/ML API** is a
+pay-as-you-go service at `https://api.aimlapi.com/v1` whose one key reaches models from
+many labs; its key is `AIMLAPI_API_KEY`, its models read `aimlapi/<vendor>/<model>`, and
+a newly connected AI/ML API puts the conversation on `aimlapi/google/gemini-3.8-flash`.
 
 ## OpenCode Go — connecting the subscription, its key and its models
 
@@ -132,8 +135,8 @@ and its models read `deepseek-direct/<model id>`.
 
 ## Connect a provider — what is asked for, and what codeaf checks before it saves anything
 
-Open `/connect` and choose a row in `providers`. DeepSeek and OpenCode Go ask for
-`your key`. Z.ai, Moonshot and Alibaba Qwen ask `your region` with one row per region:
+Open `/connect` and choose a row in `providers`. DeepSeek, OpenCode Go and AI/ML API
+ask for `your key`. Z.ai, Moonshot and Alibaba Qwen ask `your region` with one row per region:
 `International` is first and starts under the cursor, then `China`. Up and down, or `ctrl+p` and
 `ctrl+n`, move the cursor; a letter jumps to a region whose name starts with it;
 enter takes the row under the cursor and then opens `your key`; esc backs out with
