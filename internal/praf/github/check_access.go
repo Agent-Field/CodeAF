@@ -17,6 +17,9 @@ const checkPermissionFresh = 5 * time.Minute
 
 // CheckAccessError accompanies whatever results the other readable API returned.
 // A partial read must not authorize readiness or merge as if CI were complete.
+// The text names only what each refusal can be fixed with: GitHub offers
+// fine-grained personal access tokens no Checks permission, so the check-run
+// refusal never asks for that permission and points at the ways around it.
 type CheckAccessError struct {
 	RunsDenied     bool
 	StatusesDenied bool
@@ -24,14 +27,14 @@ type CheckAccessError struct {
 }
 
 func (e *CheckAccessError) Error() string {
-	permission := "Checks: read"
-	if e.StatusesDenied {
-		permission = "Commit statuses: read"
+	fix := " GitHub offers fine-grained personal access tokens no Checks permission, so read check runs with the job's person signed in to GitHub again, a GitHub App with Checks: read, or a classic token with the repo scope."
+	switch {
+	case e.RunsDenied && e.StatusesDenied:
+		fix = " Give it the Commit statuses: read permission." + fix
+	case e.StatusesDenied:
+		fix = " Give it the Commit statuses: read permission or use a GitHub App with that permission."
 	}
-	if e.RunsDenied && e.StatusesDenied {
-		permission = "Checks: read and Commit statuses: read"
-	}
-	return fmt.Sprintf("This GitHub token can't read check results for %s. Give it the %s permission or use a GitHub App with that permission.", e.Repository, permission)
+	return fmt.Sprintf("This GitHub token can't read check results for %s.%s", e.Repository, fix)
 }
 
 type checkAccessRow struct {

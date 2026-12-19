@@ -86,6 +86,9 @@ type Source struct {
 	verificationRecovered func(factory.Item) bool
 	api                   API
 	now                   func() time.Time
+	// memberChecks, when set, reads check runs as the job's person when the
+	// server's own credential is refused them ([Source.SetMemberChecks]).
+	memberChecks MemberChecks
 	// readyPause permits a deterministic retry clock in isolated fixtures.
 	readyPause func(context.Context, time.Duration) error
 

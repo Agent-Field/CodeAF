@@ -68,6 +68,18 @@ func (h *Handler) memberGitHub(handle string) (string, error) {
 	return h.signedGitHub(handle)
 }
 
+// CheckReadAccess is the GitHub access of the member with handle, lent to the
+// organization's server for ONE read: the check runs of that member's own job's
+// pull request, when the server's own connection is refused them (a
+// fine-grained token never can read them). "" is none. It is always "" outside
+// team mode: a personal factory keeps its own token.
+func (h *Handler) CheckReadAccess(handle string) (string, error) {
+	if h.mode() != api.FactoryTeam {
+		return "", nil
+	}
+	return h.memberGitHub(handle)
+}
+
 // Background work must renew access without extending the person's visit.
 func (h *Handler) signedGitHub(handle string) (string, error) {
 	h.sessions.mu.Lock()

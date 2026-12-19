@@ -141,14 +141,14 @@ func TestPRFilesAreReadOncePerHead(t *testing.T) {
 	f := &fakeFilesForge{head: "aaa", state: "open", total: 1, files: []map[string]any{{"filename": "a.go", "status": "modified"}}}
 	client := f.serve(t)
 	s := New(client, nil, nil)
-	first, _ := s.followPR(context.Background(), "acme", "api", 7, nil)
-	if _, err := s.followPR(context.Background(), "acme", "api", 7, nil); err != nil {
+	first, _ := s.followPR(context.Background(), "acme", "api", 7, nil, "")
+	if _, err := s.followPR(context.Background(), "acme", "api", 7, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if n := f.listed.Load(); n != 1 {
 		t.Fatalf("the same head was listed %d times", n)
 	}
-	if got, _ := New(client, nil, nil).followPR(context.Background(), "acme", "api", 7, &first); f.listed.Load() != 1 || got.FilesHead != "aaa" || len(got.Files) != 1 {
+	if got, _ := New(client, nil, nil).followPR(context.Background(), "acme", "api", 7, &first, ""); f.listed.Load() != 1 || got.FilesHead != "aaa" || len(got.Files) != 1 {
 		t.Fatalf("a stored list for this head was read again: %d %+v", f.listed.Load(), got)
 	}
 
@@ -156,7 +156,7 @@ func TestPRFilesAreReadOncePerHead(t *testing.T) {
 	f.head, f.files = "bbb", []map[string]any{{"filename": "b.go", "status": "added"}, {"filename": "a.go", "status": "removed"}}
 	f.total = 2
 	f.mu.Unlock()
-	moved, _ := s.followPR(context.Background(), "acme", "api", 7, &first)
+	moved, _ := s.followPR(context.Background(), "acme", "api", 7, &first, "")
 	if f.listed.Load() != 2 || moved.FilesHead != "bbb" || len(moved.Files) != 2 || moved.Files[1].Status != "removed" {
 		t.Fatalf("a new head kept the old list: %d %+v", f.listed.Load(), moved)
 	}
@@ -165,7 +165,7 @@ func TestPRFilesAreReadOncePerHead(t *testing.T) {
 	f.mu.Lock()
 	f.head, f.fail = "ccc", true
 	f.mu.Unlock()
-	failed, _ := s.followPR(context.Background(), "acme", "api", 7, &moved)
+	failed, _ := s.followPR(context.Background(), "acme", "api", 7, &moved, "")
 	if failed.HeadSHA != "ccc" || failed.FilesHead != "" || len(failed.Files) != 0 {
 		t.Fatalf("an unread head carried a list: %+v", failed)
 	}

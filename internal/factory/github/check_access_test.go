@@ -123,7 +123,7 @@ func TestFollowingPRCheckAccess(t *testing.T) {
 				}
 				switch mode {
 				case "neither":
-					if it.State != factory.StateNeedsYou || it.FollowUp.State != "needs_you" || !strings.Contains(it.Question, "Checks: read and Commit statuses: read") {
+					if it.State != factory.StateNeedsYou || it.FollowUp.State != "needs_you" || !strings.Contains(it.Question, "Commit statuses: read") || !strings.Contains(it.Question, "no Checks permission") {
 						t.Fatalf("job kept waiting: state=%s follow=%+v", it.State, it.FollowUp)
 					}
 					if it.PullRequest.NoChecks || factory.ReadinessGate(it) == nil {

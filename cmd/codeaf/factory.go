@@ -400,6 +400,9 @@ func factoryGitHubSource(ctx context.Context, st *store.Store, token func(contex
 		return nil
 	}
 	client := forge.NewClient(tok)
+	if factoryServerGitHubBase != "" {
+		client = forge.NewClientAt(tok, factoryServerGitHubBase)
+	}
 	if renew {
 		client.WithTokenSource(token)
 	}

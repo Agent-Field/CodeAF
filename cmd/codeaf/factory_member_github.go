@@ -33,6 +33,35 @@ import (
 // GitHub's own; a test points it at a stand-in.
 var factoryMemberGitHubBase = ""
 
+// factoryServerChecks opens the check runs of a job's pull request with the
+// GitHub access of the member who is that job's person, for the server's own
+// follow loop ([startFactoryServerPoll]): the server reads GitHub with a
+// fine-grained token that can never read check runs, so when its read is
+// refused, [factorygithub.Source] asks again as that member. lookup is the
+// server's answer for a handle (serve.Handler.CheckReadAccess). A lookup
+// error is returned as is (the Source swallows it); a member with no access,
+// or a blank token, is nil, nil, which lends nothing. The member's token is
+// only ever lent for that one read of check runs: it is never stored, cached
+// or logged, and the reader it opens has no reach beyond check runs.
+func factoryServerChecks(lookup func(handle string) (string, error)) factorygithub.MemberChecks {
+	if lookup == nil {
+		return nil
+	}
+	return func(_ context.Context, handle string) (factorygithub.CheckReader, error) {
+		token, err := lookup(handle)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(token) == "" {
+			return nil, nil
+		}
+		if factoryMemberGitHubBase != "" {
+			return forge.NewClientAt(token, factoryMemberGitHubBase), nil
+		}
+		return forge.NewClient(token), nil
+	}
+}
+
 func factoryMemberClient(read func() (string, error)) interface {
 	factorygithub.PipelineAPI
 	factorygithub.PeopleAPI
