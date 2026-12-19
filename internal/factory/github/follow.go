@@ -45,13 +45,14 @@ func (s *Source) noWorkflows(ctx context.Context, owner, repo, head string, stat
 // FollowPR reads one pull request the factory opened, including after GitHub
 // has merged or closed it. The open list never carries those.
 func (s *Source) FollowPR(ctx context.Context, owner, repo string, number int) (factory.PullRequest, error) {
-	return s.followPR(ctx, owner, repo, number, nil)
+	return s.followPR(ctx, owner, repo, number, nil, "")
 }
 
 // followPR is [Source.FollowPR] knowing what the job last stored for this
 // pull request, prev (nil when nothing), so a head whose file list is already
-// on the job costs no read.
-func (s *Source) followPR(ctx context.Context, owner, repo string, number int, prev *factory.PullRequest) (factory.PullRequest, error) {
+// on the job costs no read. person is the job's person, whose GitHub access
+// reads the check runs when this credential is refused them; empty lends none.
+func (s *Source) followPR(ctx context.Context, owner, repo string, number int, prev *factory.PullRequest, person string) (factory.PullRequest, error) {
 	p, err := s.api.Pull(ctx, owner, repo, number)
 	if err != nil {
 		return factory.PullRequest{}, err
@@ -84,6 +85,15 @@ func (s *Source) followPR(ctx context.Context, owner, repo string, number int, p
 	s.readPRFiles(ctx, owner, repo, p, prev, &out)
 	if p.HeadSHA != "" {
 		state, runs, e := s.api.CheckRuns(ctx, owner, repo, p.HeadSHA)
+		if e != nil {
+			// The server's token was refused the check runs: read them once
+			// more as the job's person. A refusal that stands keeps e, so the
+			// problem below is the reader's own and nothing partial grants
+			// readiness.
+			if ms, mr, ok := s.memberCheckRuns(ctx, owner, repo, p.HeadSHA, person, e); ok {
+				state, runs, e = ms, mr, nil
+			}
+		}
 		if e != nil {
 			problem := readProblem("checks", e)
 			var access *forge.CheckAccessError
@@ -323,7 +333,7 @@ func followOpened(ctx context.Context, src factory.Source, st *store.Store) erro
 		if !ok {
 			continue
 		}
-		fresh, err := f.followPR(ctx, owner, name, it.PullRequest.Number, it.PullRequest)
+		fresh, err := f.followPR(ctx, owner, name, it.PullRequest.Number, it.PullRequest, it.Person())
 		if err != nil {
 			// A failed feedback read must not leave an old all-clear on screen.
 			// Do not replace an active repair or facts for a newer head.

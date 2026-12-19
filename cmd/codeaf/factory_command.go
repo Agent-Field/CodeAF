@@ -201,7 +201,7 @@ func serveFactory(ctx context.Context, configPath, listen string, out io.Writer,
 	// A NEW ISSUE A WORKSTREAM'S FACTORY SWITCH TAKES joins that workstream
 	// first ([serve.Handler.ClaimFactoryJobs]), so the go-ahead pass starts it
 	// within the workstream's "start without asking" rule.
-	stopPoll := startFactoryServerPoll(ctx, st, factoryTokensPath(configPath), limit, func(ctx context.Context) error {
+	stopPoll := startFactoryServerPoll(ctx, st, factoryTokensPath(configPath), limit, factoryServerChecks(service.handler.CheckReadAccess), func(ctx context.Context) error {
 		return errors.Join(service.handler.ClaimFactoryJobs(ctx), factoryIntakeOwned(st, operator).GoAheads(ctx))
 	})
 	defer stopPoll()

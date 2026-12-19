@@ -14,6 +14,10 @@ import (
 	forge "github.com/Agent-Field/codeaf/internal/praf/github"
 )
 
+// factoryServerGitHubBase is the GitHub API for the server's own reads, "" for
+// GitHub's own; a test points it at a stand-in.
+var factoryServerGitHubBase = ""
+
 // factoryServerSeam keeps app grants on read doors; workers retain their own credentials.
 func factoryServerSeam(st *store.Store, tokensPath string, limit *githubLimit) factory.Seam {
 	grantPath := factorygithub.GrantPath(tokensPath)
@@ -64,7 +68,7 @@ func factoryServerSeam(st *store.Store, tokensPath string, limit *githubLimit) f
 // written on the job and tried again next tick, and counting it as a failed
 // read would back GitHub reads off for up to ten minutes.
 // The returned stop cancels and joins the current pass before its owner releases the store.
-func startFactoryServerPoll(ctx context.Context, st *store.Store, tokensPath string, limit *githubLimit, after func(context.Context) error) func() {
+func startFactoryServerPoll(ctx context.Context, st *store.Store, tokensPath string, limit *githubLimit, checks factorygithub.MemberChecks, after func(context.Context) error) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	guard.Go("factory/server-read", func() {
@@ -73,11 +77,7 @@ func startFactoryServerPoll(ctx context.Context, st *store.Store, tokensPath str
 		cursor := ""
 		failed := 0
 		for ctx.Err() == nil {
-			token := func(ctx context.Context) string {
-				t, _, _ := factorygithub.ReadTokenAt(ctx, home.Dir(), factorygithub.GrantPath(tokensPath))
-				return t
-			}
-			if src := factoryGitHubSource(ctx, st, token, true); src != nil {
+			if src := factoryServerPollSource(ctx, st, tokensPath, checks); src != nil {
 				next, err := factorygithub.PollOnce(ctx, src, st, cursor, time.Now)
 				cursor = next
 				limit.saw(err)
@@ -96,6 +96,22 @@ func startFactoryServerPoll(ctx context.Context, st *store.Store, tokensPath str
 		}
 	})
 	return func() { cancel(); <-done }
+}
+
+// factoryServerPollSource is one tick's read source for the organization's
+// server: rebuilt every tick so replacing a grant takes effect, and reading
+// check runs as each job's person when the server's own connection is refused
+// them (checks; nil lends nobody's access).
+func factoryServerPollSource(ctx context.Context, st *store.Store, tokensPath string, checks factorygithub.MemberChecks) *factorygithub.Source {
+	token := func(ctx context.Context) string {
+		t, _, _ := factorygithub.ReadTokenAt(ctx, home.Dir(), factorygithub.GrantPath(tokensPath))
+		return t
+	}
+	src := factoryGitHubSource(ctx, st, token, true)
+	if src != nil && checks != nil {
+		src.SetMemberChecks(checks)
+	}
+	return src
 }
 
 // registerFactoryTierResolver runs before page reads, even without a usable poll.

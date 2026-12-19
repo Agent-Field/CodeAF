@@ -1143,13 +1143,18 @@ answer the question. A merge always needs separate review and confirmation.
 
 ## Following PR cannot read GitHub checks — token permissions, 403 and rate limits
 
-A token without **Checks: read** cannot read check runs. The job logs one line
-naming its repository and the missing permission. Give the token that permission,
-or use a GitHub App with the required repository permissions. Commit statuses
-have a separate **Commit statuses: read** permission; the factory follows those
-when available, and likewise keeps readable check runs if statuses are denied.
-Partial results can trigger repairs for visible failures, but cannot authorize
-readiness or merge as if all CI had passed.
+A token that cannot read check runs makes the job log one line naming its
+repository. A fine-grained personal access token never can: GitHub offers those
+no Checks permission. On an organization's server the factory then reads the
+check runs again with the GitHub sign-in of the job's person, the same access
+that publishes the job's pull request, and only if that also fails does the job
+wait or go to **needs you**. To fix it for good, the person signs in to GitHub
+again, or the server reads GitHub with a GitHub App that has **Checks: read**
+or a classic token with the repo scope. Commit statuses have a separate
+**Commit statuses: read** permission; the factory follows those when available,
+and likewise keeps readable check runs if statuses are denied. Partial results
+can trigger repairs for visible failures, but cannot authorize readiness or
+merge as if all CI had passed.
 
 If neither API is readable, the job goes to **needs you** with the permission
 explanation instead of waiting in Following PR. Unreadable CI is never reported
