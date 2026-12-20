@@ -455,6 +455,16 @@ func TestAfisDoneWaitsForItsOwnersAcceptInASharedProject(t *testing.T) {
 	if w := taskIn(t, o, path, write.ID); w.State != factory.TaskUpNext || threadSays(t, o, path, write.ID, "Ready to start") {
 		t.Fatalf("what waits on it was released before the review: %s", w.State)
 	}
+	// Neither Afi saying done again nor an editor's plain done skips the
+	// review: only the owner's Accept is done.
+	if _, err := run.Work(context.Background(), "ws_task_update", json.RawMessage(`{"task":"`+compare.ID+`","state":"done"}`)); err == nil {
+		t.Fatal("Afi's second done skipped the review")
+	}
+	o.do(t, "abir", "PATCH", path+"/tasks/"+compare.ID, got.Rev, map[string]any{"state": "done"}, 403, nil)
+	o.do(t, "santosh", "PATCH", path+"/tasks/"+compare.ID, got.Rev, map[string]any{"state": "done"}, 403, nil)
+	if again := taskIn(t, o, path, compare.ID); again.State != factory.TaskNeeds || again.Ask == nil || !factory.IsReviewAsk(*again.Ask) {
+		t.Fatalf("after the refused dones the task is %s with %+v", again.State, again.Ask)
+	}
 	o.do(t, "abir", "POST", path+"/tasks/"+compare.ID+"/answer", -1, api.TaskAnswer{Ask: got.Ask.ID, Option: factory.ReviewAccept}, 403, nil)
 	var answered api.WorkstreamTask
 	o.do(t, "santosh", "POST", path+"/tasks/"+compare.ID+"/answer", -1, api.TaskAnswer{Ask: got.Ask.ID, Option: factory.ReviewAccept}, 200, &answered)

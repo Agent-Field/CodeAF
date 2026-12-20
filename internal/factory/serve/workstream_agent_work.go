@@ -673,9 +673,15 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 		if err != nil {
 			return nil, err
 		}
-		// A task still waiting on a question keeps the route's own rules: a
-		// decision it is paused on refuses the done.
-		if a.Ask == nil && t.State != factory.TaskNeeds && factory.ReviewsAgentWork(t, ws.RulesOrDefault(), len(d.h.wsPeopleNames(ws))) {
+		reviews := a.Ask == nil && factory.ReviewsAgentWork(t, ws.RulesOrDefault(), len(d.h.wsPeopleNames(ws)))
+		// A task still waiting on a question is not done by Afi's word where
+		// its work is reviewed: done there would clear the question and skip
+		// the owner's Accept.
+		pausedOnDecision := slices.ContainsFunc(factory.OpenAsks(t), func(x factory.TaskAsk) bool { return x.Against != nil })
+		if reviews && t.State == factory.TaskNeeds && !pausedOnDecision { // a decision pause keeps the route's own refusal
+			return nil, errors.New("this task waits on an open question; say it is done once that is answered")
+		}
+		if reviews && t.State != factory.TaskNeeds {
 			handoff := t.Handoff
 			if h, ok := p["handoff"].(string); ok && h != "" {
 				handoff = h

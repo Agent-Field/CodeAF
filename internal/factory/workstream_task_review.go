@@ -49,6 +49,12 @@ const ReviewFilesMost = TaskAskFilesMost
 // IsReviewAsk is whether ask asks a task's owner to accept finished work.
 func IsReviewAsk(ask TaskAsk) bool { return strings.HasPrefix(ask.ID, ReviewAskID) }
 
+// ErrInReview refuses a done on work that waits for its owner's Accept.
+const ErrInReview = "this work waits for its owner's review: Accept, Send back or Take it over answers it"
+
+// InReview is whether t's finished work waits for its owner's Accept.
+func InReview(t WorkstreamTask) bool { return slices.ContainsFunc(OpenAsks(t), IsReviewAsk) }
+
 // ReviewsAgentWork is whether Afi's done on t waits for its owner's Accept,
 // under rules r, in a project of `people` people. Only Afi's own tasks with a
 // person as owner are reviewed: a Factory task's state is its job's, and an
@@ -105,19 +111,21 @@ func ReviewAsk(t WorkstreamTask, handoff string, files, waiting []string, id str
 // run's instructions.
 //
 // An Accept while another question is still open on the task is kept on
-// those questions: the last of them answered makes the task done.
+// those questions: the last of them answered makes the task done. Take it
+// over is the owner's at once, so Afi never resumes on it, and the task waits
+// in Up next once the other questions are answered. (Send back while another
+// is open is refused before this: AnswerTask.)
 func answerReview(t WorkstreamTask, option string, who PersonRef, now time.Time) WorkstreamTask {
-	if t.Ask != nil || len(t.Asks) > 0 {
-		if option == ReviewAccept {
+	open := t.Ask != nil || len(t.Asks) > 0
+	switch option {
+	case ReviewAccept:
+		if open {
 			t.Asks = slices.Clone(t.Asks)
 			for i := range t.Asks {
 				t.Asks[i].Then = TaskDone
 			}
+			return t
 		}
-		return t
-	}
-	switch option {
-	case ReviewAccept:
 		t.State, t.DoneAt, t.Undoable = TaskDone, now.UTC().Format(time.RFC3339Nano), nil
 	case ReviewTakeOver:
 		doer := who
@@ -125,6 +133,18 @@ func answerReview(t WorkstreamTask, option string, who PersonRef, now time.Time)
 			doer = PersonRef{ID: t.Owner.ID, Name: firstNonEmpty(t.Owner.Name, t.Owner.ID)}
 		}
 		t.DoneBy = TaskDoneBy{Kind: TaskByPerson, ID: doer.ID, Name: doer.Name}
+		if open {
+			if t.Ask != nil {
+				ask := *t.Ask
+				ask.Then = TaskUpNext
+				t.Ask = &ask
+			}
+			t.Asks = slices.Clone(t.Asks)
+			for i := range t.Asks {
+				t.Asks[i].Then = TaskUpNext
+			}
+			return t
+		}
 		t.State = TaskUpNext
 	}
 	return t

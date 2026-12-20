@@ -93,6 +93,64 @@ func TestAReviewIsAcceptedSentBackOrTakenOver(t *testing.T) {
 	}
 }
 
+// Reviewed work is done by its Accept alone: a
+// plain done, from its owner, an editor or Afi's door, is refused while the
+// review is open, so nobody clears it and releases what waits on the task.
+func TestReviewedWorkIsDoneOnlyByItsAccept(t *testing.T) {
+	task := WorkstreamTask{ID: "tk_a", Title: "Compare", State: TaskNeeds, DoneBy: TaskDoneBy{Kind: TaskByAfi},
+		Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "ann", Name: "Ann"}}
+	ask := ReviewAsk(task, "Notion wins.", nil, nil, "1")
+	task.Ask = &ask
+	done := TaskDone
+	for _, who := range []string{"ann", "bob"} {
+		_, err := ApplyPatch(task, TaskPatch{State: &done}, TaskActor{Handle: who, Edit: true, Answer: true, Govern: true},
+			TaskEventBy{Kind: TaskByPerson, ID: who, Name: who}, nil, taskIDs(), taskNow)
+		if err == nil || !strings.Contains(err.Error(), "review") {
+			t.Fatalf("%s marked reviewed work done past its review: %v", who, err)
+		}
+	}
+	if !InReview(task) {
+		t.Fatal("the task in review is not InReview")
+	}
+	task.Ask = nil
+	if InReview(task) {
+		t.Fatal("a task with no review open is InReview")
+	}
+}
+
+// With another question open, Take it over is the owner's at once (Afi never
+// resumes on it) and the task waits in Up next once that question is
+// answered; Send back is refused, as its words would be lost to the other answer.
+func TestAReviewAnsweredWhileAnotherQuestionIsOpen(t *testing.T) {
+	owner := TaskActor{Handle: "ann", Edit: true, Answer: true}
+	by := TaskEventBy{Kind: TaskByPerson, ID: "ann", Name: "Ann"}
+	task := WorkstreamTask{ID: "tk_a", Title: "Compare", State: TaskNeeds, DoneBy: TaskDoneBy{Kind: TaskByAfi},
+		Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "ann", Name: "Ann"}}
+	ask := ReviewAsk(task, "Notion wins.", nil, nil, "1")
+	task.Ask = &ask
+	task.Asks = []TaskAsk{{ID: "ask_2", Title: "Which region?", Decider: &PersonRef{ID: "bob", Name: "Bob"},
+		Options: []TaskAskOption{{ID: "eu", Label: "EU"}, {ID: "us", Label: "US"}}}}
+
+	if _, err := AnswerTask(task, "", ReviewSendBack, "Add the team plan.", owner, by, Standin{}, taskIDs(), taskNow); err == nil || !strings.Contains(err.Error(), "another question") {
+		t.Fatalf("a send back while another question is open: %v", err)
+	}
+	took, err := AnswerTask(task, "", ReviewTakeOver, "", owner, by, Standin{}, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took.Task.State != TaskNeeds || took.Task.DoneBy.Kind != TaskByPerson || took.Task.DoneBy.ID != "ann" || took.Task.Ask != nil || len(took.Task.Asks) != 1 {
+		t.Fatalf("taken over with Bob's question open: %s by %+v, asks %+v", took.Task.State, took.Task.DoneBy, took.Task.Asks)
+	}
+	answered, err := AnswerTask(took.Task, "ask_2", "eu", "", TaskActor{Handle: "bob", Edit: true, Answer: true},
+		TaskEventBy{Kind: TaskByPerson, ID: "bob", Name: "Bob"}, Standin{}, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answered.Task.State != TaskUpNext || answered.Task.DoneBy.ID != "ann" {
+		t.Fatalf("after Bob's answer: %s by %+v, want Ann's in Up next", answered.Task.State, answered.Task.DoneBy)
+	}
+}
+
 func threadHas(events []WorkstreamTaskEvent, text string) bool {
 	for _, e := range events {
 		if e.Text == text {

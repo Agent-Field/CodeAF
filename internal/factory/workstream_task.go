@@ -1909,6 +1909,12 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		if t.DoneBy.Kind == TaskByPerson && !MayTick(t, a) && !back && !closedFor {
 			return TaskChange{}, TaskRefused("only the task's owner or the person doing it ticks it")
 		}
+		// REVIEWED WORK IS DONE BY ITS ACCEPT ALONE: a plain done would clear
+		// the review and release what waits on the task, by its doer saying
+		// done again or by anyone who edits.
+		if *p.State == TaskDone && InReview(before) {
+			return TaskChange{}, TaskRefused(ErrInReview)
+		}
 		t.State = *p.State
 		if closedFor {
 			event(TaskEventState, "Marked done by "+firstNonEmpty(by.Name, by.ID)+": "+why)
@@ -2193,6 +2199,11 @@ func AnswerTask(t WorkstreamTask, askID, option, words string, a TaskActor, by T
 		t = answerTeamReview(t, option)
 	}
 	if IsReviewAsk(ask) {
+		if option == ReviewSendBack && (t.Ask != nil || len(t.Asks) > 0) {
+			// Its words are for Afi's next run, which waits on the other
+			// question: kept here, they would be lost to that answer.
+			return TaskChange{}, TaskRefused("another question on this task is still open; Send back once it is answered, or Take it over")
+		}
 		t = answerReview(t, option, who, now)
 	}
 	if t.State == TaskDone && t.DoneAt == "" {
