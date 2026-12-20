@@ -745,6 +745,16 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		// A person who marks their task done without a hand-off hands on
+		// what they said on it (factory.HandoffFromComments, walkthrough
+		// #74): a reviewer's verdict reaches the task waiting on the review.
+		if t.State != factory.TaskDone && out.Task.State == factory.TaskDone && p.Handoff == nil && strings.TrimSpace(out.Task.Handoff) == "" {
+			thread, err := tw.Events(ws.ID, tid)
+			if err != nil {
+				return err
+			}
+			out.Task.Handoff = factory.HandoffFromComments(out.Task, thread)
+		}
 		wasRunning = t.State == factory.TaskRunning
 		// A person's start wakes the doer before the task may say running
 		// (workstream_task_wake.go); the agent's own "running" is its run.

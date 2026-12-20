@@ -335,6 +335,39 @@ func TestHandingOverKeepsTheHanderFollowingAndTellsTheOwnerOfANewDoer(t *testing
 	}
 }
 
+// Walkthrough #74: Bob's review comment never reached the Decide task. A
+// person who marks their task done without a hand-off hands on what they
+// said on it; a hand-off they write is kept as written.
+func TestMarkingAPersonsTaskDoneHandsOnTheirComments(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	abir := factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir", Name: "abir"}
+	rev := func(id string) int {
+		t.Helper()
+		for _, x := range o.tasks(t, "santosh", path) {
+			if x.ID == id {
+				return x.Rev
+			}
+		}
+		t.Fatalf("no task %s", id)
+		return 0
+	}
+	review := o.task(t, "santosh", path, api.TaskCreate{Title: "Review the recommendation", DoneBy: abir})
+	url := path + "/tasks/" + review.ID
+	o.do(t, "abir", "POST", url+"/comment", -1, map[string]string{"text": "Fine, but the team plan costs more."}, 201, nil)
+	o.do(t, "abir", "PATCH", url, rev(review.ID), map[string]any{"state": factory.TaskDone}, 200, &review)
+	if !strings.Contains(review.Handoff, "commented: “Fine, but the team plan costs more.”") {
+		t.Fatalf("the review's hand-off is %q", review.Handoff)
+	}
+
+	written := o.task(t, "santosh", path, api.TaskCreate{Title: "Check the numbers", DoneBy: abir})
+	wurl := path + "/tasks/" + written.ID
+	o.do(t, "abir", "POST", wurl+"/comment", -1, map[string]string{"text": "Two typos."}, 201, nil)
+	o.do(t, "abir", "PATCH", wurl, rev(written.ID), map[string]any{"state": factory.TaskDone, "handoff": "All checked."}, 200, &written)
+	if written.Handoff != "All checked." {
+		t.Fatalf("a written hand-off became %q", written.Handoff)
+	}
+}
+
 // A comment that starts a named agent's paid turn needs Edit, as the estimate
 // it is approved from does: Comment alone adds words and spends nothing.
 func TestCanCommentCannotStartAnAgentTurnFromAComment(t *testing.T) {

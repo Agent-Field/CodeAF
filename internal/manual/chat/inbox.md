@@ -1,16 +1,20 @@
 # The Inbox
 
-## For you read, Done and Remind me later marks — organization sign-in
+## For you read, Dismiss and Remind me later marks — organization sign-in
 
 Your For you marks belong to your signed-in profile. On an organization's server,
 reading or changing them requires an authenticated session with a non-empty profile
 handle. A plain token without a profile is refused with "Sign in to open your inbox
 marks."; it cannot read or change the host's marks. Sign in as yourself in the app
-to read and update your own read, Done and Remind me later state.
+to read and update your own read, dismissed and Remind me later state.
 
 This applies to both `GET` and `POST /v1/profile/inbox-marks`. A solo server keeps
 using the owner's identity for a plain token, as before. Personal marks on this
 computer are kept by the engine.
+
+## For you rows — Dismiss, Restore, Show dismissed, Open task, Close question
+
+A For you row's ⋯ starts with **Open task** on a task's row; double-clicking the row opens the task too. **Dismiss** puts the row away: it leaves the list and nothing else changes, so the task is not marked done and any question stays open. **Show dismissed**, under Filter, lists dismissed rows again; on one, **Restore** brings it back and **Clear from dismissed** removes it until something new happens on it. The header's **Clear 3 dismissed** does that for all of them. A chat's question also offers **Close question**: it ends the question and tells the chat's agent, which may ask again. It cannot be restored from For you.
 
 ## what the Inbox is — the first place the app opens, its six sections
 

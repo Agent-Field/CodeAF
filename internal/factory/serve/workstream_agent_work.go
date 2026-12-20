@@ -1276,6 +1276,29 @@ func (d *agentDoor) wsFileCreate(ctx context.Context, args json.RawMessage) (any
 	default:
 		return nil, errors.New("invalid arguments: kind is document, folder or link")
 	}
+	// ONE CURRENT RESULT A TASK (walkthrough #60; design note Fix 1, point 3).
+	// A task's run that makes a document under the name of one the task
+	// already made rewrites that one: a Send back once left two documents with
+	// one title, told apart only by when they were edited, and the reviewer's
+	// task was handed neither. The earlier words stay in its history.
+	if body.Kind == factory.FileDocument && fromTask != "" {
+		same, found, err := d.taskDocumentNamed(ctx, fromTask, name)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			if !same.AgentMayEdit() {
+				return nil, fmt.Errorf("this task already made the document %q (file %s) and a person has edited it since: change it with ws_file_suggest, or give a different document another name", same.Name, same.ID)
+			}
+			if _, err := d.rewriteDocument(ctx, same.ID, a.Markdown); err != nil {
+				return nil, err
+			}
+			if fresh, _, err := d.fileOf(ctx, same.ID, false); err == nil {
+				same = fresh
+			}
+			return map[string]any{"said": fmt.Sprintf("Rewrote the document %q this task already made, rather than making a second with the same name.", same.Name), "file": fileBrief(same)}, nil
+		}
+	}
 	raw, err := d.call(ctx, d.h.createWorkstreamFile, http.MethodPost, "/v1/workstreams/"+d.id+"/files", nil, body, -1)
 	if err != nil {
 		return nil, err
@@ -1288,6 +1311,27 @@ func (d *agentDoor) wsFileCreate(ctx context.Context, args json.RawMessage) (any
 		d.wrote.note(f.ID)
 	}
 	return map[string]any{"said": fmt.Sprintf("Made the %s %q; everyone in the workstream sees it.", f.Kind, f.Name), "file": fileBrief(f)}, nil
+}
+
+// taskDocumentNamed is the live document task made under name, if any: the
+// one most recently changed when there are several (made before this rule).
+func (d *agentDoor) taskDocumentNamed(ctx context.Context, task, name string) (factory.WorkstreamFile, bool, error) {
+	all, err := d.files(ctx, "")
+	if err != nil {
+		return factory.WorkstreamFile{}, false, err
+	}
+	var out factory.WorkstreamFile
+	found := false
+	for _, f := range all.Files {
+		if f.Kind != factory.FileDocument || f.PageID == "" || f.DeletedAt != nil || f.FromTask != task ||
+			!strings.EqualFold(strings.TrimSpace(f.Name), strings.TrimSpace(name)) {
+			continue
+		}
+		if !found || f.ChangedAt.After(out.ChangedAt) {
+			out, found = f, true
+		}
+	}
+	return out, found, nil
 }
 
 // rewriteDocument rewrites a document the agent made that no person has

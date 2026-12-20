@@ -489,3 +489,35 @@ func TestTheAnswerVerbAnswersAndEditAloneDoesNot(t *testing.T) {
 		t.Fatal("Edit without Answer answered")
 	}
 }
+
+// A REVIEWER'S VERDICT TRAVELS (walkthrough #74): a person who marks their task
+// done without a hand-off hands on their last comments on it.
+func TestAPersonsLastCommentsBecomeTheirHandoff(t *testing.T) {
+	review := personTask("t1", "bob")
+	review.DoneBy.Name = "Bob"
+	say := func(id, who, kind, text string) WorkstreamTaskEvent {
+		return WorkstreamTaskEvent{ID: id, Task: "t1", Kind: kind, Text: text, By: TaskEventBy{Kind: TaskByPerson, ID: who, Name: who}}
+	}
+	thread := []WorkstreamTaskEvent{
+		say("e1", "bob", TaskEventComment, "First look."),
+		say("e2", "priya", TaskEventComment, "Not Bob's."),
+		say("e3", "bob", TaskEventState, "Bob marked it done"),
+		say("e4", "@Bob", TaskEventComment, "Reads well."),
+		say("e5", "bob", TaskEventComment, "  Pricing\n caveat:   check the team plan. "),
+		say("e6", "bob", TaskEventComment, "Approved."),
+		{ID: "e7", Task: "t2", Kind: TaskEventComment, Text: "Another task.", By: TaskEventBy{Kind: TaskByPerson, ID: "bob"}},
+	}
+	if got, want := HandoffFromComments(review, thread), "Bob commented: “Reads well.” “Pricing caveat: check the team plan.” “Approved.”"; got != want {
+		t.Fatalf("hand-off = %q, want %q", got, want)
+	}
+	if got := HandoffFromComments(review, thread[1:3]); got != "" {
+		t.Fatalf("no comment of the doer's made a hand-off: %q", got)
+	}
+	if got := HandoffFromComments(afiTask("t1", "bob"), thread); got != "" {
+		t.Fatalf("an agent's task took a person's comments as its hand-off: %q", got)
+	}
+	long := []WorkstreamTaskEvent{say("e1", "bob", TaskEventComment, strings.Repeat("x", TaskHandoffMost))}
+	if got := HandoffFromComments(review, long); len([]rune(got)) != TaskHandoffMost {
+		t.Fatalf("a long hand-off is %d runes", len([]rune(got)))
+	}
+}

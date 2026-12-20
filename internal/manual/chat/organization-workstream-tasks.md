@@ -64,6 +64,16 @@ On an organization's server, when Afi starts a task, its first message already c
 
 When an agent finishes a task it leaves a **hand-off note**: two to four lines on what it made, what it assumed, and what the next task should know. Done without one is refused. A run that ends having written its work, without a note, gets "Made ... Afi left no note of its own on what to carry forward." The note is the first thing the next task's run reads about this one.
 
+## what earlier tasks handed on — From earlier tasks, Draft the brief reads it, comments become the hand-off
+
+A task that waits on others lists them under **From earlier tasks**, beside Files and canvases: each task with its state, its hand-off note and the files it made, each one click to open. The person doing the task sees the inputs a run is given. A hand-off note the Brief already shows is not repeated there.
+
+**Draft the brief** reads them too: each earlier task's state, its hand-off note and the text of up to two documents it made (tables included), and the titles of the tasks waiting on this one. The draft names what the work starts from, does not ask for that work again, and leaves later tasks' work to them, so a task followed by a Decide task does not make the decision.
+
+A person who marks their task done without writing a hand-off hands on what they said: their last three comments on the task become its hand-off ("Bob commented: “…”"), so a reviewer's caveat reaches the task waiting on the review. A hand-off they write is kept as written.
+
+When a task's run makes a document under the name of one the task already made, it rewrites that document instead of adding a second with the same name; the earlier words stay in its history. If a person has edited that document, the run changes it by suggestion or gives a new document another name.
+
 ## the agent can't do a task — it asks you instead of failing: Paste what it needs, Do it myself (take it back), Drop it
 
 When the agent doing a task can't go on because an input is missing, or the task needs something it doesn't have (Afi on an organization's server has no web, so it can't open live store content), it doesn't mark the task Failed. It asks the task's owner. The task waits under Waiting on someone with the question "Can you give Afi what it needs?", its reason in its own words, and three answers:

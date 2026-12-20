@@ -317,6 +317,65 @@ func TestServerAgentTaskRunLinksItsFilesAndTicksItsChecklist(t *testing.T) {
 	}
 }
 
+// ONE CURRENT RESULT A TASK (walkthrough #60): a Send back made a second
+// document with the first one's name. A task's run that makes a document under
+// a name the task already made rewrites it; a person-edited one is refused
+// with the way to change it, and a document no task made is not touched.
+func TestATaskRunRewritesItsOwnDocumentOfTheSameName(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"})
+	chat := &agentDoor{h: o.h, id: ws.ID, asker: "santosh"}
+	work := func(d *agentDoor, tool, args string) map[string]any {
+		t.Helper()
+		line, err := d.Work(context.Background(), tool, json.RawMessage(args))
+		if err != nil {
+			t.Fatalf("%s %s: %v", tool, args, err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal([]byte(line), &out); err != nil {
+			t.Fatalf("%s answered %q", tool, line)
+		}
+		return out
+	}
+	id := work(chat, "ws_task_create", `{"title":"Write the recommendation","request":"One page","goal":"Pick a tool","deliverable":"A one-page recommendation in Files","acceptance":["Names one tool","Says why"]}`)["task"].(map[string]any)["id"].(string)
+	run := &agentDoor{h: o.h, id: ws.ID, asker: "santosh", runTask: id}
+	first := work(run, "ws_file_create", `{"name":"Recommendation","markdown":"Stub."}`)["file"].(map[string]any)
+	again := work(run, "ws_file_create", `{"name":" recommendation ","markdown":"# Recommendation\n\nNotion, for its sharing."}`)
+	if again["file"].(map[string]any)["id"] != first["id"] || !strings.Contains(again["said"].(string), "Rewrote") {
+		t.Fatalf("the second make answered %v", again)
+	}
+	files, err := o.h.config.Store.WorkstreamFiles(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := 0
+	for _, f := range files {
+		if strings.EqualFold(f.Name, "Recommendation") && f.DeletedAt == nil {
+			named++
+		}
+	}
+	if named != 1 {
+		t.Fatalf("%d documents named Recommendation", named)
+	}
+	w, _, err := o.h.config.Store.Workstream(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page, ok := pageOf(w, files[first["id"].(string)].PageID); !ok || !strings.Contains(page.BodyMD, "Notion, for its sharing.") {
+		t.Fatalf("the document reads %q", page.BodyMD)
+	}
+
+	var notes api.WorkstreamFile
+	o.do(t, "santosh", "POST", "/v1/workstreams/"+ws.ID+"/files", -1, api.FileNew{Kind: "document", Name: "Notes", BodyMD: "Mine.", FromTask: id}, 201, &notes)
+	if _, err := run.Work(context.Background(), "ws_file_create", json.RawMessage(`{"name":"Notes","markdown":"Rewritten."}`)); err == nil || !strings.Contains(err.Error(), "ws_file_suggest") {
+		t.Fatalf("a person's document of the same name: %v", err)
+	}
+	other := work(chat, "ws_file_create", `{"name":"Recommendation","markdown":"A chat's own."}`)["file"].(map[string]any)
+	if other["id"] == first["id"] {
+		t.Fatal("a chat that is no task's run rewrote the task's document")
+	}
+}
+
 func TestWorkstreamPageReadMarksTaskUses(t *testing.T) {
 	o := newWSOrg(t)
 	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"})

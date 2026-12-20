@@ -535,6 +535,42 @@ func cutWords(s string, most int) string {
 	return s
 }
 
+// HandoffCommentsMost is how many of a person's last comments on a task
+// become its hand-off when they mark it done without writing one.
+const HandoffCommentsMost = 3
+
+// HandoffFromComments is the hand-off note a person's task carries when it is
+// marked done without one: the last HandoffCommentsMost comments its doer
+// left on it, oldest first, cut to TaskHandoffMost. A REVIEWER'S VERDICT
+// TRAVELS (walkthrough #74; design note Fix 1, point 5): Bob commented a
+// pricing caveat on his review and marked it done, and the Decide task that
+// waited on it never saw the caveat. The hand-off is what the next task's
+// run, Brief and "From earlier tasks" read. Empty when the doer is not a
+// person or left no comment.
+func HandoffFromComments(t WorkstreamTask, thread []WorkstreamTaskEvent) string {
+	if t.DoneBy.Kind != TaskByPerson || t.DoneBy.ID == "" {
+		return ""
+	}
+	doer := NormalizeHandle(t.DoneBy.ID)
+	var said []string
+	for _, e := range thread {
+		if e.Task != t.ID || e.Kind != TaskEventComment || e.By.Kind != TaskByPerson || NormalizeHandle(e.By.ID) != doer {
+			continue
+		}
+		if text := strings.Join(strings.Fields(e.Text), " "); text != "" {
+			said = append(said, "“"+text+"”")
+		}
+	}
+	if len(said) == 0 {
+		return ""
+	}
+	if len(said) > HandoffCommentsMost {
+		said = said[len(said)-HandoffCommentsMost:]
+	}
+	name := firstNonEmpty(strings.TrimSpace(t.DoneBy.Name), t.DoneBy.ID)
+	return cutWords(name+" commented: "+strings.Join(said, " "), TaskHandoffMost)
+}
+
 // WorkstreamTask is one task.
 // TaskRetryAttempt keeps the approval and the outcome it superseded.
 type TaskRetryAttempt struct {
