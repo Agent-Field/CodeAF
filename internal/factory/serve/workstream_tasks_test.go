@@ -469,3 +469,22 @@ func TestCanCommentPostsAPlainCommentAndNothingMore(t *testing.T) {
 		t.Fatalf("view's refusal = %v", refused)
 	}
 }
+
+// Whoever looks after the workstream may give a task a new owner, as its owner
+// may (owner decision, 20 Dec 2026): the project's owner handed a task to abir
+// and could not take it back or pass it on. Someone who only edits may not.
+func TestWhoeverLooksAfterTheWorkstreamReassignsATasksOwner(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	made := o.task(t, "santosh", path, api.TaskCreate{Title: "Write the recommendation", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi},
+		Owner: &factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "abir", Name: "abir"}})
+	if made.Owner.ID != "abir" {
+		t.Fatalf("made %+v", made.Owner)
+	}
+	var back api.WorkstreamTask
+	o.do(t, "santosh", "PATCH", path+"/tasks/"+made.ID, made.Rev, map[string]any{"owner": factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "santosh"}}, 200, &back)
+	if back.Owner.ID != "santosh" {
+		t.Fatalf("the steward's reassignment left owner %+v", back.Owner)
+	}
+	mine := o.task(t, "santosh", path, api.TaskCreate{Title: "Decide", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	o.do(t, "abir", "PATCH", path+"/tasks/"+mine.ID, mine.Rev, map[string]any{"owner": factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "abir"}}, 403, nil)
+}

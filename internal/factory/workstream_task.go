@@ -1510,7 +1510,8 @@ type TaskChange struct {
 // caller moves the task between workstreams. newID makes event ids.
 //
 // Who may change what (DESIGN "What a task contains"): the title and request,
-// its owner and whoever asked; owner transfers are authorized by the server;
+// its owner and whoever asked; owner transfers are authorized by the server
+// (the owner or whoever looks after the workstream);
 // the order (waiting on, due date) and its heading, the owner or whoever looks
 // after the workstream (MayOrder); the results and
 // the check line, whoever does the work, which on a server is anyone who

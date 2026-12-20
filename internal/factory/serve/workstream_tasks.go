@@ -930,7 +930,10 @@ func (h *Handler) checkTaskTransfer(r *http.Request, ws factory.OrgWorkstream, v
 	_, afi := afiCallOf(r)
 	owns := t.Owner.Kind == factory.TaskOwnerEveryone ||
 		(t.Owner.Kind == factory.TaskOwnerPerson && factory.NormalizeHandle(t.Owner.ID) == v.Handle)
-	admin := v.Operator && v.canGovern(ws)
+	// Whoever looks after the workstream (its steward, whoever may change its
+	// people and rules, an operator who governs it) may reassign any of its
+	// tasks, as they may stop or move them (owner decision, 20 Dec 2026).
+	admin := v.canGovern(ws)
 	if agent || afi || (!owns && !admin) {
 		return factory.ErrTaskNotOwner
 	}
