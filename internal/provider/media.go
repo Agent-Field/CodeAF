@@ -568,12 +568,9 @@ func (c *MediaClient) getJSON(ctx context.Context, endpoint string, target any, 
 }
 
 func (c *MediaClient) do(ctx context.Context, path string, body []byte, model string) (*http.Response, error) {
-	if c.config.deniesDataCollection(c.config.BaseURL) {
-		if hasGoogleData(ctx) {
-			body = rewriteDataPolicy(body, true, true)
-		} else {
-			body = ensureDataCollectionDeny(body)
-		}
+	body, err := applyDataPolicy(ctx, c.config, c.config.BaseURL, body)
+	if err != nil {
+		return nil, err
 	}
 	return c.doEndpoint(ctx, http.MethodPost, c.mediaEndpoint(path), body, true, model)
 }
