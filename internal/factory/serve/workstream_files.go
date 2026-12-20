@@ -217,6 +217,12 @@ func (h *Handler) foldFilesWithCanvasTitle(ws factory.OrgWorkstream, titleOf fun
 			if pages[p.ID] {
 				continue
 			}
+			// An Overview nobody has written is not a file yet (walkthrough
+			// #10, #62): a new project read "Files 1", an empty page credited
+			// "Made by you". The project's Overview tab still offers it.
+			if p.Kind == "overview" && strings.TrimSpace(p.BodyMD) == "" && !hasChildren[p.ID] {
+				continue
+			}
 			at := pageTime(p.UpdatedAt, ws.CreatedAt)
 			by := firstNonEmpty(p.UpdatedBy, ws.CreatedBy)
 			doc := factory.WorkstreamFile{

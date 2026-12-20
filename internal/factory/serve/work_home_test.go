@@ -95,9 +95,12 @@ func TestOverviewEmptyCollectionsAreArrays(t *testing.T) {
 
 func TestOverviewShowsFilesBeforeFilesTabIsOpened(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	// The empty Overview a new workstream starts with is not a file until it is
+	// written (walkthrough #10, #62); a document someone makes is.
+	o.do(t, "santosh", "POST", path+"/files", -1, api.FileNew{Kind: "document", Name: "Brief"}, 201, nil)
 	var got api.WorkOverview
 	o.do(t, "santosh", "GET", path+"/overview", -1, nil, 200, &got)
-	if len(got.Files) == 0 || got.Files[0].Name != "Overview" {
-		t.Fatalf("the workstream's existing page is missing from Files: %+v", got.Files)
+	if len(got.Files) == 0 || got.Files[0].Name != "Brief" {
+		t.Fatalf("the workstream's document is missing from Files: %+v", got.Files)
 	}
 }
