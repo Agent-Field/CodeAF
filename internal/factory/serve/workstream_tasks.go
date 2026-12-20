@@ -1380,7 +1380,18 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 				return err
 			}
 		}
-		return tw.Append(ws.ID, out.Events...)
+		if err := tw.Append(ws.ID, out.Events...); err != nil {
+			return err
+		}
+		// A PERSON WHO COMMENTS FOLLOWS THE TASK (usability walkthrough
+		// 2026-12-19, #63): the reply to their comment reaches them. One who
+		// follows already keeps their place; the owner does not follow their
+		// own task, whose news reaches them anyway (as on a hand-over).
+		owner := out.Task.Owner.Kind == factory.TaskOwnerPerson && factory.NormalizeHandle(out.Task.Owner.ID) == factory.NormalizeHandle(ev.By.ID)
+		if ev.Kind == factory.TaskEventComment && ev.By.Kind == factory.TaskByPerson && !owner {
+			return tw.Follow(ws.ID, tid, ev.By.ID, now)
+		}
+		return nil
 	}
 	if turn.agent == "" {
 		err = h.config.Store.EditWorkstreamTasks(write)

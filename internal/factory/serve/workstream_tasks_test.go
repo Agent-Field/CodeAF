@@ -337,6 +337,35 @@ func TestHandingOverKeepsTheHanderFollowingAndTellsTheOwnerOfANewDoer(t *testing
 	}
 }
 
+// A PERSON WHO COMMENTS FOLLOWS THE TASK (usability walkthrough 2026-12-19,
+// #63): abir comments on santosh's task and from then on follows it, so the
+// reply to his comment reaches him.
+func TestCommentingFollowsTheTask(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Write the recommendation", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	following := func(who string) bool {
+		t.Helper()
+		for _, x := range o.tasks(t, who, path) {
+			if x.ID == task.ID {
+				return x.Following
+			}
+		}
+		t.Fatalf("%s cannot read the task", who)
+		return false
+	}
+	if following("abir") {
+		t.Fatal("abir follows a task he has not touched")
+	}
+	o.do(t, "abir", "POST", path+"/tasks/"+task.ID+"/comment", -1, map[string]string{"text": "Which plan do we compare against?"}, 201, nil)
+	if !following("abir") {
+		t.Fatal("abir commented and does not follow the task, so the reply would not reach him")
+	}
+	o.do(t, "santosh", "POST", path+"/tasks/"+task.ID+"/comment", -1, map[string]string{"text": "The team plan."}, 201, nil)
+	if following("santosh") {
+		t.Fatal("santosh follows his own task: its news reaches him anyway")
+	}
+}
+
 // Walkthrough #74: Bob's review comment never reached the Decide task. A
 // person who marks their task done without a hand-off hands on what they
 // said on it; a hand-off they write is kept as written.
