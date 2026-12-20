@@ -2246,6 +2246,9 @@ func (a *Agent) completeWithRetryReasoning(ctx context.Context, hub *eventHub, m
 		if isGoogleRouteRefusal(err) {
 			return nil, model, googleRouteRefusal{}
 		}
+		if errors.Is(err, provider.ErrGoogleZDRRequired) {
+			return nil, model, provider.ErrGoogleZDRRequired
+		}
 		if errors.Is(cause, errSteerCut) {
 			return response, model, errSteerCut
 		}
@@ -3221,6 +3224,9 @@ func terminalFailureWords(err error, service string) (string, bool) {
 	}
 	if paused, ok := provider.PlanPauseFrom(err); ok {
 		return provider.PlanPauseSentence(paused.Reset, paused.OverflowDoor), true
+	}
+	if errors.Is(err, provider.ErrGoogleZDRRequired) {
+		return provider.ErrGoogleZDRRequired.Error(), true
 	}
 	if provider.DataPolicyRefusal(err) {
 		return dataPolicyEnding, true

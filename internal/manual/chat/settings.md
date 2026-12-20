@@ -216,9 +216,9 @@ There is no practice limit any more: codeaf no longer practises on its own, and
 
 **Afi mail triage** (`afi.mail_triage`) is off by default. Turning it on lets Afi
 check your connected Google Calendar and read new Gmail in the background. Afi
-sends the sender, recipients, subject and text to its `afi` model through a
-Claude, GPT or Gemini model on OpenRouter (with Zero Data Retention), or your
-local model to sort and summarize the mail. The switch takes
+sends the sender, recipients, subject and text to its `afi` model through
+OpenRouter (with Zero Data Retention required), or your local model to sort and
+summarize the mail; direct providers never receive it. The switch takes
 effect in the desktop app without a restart. Turning it off stops new reading
 and keeps saved threads and memory. Change the switch in the desktop app's
 Settings or in **Settings → Privacy** in terminal chat.

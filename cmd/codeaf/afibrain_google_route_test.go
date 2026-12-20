@@ -33,7 +33,7 @@ func TestAfiClockAndStatusFollowTheGoogleRoute(t *testing.T) {
 	}
 	brain := afiLiveStatusBrain{Brain: afiStatusBrain{}, route: afiRouteNow}
 	clock.step(t.Context())
-	const idle = "Afi is paused: its model is not a Claude, GPT or Gemini model through OpenRouter, or a model on your own computer, so your Gmail and Calendar never leave for a provider that may train on them."
+	const idle = "Afi is paused: its model is not on OpenRouter or on your own computer, so your Gmail and Calendar never leave for a provider that may keep or train on them."
 	status, err := brain.Status(t.Context(), ab.ScopePersonal)
 	if err != nil || status.Idle != idle || calls != 0 {
 		t.Fatalf("unsafe route: status %+v, err %v, steps %d", status, err, calls)
@@ -90,9 +90,10 @@ type afiRoundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f afiRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// C8: The Afi brain goes idle with AfiIdle on a disallowed OpenRouter model,
-// and on an allowed OpenRouter model its requests carry provider.zdr = true.
-func TestAfiBrainAllowlistAndZDR(t *testing.T) {
+// C1, C2, C5, C9: The Afi brain runs on any OpenRouter model (including DeepSeek
+// V4.1 Flash) and sends provider.zdr = true and provider.data_collection = "deny";
+// a direct provider route still pauses with AfiIdle and refuses at the completer.
+func TestAfiBrainOpenRouterAnyModelAndZDR(t *testing.T) {
 	appDayProfile(t)
 	t.Cleanup(session.CloseUsage)
 	t.Setenv("CODEAF_BASE_URL", "https://openrouter.ai/api/v1")
@@ -110,38 +111,33 @@ func TestAfiBrainAllowlistAndZDR(t *testing.T) {
 	brain := afiLiveStatusBrain{Brain: afiStatusBrain{}, route: afiRouteNow}
 	clock.step(t.Context())
 	status, err := brain.Status(t.Context(), ab.ScopePersonal)
-	if err != nil || status.Idle != googleroute.AfiIdle || calls != 0 {
-		t.Fatalf("C8 disallowed OpenRouter model: status %+v, err %v, steps %d", status, err, calls)
+	if err != nil || status.Idle != "" || calls != 1 {
+		t.Fatalf("C1 DeepSeek on OpenRouter: status %+v, err %v, steps %d", status, err, calls)
 	}
 
-	// Completer refuses a disallowed OpenRouter model directly with AfiIdle.
-	disallowedCompleter := &afiCompleter{
+	// C5: Completer still refuses a direct provider route with AfiIdle.
+	directCompleter := &afiCompleter{
 		route: func(ctx context.Context) (afiRoute, error) {
 			r, err := afiTestRoute(ctx)
-			r.Client.Model = "deepseek/deepseek-v4.1-flash"
+			r.Client.SourceID, r.Client.Direct = "deepseek", true
+			r.Client.BaseURL = "https://api.deepseek.com/v1"
+			r.Client.Model = "deepseek-chat"
 			return r, err
 		},
 		room: func(float64) error {
-			t.Fatal("C8 disallowed model reached spend admission")
+			t.Fatal("C5 direct route reached spend admission")
 			return nil
 		},
 		send: func(context.Context, afiRoute, *provider.QuoteBudget, []ai.Message, int, *ai.ResponseFormat) (*ai.Response, error) {
-			t.Fatal("C8 disallowed model reached provider")
+			t.Fatal("C5 direct route reached provider")
 			return nil, nil
 		},
 	}
-	if _, _, err := disallowedCompleter.Text(t.Context(), wire.TextRequest{User: "mail", MaxTokens: 100}); err == nil || err.Error() != googleroute.AfiIdle {
-		t.Fatalf("C8 disallowed completer err = %v, want AfiIdle", err)
+	if _, _, err := directCompleter.Text(t.Context(), wire.TextRequest{User: "mail", MaxTokens: 100}); err == nil || err.Error() != googleroute.AfiIdle {
+		t.Fatalf("C5 direct completer err = %v, want AfiIdle", err)
 	}
 
-	// Allowed OpenRouter model: clock runs, status is not idle, and afiProviderSend writes provider.zdr = true.
-	t.Setenv("CODEAF_MODEL", "google/gemini-3.5-flash")
-	clock.step(t.Context())
-	status, err = brain.Status(t.Context(), ab.ScopePersonal)
-	if err != nil || status.Idle != "" || calls != 1 {
-		t.Fatalf("C8 allowed OpenRouter model: status %+v, err %v, steps %d", status, err, calls)
-	}
-
+	// C2: afiProviderSend on DeepSeek via OpenRouter writes provider.zdr = true and data_collection = "deny".
 	var sentBody []byte
 	r, err := afiTestRoute(t.Context())
 	if err != nil {
@@ -151,14 +147,14 @@ func TestAfiBrainAllowlistAndZDR(t *testing.T) {
 		SourceID: modelsource.DefaultID,
 		APIKey:   "sk-or-test-key",
 		BaseURL:  "https://openrouter.ai/api/v1",
-		Model:    "google/gemini-3.5-flash",
+		Model:    "deepseek/deepseek-v4.1-flash",
 		Routing:  provider.StaticRouting(provider.RoutingSimple),
 		HTTPClient: &http.Client{Transport: afiRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			if req.Method == http.MethodGet {
 				return &http.Response{
 					StatusCode: http.StatusOK,
 					Header:     http.Header{"Content-Type": []string{"application/json"}},
-					Body:       io.NopCloser(strings.NewReader(`{"data":{"endpoints":[{"provider_name":"Google","pricing":{"prompt":"0.000000051","completion":"0.00000048"}}]}}`)),
+					Body:       io.NopCloser(strings.NewReader(`{"data":{"endpoints":[{"provider_name":"Atlas","pricing":{"prompt":"0.000000051","completion":"0.00000048"}}]}}`)),
 					Request:    req,
 				}, nil
 			}
@@ -170,7 +166,7 @@ func TestAfiBrainAllowlistAndZDR(t *testing.T) {
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Content-Type": []string{"application/json"}},
-				Body:       io.NopCloser(strings.NewReader(`{"model":"google/gemini-3.5-flash","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.00001}}`)),
+				Body:       io.NopCloser(strings.NewReader(`{"model":"deepseek/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.00001}}`)),
 				Request:    req,
 			}, nil
 		})},
@@ -181,17 +177,17 @@ func TestAfiBrainAllowlistAndZDR(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := afiProviderSend(t.Context(), r, quote, messages, 100, nil); err != nil {
-		t.Fatalf("C8 afiProviderSend failed: %v", err)
+		t.Fatalf("C2 afiProviderSend failed: %v", err)
 	}
 	var decoded map[string]json.RawMessage
 	if err := json.Unmarshal(sentBody, &decoded); err != nil {
-		t.Fatalf("C8 invalid request body %q: %v", sentBody, err)
+		t.Fatalf("C2 invalid request body %q: %v", sentBody, err)
 	}
 	var prefs map[string]json.RawMessage
 	if err := json.Unmarshal(decoded["provider"], &prefs); err != nil {
-		t.Fatalf("C8 missing provider object: %s", sentBody)
+		t.Fatalf("C2 missing provider object: %s", sentBody)
 	}
 	if string(prefs["zdr"]) != "true" || string(prefs["data_collection"]) != `"deny"` {
-		t.Fatalf("C8 provider = %s, want zdr=true and data_collection=deny", decoded["provider"])
+		t.Fatalf("C2 provider = %s, want zdr=true and data_collection=deny", decoded["provider"])
 	}
 }
