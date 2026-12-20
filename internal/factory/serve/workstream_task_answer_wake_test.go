@@ -20,6 +20,7 @@ import (
 // with nothing behind it.
 func TestAnAnsweredAskPutsAfiBackToWork(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	afiAcceptsItsOwnWork(t, o, "santosh", path)
 	afi := factory.TaskDoneBy{Kind: factory.TaskByAfi}
 
 	var mu sync.Mutex

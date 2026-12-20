@@ -1,0 +1,103 @@
+package factory
+
+import (
+	"strings"
+	"testing"
+)
+
+// Who accepts Afi's finished work (design note Fix 2): its owner in a project
+// of more than one person, Afi itself for someone working alone, and either
+// way when the project says so. A person's task and a Factory task are never
+// reviewed this way.
+func TestReviewsAgentWorkFollowsThePeopleAndTheRule(t *testing.T) {
+	afi := WorkstreamTask{ID: "tk_a", DoneBy: TaskDoneBy{Kind: TaskByAfi}, Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "ann"}}
+	for _, c := range []struct {
+		name   string
+		t      WorkstreamTask
+		rule   string
+		people int
+		want   bool
+	}{
+		{"shared project", afi, "", 3, true},
+		{"working alone", afi, "", 1, false},
+		{"alone, owner reviews", afi, AcceptsAgentWorkOwner, 1, true},
+		{"shared, Afi accepts", afi, AcceptsAgentWorkAgent, 3, false},
+		{"a person's task", WorkstreamTask{ID: "tk_b", DoneBy: TaskDoneBy{Kind: TaskByPerson, ID: "bob"}, Owner: afi.Owner}, "", 3, false},
+		{"owned by everyone", WorkstreamTask{ID: "tk_c", DoneBy: afi.DoneBy, Owner: TaskOwner{Kind: TaskOwnerEveryone}}, "", 3, false},
+		{"a Factory job", WorkstreamTask{ID: JobTaskID(4), DoneBy: afi.DoneBy, Owner: afi.Owner}, AcceptsAgentWorkOwner, 3, false},
+	} {
+		if got := ReviewsAgentWork(c.t, WorkstreamRules{AcceptsAgentWork: c.rule}, c.people); got != c.want {
+			t.Errorf("%s: reviews = %v, want %v", c.name, got, c.want)
+		}
+	}
+	r := WorkstreamRules{DefaultOwner: RulesOwner{Kind: "everyone"}, AcceptsAgentWork: AcceptsAgentWorkDefault}
+	if err := CleanRules(&r); err != nil || r.AcceptsAgentWork != "" {
+		t.Fatalf("the default said on purpose cleans to %q (%v)", r.AcceptsAgentWork, err)
+	}
+	if err := CleanRules(&WorkstreamRules{DefaultOwner: RulesOwner{Kind: "everyone"}, AcceptsAgentWork: "anyone"}); err == nil || !strings.Contains(err.Error(), "accepts") {
+		t.Fatal("an unknown setting was kept")
+	}
+}
+
+// A review's three answers: Accept makes the task done, Send back runs Afi
+// again with the owner's words, Take it over makes it the owner's checkbox;
+// each says so in the thread, and none is kept as a decision.
+func TestAReviewIsAcceptedSentBackOrTakenOver(t *testing.T) {
+	owner := TaskActor{Handle: "ann", Edit: true, Answer: true}
+	by := TaskEventBy{Kind: TaskByPerson, ID: "ann", Name: "Ann"}
+	review := func() WorkstreamTask {
+		task := WorkstreamTask{ID: "tk_a", Title: "Compare", State: TaskNeeds, DoneBy: TaskDoneBy{Kind: TaskByAfi},
+			Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "ann", Name: "Ann"}, Brief: &TaskBrief{Acceptance: []string{"Covers pricing"}}}
+		ask := ReviewAsk(task, "Notion wins.", []string{"f1"}, []string{"“Notes”"}, "1")
+		task.Ask = &ask
+		return task
+	}
+	ask := *review().Ask
+	if !IsReviewAsk(ask) || !strings.Contains(ask.Detail, "Notion wins.") || !strings.Contains(ask.Detail, "Covers pricing") ||
+		!strings.Contains(ask.Detail, "“Notes”") || len(ask.Files) != 1 || ask.Options[0].ID != ReviewAccept || !ask.Options[1].Words {
+		t.Fatalf("the review Ask %+v", ask)
+	}
+
+	accepted, err := AnswerTask(review(), "", ReviewAccept, "", owner, by, Standin{}, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if accepted.Task.State != TaskDone || accepted.Task.DoneAt == "" || accepted.Task.Ask != nil || len(accepted.Decisions) != 0 {
+		t.Fatalf("accepted: %s at %q, decisions %v", accepted.Task.State, accepted.Task.DoneAt, accepted.Decisions)
+	}
+	if !threadHas(accepted.Events, "Accepted by Ann") {
+		t.Fatalf("accepted thread %+v", accepted.Events)
+	}
+
+	if _, err := AnswerTask(review(), "", ReviewSendBack, "", owner, by, Standin{}, taskIDs(), taskNow); err == nil {
+		t.Fatal("a send back without words was kept")
+	}
+	back, err := AnswerTask(review(), "", ReviewSendBack, "Add the team plan.", owner, by, Standin{}, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Task.State != TaskRunning || back.Task.DoneBy.Kind != TaskByAfi || !threadHas(back.Events, "Sent back by Ann: Add the team plan.") {
+		t.Fatalf("sent back: %s by %s, thread %+v", back.Task.State, back.Task.DoneBy.Kind, back.Events)
+	}
+
+	took, err := AnswerTask(review(), "", ReviewTakeOver, "", owner, by, Standin{}, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took.Task.State != TaskUpNext || took.Task.DoneBy.Kind != TaskByPerson || took.Task.DoneBy.ID != "ann" || !threadHas(took.Events, "Taken over by Ann") {
+		t.Fatalf("taken over: %s by %+v", took.Task.State, took.Task.DoneBy)
+	}
+
+	if _, err := AnswerTask(review(), "", ReviewAccept, "", TaskActor{Handle: "bob", Edit: true, Answer: true}, by, Standin{}, taskIDs(), taskNow); err == nil {
+		t.Fatal("someone other than the owner accepted the work")
+	}
+}
+
+func threadHas(events []WorkstreamTaskEvent, text string) bool {
+	for _, e := range events {
+		if e.Text == text {
+			return true
+		}
+	}
+	return false
+}

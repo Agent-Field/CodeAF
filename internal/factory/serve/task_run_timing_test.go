@@ -16,6 +16,7 @@ import (
 // and one that did not finish are not.
 func TestAFreshRunThatFinishedIsKeptForTheNextForecast(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	afiAcceptsItsOwnWork(t, o, "santosh", path)
 	afi := factory.TaskDoneBy{Kind: factory.TaskByAfi}
 	wsID := strings.TrimPrefix(path, "/v1/workstreams/")
 	start := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)

@@ -19,6 +19,7 @@ import (
 // for, and it starts by itself, with Afi, once that work is done.
 func TestAnAnswerOnAWaitingTaskRecordsTheDecisionAndStartsNothing(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	afiAcceptsItsOwnWork(t, o, "santosh", path)
 
 	var mu sync.Mutex
 	var turns []AgentTurn
@@ -74,6 +75,7 @@ func TestAnAnswerOnAWaitingTaskRecordsTheDecisionAndStartsNothing(t *testing.T) 
 // once: only unfinished work holds it.
 func TestAnAnswerOnATaskWhoseWaitsAreDoneGoesOn(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	afiAcceptsItsOwnWork(t, o, "santosh", path)
 	var mu sync.Mutex
 	ran := 0
 	o.serverMode(t, func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error) {

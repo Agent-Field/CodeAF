@@ -1048,11 +1048,16 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	// What the task waits on may be a Factory job, which is read from the
 	// jobs, not the task file.
 	var jobs map[int]factory.Item
-	if len(t.WaitingOn) > 0 {
+	// AN ACCEPTED REVIEW IS A DONE (design note Fix 2): what waited on the
+	// task is released in this write, as a person's Mark done releases it,
+	// read against the jobs too since a task may wait on one as well.
+	accepted := t.State != factory.TaskDone && change.Task.State == factory.TaskDone
+	if len(t.WaitingOn) > 0 || accepted {
 		if jobs, err = h.workstreamJobs(r, ws); h.failed(w, err) {
 			return
 		}
 	}
+	var released, autoStarted []factory.WorkstreamTask
 	err = h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
 		kept, err := tw.Tasks(ws.ID)
 		if err != nil {
@@ -1109,6 +1114,25 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 			if err := tw.Put(change.Task, cur.Rev); err != nil {
 				return err
 			}
+			if accepted {
+				all, err := readTasksIn(tw, ws, jobs)
+				if err != nil {
+					return err
+				}
+				all = slices.Clone(all)
+				if i := slices.IndexFunc(all, func(o factory.WorkstreamTask) bool { return o.ID == change.Task.ID }); i >= 0 {
+					all[i] = change.Task
+				}
+				released = factory.Released(t.ID, all, by, h.newTaskID("te_"), now)
+				if len(released) > 0 {
+					started, lines, err := h.startReleased(tw, ws, change.Task, released, all, by, v.Handle, h.newTaskID("te_"))
+					autoStarted = started
+					if err != nil {
+						return err
+					}
+					change.Events = append(change.Events, lines...)
+				}
+			}
 		}
 		if err := tw.Append(ws.ID, change.Events...); err != nil {
 			return err
@@ -1131,6 +1155,13 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	if wake && err != nil && !wakeRefused(err) {
 		h.stopTaskTurn(ws.ID, t.ID)
 	}
+	if err != nil {
+		// Nothing of the write was kept, so nothing it started may run.
+		for _, s := range autoStarted {
+			h.stopTaskTurn(ws.ID, s.ID)
+		}
+		released = nil
+	}
 	if h.taskRefused(w, err) {
 		return
 	}
@@ -1140,7 +1171,7 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		fresh = change.Task
 	}
-	h.publishTasks(ws, h.orgActor(r), fresh)
+	h.publishTasks(ws, h.orgActor(r), append([]factory.WorkstreamTask{fresh}, released...)...)
 	if _, job := factory.IsJobTask(t.ID); !job && change.Task.DoneBy.Kind == factory.TaskByAfi && change.Task.State == factory.TaskRunning {
 		// The last Ask is answered: Afi goes on with the answer in hand.
 		h.resumeTaskRun(ws, change.Task, v.Handle, answeredWords(change.Task, asked, answerLine(asked, body), by.Name), personTyped(r, body.Text))

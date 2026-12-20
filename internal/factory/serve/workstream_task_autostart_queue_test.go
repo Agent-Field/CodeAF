@@ -19,6 +19,7 @@ import (
 // each takes a place as one frees, until all five are done.
 func TestTasksReleasedTogetherStartByThemselvesUnderTheLimits(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	afiAcceptsItsOwnWork(t, o, "santosh", path)
 	afi := factory.TaskDoneBy{Kind: factory.TaskByAfi}
 	var mu sync.Mutex
 	release := map[string]chan struct{}{}

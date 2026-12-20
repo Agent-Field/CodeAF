@@ -427,3 +427,128 @@ func TestAnAgentsAskKeepsTheQuoteItCameFrom(t *testing.T) {
 		}
 	}
 }
+
+// AFI'S FINISHED WORK WAITS FOR ITS OWNER (design note Fix 2, walkthrough
+// #47): in a project of more than one person, a run's done is the owner's
+// review, with what it made and the brief's acceptance lines beside it, and
+// what waits on the task stays waiting. Accept makes it done and releases it.
+func TestAfisDoneWaitsForItsOwnersAcceptInASharedProject(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	wsID := strings.TrimPrefix(path, "/v1/workstreams/")
+	afi := factory.TaskDoneBy{Kind: factory.TaskByAfi}
+	compare := o.task(t, "santosh", path, api.TaskCreate{Title: "Compare the tools", DoneBy: afi,
+		Brief: &factory.TaskBrief{Goal: "Pick a note tool", Deliverable: "A comparison in Files", Acceptance: []string{"Covers pricing"}}})
+	write := o.task(t, "santosh", path, api.TaskCreate{Title: "Write it up", DoneBy: afi, WaitingOn: []string{compare.ID}})
+	run := &agentDoor{h: o.h, id: wsID, asker: "santosh", runTask: compare.ID}
+	doc := agentWork(t, run, "ws_file_create", `{"name":"Comparison","markdown":"Notion wins on sharing."}`)["file"].(map[string]any)["id"].(string)
+	said := agentWork(t, run, "ws_task_update", `{"task":"`+compare.ID+`","state":"done","handoff":"Notion wins on sharing.","results":[{"file":"`+doc+`"}]}`)["said"].(string)
+	if !strings.Contains(said, "waits for") {
+		t.Fatalf("the run was told %q", said)
+	}
+	got := taskIn(t, o, path, compare.ID)
+	if got.State != factory.TaskNeeds || got.Ask == nil || !factory.IsReviewAsk(*got.Ask) {
+		t.Fatalf("the finished task is %s with %+v", got.State, got.Ask)
+	}
+	if !slices.Equal(got.Ask.Files, []string{doc}) || !strings.Contains(got.Ask.Detail, "Covers pricing") || got.Handoff != "Notion wins on sharing." {
+		t.Fatalf("the review reads %+v, hand-off %q", got.Ask, got.Handoff)
+	}
+	if w := taskIn(t, o, path, write.ID); w.State != factory.TaskUpNext || threadSays(t, o, path, write.ID, "Ready to start") {
+		t.Fatalf("what waits on it was released before the review: %s", w.State)
+	}
+	o.do(t, "abir", "POST", path+"/tasks/"+compare.ID+"/answer", -1, api.TaskAnswer{Ask: got.Ask.ID, Option: factory.ReviewAccept}, 403, nil)
+	var answered api.WorkstreamTask
+	o.do(t, "santosh", "POST", path+"/tasks/"+compare.ID+"/answer", -1, api.TaskAnswer{Ask: got.Ask.ID, Option: factory.ReviewAccept}, 200, &answered)
+	if answered.State != factory.TaskDone || answered.DoneAt == "" || answered.Ask != nil {
+		t.Fatalf("accepted, the task is %s (done at %q)", answered.State, answered.DoneAt)
+	}
+	if !threadSays(t, o, path, compare.ID, "Accepted by") || !threadSays(t, o, path, write.ID, "Compare the tools is done") {
+		t.Fatal("the accept is not in the threads")
+	}
+}
+
+// Someone working alone keeps Afi's done as it was, and a project may say
+// either way (WorkstreamRules.AcceptsAgentWork).
+func TestAfisDoneStandsForSomeoneWorkingAlone(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"})
+	path := "/v1/workstreams/" + ws.ID
+	made := o.task(t, "santosh", path, api.TaskCreate{Title: "List the stores", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	run := &agentDoor{h: o.h, id: ws.ID, asker: "santosh", runTask: made.ID}
+	agentWork(t, run, "ws_task_update", `{"task":"`+made.ID+`","state":"done","handoff":"Three stores."}`)
+	if got := taskIn(t, o, path, made.ID); got.State != factory.TaskDone {
+		t.Fatalf("alone, Afi's done is %s", got.State)
+	}
+}
+
+// DONE NEEDS A REAL DELIVERABLE (design note Fix 2, walkthrough #59): a run
+// whose document holds only its own suggested edits nobody kept is told to
+// write the text in, and its task is not done.
+func TestAfisDoneIsRefusedOnADocumentItOnlySuggestedTo(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"})
+	path := "/v1/workstreams/" + ws.ID
+	made := o.task(t, "santosh", path, api.TaskCreate{Title: "Write the recommendation", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	run := &agentDoor{h: o.h, id: ws.ID, asker: "santosh", runTask: made.ID}
+	file := agentWork(t, run, "ws_file_create", `{"name":"Recommendation","markdown":"Stub."}`)["file"].(map[string]any)
+	id := file["id"].(string)
+	base := int(file["rev"].(float64))
+	agentWork(t, run, "ws_file_suggest", `{"file":"`+id+`","base_version":`+strconv.Itoa(base)+`,"why":"The real text","edits":[{"find":"Stub.","replace":"Notion, for its sharing."}]}`)
+	_, err := run.Work(context.Background(), "ws_task_update", json.RawMessage(`{"task":"`+made.ID+`","state":"done","handoff":"Wrote it.","results":[{"file":"`+id+`"}]}`))
+	if err == nil || !strings.Contains(err.Error(), "not kept") {
+		t.Fatalf("done on an unwritten document: %v", err)
+	}
+	if got := taskIn(t, o, path, made.ID); got.State == factory.TaskDone {
+		t.Fatal("the task was done on an unwritten document")
+	}
+}
+
+func agentWork(t *testing.T, d *agentDoor, tool, args string) map[string]any {
+	t.Helper()
+	line, err := d.Work(context.Background(), tool, json.RawMessage(args))
+	if err != nil {
+		t.Fatalf("%s %s: %v", tool, args, err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(line), &out); err != nil {
+		t.Fatalf("%s answered %q", tool, line)
+	}
+	return out
+}
+
+func taskIn(t *testing.T, o *wsOrg, path, id string) api.WorkstreamTask {
+	t.Helper()
+	for _, x := range o.tasks(t, "santosh", path) {
+		if x.ID == id {
+			return x
+		}
+	}
+	t.Fatalf("no task %s", id)
+	return api.WorkstreamTask{}
+}
+
+func threadSays(t *testing.T, o *wsOrg, path, id, words string) bool {
+	t.Helper()
+	var thread struct {
+		Events []api.WorkstreamTaskEvent `json:"events"`
+	}
+	o.do(t, "santosh", "GET", path+"/tasks/"+id+"/events", -1, nil, 200, &thread)
+	for _, e := range thread.Events {
+		if strings.Contains(e.Text, words) {
+			return true
+		}
+	}
+	return false
+}
+
+// afiAcceptsItsOwnWork lets Afi's done stand in the project at path
+// (WorkstreamRules.AcceptsAgentWork), written by who, its steward: for a test
+// of a project with more than one person whose subject is not the owner's
+// review of Afi's work.
+func afiAcceptsItsOwnWork(t *testing.T, o *wsOrg, who, path string) {
+	t.Helper()
+	var ws api.Workstream
+	o.do(t, who, "GET", path, -1, nil, 200, &ws)
+	rules := ws.Rules
+	rules.AcceptsAgentWork = factory.AcceptsAgentWorkAgent
+	o.do(t, who, "PATCH", path, ws.Rev, api.WorkstreamPatch{Rules: &rules}, 200, nil)
+}

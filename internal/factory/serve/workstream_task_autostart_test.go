@@ -39,6 +39,7 @@ func doneRunner(o *wsOrg, t *testing.T) (asked func(title string) (AgentTurn, bo
 // the person who started the work, and their threads say so.
 func TestAReleasedAfiTaskStartsByItselfOnTheServer(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	afiAcceptsItsOwnWork(t, o, "santosh", path)
 	asked := doneRunner(o, t)
 	afi := factory.TaskDoneBy{Kind: factory.TaskByAfi}
 	post := o.task(t, "santosh", path, api.TaskCreate{Title: "Launch blog post", DoneBy: afi})
@@ -70,6 +71,7 @@ func TestAReleasedAfiTaskStartsByItselfOnTheServer(t *testing.T) {
 // the workstream, cannot change it.
 func TestATaskThatWaitsForYouStaysReady(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	afiAcceptsItsOwnWork(t, o, "santosh", path)
 	doneRunner(o, t)
 	afi := factory.TaskDoneBy{Kind: factory.TaskByAfi}
 

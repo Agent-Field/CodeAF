@@ -20,6 +20,7 @@ import (
 func TestATaskRunsInItsOwnSeatAndReportsOnTheTask(t *testing.T) {
 	o := newWSOrg(t)
 	webhook, _, _, _ := o.orgScene(t)
+	afiAcceptsItsOwnWork(t, o, "abir", "/v1/workstreams/"+webhook.ID)
 	ctx := context.Background()
 	mia := &agentDoor{h: o.h, id: webhook.ID, asker: "mia"}
 	newTask := func(title string) factory.WorkstreamTask {

@@ -90,7 +90,9 @@ func TestOnlyTheOwnerTicksAPersonTaskAndTheTickReleasesWhatWaits(t *testing.T) {
 	interviews := o.task(t, "santosh", path, api.TaskCreate{Title: "Run five user interviews", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir", Name: "abir"},
 		Owner: &factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "abir", Name: "abir"}})
 	summary := o.task(t, "santosh", path, api.TaskCreate{Title: "Summarize the interviews", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}, WaitingOn: []string{interviews.ID}})
-	o.do(t, "santosh", "PATCH", path+"/tasks/"+interviews.ID, interviews.Rev, map[string]any{"state": "done"}, 403, nil)
+	// The workstream's steward may mark it done for abir only with a reason
+	// (walkthrough #64); a bare tick from them is refused and asks for one.
+	o.do(t, "santosh", "PATCH", path+"/tasks/"+interviews.ID, interviews.Rev, map[string]any{"state": "done"}, 422, nil)
 	var ticked api.WorkstreamTask
 	o.do(t, "abir", "PATCH", path+"/tasks/"+interviews.ID, interviews.Rev, map[string]any{"state": "done"}, 200, &ticked)
 	if ticked.State != factory.TaskDone {

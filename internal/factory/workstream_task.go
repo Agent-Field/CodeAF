@@ -2192,8 +2192,18 @@ func AnswerTask(t WorkstreamTask, askID, option, words string, a TaskActor, by T
 	if IsTeamReviewAsk(ask) {
 		t = answerTeamReview(t, option)
 	}
+	if IsReviewAsk(ask) {
+		t = answerReview(t, option, who, now)
+	}
+	if t.State == TaskDone && t.DoneAt == "" {
+		// Done by an answer: an Accept kept on the last open question.
+		t.DoneAt, t.Undoable = stamp, nil
+	}
 	t.Rev, t.UpdatedAt = t.Rev+1, stamp
 	ch := TaskChange{Task: t, Events: []WorkstreamTaskEvent{{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventAnswered, Text: text, Option: option, Question: ask.Title, Answer: strings.TrimSpace(strings.Join(nonEmpty(chose, words), " · "))}}}
+	if line := reviewLine(ask, option, words, who); line != "" {
+		ch.Events = append(ch.Events, WorkstreamTaskEvent{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventState, Text: line})
+	}
 	d, kept := answerDecision(t, ask, opt, words, who, "dc_"+newID(), now)
 	if kept {
 		ch.Decisions = append(ch.Decisions, d)

@@ -539,6 +539,7 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 		return nil, errors.New("who does a task and its place in its group are changed in Tasks here, not from a conversation: say what to change, and the person changes it in Tasks")
 	}
 	decidedLine := ""
+	reviewed := false
 	id := strings.TrimSpace(a.Task)
 	t, err := d.task(ctx, id)
 	if err != nil {
@@ -652,6 +653,38 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 			}
 		}
 		p["results"] = rs
+	}
+	// AFI'S DONE IS CHECKED, THEN REVIEWED (design note Fix 2): an empty or
+	// unwritten document is refused in words the run can act on
+	// (deliverableOf), and where the project reviews Afi's work
+	// (factory.ReviewsAgentWork) the done becomes an Ask for the task owner's
+	// Accept, with the hand-off and results kept beside it. The run ends as it would have;
+	// only the owner's Accept makes the task done.
+	if a.State != nil && *a.State == factory.TaskDone {
+		results := t.Results
+		if rs, ok := p["results"].([]factory.TaskResult); ok {
+			results = rs
+		}
+		files, waiting, err := d.deliverableOf(ctx, results)
+		if err != nil {
+			return nil, err
+		}
+		ws, err := d.Workstream(ctx)
+		if err != nil {
+			return nil, err
+		}
+		// A task still waiting on a question keeps the route's own rules: a
+		// decision it is paused on refuses the done.
+		if a.Ask == nil && t.State != factory.TaskNeeds && factory.ReviewsAgentWork(t, ws.RulesOrDefault(), len(d.h.wsPeopleNames(ws))) {
+			handoff := t.Handoff
+			if h, ok := p["handoff"].(string); ok && h != "" {
+				handoff = h
+			}
+			delete(p, "state")
+			delete(p, "state_reason")
+			p["ask"] = factory.ReviewAsk(t, handoff, files, waiting, strconv.FormatInt(time.Now().UnixNano(), 36))
+			reviewed = true
+		}
 	}
 	if a.Ask != nil {
 		if len(a.Ask.Options) == 0 || len(a.Ask.Options) > 4 {
@@ -844,6 +877,9 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 		}
 	}
 	said := fmt.Sprintf("Changed %q.", t.Title)
+	if reviewed {
+		said = fmt.Sprintf("%q now waits for %s to accept it; it is not done until they do. Your work and hand-off are kept with it. Stop here: if they send it back, their words come to you as your next instructions.", t.Title, firstNonEmpty(t.Owner.Name, t.Owner.ID, "its owner"))
+	}
 	if decidedLine != "" {
 		said += " Your Ask was not raised: this workstream lets Afi decide that kind without asking, so it is listed under Assumed as " +
 			strconv.Quote(decidedLine) + ". Carry on with your recommended answer."
