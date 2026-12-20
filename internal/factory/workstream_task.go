@@ -3,6 +3,7 @@ package factory
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -87,6 +88,12 @@ const (
 	TaskEventHanded      = "handed"
 	TaskEventMoved       = "moved"
 	TaskEventChecked     = "checked"
+	// TaskEventEdited is a person's change to what a task asks (its title,
+	// request or brief) when they are not its owner: the owner sees who
+	// changed their task's words, and the task's last activity moves (usability
+	// walkthrough 2026-12-19, #50: Bob rewrote Ann's brief and nothing said so).
+	// Its text names what changed: "the brief", "the title and the brief".
+	TaskEventEdited = "edited"
 	// TaskEventMade is the one line a long piece of an agent's output leaves
 	// on the thread once it has been kept as a document: its File is the
 	// document, and the line reads as its name with Open (build spec v2, P1).
@@ -1305,6 +1312,34 @@ func checkDoneBy(d TaskDoneBy) error {
 	return nil
 }
 
+// namedOwner is whether a is t's owner by name. A task owned by Everyone has
+// none, so each person's change to its words is on the record.
+func namedOwner(t WorkstreamTask, a TaskActor) bool {
+	return t.Owner.Kind != TaskOwnerEveryone && a.Handle != "" && NormalizeHandle(t.Owner.ID) == a.Handle
+}
+
+// editedWords names what changed between before and after of a task's words,
+// for an edited event: "the brief", "the title and the brief"; "" when nothing did.
+func editedWords(before, after WorkstreamTask) string {
+	var parts []string
+	if before.Title != after.Title {
+		parts = append(parts, "the title")
+	}
+	if before.Request != after.Request {
+		parts = append(parts, "the request")
+	}
+	if !reflect.DeepEqual(before.Brief, after.Brief) {
+		parts = append(parts, "the brief")
+	}
+	switch len(parts) {
+	case 0:
+		return ""
+	case 1:
+		return parts[0]
+	}
+	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
+}
+
 // MayChangeDoer is whether a may change who does t: its owner, or whoever
 // looks after the workstream (org-space DESIGN §4.5).
 func MayChangeDoer(t WorkstreamTask, a TaskActor) bool {
@@ -1520,6 +1555,11 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 				return TaskChange{}, err
 			}
 			t.Brief = brief
+		}
+		if by.Kind == TaskByPerson && !namedOwner(t, a) {
+			if what := editedWords(before, t); what != "" {
+				event(TaskEventEdited, what)
+			}
 		}
 	}
 	if p.Owner != nil && *p.Owner != t.Owner {
