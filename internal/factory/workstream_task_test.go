@@ -377,6 +377,32 @@ func TestChangingTheDoerKeepsTheOwnerAndSaysFromWhomToWhom(t *testing.T) {
 	}
 }
 
+// THE PLAN STAYS WITH WHOEVER LOOKS AFTER THE WORKSTREAM (usability
+// walkthrough 2026-12-19, #34/#35): once a task is handed to someone, the
+// steward may still change what it waits on, its due date and its milestone,
+// as they may change who does it. Anyone else with edit access may not.
+func TestWhoeverLooksAfterTheWorkstreamKeepsTheOrderOfAHandedTask(t *testing.T) {
+	compare, write := afiTask("t1", "priya"), personTask("t2", "ann")
+	all := []WorkstreamTask{compare, write}
+	waits, due := []string{"t1"}, "2026-12-24"
+	patch := TaskPatch{WaitingOn: &waits, Due: &due}
+	if _, err := ApplyPatch(write, patch, TaskActor{Handle: "marco", Edit: true, Answer: true}, byPriya, all, taskIDs(), taskNow); err == nil {
+		t.Fatal("someone who neither owns it nor looks after the workstream changed its order")
+	}
+	if MayOrder(write, TaskActor{Handle: "abir", Govern: true}) {
+		t.Fatal("looking after the workstream without edit access changed its order")
+	}
+	for _, a := range []TaskActor{{Handle: "ann", Edit: true}, {Handle: "abir", Edit: true, Govern: true}} {
+		ch, err := ApplyPatch(write, patch, a, byPriya, all, taskIDs(), taskNow)
+		if err != nil {
+			t.Fatalf("%s: %v", a.Handle, err)
+		}
+		if !slices.Equal(ch.Task.WaitingOn, waits) || ch.Task.Due != due || ch.Task.Owner.ID != "ann" {
+			t.Fatalf("%s set %+v", a.Handle, ch.Task)
+		}
+	}
+}
+
 // START WAKES EVERY AGENT DOER (E2 F7): a named agent's and a chat's ready
 // tasks are named with Afi's; a person's and a Factory's never are.
 func TestStartAllNamesEveryAgentDoersReadyTask(t *testing.T) {

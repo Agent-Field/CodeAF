@@ -167,7 +167,7 @@ When a done task is sent back or unticked, every task that waits on it waits aga
 
 ## waiting on — the only way to order tasks, no circles
 
-A task can wait on other tasks of the same workstream. That is the only ordering tool: no start dates. A task cannot wait on itself, on a task of another workstream, or in a circle ("that would make tasks wait on each other in a circle"). Only the owner changes what a task waits on and its due date.
+A task can wait on other tasks of the same workstream. That is the only ordering tool: no start dates. A task cannot wait on itself, on a task of another workstream, or in a circle ("that would make tasks wait on each other in a circle"). Only the task's owner or whoever looks after the workstream changes what a task waits on, its due date and its heading; anyone else is refused ("only the task's owner or whoever looks after the workstream changes its order and heading"). Handing a task to someone else never takes this away from whoever looks after the workstream.
 
 ## a plan — five or more tasks from one request wait for Start (Start all) and Change the plan
 
@@ -317,7 +317,7 @@ To change what a task asks for instead, edit its request; to have it done again 
 
 ## due date — pick any day; change it on the task
 
-A task can carry one due date, any day at all. Add task's Due opens a month with Today, Tomorrow and In a week above it; the arrows on the month move between months, and the keyboard moves a day or a week with the arrows and a month with Page Up and Page Down. On the task view its owner presses **Due** in the fact controls under the title to change or clear it. A missed date reads "Due Nov 21 · 2 days late".
+A task can carry one due date, any day at all. Add task's Due opens a month with Today, Tomorrow and In a week above it; the arrows on the month move between months, and the keyboard moves a day or a week with the arrows and a month with Page Up and Page Down. On the task view its owner, or whoever looks after the workstream, presses **Due** in the fact controls under the title to change or clear it. A missed date reads "Due Nov 21 · 2 days late".
 
 ## set what a task waits on — the Waiting on row, Change, Wait on a task
 

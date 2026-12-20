@@ -1266,6 +1266,15 @@ func MayChangeDoer(t WorkstreamTask, a TaskActor) bool {
 	return a.owns(t) || (a.Edit && a.Govern)
 }
 
+// MayOrder is whether a may change t's place in the plan (what it waits on,
+// its due date, its milestone): its owner, or whoever looks after the
+// workstream, as for who does it. Handing a task to someone must not take its
+// sequencing away from the person who looks after the project (usability
+// walkthrough 2026-12-19, #34/#35).
+func MayOrder(t WorkstreamTask, a TaskActor) bool {
+	return a.owns(t) || (a.Edit && a.Govern)
+}
+
 // CheckWaits checks what task id waits on: tasks of the same workstream (all),
 // never itself, never a circle.
 func CheckWaits(id string, waits []string, all []WorkstreamTask) error {
@@ -1422,7 +1431,8 @@ type TaskChange struct {
 //
 // Who may change what (DESIGN "What a task contains"): the title and request,
 // its owner and whoever asked; owner transfers are authorized by the server;
-// the order (waiting on, due date) and its heading, the owner; the results and
+// the order (waiting on, due date) and its heading, the owner or whoever looks
+// after the workstream (MayOrder); the results and
 // the check line, whoever does the work, which on a server is anyone who
 // edits; the state of a person task, its owner alone.
 func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all []WorkstreamTask, newID func() string, now time.Time) (TaskChange, error) {
@@ -1554,8 +1564,8 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		}
 	}
 	if p.WaitingOn != nil || p.Due != nil || p.Group != nil || p.ClearGroup {
-		if !a.owns(t) {
-			return TaskChange{}, TaskRefused("only the task's owner changes its order and heading")
+		if !MayOrder(t, a) {
+			return TaskChange{}, TaskRefused("only the task's owner or whoever looks after the workstream changes its order and heading")
 		}
 		if p.WaitingOn != nil {
 			t.WaitingOn = cleanIDs(*p.WaitingOn)
