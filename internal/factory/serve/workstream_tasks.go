@@ -827,6 +827,16 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if err := tw.Append(ws.ID, out.Events...); err != nil {
 			return err
 		}
+		if out.Task.Owner != t.Owner {
+			// HANDING A TASK OVER KEEPS ITS HANDER IN VIEW (usability walkthrough
+			// 2026-12-19, #36): whoever handed it, and the person who owned it,
+			// follow it from here, so its news still reaches them.
+			for _, who := range handedFollowers(t.Owner, out.Task.Owner, by) {
+				if err := tw.Follow(ws.ID, tid, who, now); err != nil {
+					return err
+				}
+			}
+		}
 		if wake {
 			// Last, with the write still open: a doer that cannot take the
 			// task leaves nothing kept, and the run's own first write waits
@@ -880,6 +890,28 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		h.publishTasks(target, h.orgActor(r), out.Task)
 	}
 	h.write(w, http.StatusOK, h.taskForClient(r, nameTask(h.personNames(), out.Task)))
+}
+
+// handedFollowers is who follows a task whose owner changed from `from` to
+// `to` by `by`: the person who handed it and the person who owned it, each
+// once, never the new owner (it is theirs) and never an agent.
+func handedFollowers(from, to factory.TaskOwner, by factory.TaskEventBy) []string {
+	var out []string
+	add := func(handle string) {
+		handle = factory.NormalizeHandle(handle)
+		if handle == "" || slices.Contains(out, handle) ||
+			(to.Kind == factory.TaskOwnerPerson && handle == factory.NormalizeHandle(to.ID)) {
+			return
+		}
+		out = append(out, handle)
+	}
+	if by.Kind == factory.TaskByPerson {
+		add(by.ID)
+	}
+	if from.Kind == factory.TaskOwnerPerson {
+		add(from.ID)
+	}
+	return out
 }
 
 // checkTaskTransfer is shared by the transfer route and the legacy owner patch.

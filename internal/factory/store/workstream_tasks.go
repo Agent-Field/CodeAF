@@ -427,6 +427,15 @@ func (st *Store) SetTaskFollowing(ws, task, person string, on bool) error {
 	})
 }
 
+// Follow makes person follow task inside this write, from the end of its
+// thread as written so far; one who follows already keeps their place.
+func (w TaskWrite) Follow(ws, task, person string, at time.Time) error {
+	if person = factory.NormalizeHandle(person); person == "" {
+		return nil
+	}
+	return setTaskFollowing(w.tx, ws, task, person, true, at)
+}
+
 func setTaskFollowing(tx *sql.Tx, ws, task, person string, on bool, at time.Time) error {
 	if !on {
 		_, err := tx.Exec(`DELETE FROM task_follows WHERE ws=? AND task=? AND person=?`, ws, task, person)

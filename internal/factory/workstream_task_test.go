@@ -403,6 +403,36 @@ func TestWhoeverLooksAfterTheWorkstreamKeepsTheOrderOfAHandedTask(t *testing.T) 
 	}
 }
 
+// A BLOCKED CHAIN IS CLOSED DELIBERATELY (usability walkthrough 2026-12-19,
+// #64): with Bob away, whoever looks after the workstream marks his review
+// done, saying why; the thread names who did it and why, and what waits on it
+// is released. Without a reason, or without looking after the workstream, it
+// is refused. (Released lists the agent work that may now start.)
+func TestWhoeverLooksAfterTheWorkstreamClosesAPersonsTaskWithAReason(t *testing.T) {
+	review, decide := personTask("t1", "bob"), afiTask("t2", "abir", "t1")
+	all := []WorkstreamTask{review, decide}
+	done := TaskDone
+	byAbir := TaskEventBy{Kind: TaskByPerson, ID: "abir", Name: "Abir"}
+	steward := TaskActor{Handle: "abir", Edit: true, Govern: true}
+	if _, err := ApplyPatch(review, TaskPatch{State: &done}, steward, byAbir, all, taskIDs(), taskNow); err == nil || !strings.Contains(err.Error(), "say why") {
+		t.Fatalf("closed without a reason: %v", err)
+	}
+	why := "Decided without review: Bob is away"
+	if _, err := ApplyPatch(review, TaskPatch{State: &done, StateReason: &why}, TaskActor{Handle: "marco", Edit: true}, byPriya, all, taskIDs(), taskNow); err == nil {
+		t.Fatal("someone who does not look after the workstream closed bob's task")
+	}
+	ch, err := ApplyPatch(review, TaskPatch{State: &done, StateReason: &why}, steward, byAbir, all, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch.Task.State != TaskDone || ch.Task.DoneAt == "" || len(ch.Events) != 1 || ch.Events[0].Text != "Marked done by Abir: "+why {
+		t.Fatalf("closed %+v with %+v", ch.Task, ch.Events)
+	}
+	if len(ch.Released) != 1 || ch.Released[0].ID != "t2" {
+		t.Fatalf("released %+v", ch.Released)
+	}
+}
+
 // START WAKES EVERY AGENT DOER (E2 F7): a named agent's and a chat's ready
 // tasks are named with Afi's; a person's and a Factory's never are.
 func TestStartAllNamesEveryAgentDoersReadyTask(t *testing.T) {

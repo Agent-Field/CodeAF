@@ -293,6 +293,48 @@ func TestTaskTransferChecksOwnerRecipientAndRevision(t *testing.T) {
 	}
 }
 
+// HANDING A TASK OVER KEEPS ITS HANDER IN VIEW, AND ITS OWNER HEARS OF A NEW
+// DOER (usability walkthrough 2026-12-19, #36 and #54). santosh hands his task
+// to abir and keeps following it; when santosh, who looks after the project,
+// then gives abir's task to himself to do, abir is told who did it. abir's own
+// change tells nobody.
+func TestHandingOverKeepsTheHanderFollowingAndTellsTheOwnerOfANewDoer(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Write the recommendation", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	url := path + "/tasks/" + task.ID
+	o.do(t, "santosh", "POST", url+"/transfer", task.Rev, map[string]string{"owner_id": "abir"}, 200, &task)
+	following := func(who string) bool {
+		t.Helper()
+		for _, x := range o.tasks(t, who, path) {
+			if x.ID == task.ID {
+				return x.Following
+			}
+		}
+		t.Fatalf("%s cannot read the task", who)
+		return false
+	}
+	if !following("santosh") {
+		t.Fatal("santosh handed the task over and stopped following it")
+	}
+	if following("abir") {
+		t.Fatal("abir follows the task handed to him: it is his, so its news reaches him anyway")
+	}
+
+	const title = "Who does it changed on Write the recommendation"
+	o.do(t, "santosh", "PATCH", url, task.Rev, map[string]any{"done_by": factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh", Name: "santosh"}}, 200, &task)
+	told, unread := noticesTitled(o.activityOf(t, "abir"), title)
+	if len(told) != 1 || unread != 1 || !strings.Contains(told[0].Preview, "handed this from Afi to") {
+		t.Fatalf("abir was told %+v", told)
+	}
+	o.do(t, "abir", "PATCH", url, task.Rev, map[string]any{"done_by": factory.TaskDoneBy{Kind: factory.TaskByAfi}}, 200, &task)
+	if told, _ = noticesTitled(o.activityOf(t, "abir"), title); len(told) != 1 {
+		t.Fatalf("abir was told of his own change: %+v", told)
+	}
+	if told, _ = noticesTitled(o.activityOf(t, "santosh"), title); len(told) != 0 {
+		t.Fatalf("santosh, who does not own it, was told: %+v", told)
+	}
+}
+
 // A comment that starts a named agent's paid turn needs Edit, as the estimate
 // it is approved from does: Comment alone adds words and spends nothing.
 func TestCanCommentCannotStartAnAgentTurnFromAComment(t *testing.T) {

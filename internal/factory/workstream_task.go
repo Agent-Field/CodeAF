@@ -971,6 +971,15 @@ func MayTick(t WorkstreamTask, a TaskActor) bool {
 	return a.owns(t) || (a.Edit && a.Handle != "" && NormalizeHandle(t.DoneBy.ID) == a.Handle)
 }
 
+// MayCloseFor is whether a may mark t done for the person doing it, with a
+// reason: whoever looks after the workstream, as for its order and who does
+// it. A chain blocked on someone away is closed deliberately and on the
+// record, never by deleting what waits on it (usability walkthrough
+// 2026-12-19, #64).
+func MayCloseFor(t WorkstreamTask, a TaskActor) bool {
+	return t.DoneBy.Kind == TaskByPerson && a.Edit && a.Govern
+}
+
 // askToDecider routes a new Ask that names its decider to that decider. The
 // task's own Ask is its owner's, so an "ask" naming someone else is raised as
 // one of the task's Asks to them (add_ask), and one naming the owner stays the
@@ -1857,11 +1866,17 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 			((*p.State == TaskWontDo || before.State == TaskWontDo) && !MayStop(before, a)) {
 			return TaskChange{}, ErrTaskNotStopper
 		}
-		if t.DoneBy.Kind == TaskByPerson && !MayTick(t, a) && !back {
+		closedFor := *p.State == TaskDone && t.DoneBy.Kind == TaskByPerson && !MayTick(t, a) && MayCloseFor(t, a)
+		if closedFor && why == "" {
+			return TaskChange{}, TaskInvalid("say why you mark it done for " + firstNonEmpty(t.DoneBy.Name, t.DoneBy.ID))
+		}
+		if t.DoneBy.Kind == TaskByPerson && !MayTick(t, a) && !back && !closedFor {
 			return TaskChange{}, TaskRefused("only the task's owner or the person doing it ticks it")
 		}
 		t.State = *p.State
-		if back {
+		if closedFor {
+			event(TaskEventState, "Marked done by "+firstNonEmpty(by.Name, by.ID)+": "+why)
+		} else if back {
 			words := "Sent back by " + by.Name
 			if why != "" {
 				words += ": " + why

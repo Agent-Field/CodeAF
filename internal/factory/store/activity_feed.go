@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -253,7 +254,10 @@ func (w TaskWrite) keepTaskNotices(t factory.WorkstreamTask) error {
 }
 
 func (w TaskWrite) keepTaskEventNotice(ws string, e factory.WorkstreamTaskEvent) error {
-	if e.Kind != factory.TaskEventComment && e.Kind != factory.TaskEventPosted && e.Kind != factory.TaskEventMade {
+	// A change of who does it is written "from Ann Avery to Afi" (a change of
+	// owner is "Handed to …", and its new owner is told by Task assigned to you).
+	doerChanged := e.Kind == factory.TaskEventHanded && strings.HasPrefix(e.Text, "from ")
+	if e.Kind != factory.TaskEventComment && e.Kind != factory.TaskEventPosted && e.Kind != factory.TaskEventMade && !doerChanged {
 		return nil
 	}
 	var doc []byte
@@ -273,8 +277,21 @@ func (w TaskWrite) keepTaskEventNotice(ws string, e factory.WorkstreamTaskEvent)
 		return err
 	}
 	people := map[string]string{}
-	switch e.Kind {
-	case factory.TaskEventMade:
+	preview := e.Text
+	switch {
+	case doerChanged:
+		// SOMEONE ELSE CHANGED WHO DOES YOUR TASK (usability walkthrough
+		// 2026-12-19, #54): its owner is told, and the line names who did it.
+		if t.Owner.Kind != factory.TaskOwnerPerson || factory.NormalizeHandle(t.Owner.ID) == factory.NormalizeHandle(e.By.ID) {
+			return nil
+		}
+		people[t.Owner.ID] = "Who does it changed on " + t.Title
+		who := e.By.Name
+		if who == "" {
+			who = e.By.ID
+		}
+		preview = who + " handed this " + e.Text
+	case e.Kind == factory.TaskEventMade:
 		for _, id := range []string{t.Owner.ID, t.CreatedBy.ID} {
 			people[id] = "Result ready"
 		}
@@ -286,7 +303,7 @@ func (w TaskWrite) keepTaskEventNotice(ws string, e factory.WorkstreamTaskEvent)
 		delete(people, e.By.ID)
 	}
 	for person, title := range people {
-		if err := n.notice(person, "event/"+e.ID, title, e.By.Name, e.Text, e.At, e.ID); err != nil {
+		if err := n.notice(person, "event/"+e.ID, title, e.By.Name, preview, e.At, e.ID); err != nil {
 			return err
 		}
 	}
