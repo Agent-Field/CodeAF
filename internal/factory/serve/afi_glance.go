@@ -98,7 +98,11 @@ func afiGlanceOf(person string, now time.Time, loc *time.Location, tasks []facto
 			out.OrderRuns = append(out.OrderRuns, api.AfiGlanceOrderRun{Workstream: t.WS, Order: t.CameFrom.OrderID, OrderTitle: title,
 				Run: t.CameFrom.Run, Task: t.ID, Title: t.Title, State: t.State, At: t.CreatedAt})
 		}
-		if !afiGlanceOwns(person, t) {
+		// An Ask handed to this person on someone else's task is theirs to
+		// answer: it counts in their Needs you, though they do not own the task
+		// (walkthrough #67: a teammate's switcher showed nothing while a
+		// question waited on them).
+		if !afiGlanceOwns(person, t) && (t.State != factory.TaskNeeds || !afiAsksNamed(person, t)) {
 			continue
 		}
 		switch t.State {
@@ -176,6 +180,20 @@ func afiNeedsPerson(person string, t factory.WorkstreamTask) bool {
 		}
 	}
 	return asks == 0
+}
+
+// afiAsksNamed: one of the task's open Asks names this person to decide.
+func afiAsksNamed(person string, t factory.WorkstreamTask) bool {
+	named := func(d *factory.PersonRef) bool { return d != nil && factory.NormalizeHandle(d.ID) == person }
+	if t.Ask != nil && named(t.Ask.Decider) {
+		return true
+	}
+	for i := range t.Asks {
+		if named(t.Asks[i].Decider) {
+			return true
+		}
+	}
+	return false
 }
 
 func afiGlanceOwns(person string, t factory.WorkstreamTask) bool {
