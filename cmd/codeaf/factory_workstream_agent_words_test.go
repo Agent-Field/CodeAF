@@ -2,11 +2,13 @@ package main
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"github.com/Agent-Field/codeaf/internal/factory/serve"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
@@ -303,5 +305,26 @@ func TestTheServerAgentIsToldWhatItCanDoOnTheWeb(t *testing.T) {
 	setup := factoryWorkstreamAgentTurnSystem(serve.AgentTurn{Asker: "priya", Org: &serve.AgentOrg{Name: "Acme"}}, both)
 	if strings.Contains(setup, "web_search") || !strings.Contains(setup, "use the web") {
 		t.Errorf("the set-up conversation, which carries no web, was told %q", setup)
+	}
+}
+
+// A RETRY IS SAID ON THE TASK, AND THE VOID ATTEMPT IS NOT. A cut attempt's
+// words were never Afi's reply; the task says the model is being asked again,
+// once for each new sentence, so a run retrying after a cut is not read as
+// working on quietly (walkthrough #55).
+func TestARetryIsSaidOnTheTaskAndTheVoidAttemptIsNot(t *testing.T) {
+	events := make(chan session.Event, 8)
+	events <- session.Event{Kind: session.EventTextDelta, Text: "half a sentence that was cut"}
+	events <- session.Event{Kind: session.EventRetrying, Text: "the reply was cut short — asking again"}
+	events <- session.Event{Kind: session.EventRetrying, Text: "the reply was cut short — asking again"}
+	events <- session.Event{Kind: session.EventTextDelta, Text: "The whole answer."}
+	close(events)
+	var lines []string
+	if err := factoryAgentConsume(events, serve.AgentTurn{Step: func(kind, text, _ string, _ bool) { lines = append(lines, kind+":"+text) }}, false); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{api.AgentEntryNote + ":The reply was cut short — asking again", api.AgentEntryAgent + ":The whole answer."}
+	if !slices.Equal(lines, want) {
+		t.Fatalf("lines = %q, want %q", lines, want)
 	}
 }
