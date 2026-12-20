@@ -225,7 +225,7 @@ func (h *Handler) closeTaskWork(key taskRunKey, turn string, why error, usd floa
 	state := w.state
 	h.agentDesk.mu.Unlock()
 	if why != nil {
-		h.addTaskWorkEntry(key, api.AgentEntry{Kind: api.AgentEntryNote, Text: "Afi could not finish: " + cutRunes(why.Error(), 300), Turn: turn})
+		h.addTaskWorkEntry(key, api.AgentEntry{Kind: api.AgentEntryNote, Text: "Afi could not finish: " + cutRunes(appFailureWords(why.Error()), 300), Turn: turn})
 	}
 	if late > 0 {
 		h.addTaskWorkEntry(key, api.AgentEntry{Kind: api.AgentEntryNote, Text: "The work ended before Afi read the last message; start it again to use it.", Turn: turn})

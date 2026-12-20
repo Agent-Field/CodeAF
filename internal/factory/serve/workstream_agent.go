@@ -1046,7 +1046,7 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 	case stopped != "":
 		h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryNote, Text: "Stopped.", By: stopped, Turn: run.Turn})
 	case err != nil && ctx.Err() == nil:
-		h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryNote, Text: "The agent could not finish: " + err.Error(), Turn: run.Turn})
+		h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryNote, Text: "The agent could not finish: " + appFailureWords(err.Error()), Turn: run.Turn})
 	}
 	if end.USD > 0 && run.Planning == nil {
 		h.postAgentSpend(run, end.USD)
