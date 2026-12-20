@@ -148,8 +148,12 @@ func DeleteConversationUnder(root, profile, file string, choices map[string]stri
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.Base(resolved) != placeTranscript {
 		return errors.New("that conversation is not in this machine's saved conversations")
 	}
-	meta, err := LoadMeta(filepath.Dir(resolved))
-	if err != nil || meta.ID == "" || meta.ID != filepath.Base(filepath.Dir(resolved)) {
+	// Metadata lives in the session folder, even when the journal lives
+	// inside .cell. Admit only the active layout's exact journal, never an
+	// unrelated transcript left beside a migrated cell.
+	place := Place{Dir: DirOf(resolved)}
+	meta, err := LoadMeta(place.Dir)
+	if err != nil || meta.ID == "" || meta.ID != place.ID() || resolved != place.Transcript() {
 		return errors.New("that path is not a saved conversation")
 	}
 	deletionLock, err := os.OpenFile(filepath.Join(filepath.Dir(resolved), ".conversation-delete.lock"), os.O_CREATE|os.O_RDWR, 0o600)
@@ -198,7 +202,7 @@ func DeleteConversationUnder(root, profile, file string, choices map[string]stri
 		}
 		if err == nil {
 			defer journal.Close()
-			if err = claimDeletionJournal(journal, filepath.Dir(resolved)); err != nil {
+			if err = claimDeletionJournal(journal, place.Dir); err != nil {
 				return err
 			}
 			defer filelock.Unlock(journal)
@@ -231,7 +235,7 @@ func DeleteConversationUnder(root, profile, file string, choices map[string]stri
 		return err
 	}
 	defer journal.Close()
-	if err = claimDeletionJournal(journal, filepath.Dir(resolved)); err != nil {
+	if err = claimDeletionJournal(journal, place.Dir); err != nil {
 		return err
 	}
 	defer filelock.Unlock(journal)

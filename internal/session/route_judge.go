@@ -377,6 +377,19 @@ type judgeRuling struct {
 // applied, because [nameAhead.release] is (taskname.go).
 func (r judgeRuling) release() { r.ahead.release() }
 
+// The app can send a full brief, project or private thread for reference
+// alongside the person's question. Neither handing that context to another
+// worker nor handing off just the question without it is appropriate. Leave
+// these turns with the foreground assistant. Explicit tool calls and requests
+// to move work to a task still follow their usual approval paths.
+func (u userMessage) routableAsk() string {
+	asked := u.text()
+	if u.person != nil && u.person.Text != nil && strings.TrimSpace(*u.person.Text) != strings.TrimSpace(asked) {
+		return ""
+	}
+	return asked
+}
+
 // readRouteJudge is this file's whole READING of a finished turn, made once from
 // [Agent.judgeAhead] when the model has answered without a tool call.
 //
@@ -424,7 +437,7 @@ func (a *Agent) readRouteJudge(ctx context.Context, user userMessage, usedTools 
 	// reading all along on this road. EVERYTHING ELSE STILL STANDS: the word
 	// floor, the gap, the cheap screen, the mastermind confirm, and both of them
 	// having to say yes.
-	asked := user.text()
+	asked := user.routableAsk()
 	if user.empty() || user.wake || user.authored {
 		steward := a.steward()
 		if steward == nil {
@@ -954,15 +967,7 @@ func (a *Agent) routeAhead(ctx context.Context, user userMessage) *routeRace {
 		// the only place that message can be looked at, so it is left to it.
 		return nil
 	}
-	asked := user.text()
-	if said := strings.TrimSpace(user.said); said != "" {
-		// AND ONLY THEIR HALF OF IT. What the model reads is sometimes the
-		// person's sentence with words the SESSION wrote beside it — the plan
-		// digest is one (plandigest.go) — and [userMessage.said] is the half
-		// they typed. A judge shown those words would be judging the session's
-		// own, which is the same law the wake check above keeps.
-		asked = said
-	}
+	asked := user.routableAsk()
 	// THE FLOOR IS THE ASK. A trivial verb is never worth a raced yes, and
 	// a yes here only pulls the checkpoint's first mark forward — which is
 	// still a look a one-command turn must not pay for.

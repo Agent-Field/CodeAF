@@ -421,6 +421,7 @@ remain and you can retry. A local owner without the safe deletion stop capabilit
 `This conversation cannot be safely stopped for deletion`. Symlinked task records that point elsewhere are refused before deletion.
 
 After deletion has been committed, a durable cleanup receipt survives any filesystem failure.
+Recovery covers both ordinary folders and conversations stored in cells.
 The next local start retries those receipts through the same scope and ownership checks. Home
 keeps a `(deletion incomplete)` row until cleanup finishes, even if its journal has already gone.
 Open that row or use `x` to retry deletion; it cannot reopen the deleted conversation. Pending

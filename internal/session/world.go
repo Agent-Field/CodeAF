@@ -881,21 +881,22 @@ func readSessionRow(dir, id string, now time.Time) (SessionRow, bool) {
 }
 
 func readResolvedSessionRow(dir, id string, now time.Time) (SessionRow, bool) {
+	place := Place{Dir: dir}
+	transcript := place.Transcript()
+	journalDir := filepath.Dir(transcript)
 	pending := false
-	if _, err := os.Stat(filepath.Join(dir, conversationDeletedFile)); err == nil {
-		if _, err := os.Stat(filepath.Join(dir, conversationTaskCleanupFile)); err != nil {
+	if _, err := os.Stat(filepath.Join(journalDir, conversationDeletedFile)); err == nil {
+		if _, err := os.Stat(filepath.Join(journalDir, conversationTaskCleanupFile)); err != nil {
 			return SessionRow{}, false
 		}
 		pending = true
 	}
-	place := Place{Dir: dir}
-	transcript := place.Transcript()
 	info, err := os.Stat(transcript)
 	if pending && os.IsNotExist(err) {
 		info, err = os.Stat(transcript + ".delete-pending")
 	}
 	if pending && os.IsNotExist(err) {
-		info, err = os.Stat(filepath.Join(dir, conversationTaskCleanupFile))
+		info, err = os.Stat(filepath.Join(journalDir, conversationTaskCleanupFile))
 	}
 	if err != nil || info.IsDir() {
 		return SessionRow{}, false

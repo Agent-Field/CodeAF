@@ -14,7 +14,6 @@ import (
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/session"
-	"github.com/Agent-Field/codeaf/internal/teams"
 )
 
 const (
@@ -728,7 +727,7 @@ func appCloseConversationExists(dir string) bool {
 	if appChatStaging(dir) {
 		return false
 	}
-	if _, err := os.Stat(filepath.Join(dir, teams.ConversationDeletedFile)); !os.IsNotExist(err) {
+	if deleted, err := appConversationMarkedDeleted(dir); err != nil || deleted {
 		return false
 	}
 	info, err := os.Stat(dir)

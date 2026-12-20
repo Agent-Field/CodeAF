@@ -12,7 +12,6 @@ import (
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/competence"
 	"github.com/Agent-Field/codeaf/internal/session"
-	"github.com/Agent-Field/codeaf/internal/teams"
 )
 
 // THE COMPETENCE MAP HAS ONE READER, and both doors go through it: the app's
@@ -49,7 +48,8 @@ func competencePlaces() func(string) bool {
 			_, err := os.Stat(place)
 			return err == nil
 		}
-		entries, err := os.ReadDir(filepath.Join(root, encodeWorkspace(place)))
+		bucket := filepath.Join(root, encodeWorkspace(place))
+		entries, err := os.ReadDir(bucket)
 		if err != nil {
 			return false
 		}
@@ -57,7 +57,7 @@ func competencePlaces() func(string) bool {
 			if !entry.IsDir() {
 				continue
 			}
-			if _, err := os.Stat(filepath.Join(root, encodeWorkspace(place), entry.Name(), teams.ConversationDeletedFile)); os.IsNotExist(err) {
+			if deleted, err := appConversationMarkedDeleted(filepath.Join(bucket, entry.Name())); err == nil && !deleted {
 				return true
 			}
 		}

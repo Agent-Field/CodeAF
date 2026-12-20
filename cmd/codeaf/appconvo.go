@@ -1605,7 +1605,17 @@ func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, 
 	if err := appAttachChars(kept); err != nil {
 		return 0, nil, err
 	}
+	var first bool
+	b.locked(func() { first = a.users == 0 })
 	said := message.Text
+	if first && (strings.TrimSpace(message.Text) != "" || len(kept) > 0) {
+		if instructions := b.firstRoleInstructions(agent); instructions != "" {
+			message.Text = "Saved role instructions:\n" + instructions + "\n\nFirst message and attachments:\n" + message.Text
+			if message.Said == nil {
+				message.Said = &said
+			}
+		}
+	}
 	if message.Said != nil {
 		said = *message.Said
 	}

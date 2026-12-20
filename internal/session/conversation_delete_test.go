@@ -313,3 +313,83 @@ func TestConversationDeleteOptionalGlobalManagerKeepsTeamsAndAllowsRecreation(t 
 		t.Fatal("new global manager did not recover current reports")
 	}
 }
+
+// A cell's journal and tombstone live together, one level below the session
+// identity. An unrelated transcript at the top level must not be admitted.
+func TestConversationDeleteCellLayout(t *testing.T) {
+	for _, recoverPending := range []bool{false, true} {
+		root, profile, legacy := deletionFixture(t)
+		dir := filepath.Dir(legacy)
+		if err := os.Mkdir(filepath.Join(dir, cellStateDir), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := SaveMeta(dir, Meta{ID: filepath.Base(dir), Workspace: root}); err != nil {
+			t.Fatal(err)
+		}
+		cell := Place{Dir: dir}
+		file := cell.Transcript()
+		if err := os.WriteFile(file, []byte("journal"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := DeleteConversationUnder(root, profile, legacy, nil, nil); err == nil {
+			t.Fatal("admitted a shadow transcript outside the cell")
+		}
+		if recoverPending {
+			if err := saveConversationTaskCleanup(file, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(filepath.Dir(file), conversationDeletedFile), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(file, file+".delete-pending"); err != nil {
+				t.Fatal(err)
+			}
+			if row, ok := readSessionRow(dir, cell.ID(), time.Now()); !ok || !row.DeletionPending {
+				t.Fatal("cell deletion retry disappeared")
+			}
+			if err := RecoverConversationDeletions(root, profile); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := DeleteConversationUnder(root, profile, file, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(legacy); err != nil {
+			t.Fatalf("shadow transcript changed: %v", err)
+		}
+		for _, path := range []string{file, file + ".delete-pending", filepath.Join(filepath.Dir(file), conversationTaskCleanupFile)} {
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("deletion incomplete: %s", path)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(filepath.Dir(file), conversationDeletedFile)); err != nil {
+			t.Fatalf("missing tombstone: %v", err)
+		}
+		if _, ok := readSessionRow(dir, cell.ID(), time.Now()); ok {
+			t.Fatal("deleted cell visible in session history")
+		}
+	}
+}
+
+func TestConversationDeleteAcknowledgementRequiresCompleteCleanup(t *testing.T) {
+	root, profile, file := deletionFixture(t)
+	if ConversationDeletionComplete(file, "conversation") {
+		t.Fatal("live conversation")
+	}
+	if err := DeleteConversationUnder(root, profile, file, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !ConversationDeletionComplete(file, "conversation") || ConversationDeletionComplete(file, "other") {
+		t.Fatal("wrong deletion identity")
+	}
+	for _, path := range []string{file, file + ".delete-pending", filepath.Join(filepath.Dir(file), conversationTaskCleanupFile)} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if ConversationDeletionComplete(file, "conversation") {
+			t.Fatal("pending deletion acknowledged")
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -151,7 +151,8 @@ func (b *appBackend) RoleStart(p appwire.RoleStart) (appwire.Agent, error) {
 		return appwire.Agent{}, err
 	}
 	ask := p.Ask
-	if ask.Org != "" || ask.Models != nil || ask.AutomaticModels != nil || (strings.TrimSpace(ask.Text) == "" && len(ask.Attachments) == 0) {
+	empty := strings.TrimSpace(ask.Text) == "" && len(ask.Attachments) == 0
+	if ask.Org != "" || ask.Models != nil || ask.AutomaticModels != nil || (empty && p.Connection != "") {
 		return appwire.Agent{}, appwire.Errorf(appwire.CodeBadParams, "start the role in a Personal chat with a first message or attachment")
 	}
 	if ask.BudgetUSD != nil && (*ask.BudgetUSD < 0 || math.IsNaN(*ask.BudgetUSD) || math.IsInf(*ask.BudgetUSD, 0)) {
@@ -168,7 +169,11 @@ func (b *appBackend) RoleStart(p appwire.RoleStart) (appwire.Agent, error) {
 	if err != nil {
 		return appwire.Agent{}, err
 	}
-	prep.roleInstructions = role.Instructions
+	// Opening a Personal session must never submit the role by itself.
+	// The first Send picks up its recorded role after the composer is filled.
+	if !empty {
+		prep.roleInstructions = personalRoleInstructions(role)
+	}
 	agent, launch, err := b.createAgentHeld(prep, "")
 	if err != nil {
 		return appwire.Agent{}, err
@@ -184,6 +189,29 @@ func (b *appBackend) RoleStart(p appwire.RoleStart) (appwire.Agent, error) {
 	}
 	launch()
 	return agent, nil
+}
+
+func personalRoleInstructions(role appwire.Role) string {
+	return "You are " + role.Name + ".\n" + role.Instructions
+}
+
+// An empty personal role chat has the same first-turn setup as a role
+// started with text. Keep the setup out of the visible message and draft.
+func (b *appBackend) firstRoleInstructions(chat string) string {
+	var instructions string
+	_ = b.crewLayer().read(func(f *appCrewLayerFile) {
+		for id, chats := range f.RoleChats {
+			if slices.Contains(chats, chat) {
+				if role := f.Roles[id]; role != nil {
+					instructions = personalRoleInstructions(*role)
+				} else if role, ok := builtInRole(id); ok {
+					instructions = personalRoleInstructions(role)
+				}
+				break
+			}
+		}
+	})
+	return instructions
 }
 
 func (b *appBackend) startingRole(connection, id string) (appwire.Role, error) {

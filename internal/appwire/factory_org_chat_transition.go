@@ -40,7 +40,22 @@ type orgChatAlwaysOff struct {
 	Rev  int    `json:"rev"`
 }
 
+type orgChatDelete struct {
+	OrgConn
+	ID      string `json:"id"`
+	Chat    string `json:"chat"`
+	Confirm bool   `json:"confirm"`
+}
+
 func init() {
+	const remove = "factory.org_workstream_chat_delete"
+	methods[remove] = orgMethod[orgChatDelete, json.RawMessage](remove, func(p orgChatDelete) (OrgRequest, error) {
+		if !p.Confirm {
+			return OrgRequest{}, Errorf(CodeBadParams, "confirm is required")
+		}
+		path, err := (orgChatTransition{ID: p.ID, Chat: p.Chat}).path("delete")
+		return OrgRequest{Method: http.MethodPost, Path: path, Body: map[string]bool{"confirm": true}}, err
+	})
 	const alwaysOff = "factory.org_workstream_chat_always_off"
 	methods[alwaysOff] = orgMethod[orgChatAlwaysOff, api.AgentChatAlwaysOff](alwaysOff, func(p orgChatAlwaysOff) (OrgRequest, error) {
 		path, err := (orgChatTransition{ID: p.ID, Chat: p.Chat}).path("always-off")

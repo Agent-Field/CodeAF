@@ -491,9 +491,7 @@ func appConversationHere(t teamstore.Team, key string) (bool, error) {
 		}
 	}
 	for _, dir := range dirs {
-		if _, err := os.Stat(filepath.Join(dir, teamstore.ConversationDeletedFile)); err == nil {
-			return false, nil
-		} else if !errors.Is(err, os.ErrNotExist) {
+		if deleted, err := appConversationMarkedDeleted(dir); err != nil || deleted {
 			return false, err
 		}
 	}

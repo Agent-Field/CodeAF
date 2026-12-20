@@ -259,7 +259,7 @@ func (h knowledgeHistory) Inventory(ctx context.Context) ([]knowledge.Journal, e
 			}
 			place := Place{Dir: sessionDir}
 			owners[place.ID()] = place.Transcript()
-			if _, err = os.Stat(filepath.Join(place.Dir, conversationDeletedFile)); err == nil {
+			if _, err = os.Stat(filepath.Join(filepath.Dir(owners[place.ID()]), conversationDeletedFile)); err == nil {
 				deletedOwners[place.ID()] = true
 				continue
 			} else if !os.IsNotExist(err) {

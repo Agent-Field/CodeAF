@@ -145,3 +145,9 @@ func clearResourceMove(tx *sql.Tx, ref acl.Resource) error {
 	_, err := tx.Exec(`DELETE FROM resource_move_cleanup WHERE kind = ? AND id = ?`, ref.Kind, ref.ID)
 	return err
 }
+
+// DeleteChat removes the registry entry and grants under the same writer
+// lock as a chat move. The caller holds its seat through the commit.
+func (m ResourceMove) DeleteChat(id string) error {
+	return workstreamTx(m.db, func(tx *sql.Tx) error { return deleteResource(tx, "chat", id) })
+}

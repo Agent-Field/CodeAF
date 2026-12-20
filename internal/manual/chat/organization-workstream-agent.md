@@ -135,3 +135,7 @@ approved quote. **Ask** requires a quote before spending, so use an action
 that shows you a price. **Never** prevents new spending from private
 server Afi conversations and followed-item summaries. You can still read
 summaries that were already paid for.
+
+## Deleting an organization chat
+
+In Agents, select your chats, choose Delete and confirm the listed conversations. This permanently removes their server transcripts and sharing grants. It leaves the named agent, existing task and file outputs, and spending records in place. Only the owner can delete an idle server chat on a server that supports deletion. Pause active tasks first. Use Archive for runner or always-on chats and for conversations you might want to reopen.

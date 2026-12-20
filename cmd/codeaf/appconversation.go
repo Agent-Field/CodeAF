@@ -1,11 +1,15 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/cell"
 	"github.com/Agent-Field/codeaf/internal/session"
+	"github.com/Agent-Field/codeaf/internal/teams"
 )
 
 type appRewindConversation interface {
@@ -120,6 +124,34 @@ func (b *appBackend) ManualAgent(id, question, clientID string) (uint64, error) 
 	return b.SendMessage(id, appwire.AgentMessage{Text: text, Said: &said, ClientID: clientID})
 }
 
+// Any lifetime marker prevents reopening, including during cleanup. Keep
+// honoring a marker left at the top level before a move to the cell layout.
+// Callers that need proof of completed cleanup use ConversationDeletionComplete.
+func appConversationMarkedDeleted(dir string) (bool, error) {
+	if dir == "" {
+		return false, os.ErrInvalid
+	}
+	if _, err := os.Lstat(filepath.Join(dir, teams.ConversationDeletedFile)); !os.IsNotExist(err) {
+		return err == nil, err
+	}
+	state := filepath.Join(dir, cell.StateDir)
+	info, err := os.Lstat(state)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		return false, os.ErrInvalid
+	}
+	_, err = os.Lstat(filepath.Join(state, teams.ConversationDeletedFile))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (b *appBackend) DeleteAgent(id string) error {
 	if _, _, hosted := appwire.ParseHostedAgentID(id); hosted {
 		return b.deleteHostedAgent(id)
@@ -132,6 +164,27 @@ func (b *appBackend) DeleteAgent(id string) error {
 	defer a.gate.Unlock()
 	b.lockRelease(a)
 	defer b.locked(func() { a.releasing = false })
+	completed := func() bool {
+		var file string
+		b.locked(func() {
+			if a.liveRemote == nil {
+				file = a.transcript
+			}
+		})
+		return session.ConversationDeletionComplete(file, id)
+	}
+	forget := func() {
+		b.release(a)
+		b.locked(func() { delete(b.agents, id) })
+		b.restMemo.forget(id)
+		appRestDisk.forget(id)
+	}
+	// A previous attempt may have retired the owner before the reply.
+	// Reconcile it without opening a deleted journal or sending another erase.
+	if completed() {
+		forget()
+		return nil
+	}
 	_, live, err := b.heldLiveLocked(a)
 	if err != nil {
 		return err
@@ -146,12 +199,13 @@ func (b *appBackend) DeleteAgent(id string) error {
 	if err := b.stopAgentServices(id); err != nil {
 		return err
 	}
-	if err := c.DeleteOwnConversation(); err != nil {
+	if err := c.DeleteOwnConversation(); err != nil && !completed() {
+		// Retire a broken connection so an explicit retry can reopen it.
+		if strings.Contains(err.Error(), "this connection is closed") {
+			b.release(a)
+		}
 		return err
 	}
-	b.release(a)
-	b.locked(func() { delete(b.agents, id) })
-	b.restMemo.forget(id)
-	appRestDisk.forget(id)
+	forget()
 	return nil
 }

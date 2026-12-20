@@ -85,3 +85,11 @@ func TestOrgLocalTaskReaderCannotPromoteContentOutsideTheQuote(t *testing.T) {
 		t.Fatalf("a later page entered the request after the earlier one was withdrawn: %q", evidence)
 	}
 }
+
+func TestOrgLocalKeepsNamedPersonaWithoutProjectPages(t *testing.T) {
+	turn := appwire.OrgChatLocalTurn{Persona: "You are Tester."}
+	read := orgLocalEvidenceReader(turn)
+	if read == nil || read(context.Background()) != turn.Persona {
+		t.Fatal("a named agent lost its role outside a project")
+	}
+}

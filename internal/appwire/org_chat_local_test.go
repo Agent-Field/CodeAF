@@ -20,6 +20,8 @@ type localChatEngine struct {
 	runner               string
 	turn                 *OrgChatLocalTurn
 	task                 string
+	agent                *api.AgentRef
+	agents               []api.OrgAgent
 	features             []string
 	pages                []api.TaskContextPage
 	contextErr           error
@@ -41,11 +43,14 @@ func (e *localChatEngine) FactoryOrgCall(_ context.Context, _ string, req OrgReq
 	case req.Path == "/v1/me":
 		return json.Unmarshal([]byte(`{"handle":"test-signer"}`), out)
 	case strings.HasSuffix(req.Path, "/chats"):
-		row, _ := json.Marshal(map[string]any{"chats": []map[string]any{{"id": localWireChat, "run_on": e.runOn, "model": e.model, "task": e.task}}})
+		row, _ := json.Marshal(map[string]any{"chats": []map[string]any{{"id": localWireChat, "run_on": e.runOn, "model": e.model, "task": e.task, "agent": e.agent}}})
 		return json.Unmarshal(row, out)
 	case strings.Contains(req.Path, "/agent?chat="+localWireChat):
 		row, _ := json.Marshal(map[string]any{"id": "ws_a", "chat": localWireChat, "cannot": e.cannot, "local_cannot": e.local})
 		return json.Unmarshal(row, out)
+	case req.Path == "/v1/agents":
+		*out.(*api.OrgAgentList) = api.OrgAgentList{Agents: e.agents}
+		return nil
 	case req.Path == "/v1/features":
 		*out.(*api.Features) = api.Features{Features: e.features}
 		return nil
@@ -164,5 +169,24 @@ func TestOrgTaskChatLoadsCurrentContextBeforeRun(t *testing.T) {
 	e.features = nil
 	if err := send(""); err != nil || e.turn == nil || len(e.turn.TaskPages) != 0 {
 		t.Fatalf("legacy server did not start without document context: %+v (%v)", e.turn, err)
+	}
+}
+
+func TestOrgChatLocalUsesTheSelectedAgent(t *testing.T) {
+	e := fenced("")
+	e.agent = &api.AgentRef{ID: "chosen", Name: "Old name"}
+	e.agents = []api.OrgAgent{{ID: "other", Name: "Other", Mine: true, Instructions: "Unrelated"}, {ID: "chosen", Name: "Tester", Mine: true, Instructions: "Check the release."}}
+	send := func() error {
+		raw, _ := json.Marshal(map[string]string{"connection": "c1", "id": "ws_a", "chat": localWireChat, "text": "Hi"})
+		_, err := methods["factory.org_chat_local_send"].call(e, raw)
+		return err
+	}
+	if err := send(); err != nil || e.turn == nil || !strings.Contains(e.turn.Persona, "Tester") || !strings.Contains(e.turn.Persona, "Check the release.") || strings.Contains(e.turn.Persona, "Unrelated") || e.turn.Text != "Hi" {
+		t.Fatalf("named turn: %v %+v", err, e.turn)
+	}
+	e.turn = nil
+	e.agents = e.agents[:1]
+	if err := send(); err == nil || e.turn != nil {
+		t.Fatal("a missing agent must not turn into a generic chat")
 	}
 }

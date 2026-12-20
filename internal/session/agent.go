@@ -2450,8 +2450,8 @@ func (a *Agent) startTurnLocked(ctx context.Context, user userMessage, watcher *
 				// a follow-up inheriting a cancelled one would end before it
 				// started. Interrupt and Close still reach it — both go through
 				// a.cancel, which this call replaces.
-				a.startTurnLocked(context.Background(), next.message, next.stream)
-			} else if completed && unanswered && !a.turnEndHeldLocked(drained) && a.wakeAnsweringLocked(drained.heard, drained.only, drained.answer) {
+				a.startTurnLocked(followUpContext(ctx), next.message, next.stream)
+			} else if completed && unanswered && !a.turnEndHeldLocked(drained) && a.wakeAnsweringWithinLocked(drained.heard, drained.only, drained.answer, ctx) {
 				// SOMETHING LANDED IN THE LAST SECONDS OF THIS TURN. A task's
 				// note, or the person typing while the answer was still
 				// streaming: steering lands at a STEP boundary, and a turn whose
@@ -4944,6 +4944,20 @@ func (a *Agent) wakeLocked() bool { return a.wakeAnsweringLocked(false, "", fals
 // whether what it just drained was a line THE PERSON TYPED: the woken turn's
 // opening then says so ([userMessage.answersPerson]).
 func (a *Agent) wakeAnsweringLocked(answersPerson bool, answersMessage string, answer bool) bool {
+	return a.wakeAnsweringWithinLocked(answersPerson, answersMessage, answer, context.Background())
+}
+
+// A steer that lands too late can open another generation. Keep the original
+// quote, signer guard and evidence reader on those continuations. Ordinary
+// follow-ups keep an independent context as before.
+func followUpContext(ctx context.Context) context.Context {
+	if provider.QuoteBudgetFrom(ctx) != nil {
+		return context.WithoutCancel(ctx)
+	}
+	return context.Background()
+}
+
+func (a *Agent) wakeAnsweringWithinLocked(answersPerson bool, answersMessage string, answer bool, parent context.Context) bool {
 	switch gate, _ := a.wakeRefusalLocked(answersPerson, answer); gate {
 	case wakeGateOpen:
 	case wakeGateFactory:
@@ -5002,6 +5016,9 @@ func (a *Agent) wakeAnsweringLocked(answersPerson bool, answersMessage string, a
 	// window for itself once it is running ([Agent.runTurn], because the window's
 	// length is read off the Steward's own clock).
 	ctx := a.wokenTurnContext()
+	if provider.QuoteBudgetFrom(parent) != nil {
+		ctx = followUpContext(parent)
+	}
 	if wake, settle := a.settleWakeLocked(); settle {
 		ctx = withSettleWake(ctx, wake)
 	}

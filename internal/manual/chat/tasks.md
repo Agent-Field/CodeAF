@@ -648,6 +648,10 @@ Both route readings follow this rule: the one alongside your message and the one
 a reply in words alone. Both also require the work to be worth handing off, a substantial
 message of at least six words, and two models agreeing. Ambiguous messages stay in chat.
 
+When the desktop app adds context to what you typed, such as a task brief or a private
+discussion, both automatic checks skip the message. Asking what a task is about keeps
+its instructions available to your assistant without turning the brief into a new job.
+
 ## Why a task started on its own — codeaf started work I did not ask for, this looked like work, so task N started
 
 **Sometimes codeaf starts a task without you explicitly asking for a task, and tells you after.** After a turn

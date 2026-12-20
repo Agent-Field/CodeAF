@@ -34,6 +34,30 @@ func deletedConversationPath(file string) (string, error) {
 	return filepath.Join(dir, placeTranscript), nil
 }
 
+// ConversationDeletionComplete verifies durable completion when the owner
+// closes the connection before its delete reply reaches the app. The marker
+// alone is insufficient during staging or a recoverable cleanup failure.
+func ConversationDeletionComplete(file, id string) bool {
+	if id == "" || file == "" || filepath.Base(file) != placeTranscript {
+		return false
+	}
+	place := Place{Dir: DirOf(file)}
+	if place.ID() != id || place.Transcript() != file {
+		return false
+	}
+	dir := filepath.Dir(file)
+	marker := filepath.Join(dir, conversationDeletedFile)
+	if info, err := os.Lstat(marker); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	for _, path := range []string{file, file + ".delete-pending", filepath.Join(dir, conversationTaskCleanupFile)} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			return false
+		}
+	}
+	return true
+}
+
 type conversationTaskCleanup struct {
 	Rows     []TaskIndexEntry
 	Aliases  map[string]bool
@@ -189,14 +213,21 @@ func RecoverConversationDeletions(root, profile string) error {
 			if !dir.IsDir() {
 				continue
 			}
-			path := filepath.Join(root, bucket.Name(), dir.Name())
+			place := Place{Dir: filepath.Join(root, bucket.Name(), dir.Name())}
+			file := place.Transcript()
+			path := filepath.Dir(file)
+			if path != place.Dir {
+				if info, err := os.Lstat(path); err != nil || !info.IsDir() {
+					continue
+				}
+			}
 			if _, err := os.Stat(filepath.Join(path, conversationDeletedFile)); err != nil {
 				continue
 			}
 			if _, err := os.Stat(filepath.Join(path, conversationTaskCleanupFile)); err != nil {
 				continue
 			}
-			if err := DeleteConversationUnder(root, profile, filepath.Join(path, placeTranscript), nil, nil); err != nil {
+			if err := DeleteConversationUnder(root, profile, file, nil, nil); err != nil {
 				failures = append(failures, fmt.Errorf("finish conversation deletion in %s: %w", path, err))
 			}
 		}

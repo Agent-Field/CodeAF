@@ -231,6 +231,7 @@ type AgentChatActions struct {
 }
 
 type AgentChatRowActions struct {
+	Delete    bool `json:"delete,omitempty"`
 	AlwaysOff bool `json:"always_off"`
 }
 
