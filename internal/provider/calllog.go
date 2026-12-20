@@ -842,6 +842,9 @@ func SafeModelError(ctx context.Context, err error) error {
 	if errors.Is(err, ErrRequestEvidenceChanged) {
 		return ErrRequestEvidenceChanged
 	}
+	if errors.Is(err, ErrGoogleZDRRequired) {
+		return ErrGoogleZDRRequired
+	}
 	var refusal *APIError
 	if errors.As(err, &refusal) && refusal != nil {
 		safe := *refusal

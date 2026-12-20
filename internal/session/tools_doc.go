@@ -301,14 +301,16 @@ func (a *Agent) documentTool() bare.Tool {
 // memo, and nothing else. One road, two doors, no drift.
 func (a *Agent) readDocument(ctx context.Context, path, question string, offset, limit *int) (string, bool, error) {
 	working := a.Model() // WHO WAS WORKING when the read began; see captureWorking.
-	if a.hasGoogleData() {
+	googleData := a.hasGoogleData()
+	if googleData {
 		ctx = provider.WithGoogleData(ctx)
 	}
 	answer, err := ReadDocument(ctx, DocumentRead{
-		Path:      path,
-		Question:  question,
-		Engine:    a.config.DocumentEngine,
-		Workspace: a.config.Workspace,
+		Path:       path,
+		Question:   question,
+		Engine:     a.config.DocumentEngine,
+		Workspace:  a.config.Workspace,
+		GoogleData: googleData,
 		Parser: func() (DocumentParser, error) {
 			if err := a.checkUnquotedSideCall(ctx); err != nil {
 				return nil, err
@@ -432,10 +434,11 @@ type DocumentAnswer struct {
 type DocumentRead struct {
 	// Path is the file, workspace-relative or absolute, and Workspace resolves
 	// it exactly as the belt's read resolves paths (resolveInWorkspace).
-	Path      string
-	Question  string
-	Engine    string
-	Workspace string
+	Path       string
+	Question   string
+	Engine     string
+	Workspace  string
+	GoogleData bool
 
 	// PagesFrom and PagesTo name the page range the LOCAL rung renders,
 	// one-based and inclusive, and are both zero for the whole document. They
@@ -487,6 +490,9 @@ func ReadDocument(ctx context.Context, read DocumentRead) (DocumentAnswer, error
 	if refusal != "" {
 		return DocumentAnswer{}, errors.New(refusal)
 	}
+	if read.GoogleData {
+		rungs = documentRungsWithoutPlugins(rungs)
+	}
 
 	// The local rung, tried first and only when nobody pinned an engine. This
 	// tool exists for what read could not do, but the model is guessing when it
@@ -532,6 +538,10 @@ func ReadDocument(ctx context.Context, read DocumentRead) (DocumentAnswer, error
 		if read.PagesFrom > 0 {
 			return DocumentAnswer{}, fmt.Errorf("--pages works only on the local rung, and %s needs a billed parse to read — billed text arrives with no page boundaries; run it without --pages for the whole document", shown)
 		}
+	}
+
+	if read.GoogleData && len(rungs) == 0 {
+		return DocumentAnswer{}, googleDocumentUnavailable(shown)
 	}
 
 	data, observed, err := readObservedMedia(absolute, documentMaxBytes)
@@ -604,6 +614,9 @@ func ReadDocument(ctx context.Context, read DocumentRead) (DocumentAnswer, error
 			read.Account(model, response.Usage)
 		}
 		if err != nil {
+			if errors.Is(err, provider.ErrGoogleZDRRequired) || isGoogleRouteRefusal(err) {
+				return DocumentAnswer{}, err
+			}
 			failures = append(failures, fmt.Sprintf("%s: %s", rung, oneLineReason(err.Error())))
 			continue
 		}
@@ -632,10 +645,32 @@ func ReadDocument(ctx context.Context, read DocumentRead) (DocumentAnswer, error
 		return answer, nil
 	}
 
+	if read.GoogleData {
+		return DocumentAnswer{}, googleDocumentUnavailable(shown)
+	}
+
 	// Every rung named, in the order they were tried, because "which one broke"
 	// is the whole difference between a model that retries forever and a person
 	// who knows whether to add credit, change document_engine, or scan again.
 	return DocumentAnswer{}, fmt.Errorf("could not read %s — all document parsers failed; %s; try read for local text extraction", shown, strings.Join(failures, "; "))
+}
+
+// documentRungsWithoutPlugins strips OpenRouter's third-party file-parser
+// plugins (cloudflare-ai and mistral-ocr), which are not covered by OpenRouter's
+// zero-data-retention guarantee. Only the native model rung remains.
+func documentRungsWithoutPlugins(rungs []provider.DocumentParseEngine) []provider.DocumentParseEngine {
+	var allowed []provider.DocumentParseEngine
+	for _, rung := range rungs {
+		if rung == provider.DocumentParseCloudflare || rung == provider.DocumentParseMistralOCR {
+			continue
+		}
+		allowed = append(allowed, rung)
+	}
+	return allowed
+}
+
+func googleDocumentUnavailable(shown string) error {
+	return fmt.Errorf("could not read %s in a chat holding Gmail or Calendar content; external document parsers are not used with Google data", shown)
 }
 
 // docKindName spells a document kind the way the road's ModelOf hook takes it.

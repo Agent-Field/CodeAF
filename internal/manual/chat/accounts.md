@@ -100,30 +100,35 @@ put back through the sign-in rather than left to fail at the far end. A connecti
 earlier under `gmail.modify` already includes reading and sending, so it stays connected
 and is not asked to sign in again.
 
-## Why Gmail or Calendar will not work with DeepSeek or another model
+## Which models can use Gmail and Calendar data
 
-On OpenRouter, Gmail and Calendar work only with Claude (`anthropic/claude-…`),
-GPT (`openai/gpt-…`, excluding `openai/gpt-oss`), or Gemini (`google/gemini-…`)
-models. Every OpenRouter request carrying Google data asks for Zero Data
-Retention endpoints only (`zdr: true`, alongside `data_collection: deny`). Local
-routes — self-hosted Ollama, custom endpoints at localhost or a private IP, and
-OpenRouter pointed at a local address — accept any model. Disallowed OpenRouter
-models (DeepSeek, Qwen, `openrouter/auto`, `openai/gpt-oss`, Gemma), Ollama's
-hosted service, and direct routes do not offer the Google tools. If you ask to
-use them there, codeaf says:
+On OpenRouter, Gmail and Calendar work with any model, because every OpenRouter
+request carrying Google data requires Zero Data Retention endpoints only
+(`zdr: true`, alongside `data_collection: deny`). Unless your OpenRouter
+privacy setting is "ZDR only", OpenRouter may also use endpoints that keep data
+only to check for abuse; none of them train on it. If a model has no
+zero-retention host on OpenRouter, OpenRouter refuses the request and you can
+switch to another model. Local routes — self-hosted Ollama, custom endpoints at
+localhost or a private IP, and OpenRouter pointed at a local address — also
+accept any model. Direct provider routes (such as DeepSeek's own API, Qwen, or
+Z.ai), Ollama's hosted service, and public custom endpoints never receive Google
+data and do not offer the Google tools. If you ask to use them there, codeaf
+says:
 
-> Gmail and Calendar only work with Claude, GPT or Gemini models through OpenRouter, or a model on your own computer, so your Google data never reaches a provider that may train on it. Switch models to use them.
+> Gmail and Calendar only work through OpenRouter with zero data retention, or with a model on your own computer. Switch models to use them.
 
-After a chat gets a result from Gmail or Calendar, it can continue only with an
-eligible model; automatic fallbacks skip disallowed models too. If you switch to
-an ineligible model or route, the chat stays saved and codeaf refuses to send it:
+After a chat gets a result from Gmail or Calendar, it can continue only through
+OpenRouter or a local model; automatic fallbacks skip direct routes too, and
+document reads skip external parser plugins. If you switch to a direct route,
+the chat stays saved and codeaf refuses to send it:
 
-> This chat contains Gmail or Calendar content, so it can only continue with a Claude, GPT or Gemini model through OpenRouter, or a model on your own computer.
+> This chat contains Gmail or Calendar content, so it can only continue through OpenRouter with zero data retention, or with a model on your own computer.
 
-Switch back to an eligible model to continue. codeaf does not save memories from
-these chats. Afi pauses its Google checks when its model is ineligible:
+Switch back to OpenRouter or a local model to continue. codeaf does not save
+memories from these chats. Afi pauses its Google checks when its model is on a
+direct route:
 
-> Afi is paused: its model is not a Claude, GPT or Gemini model through OpenRouter, or a model on your own computer, so your Gmail and Calendar never leave for a provider that may train on them.
+> Afi is paused: its model is not on OpenRouter or on your own computer, so your Gmail and Calendar never leave for a provider that may keep or train on them.
 
 ## Slack browser permissions and its five-minute wait
 

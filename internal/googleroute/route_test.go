@@ -66,16 +66,22 @@ func TestSafe(t *testing.T) {
 	}
 }
 
-// C11: OpenRouter routes allow only first-party ZDR families after normalising
-// case, one leading ~, and any :suffix, excluding openai/gpt-oss. Local routes
-// keep accepting any model.
+// C1, C5, C6: OpenRouter routes at openrouter.ai and local routes accept any
+// model for Google data (ZDR is enforced at send time); direct providers,
+// ollama.com, public custom endpoints, and non-openrouter.ai OpenRouter hosts
+// stay refused.
 func TestSafeModel(t *testing.T) {
 	openRouter := modelsource.Connected{Source: modelsource.Source{ID: "openrouter"}, Address: "https://openrouter.ai/api/v1"}
 	openRouterEdge := modelsource.Connected{Source: modelsource.Source{ID: "openrouter"}, Address: "https://edge.openrouter.ai/v1"}
+	openRouterOtherHost := modelsource.Connected{Source: modelsource.Source{ID: "openrouter"}, Address: "https://openrouter.ai.example.com/v1"}
+	openRouterTrailingDot := modelsource.Connected{Source: modelsource.Source{ID: "openrouter"}, Address: "https://openrouter.ai./v1"}
 	openRouterLocal := modelsource.Connected{Source: modelsource.Source{ID: "openrouter"}, Address: "http://127.0.0.1:9000/v1"}
 	ollamaLocal := modelsource.Connected{Source: modelsource.Source{ID: "ollama"}, Address: "http://localhost:11434/v1"}
 	customPrivate := modelsource.Connected{Source: modelsource.Source{ID: "custom-local"}, Address: "http://10.9.2.3/v1"}
+	customPublic := modelsource.Connected{Source: modelsource.Source{ID: "custom-public"}, Address: "https://api.example.com/v1"}
 	directDeepSeek := modelsource.Connected{Source: modelsource.Source{ID: "deepseek"}, Address: "https://api.deepseek.com/v1"}
+	directQwen := modelsource.Connected{Source: modelsource.Source{ID: "qwen"}, Address: "https://dashscope.aliyuncs.com/compatible-mode/v1"}
+	directZAI := modelsource.Connected{Source: modelsource.Source{ID: "z-ai"}, Address: "https://api.z.ai/api/paas/v4"}
 	ollamaCloud := modelsource.Connected{Source: modelsource.Source{ID: "ollama"}, Address: "https://ollama.com/v1"}
 
 	for _, tt := range []struct {
@@ -84,34 +90,30 @@ func TestSafeModel(t *testing.T) {
 		model string
 		want  bool
 	}{
-		{"claude", openRouter, "anthropic/claude-sonnet-5.5", true},
-		{"gpt", openRouter, "openai/gpt-5.2", true},
-		{"gemini", openRouter, "google/gemini-3.5-flash", true},
-		{"edge subdomain", openRouterEdge, "anthropic/claude-opus-4", true},
-		{"uppercase and whitespace", openRouter, "  ANTHROPIC/CLAUDE-SONNET-5.5  ", true},
-		{"leading tilde", openRouter, "~openai/gpt-5.2", true},
-		{"effort suffix", openRouter, "openai/gpt-5.2:high", true},
-		{"free suffix", openRouter, "~GOOGLE/GEMINI-3.5-FLASH:free", true},
-		{"media gemini", openRouter, "google/gemini-3-pro-image-preview", true},
-		{"media gpt", openRouter, "openai/gpt-image-1", true},
-		{"double tilde refused", openRouter, "~~anthropic/claude-sonnet-5.5", false},
-		{"deepseek refused", openRouter, "deepseek/deepseek-v4.1-flash", false},
-		{"qwen refused", openRouter, "qwen/qwen3-coder", false},
-		{"openrouter auto refused", openRouter, "openrouter/auto", false},
-		{"openrouter stealth refused", openRouter, "openrouter/free", false},
-		{"gpt-oss refused", openRouter, "openai/gpt-oss-120b", false},
-		{"gpt-oss exact refused", openRouter, "openai/gpt-oss", false},
-		{"gpt-oss normalised refused", openRouter, " ~OPENAI/GPT-OSS-20B:free ", false},
-		{"gemma refused", openRouter, "google/gemma-3-27b-it", false},
-		{"flux media refused", openRouter, "black-forest-labs/flux.2-pro", false},
-		{"empty model refused", openRouter, "", false},
-		{"bare prefix refused", openRouter, "anthropic/claude-", false},
-		{"bare prefix with suffix refused", openRouter, "openai/gpt-:high", false},
+		{"claude on openrouter", openRouter, "anthropic/claude-sonnet-5.5", true},
+		{"gpt on openrouter", openRouter, "openai/gpt-5.2", true},
+		{"gemini on openrouter", openRouter, "google/gemini-3.5-flash", true},
+		{"deepseek on openrouter", openRouter, "deepseek/deepseek-v4.1-flash", true},
+		{"qwen on openrouter", openRouter, "qwen/qwen3-coder", true},
+		{"openrouter auto", openRouter, "openrouter/auto", true},
+		{"openrouter free", openRouter, "openrouter/free", true},
+		{"edge subdomain deepseek", openRouterEdge, "deepseek/deepseek-v4.1-flash", true},
+		{"leading tilde alias", openRouter, "~deepseek/deepseek-v4.1-flash", true},
+		{"effort suffix", openRouter, "deepseek/deepseek-v4.1-flash:high", true},
+		{"free suffix with tilde", openRouter, "~qwen/qwen3-coder:free", true},
+		{"gpt-oss on openrouter", openRouter, "openai/gpt-oss-120b", true},
+		{"gemma on openrouter", openRouter, "google/gemma-3-27b-it", true},
+		{"flux media on openrouter", openRouter, "black-forest-labs/flux.2-pro", true},
 		{"openrouter local allows any", openRouterLocal, "deepseek/deepseek-v4.1-flash", true},
 		{"ollama local allows any", ollamaLocal, "openai/gpt-oss-120b", true},
 		{"custom private allows any", customPrivate, "qwen/qwen3-coder", true},
-		{"direct deepseek refuses claude", directDeepSeek, "anthropic/claude-sonnet-5.5", false},
-		{"ollama cloud refuses gemini", ollamaCloud, "google/gemini-3.5-flash", false},
+		{"openrouter other host refused", openRouterOtherHost, "anthropic/claude-sonnet-5.5", false},
+		{"openrouter trailing dot refused", openRouterTrailingDot, "anthropic/claude-sonnet-5.5", false},
+		{"custom public refused", customPublic, "anthropic/claude-sonnet-5.5", false},
+		{"direct deepseek refused", directDeepSeek, "deepseek/deepseek-v4.1-flash", false},
+		{"direct qwen refused", directQwen, "qwen/qwen3-coder", false},
+		{"direct z-ai refused", directZAI, "glm-5", false},
+		{"ollama cloud refused", ollamaCloud, "google/gemini-3.5-flash", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := SafeModel(tt.route, tt.model); got != tt.want {
@@ -121,14 +123,15 @@ func TestSafeModel(t *testing.T) {
 	}
 }
 
+// C9: Refusal strings explain OpenRouter zero-retention or local routing without naming model families.
 func TestRefusalStrings(t *testing.T) {
-	if want := "Gmail and Calendar only work with Claude, GPT or Gemini models through OpenRouter, or a model on your own computer, so your Google data never reaches a provider that may train on it. Switch models to use them."; ToolRefusal != want {
+	if want := "Gmail and Calendar only work through OpenRouter with zero data retention, or with a model on your own computer. Switch models to use them."; ToolRefusal != want {
 		t.Errorf("ToolRefusal = %q, want %q", ToolRefusal, want)
 	}
-	if want := "This chat contains Gmail or Calendar content, so it can only continue with a Claude, GPT or Gemini model through OpenRouter, or a model on your own computer."; ChatRefusal != want {
+	if want := "This chat contains Gmail or Calendar content, so it can only continue through OpenRouter with zero data retention, or with a model on your own computer."; ChatRefusal != want {
 		t.Errorf("ChatRefusal = %q, want %q", ChatRefusal, want)
 	}
-	if want := "Afi is paused: its model is not a Claude, GPT or Gemini model through OpenRouter, or a model on your own computer, so your Gmail and Calendar never leave for a provider that may train on them."; AfiIdle != want {
+	if want := "Afi is paused: its model is not on OpenRouter or on your own computer, so your Gmail and Calendar never leave for a provider that may keep or train on them."; AfiIdle != want {
 		t.Errorf("AfiIdle = %q, want %q", AfiIdle, want)
 	}
 }

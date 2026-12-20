@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/store"
+	"github.com/Agent-Field/codeaf/internal/taxonomy"
 )
 
 const (
@@ -78,7 +80,7 @@ func TestUnsafeRouteRefusesGoogleAtTheToolGate(t *testing.T) {
 		c.Sources = googleTestSources("https://api.example.com/v1")
 		c.connectHub = hub
 	})
-	const refusal = "Gmail and Calendar only work with Claude, GPT or Gemini models through OpenRouter, or a model on your own computer, so your Google data never reaches a provider that may train on it. Switch models to use them."
+	const refusal = "Gmail and Calendar only work through OpenRouter with zero data retention, or with a model on your own computer. Switch models to use them."
 	if text, failed, err := agent.useService(t.Context(), "google", ""); text != refusal || !failed || err != nil || agent.hasTool("gmail_search") {
 		t.Fatalf("use_service = %q, %v, %v", text, failed, err)
 	}
@@ -175,7 +177,7 @@ func TestGoogleDataStopsAnUnsafeModelBeforeTransport(t *testing.T) {
 	agent.mu.Lock()
 	agent.markGoogleDataLocked()
 	agent.mu.Unlock()
-	const refusal = "This chat contains Gmail or Calendar content, so it can only continue with a Claude, GPT or Gemini model through OpenRouter, or a model on your own computer."
+	const refusal = "This chat contains Gmail or Calendar content, so it can only continue through OpenRouter with zero data retention, or with a model on your own computer."
 	if _, _, err := agent.completeWithNamedModel(ctx, purposeTurn, messages, googleTestOther); !isGoogleRouteRefusal(err) || err.Error() != refusal {
 		t.Fatalf("session door returned %v", err)
 	}
@@ -324,10 +326,26 @@ func openRouterTestSources() modelsource.Set {
 	})
 }
 
-// C1, C2, C3, C5: OpenRouter chats holding Google data allow only allowlisted
-// families with provider.zdr = true and data_collection = "deny"; non-Google
-// chats omit zdr; local routes accept any model and omit zdr.
-func TestGoogleDataOpenRouterAllowlistAndZDR(t *testing.T) {
+func assertOpenRouterZDRBody(t *testing.T, raw []byte, label string) {
+	t.Helper()
+	var req map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &req); err != nil {
+		t.Fatalf("%s invalid request JSON: %v", label, err)
+	}
+	var prefs map[string]json.RawMessage
+	if err := json.Unmarshal(req["provider"], &prefs); err != nil {
+		t.Fatalf("%s missing provider prefs: %s", label, raw)
+	}
+	if string(prefs["zdr"]) != "true" || string(prefs["data_collection"]) != `"deny"` {
+		t.Fatalf("%s provider = %s, want zdr=true and data_collection=deny", label, req["provider"])
+	}
+}
+
+// C1, C2, C6, C7: OpenRouter chats holding Google data proceed on any model
+// (DeepSeek, Qwen, openrouter/auto, ~alias, :suffix, Claude) and every request
+// carries provider.zdr == true and data_collection == "deny"; non-Google chats
+// omit zdr; local routes accept any model and omit zdr.
+func TestGoogleDataOpenRouterAnyModelAndZDR(t *testing.T) {
 	httpClient, sentBodies := fakeOpenRouterHTTP(t, func(body map[string]json.RawMessage) (int, string) {
 		return http.StatusOK, `{"model":` + string(body["model"]) + `,"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":2}}`
 	})
@@ -335,7 +353,7 @@ func TestGoogleDataOpenRouterAllowlistAndZDR(t *testing.T) {
 		SourceID:   modelsource.DefaultID,
 		APIKey:     "sk-or-test-key",
 		BaseURL:    "https://openrouter.ai/api/v1",
-		Model:      "anthropic/claude-sonnet-5.5",
+		Model:      "deepseek/deepseek-v4.1-flash",
 		Routing:    provider.StaticRouting(provider.RoutingSimple),
 		HTTPClient: httpClient,
 	})
@@ -344,7 +362,7 @@ func TestGoogleDataOpenRouterAllowlistAndZDR(t *testing.T) {
 	}
 	agent, err := newTestAgentWithConfig(t, Config{
 		Workspace:          t.TempDir(),
-		Model:              "anthropic/claude-sonnet-5.5",
+		Model:              "deepseek/deepseek-v4.1-flash",
 		Sources:            openRouterTestSources(),
 		DeterministicNames: true,
 	}, wireClient)
@@ -355,9 +373,9 @@ func TestGoogleDataOpenRouterAllowlistAndZDR(t *testing.T) {
 	ctx := provider.WithoutStream(t.Context())
 	msgs := []ai.Message{textMessage("user", "hello")}
 
-	// C3: No Google data -> data_collection=deny, no zdr key.
+	// C7: No Google data -> data_collection=deny, no zdr key.
 	if _, _, err := agent.completeWithNamedModel(ctx, purposeTurn, msgs, "deepseek/deepseek-v4.1-flash"); err != nil {
-		t.Fatalf("untainted OpenRouter request failed: %v", err)
+		t.Fatalf("C7 untainted OpenRouter request failed: %v", err)
 	}
 	gotBodies := sentBodies()
 	if len(gotBodies) != 1 {
@@ -372,62 +390,39 @@ func TestGoogleDataOpenRouterAllowlistAndZDR(t *testing.T) {
 		t.Fatalf("missing provider prefs: %s", gotBodies[0])
 	}
 	if string(prefs["data_collection"]) != `"deny"` {
-		t.Fatalf("C3 data_collection = %s, want deny", prefs["data_collection"])
+		t.Fatalf("C7 data_collection = %s, want deny", prefs["data_collection"])
 	}
 	if _, hasZDR := prefs["zdr"]; hasZDR {
-		t.Fatalf("C3 non-Google request unexpectedly carried zdr: %s", req["provider"])
+		t.Fatalf("C7 non-Google request unexpectedly carried zdr: %s", req["provider"])
 	}
 
 	// Mark chat as holding Google data.
 	agent.mu.Lock()
 	agent.markGoogleDataLocked()
 	agent.mu.Unlock()
-	beforeRefused := len(sentBodies())
 
-	// C1: Disallowed OpenRouter models are refused with ChatRefusal and send nothing.
-	for _, disallowed := range []string{
+	// C1, C2: Any OpenRouter model succeeds and carries provider.zdr == true and data_collection == "deny".
+	for _, allowed := range []string{
 		"deepseek/deepseek-v4.1-flash",
 		"qwen/qwen3-coder",
 		"openrouter/auto",
-		"openai/gpt-oss-120b",
-		"google/gemma-3-27b-it",
-	} {
-		if _, _, err := agent.completeWithNamedModel(ctx, purposeTurn, msgs, disallowed); !isGoogleRouteRefusal(err) || err.Error() != googleroute.ChatRefusal {
-			t.Errorf("C1 model %q returned %v, want ChatRefusal", disallowed, err)
-		}
-	}
-	if got := len(sentBodies()); got != beforeRefused {
-		t.Fatalf("C1 disallowed models sent %d requests to router", got-beforeRefused)
-	}
-
-	// C2: Allowed OpenRouter models succeed and carry provider.zdr == true and data_collection == "deny".
-	for _, allowed := range []string{
+		"~deepseek/deepseek-v4.1-flash",
+		"deepseek/deepseek-v4.1-flash:free",
 		"anthropic/claude-sonnet-5.5",
-		"openai/gpt-5.2",
-		"google/gemini-3.5-flash",
 	} {
 		before := len(sentBodies())
 		if _, _, err := agent.completeWithNamedModel(ctx, purposeTurn, msgs, allowed); err != nil {
-			t.Fatalf("C2 allowed model %q failed: %v", allowed, err)
+			t.Fatalf("C1 OpenRouter model %q failed: %v", allowed, err)
 		}
 		after := sentBodies()
 		if len(after) != before+1 {
-			t.Fatalf("C2 allowed model %q sent %d requests, want 1", allowed, len(after)-before)
+			t.Fatalf("C1 OpenRouter model %q sent %d requests, want 1", allowed, len(after)-before)
 		}
-		var req map[string]json.RawMessage
-		if err := json.Unmarshal(after[len(after)-1], &req); err != nil {
-			t.Fatal(err)
-		}
-		var prefs map[string]json.RawMessage
-		if err := json.Unmarshal(req["provider"], &prefs); err != nil {
-			t.Fatalf("C2 model %q missing provider prefs: %s", allowed, after[len(after)-1])
-		}
-		if string(prefs["zdr"]) != "true" || string(prefs["data_collection"]) != `"deny"` {
-			t.Fatalf("C2 model %q provider = %s, want zdr=true and data_collection=deny", allowed, req["provider"])
-		}
+		assertOpenRouterZDRBody(t, after[len(after)-1], "C2 "+allowed)
 	}
 
-	// C5: Local routes (Ollama on localhost, custom source on private address) accept any model and omit zdr.
+	// C6: Local routes (Ollama on localhost, custom source on private address,
+	// OpenRouter on local host) accept any model and omit zdr.
 	for _, local := range []struct {
 		name  string
 		route modelsource.Connected
@@ -435,13 +430,14 @@ func TestGoogleDataOpenRouterAllowlistAndZDR(t *testing.T) {
 	}{
 		{"ollama localhost", modelsource.Connected{Source: modelsource.Source{ID: "ollama", Written: "ollama", KeyOptional: true}, Address: "http://localhost:11434/v1"}, "ollama/deepseek-r1"},
 		{"custom private", modelsource.Connected{Source: modelsource.Source{ID: "custom-local", Written: "local", KeyOptional: true}, Address: "http://10.9.2.3:8080/v1"}, "local/qwen3-coder"},
+		{"openrouter local", modelsource.Connected{Source: modelsource.Source{ID: modelsource.DefaultID, Written: "openrouter", KeyOptional: true}, Address: "http://127.0.0.1:9000/v1"}, "deepseek/deepseek-v4.1-flash"},
 	} {
 		t.Run(local.name, func(t *testing.T) {
 			localHTTP, localBodies := fakeOpenRouterHTTP(t, nil)
 			localClient, err := provider.NewClient(provider.Config{
 				SourceID:    local.route.Source.ID,
 				BaseURL:     local.route.Address,
-				Direct:      true,
+				Direct:      local.route.Source.ID != modelsource.DefaultID,
 				KeyOptional: true,
 				Model:       local.model,
 				Routing:     provider.StaticRouting(provider.RoutingSimple),
@@ -463,75 +459,85 @@ func TestGoogleDataOpenRouterAllowlistAndZDR(t *testing.T) {
 			localAgent.markGoogleDataLocked()
 			localAgent.mu.Unlock()
 			if _, _, err := localAgent.completeWithNamedModel(ctx, purposeTurn, msgs, local.model); err != nil {
-				t.Fatalf("C5 local route %s refused model %q: %v", local.name, local.model, err)
+				t.Fatalf("C6 local route %s refused model %q: %v", local.name, local.model, err)
 			}
 			sent := localBodies()
 			if len(sent) != 1 {
-				t.Fatalf("C5 local route sent %d requests, want 1", len(sent))
+				t.Fatalf("C6 local route sent %d requests, want 1", len(sent))
 			}
 			if strings.Contains(string(sent[0]), `"zdr"`) {
-				t.Fatalf("C5 local route %s unexpectedly sent zdr: %s", local.name, sent[0])
+				t.Fatalf("C6 local route %s unexpectedly sent zdr: %s", local.name, sent[0])
 			}
 		})
 	}
 }
 
-// C4: Gmail and Calendar tools return ToolRefusal on disallowed OpenRouter
-// models and stay off the belt; on an allowed OpenRouter model they run.
-func TestGoogleToolsAllowlistOnOpenRouter(t *testing.T) {
+// C1, C5: Gmail and Calendar tools stay on the belt and run on any OpenRouter
+// model (DeepSeek V4.1 Flash, openrouter/auto, Claude), while direct providers
+// remain refused with ToolRefusal and stay off the belt.
+func TestGoogleToolsOnOpenRouterAnyModel(t *testing.T) {
 	hub := &fakeHub{connected: true, transport: &stubTransport{answer: `{"messages":[]}`}}
 	recorder := &blockRecorder{steps: []step{
-		func(context.Context, []ai.Message) (*ai.Response, error) { return textResponse("disallowed"), nil },
-		func(context.Context, []ai.Message) (*ai.Response, error) { return textResponse("allowed"), nil },
+		func(context.Context, []ai.Message) (*ai.Response, error) { return textResponse("deepseek-or"), nil },
+		func(context.Context, []ai.Message) (*ai.Response, error) { return textResponse("auto-or"), nil },
+		func(context.Context, []ai.Message) (*ai.Response, error) { return textResponse("direct"), nil },
 	}}
+	sources := modelsource.NewSet(
+		modelsource.Connected{Source: modelsource.DefaultSource("https://openrouter.ai/api/v1"), Address: "https://openrouter.ai/api/v1", Key: "sk-or-test-key"},
+		modelsource.Connected{Source: modelsource.Source{ID: "deepseek", Written: "deepseek-direct"}, Address: "https://api.deepseek.com/v1", Key: "ds-key"},
+	)
 	agent, _ := newTestAgent(t, recorder, func(c *Config) {
 		c.Model = "deepseek/deepseek-v4.1-flash"
-		c.Sources = openRouterTestSources()
+		c.Sources = sources
 		c.connectHub = hub
 	})
 	if _, err := agent.armFamily(agent.familyTools(googleStatus())); err != nil {
 		t.Fatal(err)
 	}
 
-	// Disallowed OpenRouter model: ToolRefusal, tool does not run, off the belt.
 	var call ai.ToolCall
 	call.Function.Name, call.Function.Arguments = "gmail_search", `{"query":"invoice"}`
-	if res := agent.executeTool(t.Context(), agent.newEpisode(), nil, call, `{}`); res.text != googleroute.ToolRefusal || !res.isError {
-		t.Fatalf("C4 disallowed gmail_search = %+v, want ToolRefusal", res)
-	}
-	if hub.transport.calls() != 0 {
-		t.Fatalf("C4 disallowed model ran %d Google API calls", hub.transport.calls())
-	}
-	if ev, failed := firstOfKind(collect(t, mustSubmit(t, agent, "hello")), EventError); failed {
-		t.Fatalf("untainted turn on disallowed model failed: %v", ev.Err)
-	}
-	for name := range googleFamily {
-		if _, present := recorder.blockAt(t, 0)[name]; present {
-			t.Errorf("C4 %s was left on the belt for disallowed OpenRouter model", name)
+
+	// C1: DeepSeek V4.1 Flash and openrouter/auto on OpenRouter carry Google tools and run them.
+	for stepIdx, model := range []string{"deepseek/deepseek-v4.1-flash", "openrouter/auto"} {
+		agent.SetModel(model)
+		if ev, failed := firstOfKind(collect(t, mustSubmit(t, agent, "hello")), EventError); failed {
+			t.Fatalf("C1 untainted turn on %s failed: %v", model, ev.Err)
+		}
+		if _, present := recorder.blockAt(t, stepIdx)["gmail_search"]; !present {
+			t.Fatalf("C1 gmail_search missing from belt on OpenRouter model %s", model)
+		}
+		if res := agent.executeTool(t.Context(), agent.newEpisode(), nil, call, `{}`); res.isError {
+			t.Fatalf("C1 gmail_search failed on OpenRouter model %s: %+v", model, res)
 		}
 	}
+	if hub.transport.calls() != 2 {
+		t.Fatalf("C1 OpenRouter models ran %d Google API calls, want 2", hub.transport.calls())
+	}
 
-	// Allowed OpenRouter model: on the belt, and tool runs.
-	agent.SetModel("anthropic/claude-sonnet-5.5")
-	if ev, failed := firstOfKind(collect(t, mustSubmit(t, agent, "hello again")), EventError); failed {
-		t.Fatalf("untainted turn on allowed model failed: %v", ev.Err)
+	// C5: Direct provider refuses with ToolRefusal and removes Google tools from the belt.
+	agent.SetModel("deepseek-direct/deepseek-chat")
+	if res := agent.executeTool(t.Context(), agent.newEpisode(), nil, call, `{}`); res.text != googleroute.ToolRefusal || !res.isError {
+		t.Fatalf("C5 direct provider gmail_search = %+v, want ToolRefusal", res)
 	}
-	if _, present := recorder.blockAt(t, 1)["gmail_search"]; !present {
-		t.Fatal("C4 gmail_search was missing from the belt on allowed OpenRouter model")
+	if hub.transport.calls() != 2 {
+		t.Fatalf("C5 direct provider ran unexpected Google API call (total %d)", hub.transport.calls())
 	}
-	if res := agent.executeTool(t.Context(), agent.newEpisode(), nil, call, `{}`); res.isError {
-		t.Fatalf("C4 allowed gmail_search failed: %+v", res)
+	if ev, failed := firstOfKind(collect(t, mustSubmit(t, agent, "hello direct")), EventError); failed {
+		t.Fatalf("C5 untainted turn on direct provider failed: %v", ev.Err)
 	}
-	if hub.transport.calls() != 1 {
-		t.Fatalf("C4 allowed model ran %d Google API calls, want 1", hub.transport.calls())
+	for name := range googleFamily {
+		if _, present := recorder.blockAt(t, 2)[name]; present {
+			t.Errorf("C5 %s left on the belt for direct provider", name)
+		}
 	}
 }
 
-// C6: Model hops in a chat holding Google data skip disallowed candidates; when
-// only disallowed fallbacks remain, the turn ends with ChatRefusal and sends
-// nothing to them.
-func TestGoogleDataModelHopSkipsDisallowedModels(t *testing.T) {
-	t.Run("skips disallowed and lands on allowed", func(t *testing.T) {
+// C2, C4: Model hops in a chat holding Google data move to DeepSeek V4.1 Flash
+// on OpenRouter (with ZDR), skip direct-provider fallbacks, and stop with
+// ChatRefusal when only direct-provider fallbacks remain.
+func TestGoogleDataModelHopFallbacks(t *testing.T) {
+	t.Run("moves to DeepSeek on OpenRouter with ZDR", func(t *testing.T) {
 		var tried []string
 		httpClient, sentBodies := fakeOpenRouterHTTP(t, func(body map[string]json.RawMessage) (int, string) {
 			var m string
@@ -540,14 +546,14 @@ func TestGoogleDataModelHopSkipsDisallowedModels(t *testing.T) {
 			if m == "anthropic/claude-sonnet-5.5" {
 				return http.StatusNotFound, `{"error":{"message":"No endpoints found for anthropic/claude-sonnet-5.5."}}`
 			}
-			return http.StatusOK, `{"model":"google/gemini-3.5-flash","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"answered by gemini"}}],"usage":{"prompt_tokens":10,"completion_tokens":3}}`
+			return http.StatusOK, `{"model":"deepseek/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"answered by deepseek"}}],"usage":{"prompt_tokens":10,"completion_tokens":3}}`
 		})
 		wireClient, err := provider.NewClient(provider.Config{
 			SourceID:   modelsource.DefaultID,
 			APIKey:     "sk-or-test-key",
 			BaseURL:    "https://openrouter.ai/api/v1",
 			Model:      "anthropic/claude-sonnet-5.5",
-			Fallbacks:  []string{"deepseek/deepseek-v4.1-flash", "google/gemini-3.5-flash"},
+			Fallbacks:  []string{"deepseek/deepseek-v4.1-flash"},
 			Routing:    provider.StaticRouting(provider.RoutingSimple),
 			HTTPClient: httpClient,
 		})
@@ -569,37 +575,37 @@ func TestGoogleDataModelHopSkipsDisallowedModels(t *testing.T) {
 
 		events := collect(t, mustSubmit(t, agent, "summarize my mail"))
 		if ev, failed := firstOfKind(events, EventError); failed {
-			t.Fatalf("C6 hop failed instead of landing on Gemini: %v", ev.Err)
+			t.Fatalf("C4 hop failed instead of moving to DeepSeek on OpenRouter: %v", ev.Err)
 		}
-		for _, m := range tried {
-			if m == "deepseek/deepseek-v4.1-flash" {
-				t.Fatalf("C6 hop sent a request to disallowed model %q (tried=%v)", m, tried)
-			}
-		}
-		if len(tried) == 0 || tried[len(tried)-1] != "google/gemini-3.5-flash" {
-			t.Fatalf("C6 tried = %v, want last model google/gemini-3.5-flash", tried)
+		if len(tried) == 0 || tried[len(tried)-1] != "deepseek/deepseek-v4.1-flash" {
+			t.Fatalf("C4 tried = %v, want last model deepseek/deepseek-v4.1-flash", tried)
 		}
 		bodies := sentBodies()
-		last := bodies[len(bodies)-1]
-		if !strings.Contains(string(last), `"zdr":true`) {
-			t.Fatalf("C6 hopped Gemini request missing zdr:true: %s", last)
-		}
+		assertOpenRouterZDRBody(t, bodies[len(bodies)-1], "C2/C4 hopped DeepSeek request")
 	})
 
-	t.Run("only disallowed fallbacks ends with ChatRefusal", func(t *testing.T) {
+	t.Run("skips direct provider fallback and lands on OpenRouter", func(t *testing.T) {
 		var tried []string
-		httpClient, _ := fakeOpenRouterHTTP(t, func(body map[string]json.RawMessage) (int, string) {
+		httpClient, sentBodies := fakeOpenRouterHTTP(t, func(body map[string]json.RawMessage) (int, string) {
 			var m string
 			_ = json.Unmarshal(body["model"], &m)
 			tried = append(tried, m)
-			return http.StatusNotFound, `{"error":{"message":"No endpoints found for anthropic/claude-sonnet-5.5."}}`
+			if m == "anthropic/claude-sonnet-5.5" {
+				return http.StatusNotFound, `{"error":{"message":"No endpoints found for anthropic/claude-sonnet-5.5."}}`
+			}
+			return http.StatusOK, `{"model":"deepseek/deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"answered by deepseek on openrouter"}}],"usage":{"prompt_tokens":10,"completion_tokens":3}}`
 		})
+		sources := modelsource.NewSet(
+			modelsource.Connected{Source: modelsource.DefaultSource("https://openrouter.ai/api/v1"), Address: "https://openrouter.ai/api/v1", Key: "sk-or-test-key"},
+			modelsource.Connected{Source: modelsource.Source{ID: "deepseek", Written: "deepseek-direct"}, Address: "https://api.deepseek.com/v1", Key: "ds-key"},
+			modelsource.Connected{Source: modelsource.Source{ID: "qwen", Written: "qwen-direct"}, Address: "https://dashscope.aliyuncs.com/compatible-mode/v1", Key: "q-key"},
+		)
 		wireClient, err := provider.NewClient(provider.Config{
 			SourceID:   modelsource.DefaultID,
 			APIKey:     "sk-or-test-key",
 			BaseURL:    "https://openrouter.ai/api/v1",
 			Model:      "anthropic/claude-sonnet-5.5",
-			Fallbacks:  []string{"deepseek/deepseek-v4.1-flash", "qwen/qwen3-coder"},
+			Fallbacks:  []string{"deepseek-direct/deepseek-chat", "deepseek/deepseek-v4.1-flash"},
 			Routing:    provider.StaticRouting(provider.RoutingSimple),
 			HTTPClient: httpClient,
 		})
@@ -609,7 +615,61 @@ func TestGoogleDataModelHopSkipsDisallowedModels(t *testing.T) {
 		agent, err := newTestAgentWithConfig(t, Config{
 			Workspace:          t.TempDir(),
 			Model:              "anthropic/claude-sonnet-5.5",
-			Sources:            openRouterTestSources(),
+			Sources:            sources,
+			DeterministicNames: true,
+		}, wireClient)
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent.mu.Lock()
+		agent.markGoogleDataLocked()
+		agent.mu.Unlock()
+
+		events := collect(t, mustSubmit(t, agent, "summarize my mail"))
+		if ev, failed := firstOfKind(events, EventError); failed {
+			t.Fatalf("C4 hop failed instead of skipping direct fallbacks: %v", ev.Err)
+		}
+		for _, m := range tried {
+			if strings.Contains(m, "direct") {
+				t.Fatalf("C4 sent request to direct fallback %q (tried=%v)", m, tried)
+			}
+		}
+		if len(tried) == 0 || tried[len(tried)-1] != "deepseek/deepseek-v4.1-flash" {
+			t.Fatalf("C4 tried = %v, want last model deepseek/deepseek-v4.1-flash", tried)
+		}
+		bodies := sentBodies()
+		assertOpenRouterZDRBody(t, bodies[len(bodies)-1], "C2/C4 fallback after skipping direct")
+	})
+
+	t.Run("only direct fallbacks ends with ChatRefusal", func(t *testing.T) {
+		var tried []string
+		httpClient, _ := fakeOpenRouterHTTP(t, func(body map[string]json.RawMessage) (int, string) {
+			var m string
+			_ = json.Unmarshal(body["model"], &m)
+			tried = append(tried, m)
+			return http.StatusNotFound, `{"error":{"message":"No endpoints found for anthropic/claude-sonnet-5.5."}}`
+		})
+		sources := modelsource.NewSet(
+			modelsource.Connected{Source: modelsource.DefaultSource("https://openrouter.ai/api/v1"), Address: "https://openrouter.ai/api/v1", Key: "sk-or-test-key"},
+			modelsource.Connected{Source: modelsource.Source{ID: "deepseek", Written: "deepseek-direct"}, Address: "https://api.deepseek.com/v1", Key: "ds-key"},
+			modelsource.Connected{Source: modelsource.Source{ID: "z-ai", Written: "z-ai"}, Address: "https://api.z.ai/api/paas/v4", Key: "z-key"},
+		)
+		wireClient, err := provider.NewClient(provider.Config{
+			SourceID:   modelsource.DefaultID,
+			APIKey:     "sk-or-test-key",
+			BaseURL:    "https://openrouter.ai/api/v1",
+			Model:      "anthropic/claude-sonnet-5.5",
+			Fallbacks:  []string{"deepseek-direct/deepseek-chat", "z-ai/glm-5"},
+			Routing:    provider.StaticRouting(provider.RoutingSimple),
+			HTTPClient: httpClient,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent, err := newTestAgentWithConfig(t, Config{
+			Workspace:          t.TempDir(),
+			Model:              "anthropic/claude-sonnet-5.5",
+			Sources:            sources,
 			DeterministicNames: true,
 		}, wireClient)
 		if err != nil {
@@ -621,82 +681,93 @@ func TestGoogleDataModelHopSkipsDisallowedModels(t *testing.T) {
 
 		ev, failed := firstOfKind(collect(t, mustSubmit(t, agent, "summarize my mail")), EventError)
 		if !failed || ev.Err == nil || ev.Err.Error() != googleroute.ChatRefusal {
-			t.Fatalf("C6 only-disallowed fallbacks ended with %+v, want ChatRefusal", ev)
+			t.Fatalf("C4 only-direct fallbacks ended with %+v, want ChatRefusal", ev)
 		}
 		for _, m := range tried {
-			if m == "deepseek/deepseek-v4.1-flash" || m == "qwen/qwen3-coder" {
-				t.Fatalf("C6 sent request to disallowed fallback %q (tried=%v)", m, tried)
+			if strings.Contains(m, "direct") || strings.HasPrefix(m, "z-ai/") {
+				t.Fatalf("C4 sent request to direct fallback %q (tried=%v)", m, tried)
 			}
 		}
 	})
 }
 
-// C7: Health substitution in a chat holding Google data never moves to a
-// disallowed OpenRouter model.
-func TestGoogleDataHealthSubstitutionNeverMovesToDisallowedModel(t *testing.T) {
+// C1, C5: Crew seats and health substitution in a chat holding Google data allow
+// DeepSeek V4.1 Flash on OpenRouter and still refuse a direct provider.
+func TestGoogleDataCrewSeatAndHealthSubOnOpenRouter(t *testing.T) {
 	profile := t.TempDir()
-	// Record a standing worker on a disallowed OpenRouter model, and mark the
-	// allowed model as rate-limited so CrewHealthySend wants to substitute it.
-	disallowed := crewroute.Pick{Seat: crewroute.Worker, Model: "deepseek/deepseek-v4.1-flash", Provider: "openrouter", Send: "deepseek/deepseek-v4.1-flash", Kind: crewroute.Metered}
+	openRouterDS := crewroute.Pick{Seat: crewroute.Worker, Model: "deepseek/deepseek-v4.1-flash", Provider: "openrouter", Send: "deepseek/deepseek-v4.1-flash", Kind: crewroute.Metered}
 	allowed := crewroute.Pick{Seat: crewroute.Worker, Model: "anthropic/claude-sonnet-5.5", Provider: "openrouter", Send: "anthropic/claude-sonnet-5.5", Kind: crewroute.Metered}
-	decision := crewroute.Decision{Crew: []crewroute.Pick{disallowed}}
-	config.LogCrewRoute(profile, "standing", decision, "", "", crewroute.Worker, disallowed, "", time.Time{})
+	config.LogCrewRoute(profile, "standing", crewroute.Decision{Crew: []crewroute.Pick{openRouterDS}}, "", "", crewroute.Worker, openRouterDS, "", time.Time{})
 	config.LogCrewRoute(profile, "failed", crewroute.Decision{Crew: []crewroute.Pick{allowed}}, "", "", crewroute.Worker, allowed, string(provider.RouteQuota), time.Now().Add(time.Hour))
 
+	sources := modelsource.NewSet(
+		modelsource.Connected{Source: modelsource.DefaultSource("https://openrouter.ai/api/v1"), Address: "https://openrouter.ai/api/v1", Key: "sk-or-test-key"},
+		modelsource.Connected{Source: modelsource.Source{ID: "deepseek", Written: "deepseek-direct"}, Address: "https://api.deepseek.com/v1", Key: "ds-key"},
+	)
 	agent, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) {
 		c.ProfileDir = profile
 		c.Model = "deepseek/deepseek-v4.1-flash"
-		c.Sources = openRouterTestSources()
+		c.Sources = sources
 		c.RouteCrew = func(config.CrewAsk) (crewroute.Decision, error) { return crewroute.Decision{}, nil }
 	})
+	agent.mu.Lock()
+	agent.markGoogleDataLocked()
+	agent.mu.Unlock()
 
-	// Confirm the fixture really triggers health substitution without Google data.
-	if got := agent.modelAfterHealth(t.Context(), callPurpose("title"), "anthropic/claude-sonnet-5.5", false); got != "deepseek/deepseek-v4.1-flash" {
-		t.Fatalf("fixture sanity: modelAfterHealth without Google data = %q, want deepseek/deepseek-v4.1-flash", got)
+	// C1: Health substitution can move to DeepSeek V4.1 Flash on OpenRouter.
+	if got := agent.modelAfterHealth(t.Context(), purposeTask, "anthropic/claude-sonnet-5.5", true); got != "deepseek/deepseek-v4.1-flash" {
+		t.Fatalf("C1 modelAfterHealth(googleData=true) = %q, want deepseek/deepseek-v4.1-flash", got)
 	}
-	// With Google data, health substitution must never move to the disallowed model.
-	for _, purpose := range []callPurpose{callPurpose("title"), purposeSummary, purposeTask} {
-		if got := agent.modelAfterHealth(t.Context(), purpose, "anthropic/claude-sonnet-5.5", true); got == "deepseek/deepseek-v4.1-flash" {
-			t.Errorf("C7 modelAfterHealth(%q, googleData=true) moved to disallowed model %q", purpose, got)
-		}
+	// C1: Crew seat route gate accepts DeepSeek V4.1 Flash on OpenRouter.
+	if err := agent.config.googleRouteGate(t.Context(), "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash"); err != nil {
+		t.Fatalf("C1 crew googleRouteGate refused OpenRouter DeepSeek: %v", err)
 	}
-}
+	// C5: Crew seat route gate refuses a direct provider.
+	if err := agent.config.googleRouteGate(t.Context(), "deepseek-direct/deepseek-chat", "deepseek-direct/deepseek-chat"); !isGoogleRouteRefusal(err) {
+		t.Fatalf("C5 crew googleRouteGate allowed direct provider: %v", err)
+	}
 
-type recordingMediaGen struct {
-	mu     sync.Mutex
-	models []string
-}
-
-func (m *recordingMediaGen) GenerateImage(ctx context.Context, req provider.ImageRequest) (*provider.ImageResponse, error) {
-	m.mu.Lock()
-	m.models = append(m.models, req.Model)
-	m.mu.Unlock()
-	return &provider.ImageResponse{Data: []provider.GeneratedImage{{Base64: "iVBORw0KGgo=", MediaType: "image/png"}}}, nil
-}
-func (m *recordingMediaGen) Speak(ctx context.Context, req provider.SpeechRequest) (*provider.SpeechResponse, error) {
-	m.mu.Lock()
-	m.models = append(m.models, req.Model)
-	m.mu.Unlock()
-	return &provider.SpeechResponse{Audio: []byte("mp3")}, nil
-}
-func (m *recordingMediaGen) GenerateMusic(context.Context, provider.MusicRequest) (*provider.MusicResponse, error) {
-	return &provider.MusicResponse{Audio: []byte("mp3"), Format: "mp3"}, nil
-}
-func (m *recordingMediaGen) GenerateVideo(context.Context, provider.VideoRequest) (*provider.VideoResponse, error) {
-	return &provider.VideoResponse{Video: []byte("mp4")}, nil
-}
-func (m *recordingMediaGen) Transcribe(context.Context, provider.TranscriptionRequest) (*provider.TranscriptionResponse, error) {
-	return &provider.TranscriptionResponse{Text: "hello"}, nil
-}
-
-// C9: Media generation in a chat holding Google data refuses a disallowed
-// OpenRouter media model and allows an allowlisted one.
-func TestGoogleDataRefusesDisallowedMediaModel(t *testing.T) {
-	media := &recordingMediaGen{}
-	agent, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) {
+	// C5: Health substitution never moves to a direct provider.
+	directProfile := t.TempDir()
+	directPick := crewroute.Pick{Seat: crewroute.Worker, Model: "deepseek-direct/deepseek-chat", Provider: "deepseek", Send: "deepseek-direct/deepseek-chat", Kind: crewroute.Metered}
+	config.LogCrewRoute(directProfile, "standing", crewroute.Decision{Crew: []crewroute.Pick{directPick}}, "", "", crewroute.Worker, directPick, "", time.Time{})
+	config.LogCrewRoute(directProfile, "failed", crewroute.Decision{Crew: []crewroute.Pick{allowed}}, "", "", crewroute.Worker, allowed, string(provider.RouteQuota), time.Now().Add(time.Hour))
+	directAgent, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) {
+		c.ProfileDir = directProfile
 		c.Model = "anthropic/claude-sonnet-5.5"
+		c.Sources = sources
+		c.RouteCrew = func(config.CrewAsk) (crewroute.Decision, error) { return crewroute.Decision{}, nil }
+	})
+	if got := directAgent.modelAfterHealth(t.Context(), purposeTask, "anthropic/claude-sonnet-5.5", true); got == "deepseek-direct/deepseek-chat" {
+		t.Fatalf("C5 modelAfterHealth(googleData=true) moved to direct provider %q", got)
+	}
+}
+
+// C1, C2, C5: Media generation in a chat holding Google data proceeds on any
+// OpenRouter media model and sends provider.zdr == true and data_collection == "deny";
+// a direct-provider media route stays refused with ChatRefusal.
+func TestGoogleDataMediaAnyOpenRouterModel(t *testing.T) {
+	httpClient, sentBodies := fakeOpenRouterHTTP(t, func(body map[string]json.RawMessage) (int, string) {
+		if _, isSpeech := body["input"]; isSpeech {
+			return http.StatusOK, "mp3-bytes"
+		}
+		return http.StatusOK, `{"data":[{"b64_json":"aW1hZ2U="}]}`
+	})
+	mediaClient, err := provider.NewMediaClient(provider.Config{
+		SourceID:   modelsource.DefaultID,
+		APIKey:     "sk-or-test-key",
+		BaseURL:    "https://openrouter.ai/api/v1",
+		Model:      "black-forest-labs/flux.2-pro",
+		Routing:    provider.StaticRouting(provider.RoutingSimple),
+		HTTPClient: httpClient,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) {
+		c.Model = "deepseek/deepseek-v4.1-flash"
 		c.Sources = openRouterTestSources()
-		c.Media = media
+		c.Media = mediaClient
 		c.MediaGoogleSafe = true
 		c.MediaRoute = openRouterTestSources().Default()
 		c.MediaModel = func(modality string) string {
@@ -722,25 +793,279 @@ func TestGoogleDataRefusesDisallowedMediaModel(t *testing.T) {
 	var imgCall ai.ToolCall
 	imgCall.Function.Name = "generate_image"
 	imgCall.Function.Arguments = `{"prompt":"a red circle"}`
-	if res := agent.executeTool(t.Context(), agent.newEpisode(), nil, imgCall, imgCall.Function.Arguments); !res.isError || res.text != googleroute.ChatRefusal {
-		t.Fatalf("C9 disallowed image model returned %+v, want ChatRefusal", res)
+	if res := agent.executeTool(t.Context(), agent.newEpisode(), nil, imgCall, imgCall.Function.Arguments); res.isError {
+		t.Fatalf("C1 OpenRouter image model failed: %+v", res)
 	}
 	var speakCall ai.ToolCall
 	speakCall.Function.Name = "speak"
 	speakCall.Function.Arguments = `{"text":"hello"}`
-	if res := agent.executeTool(t.Context(), agent.newEpisode(), nil, speakCall, speakCall.Function.Arguments); !res.isError || res.text != googleroute.ChatRefusal {
-		t.Fatalf("C9 disallowed speech model returned %+v, want ChatRefusal", res)
+	if res := agent.executeTool(t.Context(), agent.newEpisode(), nil, speakCall, speakCall.Function.Arguments); res.isError {
+		t.Fatalf("C1 OpenRouter speech model failed: %+v", res)
 	}
-	if len(media.models) != 0 {
-		t.Fatalf("C9 disallowed media models reached client: %v", media.models)
+	bodies := sentBodies()
+	if len(bodies) != 2 {
+		t.Fatalf("C2 expected 2 media requests, got %d", len(bodies))
+	}
+	for i, raw := range bodies {
+		assertOpenRouterZDRBody(t, raw, "C2 media request")
+		_ = i
 	}
 
-	// An allowlisted media model on OpenRouter is permitted.
-	imgCall.Function.Arguments = `{"prompt":"a red circle","model":"google/gemini-3-pro-image-preview"}`
-	if res := agent.executeTool(t.Context(), agent.newEpisode(), nil, imgCall, imgCall.Function.Arguments); res.isError {
-		t.Fatalf("C9 allowed image model failed: %+v", res)
+	// C5: Direct-provider media route is still refused with ChatRefusal and sends nothing.
+	directAgent, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) {
+		c.Model = "deepseek/deepseek-v4.1-flash"
+		c.Sources = openRouterTestSources()
+		c.Media = mediaClient
+		c.MediaGoogleSafe = true
+		c.MediaRoute = modelsource.Connected{Source: modelsource.Source{ID: "deepseek", Written: "deepseek"}, Address: "https://api.deepseek.com/v1", Key: "ds-key"}
+		c.MediaModel = func(string) string { return "black-forest-labs/flux.2-pro" }
+	})
+	if said, failed := directAgent.loadCapability("media"); failed {
+		t.Fatalf("loading media capability failed: %q", said)
 	}
-	if len(media.models) != 1 || media.models[0] != "google/gemini-3-pro-image-preview" {
-		t.Fatalf("C9 allowed media models = %v, want [google/gemini-3-pro-image-preview]", media.models)
+	directAgent.mu.Lock()
+	directAgent.markGoogleDataLocked()
+	directAgent.mu.Unlock()
+	if res := directAgent.executeTool(t.Context(), directAgent.newEpisode(), nil, imgCall, imgCall.Function.Arguments); !res.isError || res.text != googleroute.ChatRefusal {
+		t.Fatalf("C5 direct media route returned %+v, want ChatRefusal", res)
+	}
+	if len(sentBodies()) != 2 {
+		t.Fatalf("C5 direct media route sent an unexpected request")
+	}
+}
+
+// C3: When send-time ZDR enforcement fails closed (provider.ErrGoogleZDRRequired),
+// the chat turn stops immediately and surfaces the plain sentence to the user,
+// never a generic network failure or retry wrapper.
+func TestGoogleDataZDRFailClosedReachesUser(t *testing.T) {
+	calls := 0
+	completer := &replyCompleter{answer: func(context.Context, []ai.Message, ai.Request) (*ai.Response, error) {
+		calls++
+		return nil, provider.ErrGoogleZDRRequired
+	}}
+	agent, _ := newTestAgent(t, completer, func(c *Config) {
+		c.Model = "deepseek/deepseek-v4.1-flash"
+		c.Sources = openRouterTestSources()
+	})
+	agent.mu.Lock()
+	agent.markGoogleDataLocked()
+	agent.mu.Unlock()
+
+	ev, failed := firstOfKind(collect(t, mustSubmit(t, agent, "check my mail")), EventError)
+	if !failed || ev.Err == nil {
+		t.Fatalf("C3 expected turn error, got %+v", ev)
+	}
+	if !errors.Is(ev.Err, provider.ErrGoogleZDRRequired) || ev.Err.Error() != provider.ErrGoogleZDRRequired.Error() {
+		t.Fatalf("C3 user saw %q, want %q", ev.Err.Error(), provider.ErrGoogleZDRRequired.Error())
+	}
+	if calls != 1 {
+		t.Fatalf("C3 fail-closed turn retried %d times, want 1 attempt", calls)
+	}
+	verdict := taxonomy.Classify(wireEvidence(provider.ErrGoogleZDRRequired, 1), taxonomy.Limits{}.Floored())
+	for _, ended := range []error{
+		endingWords(provider.ErrGoogleZDRRequired, verdict, "OpenRouter", ""),
+		transportFailure(provider.ErrGoogleZDRRequired, verdict, "deepseek/deepseek-v4.1-flash", 1, nil, "OpenRouter", ""),
+	} {
+		if ended.Error() != provider.ErrGoogleZDRRequired.Error() {
+			t.Fatalf("C3 terminal ending = %q, want %q", ended.Error(), provider.ErrGoogleZDRRequired.Error())
+		}
+	}
+}
+
+// C1, C2, C8: Document reads in a chat holding Google data never invoke the
+// cloudflare-ai or mistral-ocr plugins — only local extraction and the native
+// rung (with provider.zdr = true and data_collection = "deny") are used — and
+// end with a plain sentence when those cannot read the file. Without Google
+// data the plugin rungs are unchanged.
+func TestGoogleDataDocumentReadNoPluginsAndZDR(t *testing.T) {
+	t.Run("native succeeds on DeepSeek with ZDR and never calls plugins", func(t *testing.T) {
+		var engines []string
+		httpClient, sentBodies := fakeOpenRouterHTTP(t, func(body map[string]json.RawMessage) (int, string) {
+			var decoded struct {
+				Plugins []struct {
+					PDF struct {
+						Engine string `json:"engine"`
+					} `json:"pdf"`
+				} `json:"plugins"`
+			}
+			_ = json.Unmarshal(body["plugins"], &decoded.Plugins)
+			if len(decoded.Plugins) > 0 {
+				engines = append(engines, decoded.Plugins[0].PDF.Engine)
+			}
+			return http.StatusOK, `{"model":"deepseek/deepseek-v4.1-flash","choices":[{"message":{"content":"Invoice #42 from Acme Corp, total $125.00 due net 30."}}],"usage":{"prompt_tokens":10,"completion_tokens":8}}`
+		})
+		wireClient, err := provider.NewClient(provider.Config{
+			SourceID:   modelsource.DefaultID,
+			APIKey:     "sk-or-test-key",
+			BaseURL:    "https://openrouter.ai/api/v1",
+			Model:      "deepseek/deepseek-v4.1-flash",
+			Routing:    provider.StaticRouting(provider.RoutingSimple),
+			HTTPClient: httpClient,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		workspace := t.TempDir()
+		dropFile(t, workspace, "scan.pdf", scannedPDF())
+		agent, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) {
+			c.Workspace = workspace
+			c.Model = "deepseek/deepseek-v4.1-flash"
+			c.Sources = openRouterTestSources()
+			c.DocumentEngine = "auto"
+		})
+		agent.docs.once.Do(func() { agent.docs.parser = wireClient })
+		agent.mu.Lock()
+		agent.markGoogleDataLocked()
+		agent.mu.Unlock()
+
+		text, isErr, err := agent.readDocument(t.Context(), "scan.pdf", "", nil, nil)
+		if err != nil || isErr || !strings.Contains(text, "Invoice #42") {
+			t.Fatalf("C1/C8 readDocument with Google data = (%q, isErr=%v, err=%v)", text, isErr, err)
+		}
+		if len(engines) != 1 || engines[0] != string(provider.DocumentParseNative) {
+			t.Fatalf("C8 engines tried = %v, want [native]", engines)
+		}
+		bodies := sentBodies()
+		if len(bodies) != 1 {
+			t.Fatalf("C2 expected 1 OpenRouter document request, got %d", len(bodies))
+		}
+		assertOpenRouterZDRBody(t, bodies[0], "C2 document read")
+	})
+
+	t.Run("native failure skips plugins and ends with plain Google-data sentence", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			filename string
+			data     []byte
+			engine   string
+		}{
+			{"auto scanned pdf", "scan.pdf", scannedPDF(), "auto"},
+			{"auto office docx", "letter.docx", []byte("PK\x03\x04fake-docx"), "auto"},
+			{"pinned cloudflare-ai", "scan.pdf", scannedPDF(), "free"},
+			{"pinned mistral-ocr", "scan.pdf", scannedPDF(), "ocr"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				parser := &scriptedParser{err: errors.New("native model cannot read file")}
+				agent, workspace := newDocumentAgent(t, parser, nil, func(c *Config) {
+					c.DocumentEngine = tc.engine
+				})
+				dropFile(t, workspace, tc.filename, tc.data)
+				agent.mu.Lock()
+				agent.markGoogleDataLocked()
+				agent.mu.Unlock()
+
+				text, isErr, err := agent.readDocument(t.Context(), tc.filename, "", nil, nil)
+				if err != nil || !isErr {
+					t.Fatalf("C8 %s expected tool error, got (%q, isErr=%v, err=%v)", tc.name, text, isErr, err)
+				}
+				reqs := parser.requests()
+				for _, req := range reqs {
+					if req.Engine == provider.DocumentParseCloudflare || req.Engine == provider.DocumentParseMistralOCR {
+						t.Fatalf("C8 %s invoked forbidden plugin rung %q (reqs=%v)", tc.name, req.Engine, reqs)
+					}
+				}
+				if (tc.engine == "free" || tc.engine == "ocr") && len(reqs) != 0 {
+					t.Fatalf("C8 %s should not call any parser when only plugins were requested, reqs=%v", tc.name, reqs)
+				}
+				if !strings.Contains(text, "Gmail or Calendar content") {
+					t.Fatalf("C8 %s error = %q, want plain sentence naming Gmail or Calendar content", tc.name, text)
+				}
+			})
+		}
+	})
+
+	t.Run("local PDF rung still works with Google data", func(t *testing.T) {
+		parser := &scriptedParser{err: errors.New("should not be called")}
+		agent, workspace := newDocumentAgent(t, parser, nil, nil)
+		dropFile(t, workspace, "text.pdf", threePageTextPDF())
+		agent.mu.Lock()
+		agent.markGoogleDataLocked()
+		agent.mu.Unlock()
+
+		text, isErr, err := agent.readDocument(t.Context(), "text.pdf", "", nil, nil)
+		if err != nil || isErr || !strings.Contains(text, "first page words") {
+			t.Fatalf("C8 local PDF with Google data = (%q, isErr=%v, err=%v)", text, isErr, err)
+		}
+		if len(parser.requests()) != 0 {
+			t.Fatalf("C8 local PDF reached billed parser: %v", parser.requests())
+		}
+	})
+
+	t.Run("without Google data plugin rungs are unchanged", func(t *testing.T) {
+		parser := &scriptedParser{
+			answers: map[provider.DocumentParseEngine]string{
+				provider.DocumentParseMistralOCR: "Scanned page extracted cleanly by OCR with plenty of characters.",
+			},
+		}
+		agent, workspace := newDocumentAgent(t, parser, nil, nil)
+		dropFile(t, workspace, "scan.pdf", scannedPDF())
+
+		text, isErr, err := agent.readDocument(t.Context(), "scan.pdf", "", nil, nil)
+		if err != nil || isErr || !strings.Contains(text, "mistral-ocr rung") {
+			t.Fatalf("C8 non-Google readDocument = (%q, isErr=%v, err=%v)", text, isErr, err)
+		}
+		reqs := parser.requests()
+		if len(reqs) != 3 || reqs[0].Engine != provider.DocumentParseNative || reqs[1].Engine != provider.DocumentParseCloudflare || reqs[2].Engine != provider.DocumentParseMistralOCR {
+			t.Fatalf("C8 non-Google rungs = %v, want [native cloudflare-ai mistral-ocr]", reqs)
+		}
+	})
+}
+
+// C10: When OpenRouter answers a Google-data request with a data-policy/ZDR
+// refusal (model has no zero-retention host), the user sees a clear ending
+// explaining that no provider promises not to keep or train on their data and
+// telling them to switch models with /model, with no model list.
+func TestGoogleDataNoZDRHostEnding(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		message string
+	}{
+		{"data policy ZDR", "No endpoints found matching your data policy (Zero Data Retention)."},
+		{"zero data retention phrase", "No endpoints found that support Zero Data Retention."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			httpClient, sentBodies := fakeOpenRouterHTTP(t, func(body map[string]json.RawMessage) (int, string) {
+				return http.StatusNotFound, `{"error":{"message":"` + tc.message + `","code":404}}`
+			})
+			wireClient, err := provider.NewClient(provider.Config{
+				SourceID:   modelsource.DefaultID,
+				APIKey:     "sk-or-test-key",
+				BaseURL:    "https://openrouter.ai/api/v1",
+				Model:      "deepseek/no-zdr-model",
+				Routing:    provider.StaticRouting(provider.RoutingSimple),
+				HTTPClient: httpClient,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent, err := newTestAgentWithConfig(t, Config{
+				Workspace:          t.TempDir(),
+				Model:              "deepseek/no-zdr-model",
+				Sources:            openRouterTestSources(),
+				DeterministicNames: true,
+			}, wireClient)
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent.mu.Lock()
+			agent.markGoogleDataLocked()
+			agent.mu.Unlock()
+
+			ev, failed := firstOfKind(collect(t, mustSubmit(t, agent, "summarize my mail")), EventError)
+			if !failed || ev.Err == nil {
+				t.Fatalf("C10 expected turn error, got %+v", ev)
+			}
+			if ev.Err.Error() != dataPolicyEnding {
+				t.Fatalf("C10 user saw %q, want %q", ev.Err.Error(), dataPolicyEnding)
+			}
+			if strings.Contains(ev.Err.Error(), "Claude") || strings.Contains(ev.Err.Error(), "Gemini") {
+				t.Fatalf("C10 ending must not list model families: %q", ev.Err.Error())
+			}
+			bodies := sentBodies()
+			if len(bodies) == 0 {
+				t.Fatal("C10 expected at least one request to OpenRouter")
+			}
+			assertOpenRouterZDRBody(t, bodies[0], "C10 no-ZDR-host request")
+		})
 	}
 }

@@ -416,8 +416,11 @@ func TestWithDeniedDataCollectionCopiesPreferences(t *testing.T) {
 	}
 }
 
+// C10: DataPolicyRefusal recognises OpenRouter's data-policy and ZDR refusal phrases.
 func TestDataPolicyRefusal(t *testing.T) {
 	const simple = "No endpoints found matching your data policy"
+	const zdrPolicy = "No endpoints found matching your data policy (Zero Data Retention)."
+	const zdrOnly = "No endpoints found that support Zero Data Retention"
 	const guarded = "0 endpoints out of 1 requested are available matching your guardrail restrictions and data policy. " +
 		"We removed them for the following reasons (an endpoint may have matched multiple reasons):\n" +
 		"Paid model training violation (account settings): 1 endpoint excluded; configurable at https://openrouter.ai/settings/privacy"
@@ -427,6 +430,8 @@ func TestDataPolicyRefusal(t *testing.T) {
 		want bool
 	}{
 		{"short", &APIError{Status: 404, Message: simple, Routing: true}, true},
+		{"zdr data policy", &APIError{Status: 404, Message: zdrPolicy, Routing: true}, true},
+		{"zdr phrase", &APIError{Status: 404, Message: zdrOnly, Routing: true}, true},
 		{"guardrails", &APIError{Status: 404, Message: guarded, Routing: true}, true},
 		{"spent ladder", fmt.Errorf("turn ended: %w", &RefusalError{Refusal: &APIError{Status: 404, Message: guarded}}), true},
 		{"bad request with body", &APIError{Status: 400, Body: strings.ToUpper(simple)}, true},
@@ -616,6 +621,96 @@ func TestGoogleDataZDRSurvivesRelaxedRetryHedgeAndOverflow(t *testing.T) {
 					}
 				}
 			})
+		}
+	})
+}
+
+// C3, C7: A Google-data request to openrouter.ai fails closed before transport
+// when the final body cannot carry both provider.zdr = true and
+// provider.data_collection = "deny" (chat/document send and media send).
+// Non-Google and local requests are unchanged.
+func TestGoogleDataFailClosedWhenZDRCannotBeSet(t *testing.T) {
+	unrewritable := []struct {
+		name string
+		body string
+	}{
+		{"array body", `[]`},
+		{"null body", `null`},
+		{"invalid json", `broken`},
+		{"provider string", `{"model":"deepseek/deepseek-v4.1-flash","provider":"string"}`},
+		{"provider array", `{"model":"deepseek/deepseek-v4.1-flash","provider":[]}`},
+		{"provider number", `{"model":"deepseek/deepseek-v4.1-flash","provider":42}`},
+	}
+
+	t.Run("chat and document send path", func(t *testing.T) {
+		recorded := &capture{}
+		client, err := NewClient(Config{
+			APIKey: "fixture", BaseURL: policyTestRouter, Model: policyTestModel,
+			Routing: StaticRouting(RoutingSimple),
+			HTTPClient: handlerClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				recorded.record(r)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, policyTestAnswer)
+			})),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta := &ai.Request{Model: policyTestModel}
+		for _, tc := range unrewritable {
+			t.Run(tc.name, func(t *testing.T) {
+				resp, err := client.send(WithGoogleData(t.Context()), meta, callKnobs{}, []byte(tc.body), false)
+				if resp != nil {
+					_ = resp.Body.Close()
+				}
+				if !errors.Is(err, ErrGoogleZDRRequired) {
+					t.Fatalf("C3 send(%s) err = %v, want ErrGoogleZDRRequired", tc.name, err)
+				}
+			})
+		}
+		if got := recorded.count(); got != 0 {
+			t.Fatalf("C3 fail-closed chat/document path sent %d requests to server, want 0", got)
+		}
+
+		// C7: Without Google data, non-rewritable bodies still do not trigger ErrGoogleZDRRequired.
+		if _, err := client.newHTTPRequestAt(t.Context(), meta, []byte(`{"provider":"string"}`), false, policyTestRouter); err != nil {
+			t.Fatalf("C7 non-Google request unexpectedly failed: %v", err)
+		}
+	})
+
+	t.Run("media send path", func(t *testing.T) {
+		recorded := &capture{}
+		client, err := NewMediaClient(Config{
+			APIKey: "fixture", BaseURL: policyTestRouter, Model: policyTestModel,
+			Routing: StaticRouting(RoutingSimple),
+			HTTPClient: handlerClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				recorded.record(r)
+				_, _ = io.WriteString(w, `{"data":[{"b64_json":"aW1hZ2U="}]}`)
+			})),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range unrewritable {
+			t.Run(tc.name, func(t *testing.T) {
+				resp, err := client.do(WithGoogleData(t.Context()), "/images", []byte(tc.body), policyTestModel)
+				if resp != nil {
+					_ = resp.Body.Close()
+				}
+				if !errors.Is(err, ErrGoogleZDRRequired) {
+					t.Fatalf("C3 media do(%s) err = %v, want ErrGoogleZDRRequired", tc.name, err)
+				}
+			})
+		}
+		if got := recorded.count(); got != 0 {
+			t.Fatalf("C3 fail-closed media path sent %d requests to server, want 0", got)
+		}
+	})
+
+	t.Run("SafeModelError preserves ErrGoogleZDRRequired on transient context", func(t *testing.T) {
+		ctx := WithTransientMessages(t.Context())
+		if got := SafeModelError(ctx, ErrGoogleZDRRequired); !errors.Is(got, ErrGoogleZDRRequired) {
+			t.Fatalf("C3 SafeModelError hid ErrGoogleZDRRequired: got %v", got)
 		}
 	})
 }
