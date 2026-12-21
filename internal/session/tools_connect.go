@@ -294,9 +294,11 @@ func (a *Agent) useService(ctx context.Context, id, want string) (string, bool, 
 	if !known {
 		// The WHOLE list, not one filtered by the id that was wrong: a model
 		// that guessed a name needs to see what there is, and filtering by the
-		// guess is exactly the search that has already failed.
+		// guess is exactly the search that has already failed. It is the
+		// list this conversation may reach: one kept off this computer is not
+		// told of the accounts that run as programs here.
 		return "No account with the id " + strconv.Quote(id) + ". " +
-			renderServices(a.connect.Services(), "", a.connectedFor), true, nil
+			renderServices(a.reachableServices(), "", a.connectedFor), true, nil
 	}
 	if service.Connected {
 		return a.armService(ctx, service, "", want), false, nil

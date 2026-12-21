@@ -40,9 +40,10 @@ func (b *appBackend) keepOffComputer(id string) error {
 // first, so every later open is off the computer whatever happens next; a
 // conversation this process holds open with the computer is let go and opened
 // again without it. One that is answering right now is refused as busy with
-// the mark already kept; asking again once its reply ends opens it again. A
-// conversation already opened off the computer, by either mark, is left as it
-// is: an app-tools-only one keeps its narrower belt. A chat another computer
+// the mark already kept; until it is opened again its views say the belt it
+// has, and it is opened again with the mark when its reply ends ([beltWider]).
+// A conversation already opened off the computer, by either mark, is left as
+// it is: an app-tools-only one keeps its narrower belt. A chat another computer
 // holds is refused, because its tools are that computer's to set.
 func (b *appBackend) SetOffComputer(id string) (appwire.OffComputerSet, error) {
 	a, err := b.find(id)
@@ -57,29 +58,89 @@ func (b *appBackend) SetOffComputer(id string) (appwire.OffComputerSet, error) {
 	if err := b.keepOffComputer(id); err != nil {
 		return appwire.OffComputerSet{}, appEngineError(err)
 	}
-	done := appwire.OffComputerSet{AgentID: id, OffComputer: true}
 	a.gate.Lock()
 	defer a.gate.Unlock()
-	var held, off, busy bool
+	if _, err := b.rebeltLocked(a); err != nil {
+		return appwire.OffComputerSet{}, err
+	}
+	b.locked(func() { a.view.OffComputer = true })
+	return appwire.OffComputerSet{AgentID: id, OffComputer: true}, nil
+}
+
+// ── A HELD CONVERSATION WIDER THAN ITS MARK ─────────────────────────────────
+//
+// A mark kept while the conversation answers (agents.set_off_computer or
+// agents.set_app_tools_only refused busy) is in the state file at once, while
+// the conversation this process holds still has the belt it was opened with.
+// Until it is opened again (review of 2026-12-21):
+//
+//   - its views say the belt it has, not the mark ([appBackend.heldReach]), so
+//     the desk keeps asking for the mark and does not read it as kept;
+//   - a crew asks the person before a kept conversation's words reach it, as
+//     for any conversation that can use this computer ([appReachesComputer]);
+//   - it starts no turn of the app's: a send, a retry or a queued message
+//     opens it again with its marks first ([appBackend.startTurnLocked]);
+//   - and it is opened again with its marks as soon as its reply ends
+//     ([appBackend.sendQueued]), so it does not wait for the next send.
+
+// beltWider reports whether a conversation opened with opened has a wider belt
+// than the marks stored for it now.
+func beltWider(stored, opened appReach) bool {
+	return (stored.appToolsOnly && !opened.appToolsOnly) || (stored.kept() && !opened.kept())
+}
+
+// heldReach is how far agent id reaches now: its marks ([appBackend.reach]),
+// narrowed to the belt of the conversation this process holds for it when that
+// was opened wider. offComputer then says kept by either mark, as a view's
+// off_computer does.
+func (b *appBackend) heldReach(id string) (appReach, error) {
+	stored, err := b.reach(id)
+	if err != nil {
+		return appReach{}, err
+	}
+	reach := stored
 	b.locked(func() {
-		a.view.OffComputer = true
-		held = a.live != nil
-		off = a.openedReach.kept()
-		busy = held && (a.live.running || a.live.compacting)
+		a := b.agents[id]
+		if a == nil || a.live == nil || a.hosted != nil || a.liveRemote != nil || !beltWider(stored, a.openedReach) {
+			return
+		}
+		reach = appReach{appToolsOnly: stored.appToolsOnly && a.openedReach.appToolsOnly, offComputer: a.openedReach.kept()}
 	})
-	if !held || off {
-		return done, nil
+	return reach, nil
+}
+
+// rebeltLocked opens a's held conversation again with its marks when it was
+// opened with a wider belt, and reports whether it did. One answering now is
+// refused busy; one not held here, or held on another computer, is left
+// alone. A mark that cannot be read is its own refusal. Callers hold a.gate.
+func (b *appBackend) rebeltLocked(a *appAgent) (bool, error) {
+	var id string
+	b.locked(func() { id = a.view.ID })
+	stored, err := b.reach(id)
+	if err != nil {
+		return false, err
+	}
+	var wider, busy bool
+	b.locked(func() {
+		if a.live == nil || a.hosted != nil || a.liveRemote != nil {
+			return
+		}
+		wider = beltWider(stored, a.openedReach)
+		busy = a.live.running || a.live.compacting
+	})
+	if !wider {
+		return false, nil
 	}
 	if busy {
-		return appwire.OffComputerSet{}, appwire.Errorf(appwire.CodeBusy, "this conversation is answering; it is kept off this computer from its next open, so ask again when its reply ends")
+		return false, appwire.Errorf(appwire.CodeBusy, "this conversation is answering; it is kept off this computer from now on, and opened again that way when its reply ends")
 	}
 	b.lockRelease(a)
 	b.release(a)
 	b.locked(func() { a.releasing = false })
 	if _, _, err := b.ensureLocked(a); err != nil {
-		return appwire.OffComputerSet{}, fmt.Errorf("the conversation is kept off this computer from its next open, and could not be opened again now: %w", err)
+		return false, fmt.Errorf("the conversation is kept off this computer from its next open, and could not be opened again now: %w", err)
 	}
-	return done, nil
+	return true, nil
 }
 
 var _ appwire.OffComputerSetter = (*appBackend)(nil)
@@ -108,7 +169,9 @@ func appReachesComputer(member teamstore.Member) (bool, error) {
 	if b == nil {
 		return true, errNoAppHere
 	}
-	r, err := b.reach(appMemberAgent(member))
+	// A held conversation opened wider than its mark can use this computer
+	// until it is opened again ([appBackend.heldReach]).
+	r, err := b.heldReach(appMemberAgent(member))
 	if err != nil {
 		return true, err
 	}

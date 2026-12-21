@@ -454,7 +454,12 @@ func (b *appBackend) dressState(view *appwire.Agent) {
 	// (appapptoolsonly.go); the desktop's panel says so only of one that is.
 	// off_computer is said of either mark, so one field answers "can it
 	// reach this computer" (appoffcomputer.go).
-	reach := b.reachShown(view.ID)
+	// A HELD CONVERSATION OPENED WIDER THAN ITS MARK SAYS THE BELT IT HAS
+	// (appoffcomputer.go's heldReach), so the desk asks for the mark again.
+	reach, err := b.heldReach(view.ID)
+	if err != nil {
+		reach = appReach{}
+	}
 	view.AppToolsOnly, view.OffComputer = reach.appToolsOnly, reach.kept()
 	// Its own budget as the app's file keeps it (appbudget.go); the open
 	// conversation's own reading is agents.budget.get's, never a list's.

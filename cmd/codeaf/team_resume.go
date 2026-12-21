@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
+	"os"
 	"strings"
 	"time"
 
@@ -60,6 +63,9 @@ func resumeTeamConversation(file, workspace string, attach func(string) (net.Con
 	if workspace == "" {
 		return errors.New("the team has no folder recorded for it")
 	}
+	if err := appKeptHeadless(file); err != nil {
+		return err
+	}
 	folder, err := engineWorkspace(workspace)
 	if err != nil {
 		return err
@@ -75,6 +81,55 @@ func resumeTeamConversation(file, workspace string, attach func(string) (net.Con
 		return err
 	}
 	return client.Close()
+}
+
+// A CONVERSATION THE APP KEEPS OFF THIS COMPUTER IS NEVER OPENED HEADLESS
+// HERE. A hello carries no launch, so the host would open it with neither mark
+// and the whole belt (assembleEngine's appKeepMarks), and PROTOCOL's rule is
+// that a kept conversation is opened in the app's engine with its marks or not
+// at all. So the door refuses one the app's state file marks, by either mark or
+// as a private task chat, and one whose marks cannot be read; the traffic
+// waits for it, and the app hands it over when it opens the conversation (the
+// app's own door opens its agents itself, appteamresume.go).
+
+// errKeptHeadless is the door's refusal for a kept conversation.
+var errKeptHeadless = errors.New("the app keeps it off this computer, so only the app opens it; it reads the message when the app next opens it")
+
+// appKeptHeadless is why file is not opened headless, nil when it may be.
+func appKeptHeadless(file string) error {
+	id := appAgentID(file)
+	var reach appReach
+	var err error
+	if b := appClientToolsBackend.Load(); b != nil {
+		reach, err = b.reach(id)
+	} else {
+		reach, err = appStateReach(id)
+	}
+	if err != nil {
+		return fmt.Errorf("whether the app keeps it off this computer could not be read, so it is not opened without the app (%v)", err)
+	}
+	if reach.kept() {
+		return errKeptHeadless
+	}
+	return nil
+}
+
+// appStateReach is [appBackend.reach] read from the app's state file on disk,
+// for a process with no app in it. A file that is not there marks nothing; one
+// that cannot be read or parsed is an error.
+func appStateReach(id string) (appReach, error) {
+	raw, err := os.ReadFile(appStatePath())
+	if errors.Is(err, os.ErrNotExist) {
+		return appReach{}, nil
+	}
+	if err != nil {
+		return appReach{}, err
+	}
+	var f appStateFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return appReach{}, err
+	}
+	return appReach{appToolsOnly: f.AppToolsOnly[id] || f.PrivateTaskChats[id], offComputer: f.OffComputer[id]}, nil
 }
 
 // The same lookup serves hosted and in-process sessions. A quiet unpaired

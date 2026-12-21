@@ -336,6 +336,18 @@ opened under count only for an open the engine built itself, so
 conversation again here, and answer `conflict` while the other window still
 holds it.
 
+A conversation the engine holds with a wider belt than its marks now say (the
+`busy` answer of `agents.set_app_tools_only` or `agents.set_off_computer` keeps
+the mark while the reply runs) is said as the belt it has: its rows, opens and
+`agent.changed` omit the mark it does not have yet, so a desk that asks again
+until a row says the mark keeps asking, and a kept agent's crew asks before
+its words reach it. The engine opens it again with its marks when its reply
+ends, and before any turn the app starts on it (a send, a retry, a queued
+message). A crew's wake never opens a kept agent outside the app: when nothing
+holds it, the engine's door refuses an agent the app's state file keeps off
+this computer, or whose marks it cannot read, and the traffic waits until the
+app opens it.
+
 The `agents.hosted` feature enables `agents.hosted_list` and the optional
 `org` connection ID on `agents.create`. The hosted list returns the caller's
 own and shared chats, newest first. Its `available` field is true when the
@@ -652,6 +664,16 @@ member's marks from the app's state file when it asks; a mark it cannot read
 counts as a member that can use this computer. A question such an agent asks
 with `ask` goes to the person rather than up to a crew manager that can use
 this computer.
+
+The waiting event a crew manager that can use this computer reads of such an
+agent says only that it is waiting on the person, never the question's words.
+A kept manager's `team_start` of `kind` `team` that moves in a member that can
+use this computer raises the ask first (`kind` `note`, `text` the note the
+moved members read, which carries the brief's first line); `deny` makes no
+team. An ask carrying `crew_reach` is answered only through a surface that
+shows it: an answer left in the session folder's answers file does not settle
+it. `use_service` with an id nobody has lists only the accounts such an agent
+may reach.
 
 ## attachments methods
 
