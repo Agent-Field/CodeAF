@@ -217,7 +217,7 @@ func orgLocalMountPoint(folder string, dir fs.FileInfo) bool {
 // orgLocalHoldsHome is whether folder (dir, as read) holds the home folder:
 // it is one of the home folder's own parents, or the home folder is in it
 // under another name, as macOS's data volume (/System/Volumes/Data) holds
-// /Users/<you>.
+// every home folder again under its own Users folder.
 func orgLocalHoldsHome(folder string, dir fs.FileInfo, home string) bool {
 	self, err := os.Stat(home)
 	if err != nil {

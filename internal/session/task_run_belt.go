@@ -629,14 +629,7 @@ func (a *Agent) startOrJoinTaskRun(ctx context.Context, id uint64, title, brief 
 func (a *Agent) startOrJoinTaskRunVia(ctx context.Context, id uint64, title, brief string, dependsOn []uint64, stand taskStand, question string, via *delegate.Delegate, asked ...string) (TaskMode, bool, error) {
 	a.taskStarting.Add(1)
 	defer a.taskStarting.Add(-1)
-	// THE RUN ROAD'S OWN DOOR FOR A CONVERSATION KEPT OFF THIS COMPUTER
-	// (tools_off_computer.go). Every door into here refuses such a conversation
-	// first; this stands for a road that forgets, before a store is seeded or a
-	// copy cut, because the worker it would start is built fresh, with a shell.
-	if err := a.config.offComputerWork(); err != nil {
-		return "", false, err
-	}
-	epoch, err := a.beltAdmissionEpoch()
+	epoch, err := a.runRoadAdmissionEpoch()
 	if err != nil {
 		return "", false, err
 	}
