@@ -95,7 +95,7 @@ const ErrReviewedDoer = "Afi's work on this task goes to its owner for review, s
 const ErrServerAskKept = "this question is answered, never cleared or replaced: only the task's owner may take it away"
 
 // ReviewOwnerChange is whether the owner of t may change to `to` by the person
-// handle, while t's work waits for its owner's review (nil when it does not
+// handle, while t's work waits for its owner to review it (nil when it does not
 // wait). A REVIEW IS ITS OWNER'S (review round 4 of PR 3170): whoever looked
 // after the project made themselves the task's owner, or made it Everyone's,
 // and the review, which goes to whoever owns the task, was then theirs to

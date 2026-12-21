@@ -299,9 +299,15 @@ func TestTaskTransferChecksOwnerRecipientAndRevision(t *testing.T) {
 // DOER (usability walkthrough 2026-12-19, #36 and #54). santosh hands his task
 // to abir and keeps following it; when santosh, who looks after the project,
 // then gives abir's task to himself to do, abir is told who did it. abir's own
-// change tells nobody.
+// change tells nobody. The project lets Afi's done stand: where it reviews
+// Afi's work, only abir takes his task off Afi (factory.ErrReviewedDoer).
 func TestHandingOverKeepsTheHanderFollowingAndTellsTheOwnerOfANewDoer(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	var ws api.Workstream
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &ws)
+	rules := ws.Rules
+	rules.AcceptsAgentWork = factory.AcceptsAgentWorkAgent
+	o.do(t, "santosh", "PATCH", path, ws.Rev, map[string]any{"rules": rules}, 200, nil)
 	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Write the recommendation", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
 	url := path + "/tasks/" + task.ID
 	o.do(t, "santosh", "POST", url+"/transfer", task.Rev, map[string]string{"owner_id": "abir"}, 200, &task)
