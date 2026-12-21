@@ -341,6 +341,11 @@ func renderSystemAt(config Config, now time.Time) string {
 	if config.promptProfile().chat() {
 		return chatPage(config, now)
 	}
+	// A CONVERSATION AN APP KEEPS AWAY FROM THIS COMPUTER READS A PAGE ABOUT
+	// THE APP'S TOOLS ALONE (tools_app_only.go).
+	if config.mayAppToolsOnly() {
+		return appToolsOnlyPage(config, now)
+	}
 	var out strings.Builder
 	// THE PAGE, WITH ITS TOOL-NAMING FACTS COMPOSED FROM THIS BELT'S OWN
 	// PREDICATES (beltfacts.go). Everything below conditions a whole page on

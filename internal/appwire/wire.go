@@ -1462,10 +1462,21 @@ type CreateAsk struct {
 	// acting for the person names itself, such as "afi:<agent id>"
 	// ([CheckCreatedBy]).
 	CreatedBy string `json:"created_by,omitempty"`
+	// AppToolsOnly keeps the new agent off this computer, at this open and
+	// every later one (hello agents.create.app_tools_only): its tools are the
+	// app's own and none of the engine's, so it has no shell and no file or
+	// folder hand, and nothing it does can make the computer ask the person
+	// for a folder. Absent is an ordinary agent.
+	AppToolsOnly bool `json:"app_tools_only,omitempty"`
 }
 
 // FeatureAgentsCreateReads says agents.create takes reads for its first message.
 const FeatureAgentsCreateReads = "agents.create.reads"
+
+// FeatureAgentsCreateAppToolsOnly says agents.create keeps an agent off this
+// computer when asked ([CreateAsk.AppToolsOnly]). An app that does not see it
+// is talking to an engine that would give the agent its whole belt.
+const FeatureAgentsCreateAppToolsOnly = "agents.create.app_tools_only"
 
 // CreatedByPerson is the origin of work the person started themselves.
 const CreatedByPerson = "person"

@@ -587,6 +587,9 @@ func (a *Agent) beltDefinitions() []ai.ToolDefinition {
 //
 // An empty answer means everything asked for was already there.
 func (a *Agent) armFamily(tools []bare.Tool) ([]string, error) {
+	// A CONVERSATION KEPT OFF THIS COMPUTER TAKES ITS TEAM VERBS AND NOTHING
+	// ELSE through this door (tools_app_only.go), whichever door called it.
+	tools = a.appToolsOnlyArmable(tools)
 	a.armMu.Lock()
 	defer a.armMu.Unlock()
 
@@ -675,7 +678,9 @@ func (a *Agent) NoteConnected(service, account string) {
 	if _, err := a.armFamily(tools); err != nil {
 		return
 	}
-	a.enqueueAmbientNote(connectedNote(status.Name, account, len(tools) > 0))
+	// A conversation kept off this computer takes none of the family
+	// (tools_app_only.go), so its note must not promise the tools arrived.
+	a.enqueueAmbientNote(connectedNote(status.Name, account, len(tools) > 0 && !a.config.mayAppToolsOnly()))
 }
 
 // noteServed is [Agent.NoteConnected] for an account whose tools have to be

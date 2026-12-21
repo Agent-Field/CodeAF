@@ -625,6 +625,22 @@ The copy contains the saved messages from you and Afi at the time you share.
 The copy is read-only and you can revoke it. The upload can contain up to 200
 messages and must fit within 1 MiB.
 
+## Can Afi look at files on my computer? Afi's panel, task chats and project files
+
+No. Afi's conversations in the desktop app (the Afi panel on a task or a
+project, and a task's private chat) have no shell, no file or folder tool and
+nothing that runs on this computer. They never search your disk, so they never
+make macOS ask for Desktop, Documents, Downloads or another folder. The panel's
+"What I can see here" says so: "Files on this computer, unless you attach
+them."
+
+Afi reads a project's files through the app: `work_files` lists them and
+`work_file_read` reads one. A document reads as its text with its comments, a
+text upload reads 40,000 characters at a time, and a link reads as its
+address. A file of your own reaches Afi only when you attach it to a message.
+Work that needs a folder on this computer belongs in an ordinary chat started
+in that folder.
+
 ## Hand a chat to Factory
 
 Choose the Factory, repository, job title and owner. The job goes into the

@@ -2674,6 +2674,13 @@ type Config struct {
 	// ClientTools is the door onto tools an app attached to this conversation. Nil is no door.
 	ClientTools ClientToolDoor
 
+	// AppToolsOnly is a conversation an app keeps away from this computer
+	// (tools_app_only.go): its belt is the app's own tools and nothing of
+	// the engine's, so it has no shell, no file or folder hand, no task or
+	// program that runs here, and its page says so. The desktop's Afi
+	// conversations are opened this way (hello agents.create.app_tools_only).
+	AppToolsOnly bool
+
 	// ownWork says the page is composed for a conversation told only about its
 	// own work (scope.go). Only the agent sets it, from the scope it last read,
 	// so the page and the tasks description cannot disagree.

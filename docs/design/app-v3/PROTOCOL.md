@@ -246,6 +246,15 @@ a new chat reports what the app read for its first references, as an existing
 chat does. The field applies only to chats on this computer. It is refused with
 `org`. Invalid reads refuse the create before anything is made.
 
+Hello `agents.create.app_tools_only` adds `app_tools_only` to `agents.create`.
+`true` keeps the new agent off this computer at its first open and every later
+one: its tools are the app's own (`agents.tools_set`) and none of the engine's,
+so it has no shell, no file or folder tool and nothing that runs here, and its
+system prompt says so without naming a folder. The engine keeps the mark by
+agent id. A private task chat (titled `Afi: private task chat`, or kept as one)
+opens this way without the mark. The field is refused with `org`. The desktop
+sets it on its Afi conversations.
+
 The `agents.hosted` feature enables `agents.hosted_list` and the optional
 `org` connection ID on `agents.create`. The hosted list returns the caller's
 own and shared chats, newest first. Its `available` field is true when the

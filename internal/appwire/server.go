@@ -625,6 +625,11 @@ var methods = map[string]method{
 			if len(p.Reads) > 0 {
 				return nil, Errorf(CodeBadParams, "reads go with a chat on this computer")
 			}
+			// An organization's chat runs on its server and never had this
+			// computer to be kept off; saying so beats a word that does nothing.
+			if p.AppToolsOnly {
+				return nil, Errorf(CodeBadParams, "app_tools_only goes with a chat on this computer")
+			}
 		} else if err := CheckAttachSources(p.Attachments); err != nil {
 			return nil, err
 		}

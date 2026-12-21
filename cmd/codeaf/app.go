@@ -298,7 +298,7 @@ func runApp(args []string) error {
 	// person's Continue; it never carries on by itself (appinterrupted.go).
 	backend.interruptAfterQuit()
 	backend.startCloseWatch()
-	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", appwire.FeatureKnowledgeModelEffort, "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID, appwire.FeatureTaskWaiting, appwire.FeatureTaskRetriedAs, appwire.FeatureTasksRunsOn, appwire.FeatureTasksTimeline, appwire.FeatureAgentsCreateReads, appwire.FeatureTasksThinkingTokens, appwire.FeatureCrewsPeople, appwire.FeatureRolesSpend, appwire.FeatureMe, appwire.FeatureTurnToolMeaning}}, backend)
+	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", appwire.FeatureKnowledgeModelEffort, "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID, appwire.FeatureTaskWaiting, appwire.FeatureTaskRetriedAs, appwire.FeatureTasksRunsOn, appwire.FeatureTasksTimeline, appwire.FeatureAgentsCreateReads, appwire.FeatureAgentsCreateAppToolsOnly, appwire.FeatureTasksThinkingTokens, appwire.FeatureCrewsPeople, appwire.FeatureRolesSpend, appwire.FeatureMe, appwire.FeatureTurnToolMeaning}}, backend)
 	if backend.assembled.Load() {
 		// The process half every conversation shared, closed the way the pipe
 		// engine closes it once its conversation is gone (engine.go).
@@ -386,6 +386,9 @@ type appOpenAsk struct {
 	// HoldInterruptedWork opens a chat waiting for Continue without carrying
 	// on its recovered work ([session.Config.HoldInterruptedWork]).
 	HoldInterruptedWork bool
+	// AppToolsOnly opens the conversation off this computer, with the app's
+	// tools and none of the engine's ([session.Config.AppToolsOnly]).
+	AppToolsOnly bool
 }
 
 // appConn is an opened conversation and the one way to give it back.
@@ -453,7 +456,7 @@ var appHostJoinWait = 5 * time.Second
 
 func appLaunchShape(ask appOpenAsk) *remote.LaunchShape {
 	clock := ask.ClockS
-	return &remote.LaunchShape{TeamListeningSince: ask.TeamListeningSince, Interactive: true, IntentNames: true, HandOverOnAsk: true, ProposalClockS: &clock, ChoiceClockS: clock, QuitGraceS: appQuitGraceS, LiveToolOutput: true, StandingOrders: true, QuickTasks: true}
+	return &remote.LaunchShape{TeamListeningSince: ask.TeamListeningSince, Interactive: true, IntentNames: true, HandOverOnAsk: true, ProposalClockS: &clock, ChoiceClockS: clock, QuitGraceS: appQuitGraceS, LiveToolOutput: true, StandingOrders: true, QuickTasks: true, AppToolsOnly: ask.AppToolsOnly}
 }
 
 // appOpenInProcess opens a conversation for the app. A saved conversation that
@@ -1870,6 +1873,13 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 	if err != nil {
 		return appwire.Agent{}, nil, appEngineError(err)
 	}
+	// KEPT BEFORE THE AGENT CAN OPEN, so its first open is already off this
+	// computer and every later one is too (appapptoolsonly.go).
+	if ask.AppToolsOnly {
+		if err := b.keepAppToolsOnly(appAgentID(transcript)); err != nil {
+			return appwire.Agent{}, nil, appEngineError(err)
+		}
+	}
 	var view appwire.Agent
 	first := appFirst{clientID: ask.ClientID}
 	b.locked(func() {
@@ -2327,6 +2337,7 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 	}
 	_ = b.state.read(func(f *appStateFile) { ask.ClockS = f.clock() })
 	ask.HoldInterruptedWork = b.holdOpen(view.ID, transcript)
+	ask.AppToolsOnly = b.appToolsOnly(view.ID)
 	if boot != nil {
 		ask.Model, ask.Minted = boot.model, true
 		ask.firstQuote = boot.firstQuote
