@@ -571,6 +571,7 @@ func New(seam factory.Seam, config Config) *Handler {
 	h.personalKeyRoutes()
 	h.factoryMeterRoutes()
 	h.botRoutes()
+	h.sweepChatDeletions()
 	h.reconcileChatFolders()
 	h.backfillChats()
 	h.adoptHostedPlacements()

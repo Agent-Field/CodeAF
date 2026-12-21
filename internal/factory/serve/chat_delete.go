@@ -2,9 +2,11 @@ package serve
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/acl"
@@ -84,13 +86,16 @@ func (h *Handler) deleteOwnChat(w http.ResponseWriter, r *http.Request) {
 		if a := h.agentDesk.agents[seat]; a != nil && (a.state.State != api.AgentIdle || !a.runEnded()) {
 			return chatMoveRefusal{409, chatMoveBusy}
 		}
-		// Remove from enumeration before removing grants. Restore on commit failure.
-		staging, err := os.MkdirTemp(filepath.Dir(dir), ".deleting-")
+		// Remove from enumeration before removing grants. Restore on commit
+		// failure. The folder is held under its own id, so a start after a
+		// crash puts back a chat still registered and removes one that is
+		// not (sweepChatDeletions).
+		staging, err := os.MkdirTemp(filepath.Dir(dir), chatDeletingPrefix)
 		if err != nil {
 			return err
 		}
 		defer os.Remove(staging)
-		held := filepath.Join(staging, "chat")
+		held := filepath.Join(staging, chat)
 		if err := os.Rename(dir, held); err != nil {
 			return err
 		}
@@ -98,7 +103,13 @@ func (h *Handler) deleteOwnChat(w http.ResponseWriter, r *http.Request) {
 			return errors.Join(err, os.Rename(held, dir))
 		}
 		delete(h.agentDesk.agents, seat)
-		return os.RemoveAll(held)
+		// THE CHAT IS DELETED ONCE ITS REGISTRATION IS: a folder left behind
+		// is out of every listing and is removed at the next start, so it
+		// never turns a done deletion into an error the person retries.
+		if err := removeChatFolder(held); err != nil {
+			slog.Warn("a deleted chat's folder is removed at the next start", "chat", chat, "error", err)
+		}
+		return nil
 	})
 	var refusal chatMoveRefusal
 	switch {
@@ -108,6 +119,97 @@ func (h *Handler) deleteOwnChat(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, 500, "Chat deletion could not be completed. Refresh the chat list.")
 	default:
 		h.write(w, 200, map[string]bool{"deleted": true})
+	}
+}
+
+// chatDeletingPrefix names the folder a chat is held in while it is deleted.
+const chatDeletingPrefix = ".deleting-"
+
+// removeChatFolder removes a deleted chat's held folder; a test swaps it.
+var removeChatFolder = os.RemoveAll
+
+// sweepChatDeletions settles the deletions a stop cut short. A chat held for
+// deletion whose registration was never removed goes back to its folder, so
+// it is listed and reachable again; one whose registration was removed is
+// removed. Anything else in a holding folder is left where it is.
+func (h *Handler) sweepChatDeletions() {
+	st := h.config.Store
+	if st == nil {
+		return
+	}
+	root := filepath.Join(st.Root(), agentDirName)
+	folders, err := os.ReadDir(root)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			slog.Error("could not read chat folders to settle deletions", "error", err)
+		}
+		return
+	}
+	for _, ws := range folders {
+		if !ws.IsDir() || !safeWorkstreamFolder(ws.Name()) {
+			continue
+		}
+		people, err := os.ReadDir(filepath.Join(root, ws.Name(), "people"))
+		if err != nil {
+			continue
+		}
+		for _, person := range people {
+			if !person.IsDir() {
+				continue
+			}
+			chats := h.chatsDir(ws.Name(), person.Name())
+			entries, err := os.ReadDir(chats)
+			if err != nil {
+				continue
+			}
+			for _, e := range entries {
+				if e.IsDir() && strings.HasPrefix(e.Name(), chatDeletingPrefix) {
+					h.settleChatDeletion(chats, filepath.Join(chats, e.Name()))
+				}
+			}
+		}
+	}
+}
+
+// settleChatDeletion settles one holding folder in chats, under the same
+// writer lock a deletion holds.
+func (h *Handler) settleChatDeletion(chats, staging string) {
+	err := h.config.Store.WithResourceMove(func(store.ResourceMove) error {
+		held, err := os.ReadDir(staging)
+		if err != nil {
+			return err
+		}
+		for _, e := range held {
+			id := e.Name()
+			if !e.IsDir() || !chatIDPattern.MatchString(id) {
+				slog.Warn("left an unknown folder where a chat was being deleted", "folder", filepath.Join(staging, id))
+				continue
+			}
+			_, registered, err := h.config.Store.Resource(chatKind, id)
+			if err != nil {
+				return err
+			}
+			from, to := filepath.Join(staging, id), filepath.Join(chats, id)
+			switch _, statErr := os.Stat(to); {
+			case !registered:
+				if err := removeChatFolder(from); err != nil {
+					return err
+				}
+				slog.Info("finished deleting a chat", "chat", id)
+			case os.IsNotExist(statErr):
+				if err := os.Rename(from, to); err != nil {
+					return err
+				}
+				slog.Warn("put back a chat whose deletion was cut short", "chat", id)
+			default:
+				slog.Warn("left a chat held for deletion: its folder is back already", "chat", id)
+			}
+		}
+		_ = os.Remove(staging)
+		return nil
+	})
+	if err != nil {
+		slog.Error("could not settle a chat deletion", "folder", staging, "error", err)
 	}
 }
 
