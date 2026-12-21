@@ -43,6 +43,10 @@ func (a *Agent) ContinueRun(ctx context.Context, row uint64) (string, error) {
 	if err := a.CheckWork(); err != nil {
 		return "", err
 	}
+	// Kept off this computer, no run is carried on here (tools_off_computer.go).
+	if err := a.config.offComputerWork(); err != nil {
+		return "", err
+	}
 	epoch, err := a.beltAdmissionEpoch()
 	if err != nil {
 		return "", err

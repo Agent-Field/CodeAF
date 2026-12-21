@@ -87,8 +87,10 @@ type harnessAnswer struct {
 // harness ran and its report is in the transcript, or it failed, or the turn
 // was interrupted while the question was up.
 func (a *Agent) routeHarness(ctx context.Context, hub *eventHub, user userMessage, started time.Time) (bool, bool) {
-	// A BLINDERS RUN MATCHES NO SAVED PROGRAM (minimal.go).
-	if a.config.minimalContext() {
+	// A BLINDERS RUN MATCHES NO SAVED PROGRAM (minimal.go), AND NEITHER DOES A
+	// CONVERSATION KEPT OFF THIS COMPUTER: no card is raised whose yes would run
+	// one here, and no pick is run (tools_off_computer.go).
+	if a.config.minimalContext() || a.config.keptOffComputer() {
 		return false, false
 	}
 	// A HARNESS THE PERSON PICKED THEMSELVES IS READ FIRST, and it skips both
@@ -368,6 +370,13 @@ func (a *Agent) RunHarnessRequest(ctx context.Context, name, text, model string)
 // caller's correlation id kept on its accepted message, as SubmitMessage does.
 func (a *Agent) RunHarnessRequestWithClientID(ctx context.Context, name, text, model, clientID string) (<-chan Event, error) {
 	if err := a.CheckWork(); err != nil {
+		return nil, err
+	}
+	// A HARNESS'S RUN HAS A SHELL AND THE FILE TOOLS IN THE WORKSPACE, its gates
+	// answered for it (cmd/codeaf's chatv3_harness.go), so a conversation kept
+	// off this computer runs none. Its registry and runner are gone too
+	// ([Config.applyOffComputer]); this says why rather than "no harness named".
+	if err := a.config.offComputerWork(); err != nil {
 		return nil, err
 	}
 	person, err := (Submission{ClientID: clientID}).mark()

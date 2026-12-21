@@ -27,6 +27,7 @@ package session
 // asking starts the program ([Agent.armServed]).
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -44,6 +45,49 @@ func (c Config) mayOffComputer() bool { return c.OffComputer && !c.AppToolsOnly 
 // every agent it starts is kept off too. Both marks are set when the session
 // is built and never change, so this reads fixed values.
 func (c Config) keptOffComputer() bool { return c.AppToolsOnly || c.OffComputer }
+
+// ErrOffComputerWork is what every door that would start work on this computer
+// answers a conversation kept off it, whichever mark keeps it off: a person's
+// task (`/task`, session.act's task.start, with an effort, on a paired computer
+// or over a workspace set), a program (`/<program>`, program.start), a saved
+// harness or sub-harness, a run carried on, done again, recovered or moved
+// here, a waiting task retried, a command run again, a planner run.
+//
+// THE WORKER ANY OF THEM STARTS IS NOT THIS CONVERSATION'S CHILD. A run's bash
+// worker is built from a fresh config in internal/run (bashworker.go), with a
+// shell and the file tools in a copy of a folder here, so the floor under every
+// child ([Agent.newChildAgent]) does not hold it: the door has to. Each door
+// refuses before it reserves a number, seeds a store or cuts a copy, and the
+// run road's one body refuses again ([Agent.startOrJoinTaskRunVia],
+// [Agent.driveBeltRun]) for a road that forgets.
+var ErrOffComputerWork = errors.New("this conversation is kept off this computer, so it starts no work here: start the work as a task in the project that holds its files")
+
+// offComputerWork is [ErrOffComputerWork] for a conversation kept off this
+// computer, nil for every other.
+func (c Config) offComputerWork() error {
+	if c.keptOffComputer() {
+		return ErrOffComputerWork
+	}
+	return nil
+}
+
+// applyOffComputer takes out of a conversation kept off this computer every
+// seam whose run would work here, as [Config.applyMinimalContext] does for a
+// blinders run: saved harnesses and the runner that gives each one a shell and
+// the file tools in the workspace with its gates answered (cmd/codeaf's
+// chatv3_harness.go), the sub-harnesses a page or a bundle adds, and the
+// programs `/<name>` hands work to. With the seams gone nothing can match a
+// harness's cues and raise its offer card, `/harness` and `/subharness` find
+// nothing to run, and no program is listed. It runs once, at the top of
+// [newAgent].
+func (c *Config) applyOffComputer() {
+	if !c.keptOffComputer() {
+		return
+	}
+	c.Harnesses, c.HarnessStore, c.RunHarness = nil, nil, nil
+	c.Subharnesses, c.Delegates = nil, nil
+	c.SubharnessMemory, c.SubharnessLastRun, c.SubharnessRecordRun = nil, nil, nil
+}
 
 // offComputerBelt is the belt of an [Config.OffComputer] conversation: the app's
 // tool sets, `ask`, the memory hands, the web pair and the accounts pair, each

@@ -179,6 +179,11 @@ func (a *Agent) PlanResume(id string) error {
 		return errAgentClosed
 	}
 	defer a.endJournalWork()
+	// A released hold lets the plan's work go on here, so a conversation kept
+	// off this computer releases none (tools_off_computer.go).
+	if err := a.config.offComputerWork(); err != nil {
+		return err
+	}
 	return a.planSteer(id, func(store *plandb.Store, task *plandb.Task) error {
 		if task.ID == store.RootID() {
 			return errPlanRunNotHeld

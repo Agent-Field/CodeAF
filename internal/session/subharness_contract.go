@@ -195,6 +195,11 @@ func (a *Agent) SubharnessRun(ctx context.Context, name string, input json.RawMe
 // (tools_subharness.go), where a run is raised BY chat rather than chosen by the
 // person, and the row and the room are owed one line saying why.
 func (a *Agent) startSubharnessRun(ctx context.Context, name string, input json.RawMessage, why string) (uint64, string, error) {
+	// Its node works here, so a conversation kept off this computer runs none;
+	// its registry is gone too ([Config.applyOffComputer]), and this says why.
+	if err := a.config.offComputerWork(); err != nil {
+		return 0, "", err
+	}
 	registry := a.config.Subharnesses
 	if registry == nil {
 		return 0, "", errSubharnessUnwired

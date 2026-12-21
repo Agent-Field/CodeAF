@@ -109,6 +109,12 @@ type appActionDoors struct {
 	memory  appMemoryDoor
 	always  appAlwaysDoor
 	far     bool
+	// offComputer is why the conversation starts no task or program on this
+	// computer, nil when it may: it is kept off this computer by either mark,
+	// or whether it is could not be read ([appBackend.workOffComputer]). Both
+	// doors are then shown absent with its words and refused with it before
+	// anything is claimed; memory is not work here and stays.
+	offComputer *appwire.Error
 }
 
 // appActionDoorsOf is the doors of conv, as far as they can be shown.
@@ -123,6 +129,40 @@ func appActionDoorsOf(conv appConversation) appActionDoors {
 	d.memory, _ = conv.(appMemoryDoor)
 	d.always, _ = conv.(appAlwaysDoor)
 	return d
+}
+
+// actionDoors is [appActionDoorsOf] for agent id's conversation as this app
+// keeps it: a conversation kept off this computer, by the mark it was opened
+// with or the one kept for it since, is shown no task or program door.
+func (b *appBackend) actionDoors(a *appAgent, id string, conv appConversation) appActionDoors {
+	d := appActionDoorsOf(conv)
+	d.offComputer = b.workOffComputer(a, id)
+	return d
+}
+
+// workOffComputer is why agent id starts no work on this computer, nil when it
+// may. Its words are the ones the conversation's own doors refuse with
+// ([session.ErrOffComputerWork]), so the advert, session.act and a producer
+// reached some other way all say one thing. A mark that cannot be read is its
+// own refusal, never "not kept off".
+func (b *appBackend) workOffComputer(a *appAgent, id string) *appwire.Error {
+	kept := appwire.Errorf(appwire.CodeBadParams, "%s", session.ErrOffComputerWork)
+	var opened appReach
+	b.locked(func() { opened = a.openedReach })
+	if opened.kept() {
+		return kept
+	}
+	reach, err := b.reach(id)
+	var refusal *appwire.Error
+	switch {
+	case errors.As(err, &refusal):
+		return refusal
+	case err != nil:
+		return appwire.Errorf(appwire.CodeEngine, "%s", err)
+	case reach.kept():
+		return kept
+	}
+	return nil
 }
 
 // programs is the engine's catalogue and whether it is KNOWN. A conversation
@@ -301,29 +341,34 @@ func (b *appBackend) SessionActions(agent string) (appwire.ActionCapabilities, e
 		return appwire.ActionCapabilities{}, appActionReadsBusy()
 	}
 	defer release()
-	_, live, endLive, err := b.borrowLive(agent)
+	a, live, endLive, err := b.borrowLive(agent)
 	if err != nil {
 		return appwire.ActionCapabilities{}, err
 	}
 	defer endLive()
-	return appActionDoorsOf(live.conn.Conv).capabilities(agent), nil
+	return b.actionDoors(a, agent, live.conn.Conv).capabilities(agent), nil
 }
 
 // capabilities is the advert of these doors: always the three, in order, each
 // available or absent with its reason.
 func (d appActionDoors) capabilities(agent string) appwire.ActionCapabilities {
 	task := appwire.ActionCapability{Action: appwire.ActionTaskStart}
-	if d.task != nil {
+	switch {
+	case d.offComputer != nil:
+		task.Why = d.offComputer.Message
+	case d.task != nil:
 		task.Available = true
 		if d.effort != nil {
 			task.Efforts = []string{appwire.EffortBest, appwire.EffortCheap}
 		}
-	} else {
+	default:
 		task.Why = "this conversation has no task door"
 	}
 
 	program := appwire.ActionCapability{Action: appwire.ActionProgramStart}
-	if d.program == nil {
+	if d.offComputer != nil {
+		program.Why = d.offComputer.Message
+	} else if d.program == nil {
 		program.Why = "this conversation has no program door"
 	} else if rows, known := d.programs(); !known {
 		program.Why = appActionNoCatalogue
@@ -482,7 +527,7 @@ func (b *appBackend) SessionAct(ask appwire.ActionAsk) (appwire.ActionReceipt, e
 			return appwire.ActionReceipt{}, err
 		}
 	}
-	run, err := b.actionRun(live.conn.Conv, ask)
+	run, err := b.actionRunWith(b.actionDoors(a, ask.Agent, live.conn.Conv), ask)
 	if err != nil {
 		return appwire.ActionReceipt{}, err
 	}
@@ -581,13 +626,9 @@ func appActionWords(err error) string {
 // appActionRunner is the one producer call an ask maps to.
 type appActionRunner func(ctx context.Context) (*appwire.ActionTask, *appwire.ActionMemory, error)
 
-// actionRun checks that the conversation can do what the ask says, with
-// nothing written and nothing called, and answers the call to make.
-func (b *appBackend) actionRun(conv appConversation, ask appwire.ActionAsk) (appActionRunner, error) {
-	return b.actionRunWith(appActionDoorsOf(conv), ask)
-}
-
-// actionRunWith is [appBackend.actionRun] over doors already shown.
+// actionRunWith checks that the conversation, shown as doors
+// ([appBackend.actionDoors]), can do what the ask says, with nothing written
+// and nothing called, and answers the call to make.
 func (b *appBackend) actionRunWith(doors appActionDoors, ask appwire.ActionAsk) (appActionRunner, error) {
 	agent := ask.Agent
 	taskOf := func(program string, solo bool, id uint64, title, note string) *appwire.ActionTask {
@@ -599,6 +640,9 @@ func (b *appBackend) actionRunWith(doors appActionDoors, ask appwire.ActionAsk) 
 	case appwire.ActionTaskStart:
 		in := ask.Task
 		door, effortDoor := doors.task, doors.effort
+		if doors.offComputer != nil {
+			return nil, doors.offComputer
+		}
 		if door == nil {
 			return nil, appwire.Errorf(appwire.CodeBadParams, "this conversation has no task door")
 		}
@@ -627,6 +671,9 @@ func (b *appBackend) actionRunWith(doors appActionDoors, ask appwire.ActionAsk) 
 	case appwire.ActionProgramStart:
 		in := ask.Program
 		door := doors.program
+		if doors.offComputer != nil {
+			return nil, doors.offComputer
+		}
 		if door == nil {
 			return nil, appwire.Errorf(appwire.CodeBadParams, "this conversation has no program door")
 		}

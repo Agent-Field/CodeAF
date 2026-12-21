@@ -629,6 +629,13 @@ func (a *Agent) startOrJoinTaskRun(ctx context.Context, id uint64, title, brief 
 func (a *Agent) startOrJoinTaskRunVia(ctx context.Context, id uint64, title, brief string, dependsOn []uint64, stand taskStand, question string, via *delegate.Delegate, asked ...string) (TaskMode, bool, error) {
 	a.taskStarting.Add(1)
 	defer a.taskStarting.Add(-1)
+	// THE RUN ROAD'S OWN DOOR FOR A CONVERSATION KEPT OFF THIS COMPUTER
+	// (tools_off_computer.go). Every door into here refuses such a conversation
+	// first; this stands for a road that forgets, before a store is seeded or a
+	// copy cut, because the worker it would start is built fresh, with a shell.
+	if err := a.config.offComputerWork(); err != nil {
+		return "", false, err
+	}
 	epoch, err := a.beltAdmissionEpoch()
 	if err != nil {
 		return "", false, err
@@ -2110,6 +2117,13 @@ func (a *Agent) driveBeltRun(ctx context.Context, engine RunEngine, run *beltRun
 	// recovery takes, so a door that forgot to seat its context cannot leave a
 	// program's launch with no seat to run on.
 	ctx = a.seatedRun(ctx)
+	// AND THE LAST DOOR OF ALL, for a carry-on, a recovery or a road nobody has
+	// written yet: a conversation kept off this computer drives no run here, and
+	// the run is settled as never started (tools_off_computer.go).
+	if err := a.config.offComputerWork(); err != nil {
+		a.settlePendingBeltRun(run, err)
+		return
+	}
 	if run.pending {
 		var ok bool
 		spec, ok = a.startPendingBeltRun(ctx, run)

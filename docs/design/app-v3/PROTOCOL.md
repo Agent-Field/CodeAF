@@ -260,7 +260,21 @@ sets it on its Afi conversations.
 What the mark keeps out: a marked conversation never starts a task, a quick
 task or a hand-over (no route judge, no move of a reply into a task, which
 answers `engine` with the reason), every agent it makes inherits the mark,
-and a member its crew manager starts is created marked. Its system prompt
+and a member its crew manager starts is created marked. No other door starts
+work here for it either, whichever mark it carries: `session.actions` shows
+`task.start` and `program.start` unavailable with the words `this conversation
+is kept off this computer, so it starts no work here: start the work as a task
+in the project that holds its files`, and `session.act` refuses both with
+`bad_params` and those words before anything is claimed (`memory.remember`
+stays). The same words refuse a task started any other way (`/task`, with an
+effort, on a paired computer, over a workspace set), a program, a planner run,
+a saved harness or sub-harness, and a task, run, part or waiting task carried
+on, done again, released, recovered or brought here; `processes.actions` shows
+a command's `rerun` unavailable with `unsupported` and `processes.rerun`
+refuses it. Its saved harnesses, sub-harnesses and programs are taken away
+when it opens, so no offer card is raised for a harness's cues and `/harness`
+finds none. Stopping, holding, dismissing and landing what already ran stay
+open. Its system prompt
 names no folder, shell or state folder, it is told of no attached place, and
 its memory shows only the person's own lines. A file attached to one of its
 messages is sent as words, never as a path: a text file's first 200,000

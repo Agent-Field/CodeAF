@@ -509,8 +509,12 @@ func (a *Agent) AppTaskAction(intent AppTaskIntent) error {
 // the store's own answer for a note or a brief, and empty for every other verb.
 func (a *Agent) appTaskAct(intent AppTaskIntent) (SteerReceipt, error) {
 	id, numeric := strconv.ParseUint(intent.ID, 10, 64)
-	// Starting an already offered proposal answers its pending question.
+	// Starting an already offered proposal answers its pending question, and
+	// a conversation kept off this computer starts nothing (tools_off_computer.go).
 	if numeric == nil && intent.Action == "start" {
+		if err := a.config.offComputerWork(); err != nil {
+			return SteerReceipt{}, err
+		}
 		if handled, err := a.appProposalAction(id, intent); handled {
 			return SteerReceipt{}, err
 		}
@@ -562,7 +566,10 @@ func (a *Agent) appListedTaskAction(id uint64, numeric error, intent AppTaskInte
 }
 
 // checkAppTaskWork keeps answers and controls available on a viewer while
-// refusing actions that would start or revise work.
+// refusing actions that would start or revise work. A conversation kept off
+// this computer is refused the actions that start a task's work here again
+// (tools_off_computer.go); stopping, holding, settling and telling what already
+// runs stay open to it.
 func (a *Agent) checkAppTaskWork(intent AppTaskIntent) error {
 	switch intent.Action {
 	case "cancel", "stop", "hold", "typing", "decline", AppActionDismiss, AppActionRestore:
@@ -571,7 +578,13 @@ func (a *Agent) checkAppTaskWork(intent AppTaskIntent) error {
 			if err := a.CheckWork(); err != nil {
 				return err
 			}
+			return a.config.offComputerWork()
 		}
+	case "resume", "continue", "retry":
+		if err := a.CheckWork(); err != nil {
+			return err
+		}
+		return a.config.offComputerWork()
 	default:
 		if err := a.CheckWork(); err != nil {
 			return err
@@ -865,6 +878,13 @@ func (a *Agent) AppQuickTasks() ([]AppQuickTaskView, error) {
 func (a *Agent) AppQuickTaskAction(intent AppTaskIntent) ([]string, []string, error) {
 	if intent.Action != "cancel" {
 		if err := a.CheckWork(); err != nil {
+			return nil, nil, err
+		}
+	}
+	// A promoted quick task runs as a task here, so a conversation kept off
+	// this computer promotes none (tools_off_computer.go).
+	if intent.Action == "promote" {
+		if err := a.config.offComputerWork(); err != nil {
 			return nil, nil, err
 		}
 	}
