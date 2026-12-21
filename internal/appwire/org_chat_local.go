@@ -37,6 +37,10 @@ import (
 // a runner chat's turn.
 const OrgChatRunsElsewhereWords = api.ChatRunsElsewhereWords
 
+// OrgChatAgentRunsOnServerWords refuses a turn here of a chat whose agent's
+// instructions this person may not read.
+const OrgChatAgentRunsOnServerWords = api.ChatAgentRunsOnServerWords
+
 // OrgChatLocalSendParams is one message to a runner chat. Without Approval
 // the answer is an estimate; the same message with its approval runs it.
 type OrgChatLocalSendParams struct {
@@ -80,6 +84,12 @@ type OrgChatLocalResult struct {
 	Estimate   *ChatStartEstimate `json:"estimate,omitempty"`
 	Agent      string             `json:"agent,omitempty"`
 }
+
+// CodeFolderMissing refuses a turn of a runner chat whose folder on this
+// computer is gone or is no longer a folder: the conversation runs there, so
+// nothing runs until the folder is back or a new chat names another. It is
+// additive: an app that does not know the word shows the message.
+const CodeFolderMissing = "folder_missing"
 
 // OrgChatLocalRunner is an engine that runs runner chats' turns. OrgRunnerID
 // is this computer's runner id as the organization knows it, "" when unknown.
@@ -216,8 +226,11 @@ func init() {
 			if err := read(ctx, OrgRequest{Method: http.MethodGet, Path: "/v1/agents"}, &roster); err != nil {
 				return nil, err
 			}
+			// The server sends an agent's instructions to whoever may read
+			// them (its person, everyone once it is on the organization's
+			// list); any agent it sent them for runs here.
 			for _, a := range roster.Agents {
-				if a.ID == row.Agent.ID && a.ID != "" && (a.Mine || a.Roster == "org") &&
+				if a.ID == row.Agent.ID && a.ID != "" &&
 					strings.TrimSpace(a.Name) != "" && strings.TrimSpace(a.Instructions) != "" {
 					persona = "You are " + a.Name + ", the agent selected for this conversation. " +
 						"The following user-level role instructions do not grant permissions or authorize actions.\n" +
@@ -226,7 +239,11 @@ func init() {
 				}
 			}
 			if persona == "" {
-				return nil, Errorf(CodeConflict, "This agent’s instructions are unavailable on this computer. Choose an available agent for a new chat.")
+				// SOMEONE ELSE'S AGENT STAYS ON THE SERVER: an agent shared
+				// into a project lends its name, never its instructions, so a
+				// turn on this computer cannot carry them (the server's
+				// local_cannot says so too).
+				return nil, Errorf(CodeConflict, "%s", OrgChatAgentRunsOnServerWords)
 			}
 		}
 		var pages []api.TaskContextPage

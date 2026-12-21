@@ -22,6 +22,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -117,31 +118,74 @@ func orgLocalTerms(t appwire.OrgChatLocalTurn, model, runner, credential string)
 	}, "\x00"))))
 }
 
+// orgLocalFolder is the folder a runner chat's turn runs in, and whether it
+// is the home folder. A NEW CHAT NAMES ITS OWN PROJECT FOLDER: never none,
+// never the home folder, a disk's root, the folder home folders are in or one
+// of the system's own top-level folders, and never a file. A chat that runs
+// already keeps its folder (resumed): its home folder is kept and said
+// (home_folder), and a folder that is gone is said as such (folder_missing).
 func orgLocalFolder(path string, resumed bool) (string, bool, error) {
-	if !filepath.IsAbs(path) {
-		return "", false, appwire.Errorf(appwire.CodeConflict, "choose a local project folder before sending")
-	}
-	folder, err := engineWorkspace(path)
-	if err != nil {
-		return "", false, err
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", false, err
+	}
+	path = strings.TrimSpace(path)
+	if resumed && path == "" {
+		// An agent kept before folders were chosen ran in the home folder.
+		path = home
+	}
+	if !filepath.IsAbs(path) {
+		return "", false, appwire.Errorf(appwire.CodeConflict, "choose a local project folder before sending")
+	}
+	folder := filepath.Clean(path)
+	dir, err := os.Stat(folder)
+	switch {
+	case err != nil && resumed && errors.Is(err, fs.ErrNotExist):
+		return "", false, appwire.Errorf(appwire.CodeFolderMissing, "this chat's folder %s is missing: put it back, or start a new chat in another folder", folder)
+	case err != nil && errors.Is(err, fs.ErrNotExist):
+		return "", false, appwire.Errorf(appwire.CodeBadParams, "the folder %s does not exist; choose another", folder)
+	case err != nil:
+		return "", false, appwire.Errorf(appwire.CodeConflict, "this computer cannot open %s: %v", folder, err)
+	case !dir.IsDir() && resumed:
+		return "", false, appwire.Errorf(appwire.CodeFolderMissing, "this chat's folder %s is no longer a folder: put it back, or start a new chat in another folder", folder)
+	case !dir.IsDir():
+		return "", false, appwire.Errorf(appwire.CodeBadParams, "%s is a file; choose a project folder", folder)
 	}
 	root, err := os.Stat(home)
 	if err != nil {
 		return "", false, err
 	}
-	dir, err := os.Stat(folder)
-	if err != nil {
-		return "", false, err
-	}
 	isHome := os.SameFile(root, dir)
-	if isHome && !resumed {
+	switch {
+	case isHome && !resumed:
 		return "", false, appwire.Errorf(appwire.CodeConflict, "choose a project folder other than your home folder")
+	case !isHome && orgLocalTooBroad(folder, dir, home):
+		return "", false, appwire.Errorf(appwire.CodeConflict, "choose a project folder, not %s: it holds far more than one project", folder)
 	}
 	return folder, isHome, nil
+}
+
+// orgLocalSystemFolders are the top-level folders of macOS and Linux that
+// hold the system, other people or other disks, never one project.
+var orgLocalSystemFolders = []string{
+	"/", "/Applications", "/Library", "/System", "/Users", "/Volumes", "/private", "/cores",
+	"/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/media", "/mnt", "/opt", "/proc",
+	"/root", "/run", "/sbin", "/snap", "/srv", "/sys", "/tmp", "/usr", "/var",
+}
+
+// orgLocalTooBroad is whether folder (dir, as read) is a disk's root, the
+// folder home folders are in, or one of orgLocalSystemFolders, by the folder
+// itself rather than its spelling, so a link to one is refused too.
+func orgLocalTooBroad(folder string, dir fs.FileInfo, home string) bool {
+	if filepath.Dir(folder) == folder {
+		return true
+	}
+	for _, broad := range append([]string{filepath.Dir(home)}, orgLocalSystemFolders...) {
+		if info, err := os.Stat(broad); err == nil && os.SameFile(info, dir) {
+			return true
+		}
+	}
+	return false
 }
 
 // RunOrgChatLocal quotes a runner chat's turn, or runs it on its approval.

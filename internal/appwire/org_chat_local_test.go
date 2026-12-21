@@ -3,6 +3,7 @@ package appwire
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -118,15 +119,16 @@ func TestOrgChatLocalSendRunsOnlyInsideTheFence(t *testing.T) {
 	}
 }
 
-// An organization engine that runs runner chats' turns says so.
+// An organization engine that runs runner chats' turns says so, and says
+// that a new chat names its own folder (review of PR 3170: a desk that sent
+// none was refused on every new chat, and nothing said so).
 func TestHelloSaysLocalTurnsRun(t *testing.T) {
 	got := withBigWork3Features(Hello{}, fenced(""))
-	for _, f := range got.Features {
-		if f == FeatureOrgChatLocalTurns {
-			return
+	for _, want := range []string{FeatureOrgChatLocalTurns, FeatureOrgChatLocalWorkspace} {
+		if !slices.Contains(got.Features, want) {
+			t.Fatalf("hello lacks %s", want)
 		}
 	}
-	t.Fatalf("hello lacks %s", FeatureOrgChatLocalTurns)
 }
 
 func TestOrgTaskChatLoadsCurrentContextBeforeRun(t *testing.T) {
@@ -188,5 +190,31 @@ func TestOrgChatLocalUsesTheSelectedAgent(t *testing.T) {
 	e.agents = e.agents[:1]
 	if err := send(); err == nil || e.turn != nil {
 		t.Fatal("a missing agent must not turn into a generic chat")
+	}
+}
+
+// AN AGENT WHOSE INSTRUCTIONS THE SERVER SENDS RUNS HERE, AND ONLY THAT ONE
+// (review of PR 3170): the engine second-guessed who may read an agent's
+// instructions (only its own and the organization's list), and refused one
+// the server had sent in full with words that said nothing. Now the server's
+// disclosure decides; an agent shared into the project, whose instructions
+// stay with its person, is refused in words that say why.
+func TestOrgChatLocalUsesAnyAgentWhoseInstructionsItMayRead(t *testing.T) {
+	e := fenced("")
+	e.agent = &api.AgentRef{ID: "asked", Name: "Reviewer"}
+	e.agents = []api.OrgAgent{{ID: "asked", Name: "Reviewer", Roster: "asked", Owner: "lena", Instructions: "Review the draft."}}
+	send := func() error {
+		raw, _ := json.Marshal(map[string]string{"connection": "c1", "id": "ws_a", "chat": localWireChat, "text": "Hi"})
+		_, err := methods["factory.org_chat_local_send"].call(e, raw)
+		return err
+	}
+	if err := send(); err != nil || e.turn == nil || !strings.Contains(e.turn.Persona, "Review the draft.") {
+		t.Fatalf("an agent whose instructions were sent: %v %+v", err, e.turn)
+	}
+	e.turn = nil
+	e.agent = &api.AgentRef{ID: "shared", Name: "Copywriter"}
+	e.agents = []api.OrgAgent{{ID: "shared", Name: "Copywriter", Owner: "abir"}}
+	if err := send(); err == nil || e.turn != nil || !strings.Contains(err.Error(), "someone else") {
+		t.Fatalf("an agent whose instructions stay on the server: %v %+v", err, e.turn)
 	}
 }

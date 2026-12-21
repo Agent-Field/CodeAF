@@ -211,6 +211,11 @@ const (
 // this sentence.
 const ChatRunsElsewhereWords = "This chat runs on your computer. Open it there to talk to it."
 
+// ChatAgentRunsOnServerWords is a run_on chat's local_cannot when its agent
+// is someone else's and not on the organization's list: that agent lends a
+// project its name, never its instructions, so it runs only on the server.
+const ChatAgentRunsOnServerWords = "This chat’s agent is someone else’s, and its instructions stay on the organization’s server. Start a chat on the server with it, or choose your own agent or one on the organization’s list for a chat on your computer."
+
 // AgentChatsMost is how many chats one person keeps in one workstream.
 const AgentChatsMost = 500
 
