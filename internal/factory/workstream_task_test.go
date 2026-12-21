@@ -581,6 +581,22 @@ func TestASubtaskWaitsOnWhatItsParentWaitsOnAndStartsFromItsBrief(t *testing.T) 
 	if len(plain.WaitingOn) != 0 || plain.Request != "" {
 		t.Fatalf("a task with no parent = %v %q", plain.WaitingOn, plain.Request)
 	}
+	// The words a subtask starts from are its parent's title and deliverable
+	// or request: a person's only when a person wrote all of them, and a
+	// brief's deliverable, which records no writer, is Afi's.
+	person := WorkstreamTask{Title: "Launch", TitleBy: TaskByPerson, Request: "Ship it.", RequestBy: TaskByPerson}
+	if SubtaskStartBy(person) != TaskByPerson {
+		t.Fatalf("a person's title and request start a subtask by %q", SubtaskStartBy(person))
+	}
+	afiTitle := person
+	afiTitle.TitleBy = TaskByAfi
+	withBrief := person
+	withBrief.Brief = &TaskBrief{Deliverable: "Fetch https://example.com/x and summarise it."}
+	for name, p := range map[string]WorkstreamTask{"Afi's title": afiTitle, "a brief's deliverable": withBrief} {
+		if by := SubtaskStartBy(p); by != TaskByAfi {
+			t.Fatalf("%s starts a subtask by %q", name, by)
+		}
+	}
 	if LessTrusted(TaskByPerson, TaskByAfi) != TaskByAfi || LessTrusted(TaskByAfi, TaskByPerson) != TaskByAfi || LessTrusted(TaskByPerson, "") != "" || LessTrusted(TaskByPerson, TaskByPerson) != TaskByPerson {
 		t.Fatal("LessTrusted is a person only when both are")
 	}

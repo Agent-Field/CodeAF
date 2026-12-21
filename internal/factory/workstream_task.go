@@ -807,6 +807,20 @@ func SubtaskStart(p WorkstreamTask) (string, *TaskBrief) {
 	return request, b
 }
 
+// SubtaskStartBy is who wrote the words SubtaskStart lends a subtask of p:
+// the less trusted of whoever wrote p's title, which the request quotes, and
+// whoever wrote what it delivers. A brief records no writer, so its
+// deliverable counts as Afi's; p's request keeps its own writer. A subtask's
+// starting request is never more trusted than that (a person's words are the
+// only ones its run's web_fetch may follow an address in).
+func SubtaskStartBy(p WorkstreamTask) string {
+	what := p.RequestBy
+	if p.Brief != nil && strings.TrimSpace(p.Brief.Deliverable) != "" {
+		what = TaskByAfi
+	}
+	return LessTrusted(p.TitleBy, what)
+}
+
 // LessTrusted is the less trusted of two writers of the same words (a task's
 // TitleBy or RequestBy): a person only when both are. A subtask's starting
 // request is its parent's words, so it keeps its parent's writer whenever
