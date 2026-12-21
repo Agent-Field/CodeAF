@@ -265,3 +265,40 @@ func TestAQuestionSentWithDoneIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// AN ACCEPT IS KEPT ON THE TASK'S OWN QUESTION TOO (review of PR 3170): the
+// owner handed the review to Lena (one of Asks) and asked a question of their
+// own (the task's own Ask). Lena accepted; once the owner answered their
+// question the task ran again instead of being done.
+func TestAnAcceptHandedOnIsKeptOnTheOwnersOwnQuestion(t *testing.T) {
+	ann := TaskActor{Handle: "ann", Edit: true, Answer: true, Govern: true}
+	lena := TaskActor{Handle: "lena", Edit: true, Answer: true}
+	byAnn := TaskEventBy{Kind: TaskByPerson, ID: "ann", Name: "Ann"}
+	task := WorkstreamTask{ID: "tk_a", Title: "Compare", State: TaskNeeds, Rev: 3, DoneBy: TaskDoneBy{Kind: TaskByAfi},
+		Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "ann", Name: "Ann"}}
+	review := ReviewAsk(task, "Notion wins.", nil, nil, "1")
+	task.Ask = &review
+	handed, err := ApplyPatch(task, TaskPatch{AskHand: &TaskAskHand{Ask: review.ID, To: PersonRef{ID: "lena", Name: "Lena"}}}, ann, byAnn, []WorkstreamTask{task}, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatalf("hand: %v", err)
+	}
+	other := TaskAsk{ID: "ask_other", Title: "Which tone?", Options: []TaskAskOption{{ID: "a", Label: "A"}, {ID: "b", Label: "B"}}}
+	asked, err := ApplyPatch(handed.Task, TaskPatch{Ask: &other}, ann, byAnn, []WorkstreamTask{handed.Task}, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatalf("the owner's own question: %v", err)
+	}
+	accepted, err := AnswerTask(asked.Task, review.ID, ReviewAccept, "", lena, TaskEventBy{Kind: TaskByPerson, ID: "lena", Name: "Lena"}, Standin{}, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatalf("Lena's accept: %v", err)
+	}
+	if accepted.Task.State != TaskNeeds || accepted.Task.Ask == nil {
+		t.Fatalf("accepted with the owner's question open: %s, ask %+v", accepted.Task.State, accepted.Task.Ask)
+	}
+	last, err := AnswerTask(accepted.Task, "", "a", "", ann, byAnn, Standin{}, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatalf("the owner's answer: %v", err)
+	}
+	if last.Task.State != TaskDone || last.Task.DoneAt == "" {
+		t.Fatalf("after the last question the accepted task is %s (done at %q)", last.Task.State, last.Task.DoneAt)
+	}
+}

@@ -128,6 +128,14 @@ func answerReview(t WorkstreamTask, option string, who PersonRef, now time.Time)
 	switch option {
 	case ReviewAccept:
 		if open {
+			// Kept on every question still open, the task's own included: a
+			// review handed on (one of Asks) leaves the owner's question in
+			// the task's own Ask, and its answer may be the last.
+			if t.Ask != nil {
+				ask := *t.Ask
+				ask.Then = TaskDone
+				t.Ask = &ask
+			}
 			t.Asks = slices.Clone(t.Asks)
 			for i := range t.Asks {
 				t.Asks[i].Then = TaskDone
