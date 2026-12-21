@@ -277,8 +277,13 @@ to change the row in Settings. See Starting codeaf, “The old name”, for olde
 ## Save an MCP server's address and access
 
 In Connections, a desktop client can save an MCP server by name and address.
-Access is saved for that server as Yes, Ask first or Off. Saving the settings
-does not contact the server or start its tools.
+Saving the settings does not contact the server or start its tools.
+
+Alongside Yes, Ask first and Off, clients can set `access` to `inherit` with
+`plugins.mcp_add` or `plugins.mcp_update`. This keeps the conversation’s
+approval decision for each enabled tool. Allowed calls run without an extra
+prompt, calls that need approval still ask, and refused calls stay blocked.
+Inheriting approvals does not enable disabled tools or change built-in accounts.
 
 ## Connect a custom MCP server on desktop
 
