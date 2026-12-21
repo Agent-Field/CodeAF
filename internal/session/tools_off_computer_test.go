@@ -367,3 +367,26 @@ func TestAnOffComputerConversationsMemoryIsThePersonsLinesWithItsTools(t *testin
 		t.Fatalf("the memory tools are gone: %v", beltNames(agent))
 	}
 }
+
+// AN ID NOBODY HAS IS ANSWERED WITH THE LIST THE CONVERSATION MAY REACH: one
+// kept off this computer is not told of an account that runs as a program
+// here, which [Agent.reachableServices] leaves out of the list it reads too.
+func TestAnOffComputerConversationsUnknownAccountListLeavesOutLocalOnes(t *testing.T) {
+	hub := servedHub(servedList())
+	hub.servedService, hub.servedLocal = true, true
+	agent, _ := newTestAgent(t, &scriptedCompleter{}, func(config *Config) {
+		config.connectHub = hub
+		config.BaseURL = "http://localhost/v1"
+		config.OffComputer = true
+	})
+	said, failed, err := agent.useService(context.Background(), "nobody-has-this", "")
+	if err != nil || !failed {
+		t.Fatalf("an unknown id = %q, failed %v, %v", said, failed, err)
+	}
+	if strings.Contains(said, "notion") {
+		t.Fatalf("the unknown-id answer names the local account:\n%s", said)
+	}
+	if !strings.Contains(said, "google") {
+		t.Fatalf("the unknown-id answer lists nothing it may reach:\n%s", said)
+	}
+}
