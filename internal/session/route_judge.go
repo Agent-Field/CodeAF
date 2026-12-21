@@ -412,8 +412,9 @@ func (a *Agent) readRouteJudge(ctx context.Context, user userMessage, usedTools 
 	}
 	// THE GATES ARE THE START'S GATES, in the order they are cheapest to fail.
 	// Work started in a session nobody is watching is a model call spent on a
-	// surprise nobody will see, and a node has no surface at all.
-	if !a.config.AskConsent || a.config.InTask {
+	// surprise nobody will see, and a node has no surface at all. A
+	// conversation kept off this computer starts none ([Agent.judgeAhead]).
+	if !a.config.AskConsent || a.config.InTask || a.config.mayAppToolsOnly() {
 		return judgeRuling{}
 	}
 	// WHAT THE JUDGE IS SHOWN AS THE ASK, and this is the one gate the goal owner
@@ -673,7 +674,10 @@ type judgeRace struct {
 // NOTHING UNDER HERE HAS AN EFFECT. What comes back is a [judgeRuling], and the
 // turn is what spends it ([Agent.applyRouteJudge]).
 func (a *Agent) judgeAhead(ctx context.Context, user userMessage, usedTools bool, answer string) *judgeRace {
-	if usedTools || !a.config.AskConsent || a.config.InTask || a.config.minimalContext() {
+	// A CONVERSATION KEPT OFF THIS COMPUTER STARTS NO WORK (tools_app_only.go):
+	// a task's worker runs here, and a words-only turn is exactly the one that
+	// would pass every gate after this one.
+	if usedTools || !a.config.AskConsent || a.config.InTask || a.config.minimalContext() || a.config.mayAppToolsOnly() {
 		return nil
 	}
 	return &judgeRace{reading: readBeside(ctx, func(judgeCtx context.Context) judgeRuling {
@@ -927,7 +931,9 @@ func (r *routeRace) end() {
 // one turn's worth of judgement.
 func (a *Agent) routeAhead(ctx context.Context, user userMessage) *routeRace {
 	// A BLINDERS RUN IS NOT ROUTED ANYWHERE (minimal.go): the turn is the work.
-	if a.config.minimalContext() {
+	// Nor is a conversation kept off this computer (tools_app_only.go): the
+	// work it would be routed to runs here.
+	if a.config.minimalContext() || a.config.mayAppToolsOnly() {
 		return nil
 	}
 	// THE TURN COUNTER MOVES HERE, AND HERE ONLY. It counts turns of
@@ -1178,6 +1184,13 @@ func (a *Agent) launchRouteTask(hub *eventHub, verdict routeVerdict, title strin
 // launchRouteTaskTold is [Agent.launchRouteTask], saying the told-after line
 // only when tell is set: a hand-over has already said its own.
 func (a *Agent) launchRouteTaskTold(hub *eventHub, verdict routeVerdict, title string, drawn drawnDivision, ahead *nameAhead, tell bool) (string, uint64) {
+	// THE LAST DOOR FOR A CONVERSATION KEPT OFF THIS COMPUTER (tools_app_only.go).
+	// Every road into here is shut for one further up; this one stands in case
+	// a new road forgets, because the node it would start works on this
+	// computer.
+	if a.config.mayAppToolsOnly() {
+		return "", 0
+	}
 	// THE LAST LINE OF THE FLOOR (spawnfloor.go). Both roads into this function
 	// already return above on a one-command ask; a reserved id for work that
 	// must not start would be the floor leaking a node number into a conversation

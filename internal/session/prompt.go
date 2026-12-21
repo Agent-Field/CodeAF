@@ -300,6 +300,18 @@ func renderSystem(config Config) string { return renderSystemAt(config, time.Now
 // rendered more than once in a long conversation and a caller that can say when
 // is a caller a test can hold still.
 func renderSystemAt(config Config, now time.Time) string {
+	// A CONVERSATION AN APP KEEPS AWAY FROM THIS COMPUTER READS A PAGE THAT
+	// NAMES NO FOLDER, whichever page it reads (tools_app_only.go): the app's
+	// tools alone, or on a model with no tools the chat page without the
+	// working directory, the shell or codeaf's own data folder. It is asked
+	// before every other page, because naming those is what pointed a model at
+	// the disk.
+	if config.mayAppToolsOnly() {
+		if config.promptProfile().chat() {
+			return chatPage(config, now)
+		}
+		return appToolsOnlyPage(config, now)
+	}
 	// THE BASH BELT'S WORKER OPENS ON THE LOOP POLICY. A task on the experiment's
 	// belt is handed a page of its own rather than the composed one: the policy
 	// leads, the belt's doctrine follows (the shell idioms and the plan CLI),
@@ -340,11 +352,6 @@ func renderSystemAt(config Config, now time.Time) string {
 	// A MODEL WITH NO TOOLS READS A PAGE WITHOUT THEM (chatpage.go).
 	if config.promptProfile().chat() {
 		return chatPage(config, now)
-	}
-	// A CONVERSATION AN APP KEEPS AWAY FROM THIS COMPUTER READS A PAGE ABOUT
-	// THE APP'S TOOLS ALONE (tools_app_only.go).
-	if config.mayAppToolsOnly() {
-		return appToolsOnlyPage(config, now)
 	}
 	var out strings.Builder
 	// THE PAGE, WITH ITS TOOL-NAMING FACTS COMPOSED FROM THIS BELT'S OWN

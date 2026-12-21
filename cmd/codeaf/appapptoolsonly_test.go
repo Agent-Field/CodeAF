@@ -78,7 +78,7 @@ func TestAnAgentCreatedAppToolsOnlyOpensOffTheComputerEveryTime(t *testing.T) {
 	}
 	// The mark goes with the agent, as its other marks do.
 	backend.forgetMarks(agent.ID)
-	if backend.appToolsOnly(agent.ID) {
+	if marked, err := backend.appToolsOnly(agent.ID); marked || err != nil {
 		t.Fatal("a forgotten agent's mark was kept")
 	}
 }

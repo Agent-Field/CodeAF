@@ -250,6 +250,7 @@ func withEngineFeatures(hello Hello, engine Engine) Hello {
 	hello = withAgentScopeFeature(hello, engine)
 	hello = withBigRoundFeatures(hello, engine)
 	hello = withAgentWorkstreamFeature(hello, engine)
+	hello = withAppToolsOnlySetFeature(hello, engine)
 	hello = withErrandFeature(hello, engine)
 	hello = withClientToolsFeature(hello, engine)
 	hello = withAsksDrawnFeature(hello, engine)

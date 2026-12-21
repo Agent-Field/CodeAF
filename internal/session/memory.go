@@ -326,6 +326,16 @@ func renderMemory(memories []store.Memory, closing string) string {
 
 // renderMemorySelection renders the admitted set without imposing a second budget on pins.
 func renderMemorySelection(fit []store.Memory, omitted int, closing string) string {
+	return renderMemorySelectionAfter(memoryPreamble, fit, omitted, closing)
+}
+
+// memoryPreambleOffComputer is [memoryPreamble] for a conversation kept off
+// this computer (tools_app_only.go), which has no memory tool to look further
+// with.
+const memoryPreambleOffComputer = "Respect saved conditions: must/only/never bind; preferences are optional. Current user instructions win; current authoritative evidence corrects stale facts. Narrow exceptions don't revoke broader rules."
+
+// renderMemorySelectionAfter is [renderMemorySelection] under preamble.
+func renderMemorySelectionAfter(preamble string, fit []store.Memory, omitted int, closing string) string {
 	var lines strings.Builder
 	shown, group := 0, ""
 	for _, memory := range fit {
@@ -340,7 +350,7 @@ func renderMemorySelection(fit []store.Memory, omitted int, closing string) stri
 		return ""
 	}
 	var out strings.Builder
-	out.WriteString(memoryHeading + ":\n\n" + memoryPreamble + "\n\n")
+	out.WriteString(memoryHeading + ":\n\n" + preamble + "\n\n")
 	out.WriteString(lines.String())
 	if omitted > 0 {
 		out.WriteString("· " + strconv.Itoa(omitted) + " more in memory\n")
@@ -482,6 +492,14 @@ func (a *Agent) refreshMemoryLocked() {
 		return
 	}
 	ctx := store.MemoryContext{Owners: MemoryOwners(a.config.MemoryProjectKey), Project: a.config.MemoryProjectKey, Session: a.sessionID(), Brief: a.cardText, Tasks: memoryInflightTasks(a.cardText)}
+	// A CONVERSATION KEPT OFF THIS COMPUTER READS THE PERSON'S OWN LINES AND NO
+	// OTHER (tools_app_only.go). The lines kept for this machine and for the
+	// folder it was opened in are about this computer and the files on it,
+	// which it cannot reach and must not be pointed at.
+	preamble := memoryPreamble
+	if a.config.mayAppToolsOnly() {
+		ctx.Owners, ctx.Project, preamble = []string{store.OwnerUser}, "", memoryPreambleOffComputer
+	}
 	if a.memory != nil {
 		ctx.Keywords = strings.Fields(a.memory.contextWords)
 	}
@@ -497,7 +515,7 @@ func (a *Agent) refreshMemoryLocked() {
 		return
 	}
 	store.LogMemoryAssembly(block, "conversation")
-	section := renderMemorySelection(block.Memories, block.Omitted, "")
+	section := renderMemorySelectionAfter(preamble, block.Memories, block.Omitted, "")
 	a.memoryText = ""
 	if section != "" {
 		a.memoryText = "\n<memory>\n" + section + "</memory>\n"

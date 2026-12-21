@@ -1019,7 +1019,16 @@ func (b *appBackend) crewStart(t teamstore.Team, manager teamstore.Member, e tea
 	if model == "" {
 		model = pending.Model
 	}
-	agent, err := b.CreateAgent(appwire.CreateAsk{Workspace: where, Model: model, CreatedBy: createdBy})
+	// A MEMBER A MANAGER KEPT OFF THIS COMPUTER STARTS IS KEPT OFF IT TOO
+	// (appapptoolsonly.go): the manager's team verbs reach nothing here
+	// themselves, and a member with the whole belt would be its hands on the
+	// computer. A mark that cannot be read starts nobody.
+	offComputer, err := b.appToolsOnly(appMemberAgent(manager))
+	if err != nil {
+		b.crewNote(manager, "could not start @"+handle+": "+err.Error())
+		return err
+	}
+	agent, err := b.CreateAgent(appwire.CreateAsk{Workspace: where, Model: model, CreatedBy: createdBy, AppToolsOnly: offComputer})
 	if err != nil {
 		b.crewNote(manager, "could not start @"+handle+": "+err.Error())
 		return err

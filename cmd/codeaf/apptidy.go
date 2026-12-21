@@ -450,6 +450,9 @@ func (b *appBackend) dress(view *appwire.Agent) {
 // agent.changed works out in the same step it is said in (appInboxTap.Emit).
 func (b *appBackend) dressState(view *appwire.Agent) {
 	view.Crews = b.crewsOf(view.ID)
+	// Whether it is kept off this computer, as the app's state file says
+	// (appapptoolsonly.go); the desktop's panel says so only of one that is.
+	view.AppToolsOnly = b.appToolsOnlyShown(view.ID)
 	// Its own budget as the app's file keeps it (appbudget.go); the open
 	// conversation's own reading is agents.budget.get's, never a list's.
 	if budget, err := b.budgetRecord(view.ID); err == nil {

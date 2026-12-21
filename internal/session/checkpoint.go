@@ -608,6 +608,10 @@ var errNothingToMove = errors.New("no reply is running to move")
 // errStageStays is [Agent.MoveTurnToTask]'s answer in a factory stage.
 var errStageStays = errors.New("a factory step's reply stays in its step")
 
+// errOffComputerStays is [Agent.MoveTurnToTask]'s answer in a conversation kept
+// off this computer (tools_app_only.go): a task's worker runs on this computer.
+var errOffComputerStays = errors.New("this conversation is kept off this computer, so its reply stays here: a task would run on this computer")
+
 // MoveTurnToTask asks that the running reply move to a task at its next step
 // boundary. It answers at once; the task arrives on the task lane like any
 // other, and a reply that ends first simply ends.
@@ -623,6 +627,9 @@ func (a *Agent) MoveTurnToTask() error {
 	}
 	if a.config.mayStage() {
 		return errStageStays
+	}
+	if a.config.mayAppToolsOnly() {
+		return errOffComputerStays
 	}
 	a.mu.Lock()
 	running := a.hub != nil
@@ -2262,6 +2269,10 @@ const (
 	// checkpointCeilingAppHolds is a reply in the desktop app, which only the
 	// person moves to a task ([Config.HandOverOnAsk]).
 	checkpointCeilingAppHolds = "dropped:the-person-moves-it"
+	// checkpointCeilingOffComputer is a reply in a conversation kept off this
+	// computer ([Config.AppToolsOnly]), which nobody moves to a task: the task's
+	// worker would run here.
+	checkpointCeilingOffComputer = "dropped:kept-off-this-computer"
 )
 
 // THE LAW: ONE ENDING ROW PER ENDING, WRITTEN AT THE SEAM THAT TOOK IT.
@@ -4313,6 +4324,11 @@ func (a *Agent) handOverRunningTurn(ctx context.Context, hub *eventHub, turn *Us
 	// a failed reader may fall back to the original ask, but cancellation must not.
 	if ctx.Err() != nil {
 		return checkpointHandover{decision: checkpointCeilingAbandoned}
+	}
+	// A CONVERSATION KEPT OFF THIS COMPUTER HANDS NOTHING OVER, whoever asks
+	// (tools_app_only.go): the worker that would take it runs here.
+	if a.config.mayAppToolsOnly() {
+		return checkpointHandover{decision: checkpointCeilingOffComputer}
 	}
 	// IN THE DESKTOP APP ONLY THE PERSON MOVES A REPLY ([Config.HandOverOnAsk]):
 	// every other road into this function leaves the turn running.

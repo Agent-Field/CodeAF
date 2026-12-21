@@ -105,6 +105,14 @@ func (a *Agent) newChildAgent(config Config) (*Agent, error) {
 	config.chatScript = false
 	config.googleData = &atomic.Bool{}
 	config.ClientTools = nil
+	// A CHILD OF A CONVERSATION KEPT OFF THIS COMPUTER IS KEPT OFF IT TOO
+	// (tools_app_only.go). The doors that start one are shut for such a
+	// conversation, and this is the floor under all of them: a worker, a
+	// checker or a node it builds carries no engine hand, so none can reach
+	// the computer the conversation was promised it could not.
+	if a.config.mayAppToolsOnly() {
+		config.AppToolsOnly = true
+	}
 	config.System = clientToolsWithoutSections(config.System)
 	if pair, ok := a.ConversationModelPair(); ok && config.ConversationModels == nil {
 		pair.Main = config.Model

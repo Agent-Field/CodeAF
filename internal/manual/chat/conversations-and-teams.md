@@ -637,9 +637,18 @@ them."
 Afi reads a project's files through the app: `work_files` lists them and
 `work_file_read` reads one. A document reads as its text with its comments, a
 text upload reads 40,000 characters at a time, and a link reads as its
-address. A file of your own reaches Afi only when you attach it to a message.
-Work that needs a folder on this computer belongs in an ordinary chat started
-in that folder.
+address. A file of your own reaches Afi only when you attach it to a message:
+Afi is sent the file's words under its own name (up to 200,000 characters, and
+told when the file is longer), a picture as the picture, and for anything else
+a note that it cannot be read here. Your folders and the file's place on disk
+are never sent. Work that needs a folder on this computer belongs in an
+ordinary chat started in that folder.
+
+These conversations also start no task on this computer: Afi does not hand a
+reply over to a task, and moving one into a task is refused with the reason.
+A crew member such a conversation's manager starts is kept off this computer
+too. An Afi conversation from an older version of the app is kept off it the
+next time you use it.
 
 ## Hand a chat to Factory
 

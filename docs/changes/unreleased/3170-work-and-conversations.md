@@ -5,7 +5,10 @@ pr: 3170
 surface: [app, engine, chat, docs]
 invalidates:
   - "Was true: an Afi conversation in the desktop app (the Afi panel on a task or a project, and a task's private chat) opened in the home folder with the whole toolbelt, so asked about a project's document it could run find over the home folder, and macOS then asked the person for Desktop, Documents, Downloads, Google Drive, network volumes and Music. Is true: agents.create takes app_tools_only (hello agents.create.app_tools_only); such an agent, and any private task chat, opens with the app's own tools and none of the engine's at every open, and its system prompt says it cannot reach this computer."
-  - "Was true: a model could find codeaf's own data folder and the working directory named on an Afi conversation's system prompt. Is true: an app-tools-only conversation's prompt names neither."
+  - "Was true: a model could find codeaf's own data folder and the working directory named on an Afi conversation's system prompt. Is true: an app-tools-only conversation's prompt names neither, its chat page included, and it is told of no attached place and shown only the person's own memory lines."
+  - "Was true: an app-tools-only conversation could still reach this computer through its other doors: the route judge or a moved reply started a task worker with the whole belt, a hand-over moved its turn into one, a member its crew manager started had the whole belt, and an Afi conversation made before the mark kept the whole belt. Is true: it starts no task, quick task or hand-over (a move is refused with the reason), every agent it makes and every member its manager starts is marked, and agents.set_app_tools_only (hello agents.set_app_tools_only) marks an older one and opens it again with the app's tools alone."
+  - "Was true: a file attached in an app-tools-only conversation was sent to the model as its absolute path, which it had no tool to read. Is true: it is sent the file's words (a paste's bound, saying when cut) under its plain name, a picture as the picture, and anything else as a note that it cannot be read here."
+  - "Was true: an app-tools-only mark that could not be read opened the agent as an ordinary one. Is true: the open is refused, and agent rows say app_tools_only only of an agent whose mark was read."
   - "Was true: handing a task to someone made them its owner, and whoever looked after the workstream lost its order, due date and milestone. Is true: a task's doer can be a person without changing its owner, and whoever looks after the workstream keeps those and may mark it done for someone with a required reason (feature org_task_stewards)."
   - "Was true: only a task's owner or an organization operator who governed its workstream could give it a new owner. Is true: its owner or whoever looks after the workstream (its steward, whoever may change its people and rules, or such an operator) can."
   - "Was true: in a shared project Afi's done finished a task at once. Is true: it waits for the owner's Accept, Send back or Take it over (feature org_task_review), except a standing order's runs, which are never reviewed; while the review is open a done, a new doer, clearing the review and another question in its place are all refused, and a done that carries a question is refused everywhere."
@@ -35,7 +38,11 @@ folder tool, no web fetch and nothing that runs here, and nothing armed later
 adds one: an account connected from the app, a folder's verbs and a loaded group
 stay off, and only a crew manager's team verbs arrive. It reads a project's
 files through the app's tools, and a person's own file reaches it only as an
-attachment. An organization chat refuses the word, because it never had this
-computer. A regression test now holds that the person's Stop ends a turn whose
+attachment, sent as the file's words and never as its path. It starts no task
+or hand-over, everything it makes and every member its crew manager starts is
+marked too, and a conversation made before the mark is marked with
+agents.set_app_tools_only, which the desktop asks for before reusing one. A mark
+that cannot be read opens nothing. An organization chat refuses the word,
+because it never had this computer. A regression test now holds that the person's Stop ends a turn whose
 command ignores polite signals and is frozen behind something outside it, at
 once, and leaves nothing of that command's process group running.

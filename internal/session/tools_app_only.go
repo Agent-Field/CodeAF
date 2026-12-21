@@ -76,6 +76,14 @@ file of the person's own reaches you only when they attach it to a message:
 its words are then in that message. When a request needs this computer, say in
 one sentence that you cannot reach it here and what the person can do instead.`
 
+// appToolsOnlyChatReach is what such a conversation is told about its reach
+// on a model with no tools, where it has not even the app's tools.
+const appToolsOnlyChatReach = `# What you can reach
+You have no access to this computer: no files, no folders and no programs.
+Never ask the person to give you its folders. A file of the person's own
+reaches you only when they attach it to a message: its words are then in that
+message.`
+
 // appToolsOnlyPage is the whole system prompt of an [Config.AppToolsOnly]
 // conversation: the app conversation's opening ([appOpening]), what it can
 // reach, the working page's section on codeaf's own messages, the time, and
