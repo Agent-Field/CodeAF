@@ -167,22 +167,74 @@ func orgLocalFolder(path string, resumed bool) (string, bool, error) {
 }
 
 // orgLocalSystemFolders are the top-level folders of macOS and Linux that
-// hold the system, other people or other disks, never one project.
+// hold the system, other people or other disks, never one project. macOS's
+// volume folders are named too: its data volume shares the system volume's
+// device number, so the mount test cannot see it.
 var orgLocalSystemFolders = []string{
 	"/", "/Applications", "/Library", "/System", "/Users", "/Volumes", "/private", "/cores",
+	"/System/Volumes", "/System/Volumes/Data",
 	"/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/media", "/mnt", "/opt", "/proc",
 	"/root", "/run", "/sbin", "/snap", "/srv", "/sys", "/tmp", "/usr", "/var",
 }
 
-// orgLocalTooBroad is whether folder (dir, as read) is a disk's root, the
-// folder home folders are in, or one of orgLocalSystemFolders, by the folder
-// itself rather than its spelling, so a link to one is refused too.
+// orgLocalTooBroad is whether folder (dir, as read) is a disk's root, a disk
+// mounted on another folder, the folder home folders are in, a folder that
+// holds the home folder, or one of orgLocalSystemFolders, by the folder itself
+// rather than its spelling, so a link to one is refused too.
 func orgLocalTooBroad(folder string, dir fs.FileInfo, home string) bool {
 	if filepath.Dir(folder) == folder {
 		return true
 	}
 	for _, broad := range append([]string{filepath.Dir(home)}, orgLocalSystemFolders...) {
 		if info, err := os.Stat(broad); err == nil && os.SameFile(info, dir) {
+			return true
+		}
+	}
+	return orgLocalMountPoint(folder, dir) || orgLocalHoldsHome(folder, dir, home)
+}
+
+// orgLocalMountPoint is whether folder (dir, as read) is where a disk is
+// mounted (/Volumes/<disk>, /mnt/<disk>, /media/<you>/<disk>): its device is
+// not its parent's. A link is read where it leads.
+func orgLocalMountPoint(folder string, dir fs.FileInfo) bool {
+	real, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		return false
+	}
+	parent := filepath.Dir(real)
+	if parent == real {
+		return true
+	}
+	above, err := os.Stat(parent)
+	if err != nil {
+		return false
+	}
+	device, _, _, known := appFileIdentity(dir)
+	parentDevice, _, _, parentKnown := appFileIdentity(above)
+	return known && parentKnown && device != parentDevice
+}
+
+// orgLocalHoldsHome is whether folder (dir, as read) holds the home folder:
+// it is one of the home folder's own parents, or the home folder is in it
+// under another name, as macOS's data volume (/System/Volumes/Data) holds
+// /Users/<you>.
+func orgLocalHoldsHome(folder string, dir fs.FileInfo, home string) bool {
+	self, err := os.Stat(home)
+	if err != nil {
+		return false
+	}
+	for above := filepath.Dir(home); ; above = filepath.Dir(above) {
+		if info, err := os.Stat(above); err == nil && os.SameFile(info, dir) {
+			return true
+		}
+		if filepath.Dir(above) == above {
+			break
+		}
+	}
+	parts := strings.Split(strings.Trim(filepath.ToSlash(filepath.Clean(home)), "/"), "/")
+	for i := range parts {
+		inside := filepath.Join(append([]string{folder}, parts[i:]...)...)
+		if info, err := os.Lstat(inside); err == nil && os.SameFile(info, self) {
 			return true
 		}
 	}
