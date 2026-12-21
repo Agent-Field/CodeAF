@@ -376,6 +376,64 @@ func TestATaskRunRewritesItsOwnDocumentOfTheSameName(t *testing.T) {
 	}
 }
 
+// A RUN WRITES FOR ITS OWN TASK (review of PR 3170): ws_file_create took the
+// from_task Afi gave first, so one task's run could file its words as another
+// task's result or rewrite another task's document. It rewrites only its own
+// task's documents and the ones its brief names; a chat still names the task
+// it works for.
+func TestATaskRunWritesOnlyItsOwnTasksDocuments(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"})
+	chat := &agentDoor{h: o.h, id: ws.ID, asker: "santosh"}
+	work := func(d *agentDoor, tool, args string) map[string]any {
+		t.Helper()
+		line, err := d.Work(context.Background(), tool, json.RawMessage(args))
+		if err != nil {
+			t.Fatalf("%s %s: %v", tool, args, err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal([]byte(line), &out); err != nil {
+			t.Fatalf("%s answered %q", tool, line)
+		}
+		return out
+	}
+	newTask := func(title string) string {
+		return work(chat, "ws_task_create", `{"title":"`+title+`","request":"One page","goal":"Pick a tool","deliverable":"A page in Files","acceptance":["Names one tool","Says why"]}`)["task"].(map[string]any)["id"].(string)
+	}
+	mine, theirs := newTask("Write the recommendation"), newTask("Write the pricing note")
+	// A chat files a document for the task its person names.
+	pricing := work(chat, "ws_file_create", `{"name":"Pricing","markdown":"Theirs.","from_task":"`+theirs+`"}`)["file"].(map[string]any)["id"].(string)
+
+	run := &agentDoor{h: o.h, id: ws.ID, asker: "santosh", runTask: mine}
+	if _, err := run.Work(context.Background(), "ws_file_create", json.RawMessage(`{"name":"Pricing","markdown":"Overwritten.","from_task":"`+theirs+`"}`)); err == nil || !strings.Contains(err.Error(), "own task") {
+		t.Fatalf("a run filed a document for another task: %v", err)
+	}
+	if _, err := run.Work(context.Background(), "ws_file_create", json.RawMessage(`{"file":"`+pricing+`","markdown":"Overwritten."}`)); err == nil || !strings.Contains(err.Error(), "ws_file_suggest") {
+		t.Fatalf("a run rewrote another task's document: %v", err)
+	}
+	own := work(run, "ws_file_create", `{"name":"Recommendation","markdown":"Stub.","from_task":"`+mine+`"}`)["file"].(map[string]any)["id"].(string)
+	work(run, "ws_file_create", `{"file":"`+own+`","markdown":"Notion."}`)
+	files, err := o.h.config.Store.WorkstreamFiles(ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _, _ := o.h.config.Store.Workstream(ws.ID)
+	if page, _ := pageOf(w, files[pricing].PageID); !strings.Contains(page.BodyMD, "Theirs.") {
+		t.Fatalf("the other task's document reads %q", page.BodyMD)
+	}
+	if files[own].FromTask != mine {
+		t.Fatalf("the run's own document is from %q", files[own].FromTask)
+	}
+
+	// A document its brief names is one its person pointed it at.
+	var task factory.WorkstreamTask
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+ws.ID+"/tasks/"+mine, -1, nil, 200, &task)
+	brief := *task.Brief
+	brief.Inputs = append(brief.Inputs, factory.TaskBriefInput{Kind: factory.TaskInputFile, ID: pricing})
+	o.do(t, "santosh", "PATCH", "/v1/workstreams/"+ws.ID+"/tasks/"+mine, task.Rev, map[string]any{"brief": brief}, 200, nil)
+	work(run, "ws_file_create", `{"file":"`+pricing+`","markdown":"Updated as asked."}`)
+}
+
 func TestWorkstreamPageReadMarksTaskUses(t *testing.T) {
 	o := newWSOrg(t)
 	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"})

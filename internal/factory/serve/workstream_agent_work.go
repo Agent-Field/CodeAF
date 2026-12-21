@@ -1302,17 +1302,28 @@ func (d *agentDoor) wsFileCreate(ctx context.Context, args json.RawMessage) (any
 		return nil, err
 	}
 	if id := strings.TrimSpace(a.File); id != "" {
+		if err := d.runMayRewrite(ctx, id); err != nil {
+			return nil, err
+		}
 		return d.rewriteDocument(ctx, id, a.Markdown)
 	}
 	name, err := agentWords(a.Name, "name", 200)
 	if err != nil {
 		return nil, err
 	}
-	// What a task's run makes is made by that task, unless the agent named
-	// another.
-	fromTask := firstNonEmpty(strings.TrimSpace(a.FromTask), d.runTask)
-	if a.Kind == factory.FileFolder {
-		fromTask = strings.TrimSpace(a.FromTask)
+	// What a task's run makes is made by that task. A RUN WRITES FOR ITS OWN
+	// TASK (review of PR 3170): it took the from_task it was given first, so
+	// a run could file its words as another task's result, or rewrite another
+	// task's document by giving its name. A chat that is not a task's run
+	// names the task it works for, as its person asks.
+	fromTask := strings.TrimSpace(a.FromTask)
+	if d.runTask != "" {
+		if fromTask != "" && fromTask != d.runTask {
+			return nil, fmt.Errorf("this run makes files for its own task %s only: leave from_task out", d.runTask)
+		}
+		if a.Kind != factory.FileFolder {
+			fromTask = d.runTask
+		}
 	}
 	body := api.FileNew{Kind: firstNonEmpty(a.Kind, factory.FileDocument), Name: name, Folder: a.Folder, FromTask: fromTask, FromChat: d.chat,
 		MadeBy: &factory.FileMaker{Kind: factory.MakerAfi, Name: "Afi"}}
@@ -1381,6 +1392,33 @@ func (d *agentDoor) taskDocumentNamed(ctx context.Context, task, name string) (f
 		}
 	}
 	return out, found, nil
+}
+
+// runMayRewrite is whether this door may rewrite document id by its file:
+// any a chat may; a task's run only its own task's, or one the task's brief
+// names as an input (the person pointed the run at it). Another task's
+// document is that task's result, changed by suggestion.
+func (d *agentDoor) runMayRewrite(ctx context.Context, id string) error {
+	if d.runTask == "" {
+		return nil
+	}
+	f, _, err := d.fileOf(ctx, id, false)
+	if err != nil {
+		return err
+	}
+	if f.FromTask == d.runTask {
+		return nil
+	}
+	t, err := d.task(ctx, d.runTask)
+	if err != nil {
+		return err
+	}
+	if t.Brief != nil && slices.ContainsFunc(t.Brief.Inputs, func(in factory.TaskBriefInput) bool {
+		return in.Kind == factory.TaskInputFile && in.ID == f.ID
+	}) {
+		return nil
+	}
+	return fmt.Errorf("this run rewrites only the documents its own task %s made and the ones its brief names: change %q with ws_file_suggest", d.runTask, f.Name)
 }
 
 // rewriteDocument rewrites a document the agent made that no person has
