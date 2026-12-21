@@ -264,6 +264,12 @@ type Agent struct {
 	// CreatedBy is who started it: "person", or the id of the agent or app
 	// that did. Absent for an agent made before this was kept.
 	CreatedBy string `json:"created_by,omitempty"`
+	// AppToolsOnly says the engine keeps it off this computer at every open
+	// (agents.create's app_tools_only, agents.set_app_tools_only, or a
+	// private task chat): its tools are the app's own and none of the
+	// engine's. Absent is an ordinary agent, or one whose mark could not be
+	// read just now.
+	AppToolsOnly bool `json:"app_tools_only,omitempty"`
 }
 
 // AgentApproval is the gate a conversation stands at. Posture is the resolved

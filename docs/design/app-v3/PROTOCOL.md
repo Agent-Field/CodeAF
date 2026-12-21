@@ -226,6 +226,7 @@ history when the originating conversation is archived. The write
 | `agents.set_effort` | `{effort, id}` | `agentResult` |
 | `agents.set_model` | `{automatic, id, model}` | `agentResult` |
 | `agents.set_models` | `{fallback, id, main}` | `agentResult` |
+| `agents.set_app_tools_only` | `{agent_id}` | `AppToolsOnlySet` |
 | `agents.set_scope` | `{id, scope}` | `AgentScope` |
 | `agents.set_workstream` | `{id, workstream}` | `AgentWorkstream` |
 | `agents.since` | `{after, id}` | `Since` |
@@ -254,6 +255,33 @@ system prompt says so without naming a folder. The engine keeps the mark by
 agent id. A private task chat (titled `Afi: private task chat`, or kept as one)
 opens this way without the mark. The field is refused with `org`. The desktop
 sets it on its Afi conversations.
+
+What the mark keeps out: a marked conversation never starts a task, a quick
+task or a hand-over (no route judge, no move of a reply into a task, which
+answers `engine` with the reason), every agent it makes inherits the mark,
+and a member its crew manager starts is created marked. Its system prompt
+names no folder, shell or state folder, it is told of no attached place, and
+its memory shows only the person's own lines. A file attached to one of its
+messages is sent as words, never as a path: a text file's first 200,000
+characters (one paste's bound, within the message's 400,000), with a line
+saying when it was cut, under its plain file name; a picture rides as the
+picture it is; anything else (not text, a folder, gone) is a short note that it
+cannot be read here. When the engine cannot read the mark it opens nothing and
+answers `engine`, rather than open the agent with its whole belt.
+
+Hello `agents.set_app_tools_only` serves `agents.set_app_tools_only
+{agent_id}`, which marks an agent made before the word existed, so the desktop
+can keep an older Afi conversation off this computer before it reuses it. It
+answers `{agent_id, app_tools_only: true}`; marking a marked agent again gives
+the same answer and changes nothing. It keeps the mark first, so every later
+open is off the computer; a conversation held open with its whole belt is then
+closed and opened again with the app's tools alone. One answering right now
+answers `busy` with the mark kept: ask again when its reply ends. It is
+refused with `bad_params` for an organization's chat (as `agents.create`
+refuses `app_tools_only` with `org`) and for a chat another computer holds,
+and `not_found` for an unknown id. Agent rows and opens (`Agent`) carry
+`app_tools_only: true` for a marked agent; it is omitted for an ordinary agent
+and when the mark could not be read.
 
 The `agents.hosted` feature enables `agents.hosted_list` and the optional
 `org` connection ID on `agents.create`. The hosted list returns the caller's

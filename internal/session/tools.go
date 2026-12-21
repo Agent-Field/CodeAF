@@ -152,6 +152,19 @@ func (a *Agent) composeBelt() []bare.Tool {
 		a.clearShelf()
 		return nil
 	}
+	// A CONVERSATION AN APP KEEPS AWAY FROM THIS COMPUTER CARRIES THE APP'S
+	// TOOLS AND NO OTHER (tools_app_only.go): no shell, no file hand, no
+	// work that runs here. It is asked before every other shape, because a
+	// child of one carries the mark too (agent.go's newChildAgent), and a
+	// worker's own belts below (the bash belt first) would hand it a shell.
+	// On a model with no tools it carries nothing at all, as every page does.
+	if a.config.mayAppToolsOnly() {
+		if a.config.promptProfile().chat() {
+			a.clearShelf()
+			return nil
+		}
+		return a.appToolsOnlyBelt()
+	}
 	// THE EXPERIMENT'S SECOND BELT, AND THE ONE DELEGATION THIS FUNCTION MAKES.
 	// A task worker built with CODEAF_TASK_BELT=bash reads a belt of one shell
 	// and the hands that cannot be a shell command, under a strict one-action
@@ -211,12 +224,6 @@ func (a *Agent) composeBelt() []bare.Tool {
 	if a.config.promptProfile().chat() {
 		a.clearShelf()
 		return nil
-	}
-	// A CONVERSATION AN APP KEEPS AWAY FROM THIS COMPUTER CARRIES THE APP'S
-	// TOOLS AND NO OTHER (tools_app_only.go): no shell, no file hand, no
-	// work that runs here.
-	if a.config.mayAppToolsOnly() {
-		return a.appToolsOnlyBelt()
 	}
 	tools := bare.AllToolsCapped(a.config.Workspace, a.resultCaps())
 	if tool, ok := hostedCanvasToolFor(a.config.HostedCanvases, a.config.Workspace); ok && !a.config.InTask {
