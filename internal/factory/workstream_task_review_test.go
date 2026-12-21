@@ -305,3 +305,43 @@ func TestAnAcceptHandedOnIsKeptOnTheOwnersOwnQuestion(t *testing.T) {
 		t.Fatalf("after the last question the accepted task is %s (done at %q)", last.Task.State, last.Task.DoneAt)
 	}
 }
+
+// ONLY THE OWNER MARKS REVIEWED AFI WORK DONE (review round 3 of PR 3170):
+// where the project reviews Afi's work, an editor who is not the owner marked
+// the owner's Afi task done from running, up next, stopped or failed, with no
+// review, and from waiting on the owner's answer, clearing it unanswered. Each
+// is refused; the owner's own done still stands, and where the project does
+// not review (Reviewed false) anyone who edits still may.
+func TestOnlyTheOwnerMarksReviewedAfiWorkDone(t *testing.T) {
+	bob := TaskActor{Handle: "bob", Edit: true, Answer: true, Govern: true}
+	byBob := TaskEventBy{Kind: TaskByPerson, ID: "bob", Name: "Bob"}
+	ann := TaskActor{Handle: "ann", Edit: true, Answer: true}
+	byAnn := TaskEventBy{Kind: TaskByPerson, ID: "ann", Name: "Ann"}
+	done := TaskDone
+	afiTask := func(state string) WorkstreamTask {
+		task := WorkstreamTask{ID: "tk_a", Title: "Compare", State: state, Rev: 3, DoneBy: TaskDoneBy{Kind: TaskByAfi},
+			Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "ann", Name: "Ann"}}
+		if state == TaskNeeds {
+			task.Ask = &TaskAsk{ID: "ask_x", Title: "Which?", Options: []TaskAskOption{{ID: "a", Label: "A"}}}
+		}
+		return task
+	}
+	for _, st := range []string{TaskRunning, TaskUpNext, TaskStopped, TaskFailed, TaskNeeds} {
+		task := afiTask(st)
+		_, err := ApplyPatch(task, TaskPatch{State: &done, Reviewed: true}, bob, byBob, []WorkstreamTask{task}, taskIDs(), taskNow)
+		if err == nil || err.Error() != ErrReviewedDone {
+			t.Fatalf("from %s Bob marked Ann's reviewed Afi task done: %v", st, err)
+		}
+		if _, refused := err.(TaskRefused); !refused {
+			t.Fatalf("from %s the refusal is not a 403: %T", st, err)
+		}
+		own, err := ApplyPatch(task, TaskPatch{State: &done, Reviewed: true}, ann, byAnn, []WorkstreamTask{task}, taskIDs(), taskNow)
+		if err != nil || own.Task.State != TaskDone {
+			t.Fatalf("from %s the owner's own done: %v, %s", st, err, own.Task.State)
+		}
+		free, err := ApplyPatch(task, TaskPatch{State: &done}, bob, byBob, []WorkstreamTask{task}, taskIDs(), taskNow)
+		if err != nil || free.Task.State != TaskDone {
+			t.Fatalf("from %s in a project that does not review, Bob's done: %v, %s", st, err, free.Task.State)
+		}
+	}
+}

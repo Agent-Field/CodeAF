@@ -704,6 +704,13 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	// Whether this project reviews Afi's work is the server's to say
+	// (factory.ReviewsAgentWork): where it does, only the task's owner marks
+	// Afi's work done (factory.ErrReviewedDone).
+	people := 0
+	if p.State != nil && *p.State == factory.TaskDone {
+		people = len(h.wsPeopleNames(ws))
+	}
 	err = h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
 		all, err := readTasksIn(tw, ws, jobs)
 		if err != nil {
@@ -716,6 +723,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if t.Rev != rev {
 			return store.ErrTaskStale
 		}
+		p.Reviewed = p.State != nil && *p.State == factory.TaskDone && factory.ReviewsAgentWork(t, ws.RulesOrDefault(), people)
 		// Check the stored questions, including any hidden from this agent.
 		if byAgent && factory.BypassesPendingDecision(t, p) {
 			return factory.TaskRefused("wait for the pending decision before changing this task's state or replacing its question")

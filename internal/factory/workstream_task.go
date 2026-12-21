@@ -1568,6 +1568,10 @@ type TaskPatch struct {
 	// owner (W02). Archiving keeps the task, its thread and results; it only
 	// stamps ArchivedAt, and restoring clears it.
 	Archived *bool `json:"archived,omitempty"`
+	// Reviewed is the server's word, never a client's: whether the project
+	// reviews this task's Afi work (ReviewsAgentWork). There only the task's
+	// owner marks it done (ErrReviewedDone).
+	Reviewed bool `json:"-"`
 }
 
 // TaskArchivable is whether t may be archived: it has finished, one way or
@@ -2099,11 +2103,20 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		// stayed open on a task no longer waiting on it, where no answer
 		// reaches it (AnswerTask answers only a task that waits). Won't do
 		// closes it, its review with it.
+		//
+		// NOR DOES ANYONE BUT ITS OWNER MARK REVIEWED WORK DONE BEFORE IT IS
+		// IN REVIEW (review round 3 of PR 3170): anyone who edits marked the
+		// owner's Afi task done from running, up next, stopped, failed or
+		// waiting on the owner's answer, with no review and the question
+		// cleared unanswered. The agent's own door already turns its done into
+		// the review; the owner's own done stays theirs.
 		switch {
 		case *p.State == TaskDone && InReview(before):
 			return TaskChange{}, TaskRefused(ErrInReview)
 		case *p.State != TaskWontDo && InReview(before):
 			return TaskChange{}, TaskRefused(ErrInReviewState)
+		case *p.State == TaskDone && p.Reviewed && before.DoneBy.Kind == TaskByAfi && !a.owns(before):
+			return TaskChange{}, TaskRefused(ErrReviewedDone)
 		}
 		t.State = *p.State
 		if closedFor {

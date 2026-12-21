@@ -66,6 +66,11 @@ const ErrAskOrDone = "ask or say done, not both: send the question on its own, a
 // owner's Accept.
 const ErrInReviewDoer = "this work waits for its owner's review: Accept, Send back or Take it over first, then change who does it"
 
+// ErrReviewedDone refuses a done on Afi's work, from anyone but the task's
+// owner, where the project reviews Afi's work: only the owner's Accept, or
+// their own done, makes it done.
+const ErrReviewedDone = "Afi's work on this task goes to its owner for review, so only they mark it done"
+
 // InReview is whether t's finished work waits for its owner's Accept.
 func InReview(t WorkstreamTask) bool { return slices.ContainsFunc(OpenAsks(t), IsReviewAsk) }
 
