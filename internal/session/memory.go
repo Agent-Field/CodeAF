@@ -492,14 +492,7 @@ func (a *Agent) refreshMemoryLocked() {
 		return
 	}
 	ctx := store.MemoryContext{Owners: MemoryOwners(a.config.MemoryProjectKey), Project: a.config.MemoryProjectKey, Session: a.sessionID(), Brief: a.cardText, Tasks: memoryInflightTasks(a.cardText)}
-	// A CONVERSATION KEPT OFF THIS COMPUTER READS THE PERSON'S OWN LINES AND NO
-	// OTHER (tools_app_only.go). The lines kept for this machine and for the
-	// folder it was opened in are about this computer and the files on it,
-	// which it cannot reach and must not be pointed at.
-	preamble := memoryPreamble
-	if a.config.mayAppToolsOnly() {
-		ctx.Owners, ctx.Project, preamble = []string{store.OwnerUser}, "", memoryPreambleOffComputer
-	}
+	preamble := a.offComputerMemory(&ctx)
 	if a.memory != nil {
 		ctx.Keywords = strings.Fields(a.memory.contextWords)
 	}
@@ -542,6 +535,25 @@ func (a *Agent) refreshMemoryLocked() {
 		}
 		a.memory.mu.Unlock()
 	}
+}
+
+// offComputerMemory narrows what a conversation reads from memory to what
+// its reach allows and returns the preamble the lines go under.
+//
+// A CONVERSATION KEPT OFF THIS COMPUTER READS THE PERSON'S OWN LINES AND NO
+// OTHER (tools_app_only.go). The lines kept for this machine and for the
+// folder it was opened in are about this computer and the files on it,
+// which it cannot reach and must not be pointed at.
+// One kept off it with its memory hands (tools_off_computer.go) reads the
+// same lines under the ordinary preamble, which names the tools it has.
+func (a *Agent) offComputerMemory(ctx *store.MemoryContext) string {
+	if a.config.keptOffComputer() {
+		ctx.Owners, ctx.Project = []string{store.OwnerUser}, ""
+	}
+	if a.config.mayAppToolsOnly() {
+		return memoryPreambleOffComputer
+	}
+	return memoryPreamble
 }
 
 // memoryUpgradeMarker is the file that says this machine has had its first

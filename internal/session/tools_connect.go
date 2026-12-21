@@ -117,7 +117,9 @@ func (a *Agent) servicesTool() bare.Tool {
 					return rejectToolArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 				}
 			}
-			return renderServices(a.connect.Services(), parsed.Filter, a.connectedFor), false, nil
+			// One kept off this computer is not told of an account that runs
+			// as a program on it (tools_off_computer.go).
+			return renderServices(a.reachableServices(), parsed.Filter, a.connectedFor), false, nil
 		},
 	}
 }

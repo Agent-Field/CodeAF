@@ -414,7 +414,7 @@ func (a *Agent) readRouteJudge(ctx context.Context, user userMessage, usedTools 
 	// Work started in a session nobody is watching is a model call spent on a
 	// surprise nobody will see, and a node has no surface at all. A
 	// conversation kept off this computer starts none ([Agent.judgeAhead]).
-	if !a.config.AskConsent || a.config.InTask || a.config.mayAppToolsOnly() {
+	if !a.config.AskConsent || a.config.InTask || a.config.keptOffComputer() {
 		return judgeRuling{}
 	}
 	// WHAT THE JUDGE IS SHOWN AS THE ASK, and this is the one gate the goal owner
@@ -677,7 +677,7 @@ func (a *Agent) judgeAhead(ctx context.Context, user userMessage, usedTools bool
 	// A CONVERSATION KEPT OFF THIS COMPUTER STARTS NO WORK (tools_app_only.go):
 	// a task's worker runs here, and a words-only turn is exactly the one that
 	// would pass every gate after this one.
-	if usedTools || !a.config.AskConsent || a.config.InTask || a.config.minimalContext() || a.config.mayAppToolsOnly() {
+	if usedTools || !a.config.AskConsent || a.config.InTask || a.config.minimalContext() || a.config.keptOffComputer() {
 		return nil
 	}
 	return &judgeRace{reading: readBeside(ctx, func(judgeCtx context.Context) judgeRuling {
@@ -931,9 +931,9 @@ func (r *routeRace) end() {
 // one turn's worth of judgement.
 func (a *Agent) routeAhead(ctx context.Context, user userMessage) *routeRace {
 	// A BLINDERS RUN IS NOT ROUTED ANYWHERE (minimal.go): the turn is the work.
-	// Nor is a conversation kept off this computer (tools_app_only.go): the
-	// work it would be routed to runs here.
-	if a.config.minimalContext() || a.config.mayAppToolsOnly() {
+	// Nor is a conversation kept off this computer (tools_app_only.go,
+	// tools_off_computer.go): the work it would be routed to runs here.
+	if a.config.minimalContext() || a.config.keptOffComputer() {
 		return nil
 	}
 	// THE TURN COUNTER MOVES HERE, AND HERE ONLY. It counts turns of
@@ -1188,7 +1188,7 @@ func (a *Agent) launchRouteTaskTold(hub *eventHub, verdict routeVerdict, title s
 	// Every road into here is shut for one further up; this one stands in case
 	// a new road forgets, because the node it would start works on this
 	// computer.
-	if a.config.mayAppToolsOnly() {
+	if a.config.keptOffComputer() {
 		return "", 0
 	}
 	// THE LAST LINE OF THE FLOOR (spawnfloor.go). Both roads into this function

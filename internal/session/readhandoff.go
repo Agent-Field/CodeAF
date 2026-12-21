@@ -53,7 +53,7 @@ import (
 // quick task on another model left the stage waiting on a worker that answered
 // `done` to a question nobody had asked it (2026-10-18). Nor a conversation
 // kept off this computer (tools_app_only.go): the quick task would read here.
-func (c Config) maySweepReads() bool { return !c.InTask && !c.mayStage() && !c.mayAppToolsOnly() }
+func (c Config) maySweepReads() bool { return !c.InTask && !c.mayStage() && !c.keptOffComputer() }
 
 // readSweepTargets is the number of distinct read-only targets at which a turn
 // stops being a reader and starts being a sweeper. Three, because two files is

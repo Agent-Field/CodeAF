@@ -2681,6 +2681,17 @@ type Config struct {
 	// conversations are opened this way (hello agents.create.app_tools_only).
 	AppToolsOnly bool
 
+	// OffComputer is a conversation an app keeps away from this computer that
+	// still reaches past it (tools_off_computer.go): its belt is the app's own
+	// tools, the person's connected accounts, the web, memory and the team
+	// verbs a crew manager is given, and never a shell, a file or folder hand,
+	// or anything that runs a program here. Every door that would start work
+	// on this computer is shut, as for AppToolsOnly, and every agent it starts
+	// carries the mark. AppToolsOnly is the narrower of the two and wins when
+	// both are set. The desktop's home Afi is opened this way (hello
+	// agents.off_computer).
+	OffComputer bool
+
 	// ownWork says the page is composed for a conversation told only about its
 	// own work (scope.go). Only the agent sets it, from the scope it last read,
 	// so the page and the tasks description cannot disagree.

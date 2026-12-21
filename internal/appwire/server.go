@@ -251,6 +251,7 @@ func withEngineFeatures(hello Hello, engine Engine) Hello {
 	hello = withBigRoundFeatures(hello, engine)
 	hello = withAgentWorkstreamFeature(hello, engine)
 	hello = withAppToolsOnlySetFeature(hello, engine)
+	hello = withOffComputerFeature(hello, engine)
 	hello = withErrandFeature(hello, engine)
 	hello = withClientToolsFeature(hello, engine)
 	hello = withAsksDrawnFeature(hello, engine)
@@ -630,6 +631,9 @@ var methods = map[string]method{
 			// computer to be kept off; saying so beats a word that does nothing.
 			if p.AppToolsOnly {
 				return nil, Errorf(CodeBadParams, "app_tools_only goes with a chat on this computer")
+			}
+			if p.OffComputer {
+				return nil, Errorf(CodeBadParams, "off_computer goes with a chat on this computer")
 			}
 		} else if err := CheckAttachSources(p.Attachments); err != nil {
 			return nil, err

@@ -1252,6 +1252,7 @@ func assembleEngine(hello remote.Hello, workspace, sessionFlag, launchDir string
 		cfg.StandingOrders = hello.Launch.StandingOrders
 		cfg.QuickTasks = hello.Launch.QuickTasks
 		cfg.AppToolsOnly = hello.Launch.AppToolsOnly
+		cfg.OffComputer = hello.Launch.OffComputer
 	}
 	// A chat the app's quit stopped mid-turn opens without carrying on by
 	// itself; the person's Continue releases it (session's resume_quit.go).

@@ -312,6 +312,14 @@ func renderSystemAt(config Config, now time.Time) string {
 		}
 		return appToolsOnlyPage(config, now)
 	}
+	// AND ONE KEPT OFF IT WITH ITS ACCOUNTS, THE WEB AND MEMORY reads a page of
+	// its own for the same reason (tools_off_computer.go).
+	if config.mayOffComputer() {
+		if config.promptProfile().chat() {
+			return chatPage(config, now)
+		}
+		return offComputerPage(config, now)
+	}
 	// THE BASH BELT'S WORKER OPENS ON THE LOOP POLICY. A task on the experiment's
 	// belt is handed a page of its own rather than the composed one: the policy
 	// leads, the belt's doctrine follows (the shell idioms and the plan CLI),

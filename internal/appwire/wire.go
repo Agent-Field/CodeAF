@@ -270,6 +270,12 @@ type Agent struct {
 	// engine's. Absent is an ordinary agent, or one whose mark could not be
 	// read just now.
 	AppToolsOnly bool `json:"app_tools_only,omitempty"`
+	// OffComputer says the engine keeps it off this computer at every open,
+	// by either mark (hello agents.off_computer): true for an app-tools-only
+	// agent too, so a reader asking "can it reach this computer" reads one
+	// field. Absent is an ordinary agent, or one whose mark could not be read
+	// just now.
+	OffComputer bool `json:"off_computer,omitempty"`
 }
 
 // AgentApproval is the gate a conversation stands at. Posture is the resolved
@@ -1474,6 +1480,13 @@ type CreateAsk struct {
 	// folder hand, and nothing it does can make the computer ask the person
 	// for a folder. Absent is an ordinary agent.
 	AppToolsOnly bool `json:"app_tools_only,omitempty"`
+	// OffComputer keeps the new agent off this computer at this open and
+	// every later one while it keeps the person's accounts, the web and
+	// memory beside the app's tools (hello agents.off_computer): no shell, no
+	// file or folder hand, nothing that runs a program here, and every agent
+	// it starts kept off too. With AppToolsOnly the narrower belt wins.
+	// Absent is an ordinary agent.
+	OffComputer bool `json:"off_computer,omitempty"`
 }
 
 // FeatureAgentsCreateReads says agents.create takes reads for its first message.

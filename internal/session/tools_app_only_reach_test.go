@@ -29,11 +29,18 @@ import (
 // off this computer.
 func offComputerRouteAgent(t *testing.T, completer Completer) (*Agent, *ran) {
 	t.Helper()
+	return keptOffRouteAgent(t, completer, func(config *Config) { config.AppToolsOnly = true })
+}
+
+// keptOffRouteAgent is [offComputerRouteAgent] under whichever mark keeps it
+// off this computer.
+func keptOffRouteAgent(t *testing.T, completer Completer, mark func(*Config)) (*Agent, *ran) {
+	t.Helper()
 	runs := &routeRun{}
 	agent, _ := newTestAgent(t, completer, func(config *Config) {
 		config.AskConsent = true
 		config.HandOverOnAsk = true
-		config.AppToolsOnly = true
+		mark(config)
 		config.ApprovalPolicy = &approval.Policy{Default: approval.ActionAllow}
 		config.OrchestrateRunner = runs.start
 		config.RolesSource = tierSettings(map[string]string{

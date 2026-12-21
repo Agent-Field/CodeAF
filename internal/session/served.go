@@ -151,6 +151,12 @@ func (a *Agent) servedRecord(tool string) (servedTool, bool) {
 // connected is the first half of that sentence, already written by the caller.
 // want is what the model named in use_service's `tools`, empty for everything.
 func (a *Agent) armServed(ctx context.Context, service connectStatus, connected, want string) string {
+	// AN ACCOUNT THAT RUNS AS A PROGRAM ON THIS COMPUTER IS NEVER ASKED by a
+	// conversation kept off it (tools_off_computer.go): the question itself
+	// starts the program.
+	if service.Local && a.config.keptOffComputer() {
+		return offComputerLocalService(connected)
+	}
 	served, err := a.connect.MCPTools(ctx, service.ID)
 	if err != nil {
 		return connected + ", but what it brings could not be listed: " + err.Error() +

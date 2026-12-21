@@ -398,7 +398,9 @@ func (m *Manager) CustomMCPServices() []Status {
 		if record == nil || record.Config.Rev != row.Rev || row.Access == "off" {
 			continue
 		}
-		out = append(out, Status{Service: Service{ID: row.ID, Name: row.Name}, Connected: true})
+		// A server with no address is started from its command here
+		// ([customMCPRecord.open]).
+		out = append(out, Status{Service: Service{ID: row.ID, Name: row.Name}, Connected: true, Local: record.Address == ""})
 	}
 	return out
 }

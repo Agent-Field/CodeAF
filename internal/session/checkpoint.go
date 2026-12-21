@@ -628,7 +628,7 @@ func (a *Agent) MoveTurnToTask() error {
 	if a.config.mayStage() {
 		return errStageStays
 	}
-	if a.config.mayAppToolsOnly() {
+	if a.config.keptOffComputer() {
 		return errOffComputerStays
 	}
 	a.mu.Lock()
@@ -2270,8 +2270,8 @@ const (
 	// person moves to a task ([Config.HandOverOnAsk]).
 	checkpointCeilingAppHolds = "dropped:the-person-moves-it"
 	// checkpointCeilingOffComputer is a reply in a conversation kept off this
-	// computer ([Config.AppToolsOnly]), which nobody moves to a task: the task's
-	// worker would run here.
+	// computer ([Config.keptOffComputer]), which nobody moves to a task: the
+	// task's worker would run here.
 	checkpointCeilingOffComputer = "dropped:kept-off-this-computer"
 )
 
@@ -4326,8 +4326,9 @@ func (a *Agent) handOverRunningTurn(ctx context.Context, hub *eventHub, turn *Us
 		return checkpointHandover{decision: checkpointCeilingAbandoned}
 	}
 	// A CONVERSATION KEPT OFF THIS COMPUTER HANDS NOTHING OVER, whoever asks
-	// (tools_app_only.go): the worker that would take it runs here.
-	if a.config.mayAppToolsOnly() {
+	// (tools_app_only.go, tools_off_computer.go): the worker that would take
+	// it runs here.
+	if a.config.keptOffComputer() {
 		return checkpointHandover{decision: checkpointCeilingOffComputer}
 	}
 	// IN THE DESKTOP APP ONLY THE PERSON MOVES A REPLY ([Config.HandOverOnAsk]):

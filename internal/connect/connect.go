@@ -160,6 +160,10 @@ type Status struct {
 	// nothing to show for a pasted key, and a masked row of bullets standing
 	// in for one would be this surface pretending to hold something up.
 	KeyEnv string
+	// Local reports that the service runs as a program on this computer: a
+	// custom MCP server started from a command rather than reached at an
+	// address (custom_mcp.go). Asking it anything starts that program.
+	Local bool
 }
 
 // Plug is one connectable service. A plug is a value with no state of its own:

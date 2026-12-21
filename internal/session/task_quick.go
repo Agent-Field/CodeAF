@@ -493,8 +493,8 @@ func (a *Agent) startQuickTask(ctx context.Context, args json.RawMessage) (strin
 // the node starts counting for itself, so there is no release path to remember.
 func (a *Agent) admitQuick(ask quickAsk) (uint64, taskSpec, quickRefusal) {
 	// A CONVERSATION KEPT OFF THIS COMPUTER STARTS NO QUICK TASK on any road
-	// (tools_app_only.go): its worker would run here.
-	if a.config.mayAppToolsOnly() {
+	// (tools_app_only.go, tools_off_computer.go): its worker would run here.
+	if a.config.keptOffComputer() {
 		return 0, taskSpec{}, quickRefusal{said: errOffComputerStays.Error()}
 	}
 	graph := a.graph()

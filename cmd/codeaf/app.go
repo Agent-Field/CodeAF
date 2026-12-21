@@ -389,6 +389,9 @@ type appOpenAsk struct {
 	// AppToolsOnly opens the conversation off this computer, with the app's
 	// tools and none of the engine's ([session.Config.AppToolsOnly]).
 	AppToolsOnly bool
+	// OffComputer opens it off this computer with the person's accounts, the
+	// web and memory as well ([session.Config.OffComputer]).
+	OffComputer bool
 }
 
 // appConn is an opened conversation and the one way to give it back.
@@ -456,7 +459,7 @@ var appHostJoinWait = 5 * time.Second
 
 func appLaunchShape(ask appOpenAsk) *remote.LaunchShape {
 	clock := ask.ClockS
-	return &remote.LaunchShape{TeamListeningSince: ask.TeamListeningSince, Interactive: true, IntentNames: true, HandOverOnAsk: true, ProposalClockS: &clock, ChoiceClockS: clock, QuitGraceS: appQuitGraceS, LiveToolOutput: true, StandingOrders: true, QuickTasks: true, AppToolsOnly: ask.AppToolsOnly}
+	return &remote.LaunchShape{TeamListeningSince: ask.TeamListeningSince, Interactive: true, IntentNames: true, HandOverOnAsk: true, ProposalClockS: &clock, ChoiceClockS: clock, QuitGraceS: appQuitGraceS, LiveToolOutput: true, StandingOrders: true, QuickTasks: true, AppToolsOnly: ask.AppToolsOnly, OffComputer: ask.OffComputer}
 }
 
 // appOpenInProcess opens a conversation for the app. A saved conversation that
@@ -1081,9 +1084,9 @@ type appAgent struct {
 	heldKeyboard *appwire.LiveDriver
 	// crewHeld keeps an established crew hold due after its engine closes.
 	crewHeld bool
-	// openedOffComputer says the conversation held now was opened with the
-	// app's tools alone (appapptoolsonly.go). Guarded by the backend's lock.
-	openedOffComputer bool
+	// openedReach is the marks the conversation held now was opened under
+	// (appapptoolsonly.go, appoffcomputer.go). Guarded by the backend's lock.
+	openedReach appReach
 	// What it has said to the person (appunread.go): repliedAt its last
 	// sealed answer and askedElsewhere the question another process is
 	// waiting on (its open asks here are [appBackend.openAsks]); and
@@ -1883,13 +1886,18 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 			return appwire.Agent{}, nil, appEngineError(err)
 		}
 	}
+	if ask.OffComputer {
+		if err := b.keepOffComputer(appAgentID(transcript)); err != nil {
+			return appwire.Agent{}, nil, appEngineError(err)
+		}
+	}
 	var view appwire.Agent
 	first := appFirst{clientID: ask.ClientID}
 	// A CONVERSATION KEPT OFF THIS COMPUTER IS SENT ITS FILES' WORDS, read
 	// here, outside every lock (appattach_offcomputer.go). The create carries
 	// no pictures, so every file is read as words or noted.
 	offWords := ""
-	if ask.AppToolsOnly && len(kept) > 0 {
+	if (ask.AppToolsOnly || ask.OffComputer) && len(kept) > 0 {
 		offWords = appOffComputerWords(resolved, text, kept, nil)
 	}
 	b.locked(func() {
@@ -1964,6 +1972,7 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 		a.view.Model = model
 		a.view.CreatedBy = createdBy
 		a.view.AppToolsOnly = ask.AppToolsOnly
+		a.view.OffComputer = ask.AppToolsOnly || ask.OffComputer
 		a.view.State = appwire.StateIdle
 		if first.words != "" {
 			// STARTING, NOT WORKING: no turn runs until the conversation is open,
@@ -2354,11 +2363,11 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 	// AN UNREADABLE MARK OPENS NOTHING (appapptoolsonly.go): the agent may be
 	// one the app keeps off this computer, and opening it with the whole belt
 	// is the one wrong answer.
-	offComputer, err := b.appToolsOnly(view.ID)
+	reach, err := b.reach(view.ID)
 	if err != nil {
 		return appwire.Agent{}, false, err
 	}
-	ask.AppToolsOnly = offComputer
+	ask.AppToolsOnly, ask.OffComputer = reach.appToolsOnly, reach.offComputer
 	if boot != nil {
 		ask.Model, ask.Minted = boot.model, true
 		ask.firstQuote = boot.firstQuote
@@ -2390,9 +2399,10 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 		}
 		return appwire.Agent{}, false, appEngineError(err)
 	}
-	// What this open's belt is, so agents.set_app_tools_only knows whether a
-	// held conversation must be opened again (appapptoolsonly.go).
-	b.locked(func() { a.openedOffComputer = ask.AppToolsOnly })
+	// What this open's belt is, so agents.set_app_tools_only and
+	// agents.set_off_computer know whether a held conversation must be opened
+	// again (appapptoolsonly.go, appoffcomputer.go).
+	b.locked(func() { a.openedReach = appReach{appToolsOnly: ask.AppToolsOnly, offComputer: ask.OffComputer} })
 	// Opening an agent that was closed or put away takes it out again.
 	b.unmarkTidy(view.ID)
 	if boot != nil && boot.budget != nil && *boot.budget > 0 {

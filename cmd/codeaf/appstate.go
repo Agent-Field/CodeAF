@@ -79,6 +79,10 @@ type appStateFile struct {
 	// (appapptoolsonly.go): each opens with the app's tools and none of the
 	// engine's, every time it opens.
 	AppToolsOnly map[string]bool `json:"app_tools_only,omitempty"`
+	// OffComputer is the agents the app asked to keep off this computer with
+	// the person's accounts, the web and memory (appoffcomputer.go): each
+	// opens that way every time it opens.
+	OffComputer map[string]bool `json:"off_computer,omitempty"`
 	// DayCapUSD is LEGACY and read-only: the daily limit is the profile's
 	// (appdaylimit.go), and this is read once, to hand it over.
 	DayCapUSD          *float64           `json:"day_cap_usd,omitempty"`
@@ -265,6 +269,7 @@ func (f appStateFile) clone() appStateFile {
 	out.OrgLocalChats = maps.Clone(f.OrgLocalChats)
 	out.PrivateTaskChats = maps.Clone(f.PrivateTaskChats)
 	out.AppToolsOnly = maps.Clone(f.AppToolsOnly)
+	out.OffComputer = maps.Clone(f.OffComputer)
 	out.Raises = make(map[string]appRaise, len(f.Raises))
 	for k, v := range f.Raises {
 		out.Raises[k] = v

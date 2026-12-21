@@ -44,6 +44,12 @@ func offComputerFiles(t *testing.T) (work, notes, long, blob string) {
 // and answers what the model was handed.
 func sentOffComputer(t *testing.T, appToolsOnly bool) (sent, work string) {
 	t.Helper()
+	return sentMarked(t, appwire.CreateAsk{AppToolsOnly: appToolsOnly})
+}
+
+// sentMarked is [sentOffComputer] for an agent made with ask's marks.
+func sentMarked(t *testing.T, ask appwire.CreateAsk) (sent, work string) {
+	t.Helper()
 	conv := &fakeConversation{script: []session.Event{{Kind: session.EventTurnDone}}}
 	var mu sync.Mutex
 	var opens, releases int
@@ -51,7 +57,8 @@ func sentOffComputer(t *testing.T, appToolsOnly bool) (sent, work string) {
 	backend := newFakeBackend(rec, fakeOpener(conv, &opens, &releases, &mu))
 	defer backend.Close()
 	work, notes, long, blob := offComputerFiles(t)
-	agent, err := mustCreate(t, backend, appwire.CreateAsk{Workspace: work, AppToolsOnly: appToolsOnly})
+	ask.Workspace = work
+	agent, err := mustCreate(t, backend, ask)
 	if err != nil {
 		t.Fatal(err)
 	}

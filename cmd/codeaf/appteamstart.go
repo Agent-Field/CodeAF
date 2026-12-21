@@ -435,7 +435,9 @@ func (b *appBackend) RootStart(ask appwire.RootStartAsk) (appwire.RootStartResul
 		existing, _, err := b.rootHeld()
 		return existing, err
 	}
-	agent, launch, err := b.createAgentHeld(appCreatePrep{ask: appwire.CreateAsk{Workspace: workspace, Model: ask.Model}, resolved: workspace}, transcript)
+	// A manager made here takes the app's off_computer (appoffcomputer.go): the
+	// desktop's home Afi is this manager.
+	agent, launch, err := b.createAgentHeld(appCreatePrep{ask: appwire.CreateAsk{Workspace: workspace, Model: ask.Model, OffComputer: ask.OffComputer}, resolved: workspace}, transcript)
 	if err != nil {
 		return appwire.RootStartResult{}, appwire.Errorf(appwire.CodeEngine, "the global manager was made, but its conversation could not be held: %s", appStartedWords(err))
 	}

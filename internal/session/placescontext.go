@@ -256,7 +256,7 @@ func (a *Agent) keepAttached() {
 	// NOR DOES A CONVERSATION KEPT OFF THIS COMPUTER (tools_app_only.go): the
 	// block names folders by their paths and tells the model to list and read
 	// them, which it cannot and must not try.
-	if a.config.minimalContext() || a.config.mayAppToolsOnly() {
+	if a.config.minimalContext() || a.config.keptOffComputer() {
 		return
 	}
 	for {

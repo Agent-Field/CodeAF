@@ -1658,7 +1658,7 @@ func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, 
 		// A CONVERSATION KEPT OFF THIS COMPUTER IS SENT A FILE'S WORDS AND
 		// NEVER ITS PATH (appattach_offcomputer.go); a mark that cannot be read
 		// is taken as kept, so a path is never sent on a doubt.
-		if off, err := b.appToolsOnly(agentID); off || err != nil {
+		if r, err := b.reach(agentID); r.kept() || err != nil {
 			words = appOffComputerWords(workspace, message.Text, kept, appPictureIDs(composed))
 		}
 	}

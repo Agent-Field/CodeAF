@@ -8,6 +8,7 @@ invalidates:
   - "Was true: a model could find codeaf's own data folder and the working directory named on an Afi conversation's system prompt. Is true: an app-tools-only conversation's prompt names neither, its chat page included, and it is told of no attached place and shown only the person's own memory lines."
   - "Was true: an app-tools-only conversation could still reach this computer through its other doors: the route judge or a moved reply started a task worker with the whole belt, a hand-over moved its turn into one, a member its crew manager started had the whole belt, and an Afi conversation made before the mark kept the whole belt. Is true: it starts no task, quick task or hand-over (a move is refused with the reason), every agent it makes and every member its manager starts is marked, and agents.set_app_tools_only (hello agents.set_app_tools_only) marks an older one and opens it again with the app's tools alone."
   - "Was true: a file attached in an app-tools-only conversation was sent to the model as its absolute path, which it had no tool to read. Is true: it is sent the file's words (a paste's bound, saying when cut) under its plain name, a picture as the picture, and anything else as a note that it cannot be read here."
+  - "Was true: the home Afi, the desktop's Afi tab, opened with the whole toolbelt, so it could run a shell, read and write files and folders, and start a task, a quick task or a crew member that did the same on this computer. Is true: agents.create and crews.root.start take off_computer, and agents.set_off_computer marks an older agent (hello agents.off_computer); such an agent keeps the app's tools, the person's connected accounts, the web, memory and its crew verbs, and has no shell, no file or folder tool and nothing that runs a program here, at every open. It starts no task, quick task or hand-over, every agent it starts carries the mark, a custom MCP server started from a command here is not offered to it, its prompt names no folder, and agent rows say off_computer of it."
   - "Was true: an app-tools-only mark that could not be read opened the agent as an ordinary one. Is true: the open is refused, and agent rows say app_tools_only only of an agent whose mark was read."
   - "Was true: handing a task to someone made them its owner, and whoever looked after the workstream lost its order, due date and milestone. Is true: a task's doer can be a person without changing its owner, and whoever looks after the workstream keeps those and may mark it done for someone with a required reason (feature org_task_stewards)."
   - "Was true: only a task's owner or an organization operator who governed its workstream could give it a new owner. Is true: its owner or whoever looks after the workstream (its steward, whoever may change its people and rules, or such an operator) can."
@@ -43,6 +44,13 @@ or hand-over, everything it makes and every member its crew manager starts is
 marked too, and a conversation made before the mark is marked with
 agents.set_app_tools_only, which the desktop asks for before reusing one. A mark
 that cannot be read opens nothing. An organization chat refuses the word,
-because it never had this computer. A regression test now holds that the person's Stop ends a turn whose
+because it never had this computer.
+
+The home Afi, in the desktop's Afi tab, is kept off this computer too, with a
+wider belt: the app's tools, the person's connected accounts (Gmail and the
+rest), the web search and page reader, memory and its crew verbs. The desktop
+makes it with off_computer and marks an older one with agents.set_off_computer
+before its next send. Work that needs this computer's files goes through a
+Factory job or a task in the project that holds them. A regression test now holds that the person's Stop ends a turn whose
 command ignores polite signals and is frozen behind something outside it, at
 once, and leaves nothing of that command's process group running.

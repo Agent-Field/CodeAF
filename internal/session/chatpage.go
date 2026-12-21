@@ -44,8 +44,9 @@ func chatPage(config Config, now time.Time) string {
 	}
 	// A CONVERSATION KEPT OFF THIS COMPUTER IS TOLD SO AND NAMES NO FOLDER
 	// (tools_app_only.go): not the working directory, not the shell and not
-	// codeaf's own data folder, which are not places it can look.
-	if config.mayAppToolsOnly() {
+	// codeaf's own data folder, which are not places it can look. Either mark
+	// keeps it off (tools_off_computer.go), and the page says the same.
+	if config.keptOffComputer() {
 		out.WriteString("\n\n")
 		out.WriteString(appToolsOnlyChatReach)
 		out.WriteString("\n\n# Facts\n")

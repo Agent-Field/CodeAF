@@ -625,11 +625,11 @@ The copy contains the saved messages from you and Afi at the time you share.
 The copy is read-only and you can revoke it. The upload can contain up to 200
 messages and must fit within 1 MiB.
 
-## Can Afi look at files on my computer? Afi's panel, task chats and project files
+## Can Afi look at files on my computer? The Afi tab, Afi's panel, task chats and project files
 
-No. Afi's conversations in the desktop app (the Afi panel on a task or a
-project, and a task's private chat) have no shell, no file or folder tool and
-nothing that runs on this computer. They never search your disk, so they never
+No. Afi's conversations in the desktop app (the Afi tab, the Afi panel on a
+task or a project, and a task's private chat) have no shell, no file or folder
+tool and nothing that runs on this computer. They never search your disk, so they never
 make macOS ask for Desktop, Documents, Downloads or another folder. The panel's
 "What I can see here" says so: "Files on this computer, unless you attach
 them."
@@ -649,6 +649,15 @@ reply over to a task, and moving one into a task is refused with the reason.
 A crew member such a conversation's manager starts is kept off this computer
 too. An Afi conversation from an older version of the app is kept off it the
 next time you use it.
+
+The Afi tab keeps more than the panel does. It still reads and sends your
+mail and calendar through the accounts you connected, searches the web and
+reads pages through codeaf's reader, and remembers what you told it, and it
+still starts and directs crews. Those crews are kept off this computer too.
+A connector that runs as a program on this computer (a custom MCP server
+started from a command) is not offered to it. Coding, fixing tests or editing
+files on this computer goes as a Factory job, or as a task or an ordinary chat
+in the project that holds the files; Afi says so when you ask it for one.
 
 ## Hand a chat to Factory
 

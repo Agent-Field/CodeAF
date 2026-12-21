@@ -168,7 +168,7 @@ func (b *appBackend) forgetMarks(id string) {
 		_, closed := f.Closed[id]
 		_, archived := f.Archived[id]
 		_, seen := f.Seen[id]
-		named = budget || raise || closed || archived || seen || f.PrivateTaskChats[id] || f.AppToolsOnly[id]
+		named = budget || raise || closed || archived || seen || f.PrivateTaskChats[id] || f.AppToolsOnly[id] || f.OffComputer[id]
 	})
 	if !named {
 		return
@@ -182,6 +182,7 @@ func (b *appBackend) forgetMarks(id string) {
 		delete(f.SeenAhead, id)
 		delete(f.PrivateTaskChats, id)
 		delete(f.AppToolsOnly, id)
+		delete(f.OffComputer, id)
 		return nil
 	})
 }

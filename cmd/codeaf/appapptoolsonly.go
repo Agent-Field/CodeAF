@@ -36,28 +36,53 @@ func (b *appBackend) keepAppToolsOnly(id string) error {
 	})
 }
 
-// appToolsOnly says agent id opens off this computer: the app marked it, or it
-// is a private task chat by its kept mark or its title. It does not ask
-// [appBackend.privateTaskChat], which counts an unreadable state file as
-// private for the Inbox's sake and says nothing more. A private task chat still
-// answers by the title the app gave it.
+// appReach is how far an agent reaches, as the app's state file keeps it: off
+// this computer with the app's tools alone, off it with the person's accounts,
+// the web and memory as well ([appBackend.SetOffComputer]), or neither. An
+// agent marked both ways opens app-tools-only, the narrower.
+type appReach struct {
+	appToolsOnly bool
+	offComputer  bool
+}
+
+// kept says the agent is kept off this computer by either mark.
+func (r appReach) kept() bool { return r.appToolsOnly || r.offComputer }
+
+// reach reads agent id's marks in one read: the app's two, and a private task
+// chat by its kept mark or its title, which opens app-tools-only. It does not
+// ask [appBackend.privateTaskChat], which counts an unreadable state file as
+// private for the Inbox's sake and says nothing more. A private task chat
+// still answers by the title the app gave it.
 //
-// AN UNREADABLE STATE FILE IS AN ERROR AND NEVER AN UNMARKED AGENT: the mark
-// lives in that file, so a read that fails cannot say the agent may have the
+// AN UNREADABLE STATE FILE IS AN ERROR AND NEVER AN UNMARKED AGENT: the marks
+// live in that file, so a read that fails cannot say the agent may have the
 // computer. Every caller that would hand an agent the computer refuses on it.
-func (b *appBackend) appToolsOnly(id string) (bool, error) {
-	var kept, private bool
-	err := b.state.read(func(f *appStateFile) { kept, private = f.AppToolsOnly[id], f.PrivateTaskChats[id] })
+// Only an agent already known app-tools-only, the narrowest there is, answers
+// through such a failure.
+func (b *appBackend) reach(id string) (appReach, error) {
+	var r appReach
+	var private bool
+	err := b.state.read(func(f *appStateFile) {
+		r.appToolsOnly, r.offComputer, private = f.AppToolsOnly[id], f.OffComputer[id], f.PrivateTaskChats[id]
+	})
 	b.locked(func() {
 		private = private || (b.agents[id] != nil && b.agents[id].view.Title == privateTaskAfiTitle)
 	})
-	if kept || private {
-		return true, nil
+	r.appToolsOnly = r.appToolsOnly || private
+	if r.appToolsOnly {
+		return r, nil
 	}
 	if err != nil {
-		return false, appwire.Errorf(appwire.CodeEngine, "codeaf could not read whether this conversation is kept off this computer: %s", err)
+		return appReach{}, appwire.Errorf(appwire.CodeEngine, "codeaf could not read whether this conversation is kept off this computer: %s", err)
 	}
-	return false, nil
+	return r, nil
+}
+
+// appToolsOnly says agent id opens off this computer with the app's tools
+// alone ([appBackend.reach]).
+func (b *appBackend) appToolsOnly(id string) (bool, error) {
+	r, err := b.reach(id)
+	return r.appToolsOnly, err
 }
 
 // appToolsOnlyShown is the mark as an agent's view says it: a mark that could
@@ -65,6 +90,15 @@ func (b *appBackend) appToolsOnly(id string) (bool, error) {
 func (b *appBackend) appToolsOnlyShown(id string) bool {
 	marked, err := b.appToolsOnly(id)
 	return marked && err == nil
+}
+
+// reachShown is both marks as an agent's view says them, under the same rule.
+func (b *appBackend) reachShown(id string) appReach {
+	r, err := b.reach(id)
+	if err != nil {
+		return appReach{}
+	}
+	return r
 }
 
 // SetAppToolsOnly keeps agent id off this computer from now on, as
@@ -94,9 +128,9 @@ func (b *appBackend) SetAppToolsOnly(id string) (appwire.AppToolsOnlySet, error)
 	defer a.gate.Unlock()
 	var held, off, busy bool
 	b.locked(func() {
-		a.view.AppToolsOnly = true
+		a.view.AppToolsOnly, a.view.OffComputer = true, true
 		held = a.live != nil
-		off = a.openedOffComputer
+		off = a.openedReach.appToolsOnly
 		busy = held && (a.live.running || a.live.compacting)
 	})
 	if !held || off {

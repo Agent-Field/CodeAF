@@ -227,6 +227,7 @@ history when the originating conversation is archived. The write
 | `agents.set_model` | `{automatic, id, model}` | `agentResult` |
 | `agents.set_models` | `{fallback, id, main}` | `agentResult` |
 | `agents.set_app_tools_only` | `{agent_id}` | `AppToolsOnlySet` |
+| `agents.set_off_computer` | `{agent_id}` | `OffComputerSet` |
 | `agents.set_scope` | `{id, scope}` | `AgentScope` |
 | `agents.set_workstream` | `{id, workstream}` | `AgentWorkstream` |
 | `agents.since` | `{after, id}` | `Since` |
@@ -282,6 +283,31 @@ refuses `app_tools_only` with `org`) and for a chat another computer holds,
 and `not_found` for an unknown id. Agent rows and opens (`Agent`) carry
 `app_tools_only: true` for a marked agent; it is omitted for an ordinary agent
 and when the mark could not be read.
+
+Hello `agents.off_computer` is the wider mark the desktop's home Afi (the Afi
+tab) is made with (owner, 2026-12-20). One word covers four halves:
+`agents.create` and `crews.root.start` take `off_computer: true` (the root
+start applies it to a manager it makes; a manager already there is returned as
+it is); `agents.set_off_computer {agent_id}` marks an agent made before, with
+`agents.set_app_tools_only`'s answers (`{agent_id, off_computer: true}`, the
+same answer again changes nothing, `busy` with the mark kept, `bad_params` for
+an organization's chat or a chat another computer holds, `not_found`); and
+agent rows and opens carry `off_computer: true` for an agent kept off this
+computer by either mark (an `app_tools_only` agent says both). `agents.create`
+refuses `off_computer` with `org` (`bad_params`). The engine keeps the mark in
+the app's state file and reads it at every open. The belt is the app's tools,
+`ask`, memory (`search_memories`, `remember`, `forget`, `search_conversations`
+and the person's knowledge), the web (`web_search`, `web_fetch`, through the
+search and reader services), the person's accounts (`services`, `use_service`
+and each connected account's own tools) and the team verbs a crew manager is
+given; never a shell, a file or folder tool, a task, a quick task, a skill or
+anything that runs a program here. A custom MCP server started from a command
+on this computer is left out of `services` and refused by `use_service`,
+because asking it what it serves starts it. Its page names no folder, shell
+or data folder and says what it can reach. Every agent it starts carries the
+mark: a crew member its manager starts, a route worker, a moved turn. Attached
+files reach it as their words, as for `app_tools_only`. An agent marked both
+ways is app-tools-only, the narrower.
 
 The `agents.hosted` feature enables `agents.hosted_list` and the optional
 `org` connection ID on `agents.create`. The hosted list returns the caller's

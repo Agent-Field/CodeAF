@@ -113,6 +113,11 @@ func (a *Agent) newChildAgent(config Config) (*Agent, error) {
 	if a.config.mayAppToolsOnly() {
 		config.AppToolsOnly = true
 	}
+	// And a child of one kept off it with its accounts, the web and memory
+	// (tools_off_computer.go) carries that mark, so its belt is that one.
+	if a.config.keptOffComputer() {
+		config.OffComputer = true
+	}
 	config.System = clientToolsWithoutSections(config.System)
 	if pair, ok := a.ConversationModelPair(); ok && config.ConversationModels == nil {
 		pair.Main = config.Model
