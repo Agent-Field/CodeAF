@@ -13,25 +13,34 @@ invalidates:
   - "Was true: an app-tools-only mark that could not be read opened the agent as an ordinary one. Is true: the open is refused, and agent rows say app_tools_only only of an agent whose mark was read."
   - "Was true: handing a task to someone made them its owner, and whoever looked after the workstream lost its order, due date and milestone. Is true: a task's doer can be a person without changing its owner, and whoever looks after the workstream keeps those and may mark it done for someone with a required reason (feature org_task_stewards)."
   - "Was true: only a task's owner or an organization operator who governed its workstream could give it a new owner. Is true: its owner or whoever looks after the workstream (its steward, whoever may change its people and rules, or such an operator) can."
-  - "Was true: in a shared project Afi's done finished a task at once. Is true: it waits for the owner's Accept, Send back or Take it over (feature org_task_review), except a standing order's runs, which are never reviewed; while the review is open a done, a new doer, clearing the review and another question in its place are all refused, and a done that carries a question is refused everywhere."
+  - "Was true: in a shared project Afi's done finished a task at once. Is true: it waits for the owner's Accept, Send back or Take it over (feature org_task_review), except a standing order's runs, which are never reviewed; while the review is open a done, a new doer, clearing the review, another question in its place and any other change of state but won't do are all refused, and a done that carries a question is refused everywhere."
+  - "Was true: an Ask sent to a task kept the then and by its sender gave, so anyone who edits could raise one whose answer, by whoever it named, made someone else's task done and released what waits on it, and could say someone else had raised it. Is true: who raised an Ask, where its answer leaves the task and the decision it goes against are the server's, and an Ask a person or a bot sends may not take the id of one of the server's own questions."
   - "Was true: a task's run took the from_task Afi named, so it could file a document as another task's result or rewrite another task's document. Is true: a run files every document for its own task and rewrites only its own task's documents and the ones its brief names."
-  - "Was true: a new organization chat run on this computer started in the app's work folder. Is true: it runs in the project folder its first send names (hello org_chat_local_workspace), never the home folder, a disk's root or a system folder, and a chat whose folder is gone answers folder_missing."
+  - "Was true: a new organization chat run on this computer started in the app's work folder. Is true: it runs in the project folder its first send names (hello org_chat_local_workspace), never the home folder, a disk's root, a disk mounted on a folder, a folder that holds the home folder or a system folder; a first send that names none, as an older desk's does, runs in the folder a newer desk proposes for the chat's project (WorkAF/Projects/Project-… in the home folder, made private if missing); and a chat whose folder is gone answers folder_missing."
   - "Was true: a subtask started with no Waits on and a run after a parent read nothing its subtasks made. Is true: a subtask starts with its parent's Waits on and words, and a run after the parent reads its subtasks' work and what they worked from."
   - "Was true: an organization project marked done could not be reopened. Is true: factory.org_workstream_reopen (feature org_workstream_reopen) puts it back to the stage it left, for whoever may mark it done."
 ---
 Tasks in shared projects can be done by someone other than their owner, are
 reviewed before they count as done, and hand their work on to what waits on
 them, subtasks included. Projects marked done can be reopened. Organization
-chats can be deleted, and local task chats run in a chosen folder.
+chats can be deleted, and local task chats run in a chosen folder; one started
+from an older desk, which chooses none, runs in its project's own folder under
+WorkAF/Projects in the home folder, the one a newer desk would propose. A
+folder that holds far more than one project, such as a disk or a folder the
+home folder is in, is refused.
 
 The server and the engine both say `org_task_review` and `org_task_stewards`,
 so a desk draws a review and offers a steward's controls only where both do.
+A task in review keeps waiting on it: it is not stopped or restarted until the
+review is answered, though Won't do still closes it. Who raised a question and
+what its answer does to the task are the server's to say, so a question someone
+adds cannot mark another person's task done.
 A person's task finished again hands on the comments as they stand then. A
 deleted chat whose folder could not be removed is still deleted, and the next
 start clears what an interrupted deletion left. A message queued behind a turn
 approved on a quote runs on its own, never under that turn's approval. A chat
 whose agent is someone else's runs only on the server, since its instructions
-stay there.
+stay there, and one whose agent was deleted says so and asks for a new chat.
 
 The desktop app marks its Afi conversations app-tools-only when it creates
 them. The engine keeps the mark by agent id, so a conversation reopened after a
