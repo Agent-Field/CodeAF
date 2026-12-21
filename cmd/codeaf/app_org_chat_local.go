@@ -119,8 +119,9 @@ func orgLocalTerms(t appwire.OrgChatLocalTurn, model, runner, credential string)
 }
 
 // orgLocalFolder is the folder a runner chat's turn runs in, and whether it
-// is the home folder. A NEW CHAT NAMES ITS OWN PROJECT FOLDER: never none,
-// never the home folder, a disk's root, the folder home folders are in or one
+// is the home folder. A NEW CHAT NAMES ITS OWN PROJECT FOLDER, or is given its
+// project's default one when its desk sends none ([orgLocalTurnFolder]): never
+// none, never the home folder, a disk's root, the folder home folders are in or one
 // of the system's own top-level folders, and never a file. A chat that runs
 // already keeps its folder (resumed): its home folder is kept and said
 // (home_folder), and a folder that is gone is said as such (folder_missing).
@@ -233,7 +234,15 @@ func (b *appBackend) RunOrgChatLocal(t appwire.OrgChatLocalTurn) (appwire.OrgCha
 		}
 		return appwire.OrgChatLocalResult{Agent: agent}, nil
 	}
-	folder, home, err := orgLocalFolder(t.Workspace, agent != "")
+	// A NEW CHAT A DESK SENDS NO FOLDER FOR RUNS IN ITS PROJECT'S OWN FOLDER, the
+	// one the newer desk proposes, never the home folder
+	// (app_org_chat_default_folder.go). It is the same folder for the quote and
+	// the approval, which are both bound to it.
+	named, err := orgLocalTurnFolder(t, agent != "")
+	if err != nil {
+		return appwire.OrgChatLocalResult{}, err
+	}
+	folder, home, err := orgLocalFolder(named, agent != "")
 	if err != nil {
 		return appwire.OrgChatLocalResult{}, err
 	}
