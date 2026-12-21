@@ -393,3 +393,30 @@ func TestOnlyTheOwnerHandsTheirReviewToSomeoneElse(t *testing.T) {
 		}
 	}
 }
+
+// A REVIEW IS ANSWERED BY ONE OF ITS THREE (review round 3 of PR 3170): the
+// owner's words alone ("Reply…") answered nothing in the review, yet the task
+// went back to running, so Afi restarted with no "Sent back by" line, and
+// with another question open the rule against Send back was skipped. Words
+// alone are refused and the review stays open; Send back with the same words
+// still works.
+func TestAReviewIsNotAnsweredInWordsAlone(t *testing.T) {
+	ann := TaskActor{Handle: "ann", Edit: true, Answer: true}
+	byAnn := TaskEventBy{Kind: TaskByPerson, ID: "ann", Name: "Ann"}
+	task := WorkstreamTask{ID: "tk_a", Title: "Compare", State: TaskNeeds, Rev: 3, DoneBy: TaskDoneBy{Kind: TaskByAfi},
+		Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "ann", Name: "Ann"}}
+	review := ReviewAsk(task, "Notion wins.", nil, nil, "1")
+	task.Ask = &review
+	for name, asks := range map[string][]TaskAsk{"alone": nil, "with another open": {{ID: "ask_o", Title: "Tone?", Decider: &PersonRef{ID: "lena"}, Options: []TaskAskOption{{ID: "a", Label: "A"}}}}} {
+		task.Asks = asks
+		_, err := AnswerTask(task, review.ID, "", "redo the pricing", ann, byAnn, Standin{}, taskIDs(), taskNow)
+		if err == nil || err.Error() != ErrReviewWords {
+			t.Fatalf("%s: words alone answered the review: %v", name, err)
+		}
+	}
+	task.Asks = nil
+	back, err := AnswerTask(task, review.ID, ReviewSendBack, "redo the pricing", ann, byAnn, Standin{}, taskIDs(), taskNow)
+	if err != nil || !threadHas(back.Events, "Sent back by Ann: redo the pricing") {
+		t.Fatalf("Send back with words: %v, %+v", err, back.Events)
+	}
+}

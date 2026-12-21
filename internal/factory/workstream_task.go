@@ -2400,6 +2400,13 @@ func AnswerTask(t WorkstreamTask, askID, option, words string, a TaskActor, by T
 	if chose == "" && words == "" {
 		return TaskChange{}, TaskInvalid("an answer is one of the question's answers, or words")
 	}
+	if opt == nil && IsReviewAsk(ask) {
+		// A REVIEW IS ANSWERED BY ONE OF ITS THREE (review round 3 of PR
+		// 3170): words alone answered nothing in it, yet the task ran again,
+		// Afi restarted with no "Sent back by" line, past the refusal of a
+		// Send back while another question is open.
+		return TaskChange{}, TaskInvalid(ErrReviewWords)
+	}
 	stamp := now.UTC().Format(time.RFC3339Nano)
 	text := ask.Title + " · " + strings.TrimSpace(strings.Join(nonEmpty(chose, words), " · "))
 	who := PersonRef{ID: a.Handle, Name: by.Name}
