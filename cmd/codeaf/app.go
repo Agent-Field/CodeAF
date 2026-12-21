@@ -3139,6 +3139,15 @@ func (b *appBackend) startLocked(a *appAgent, text, clientID string, shown *appS
 type appTurnStarter func(*appLive, string) (<-chan session.Event, error)
 
 func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *appSending, start appTurnStarter) (uint64, error) {
+	// A HELD CONVERSATION OPENED WIDER THAN ITS MARK starts no turn before it
+	// is opened again with its marks (appoffcomputer.go).
+	if reopened, err := b.rebeltLocked(a); err != nil {
+		return 0, err
+	} else if reopened {
+		var view appwire.Agent
+		b.locked(func() { view = a.view })
+		b.emit.Emit(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
+	}
 	var projectTaskContext *appProjectTaskReader
 	if shown != nil && shown.projectTaskContext != nil {
 		projectTaskContext = shown.projectTaskContext

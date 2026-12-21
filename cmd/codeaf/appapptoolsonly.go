@@ -1,8 +1,6 @@
 package main
 
 import (
-	"fmt"
-
 	"github.com/Agent-Field/codeaf/internal/appwire"
 )
 
@@ -92,23 +90,15 @@ func (b *appBackend) appToolsOnlyShown(id string) bool {
 	return marked && err == nil
 }
 
-// reachShown is both marks as an agent's view says them, under the same rule.
-func (b *appBackend) reachShown(id string) appReach {
-	r, err := b.reach(id)
-	if err != nil {
-		return appReach{}
-	}
-	return r
-}
-
 // SetAppToolsOnly keeps agent id off this computer from now on, as
 // agents.create's app_tools_only would have (appwire's
 // agents.set_app_tools_only). The mark is kept first, so every later open is
 // off the computer whatever happens next; a conversation this process holds
 // open with its whole belt is then let go and opened again, with the app's
 // tools alone. One that is answering right now is refused as busy with the
-// mark already kept: its reply is not cut off, and asking again once it has
-// ended opens it again off the computer. A chat another computer holds is
+// mark already kept: its reply is not cut off, its views say the belt it has
+// until then, and it is opened again off the computer when the reply ends
+// (appoffcomputer.go's [beltWider]). A chat another computer holds is
 // refused, because its tools are that computer's to set.
 func (b *appBackend) SetAppToolsOnly(id string) (appwire.AppToolsOnlySet, error) {
 	a, err := b.find(id)
@@ -123,29 +113,13 @@ func (b *appBackend) SetAppToolsOnly(id string) (appwire.AppToolsOnlySet, error)
 	if err := b.keepAppToolsOnly(id); err != nil {
 		return appwire.AppToolsOnlySet{}, appEngineError(err)
 	}
-	done := appwire.AppToolsOnlySet{AgentID: id, AppToolsOnly: true}
 	a.gate.Lock()
 	defer a.gate.Unlock()
-	var held, off, busy bool
-	b.locked(func() {
-		a.view.AppToolsOnly, a.view.OffComputer = true, true
-		held = a.live != nil
-		off = a.openedReach.appToolsOnly
-		busy = held && (a.live.running || a.live.compacting)
-	})
-	if !held || off {
-		return done, nil
+	if _, err := b.rebeltLocked(a); err != nil {
+		return appwire.AppToolsOnlySet{}, err
 	}
-	if busy {
-		return appwire.AppToolsOnlySet{}, appwire.Errorf(appwire.CodeBusy, "this conversation is answering; it is kept off this computer from its next open, so ask again when its reply ends")
-	}
-	b.lockRelease(a)
-	b.release(a)
-	b.locked(func() { a.releasing = false })
-	if _, _, err := b.ensureLocked(a); err != nil {
-		return appwire.AppToolsOnlySet{}, fmt.Errorf("the conversation is kept off this computer from its next open, and could not be opened again now: %w", err)
-	}
-	return done, nil
+	b.locked(func() { a.view.AppToolsOnly, a.view.OffComputer = true, true })
+	return appwire.AppToolsOnlySet{AgentID: id, AppToolsOnly: true}, nil
 }
 
 var _ appwire.AppToolsOnlySetter = (*appBackend)(nil)

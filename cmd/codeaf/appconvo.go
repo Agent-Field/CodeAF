@@ -525,6 +525,18 @@ func (b *appBackend) MoveQueued(agent, id string, to int) ([]appwire.Queued, err
 func (b *appBackend) sendQueued(a *appAgent, live *appLive) {
 	a.gate.Lock()
 	defer a.gate.Unlock()
+	// A HELD CONVERSATION OPENED WIDER THAN ITS MARK is opened again with its
+	// marks as soon as its reply ends (appoffcomputer.go), and what is queued
+	// goes to the conversation opened that way.
+	var current bool
+	b.locked(func() { current = a.live == live })
+	if current {
+		if reopened, err := b.rebeltLocked(a); err == nil && reopened {
+			var view appwire.Agent
+			b.locked(func() { view, live = a.view, a.live })
+			b.emit.Emit(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
+		}
+	}
 	if err := b.workAllowed(a); err != nil {
 		return
 	}
