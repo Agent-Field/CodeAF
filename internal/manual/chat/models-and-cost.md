@@ -1855,14 +1855,15 @@ not sent as instructions for how the provider should generate.
 `low`, `medium` and `high` are the provider's own three words, and they are sent as they
 are.
 
-`xhigh` and `max` send **a thinking budget instead of a word** — 32,000 tokens for `xhigh`,
-64,000 for `max`. `high` is the top of the word ladder every provider shares, so the two
-rungs above it say "more than high" the only way that travels: as a number. The request
-carries the word or the number and never both — a request carrying both is refused with
-`Only one of "reasoning.effort" and "reasoning.max_tokens" can be specified` — and the
-provider translates whichever one it was given for a model that reads the other. An
-endpoint that cannot be given a number at all falls back to `high`, which is the honest
-answer: it cannot think harder than its own ceiling.
+On a custom OpenAI-compatible connection, codeaf sends the exact level in
+`reasoning_effort` when the model lists both that parameter and the chosen level.
+For example, choosing `max` sends `"reasoning_effort":"max"` even if the gateway
+also accepts a thinking budget. With `auto`, the provider can use its default.
+
+For OpenRouter and custom models that only support the shared `reasoning` object,
+`xhigh` and `max` use thinking budgets of 32,000 and 64,000 tokens respectively.
+A request carries either a level or a budget. A gateway that converts budgets
+to levels may treat both budgets as `high`.
 
 **Budget repairs are automatic; unsupported thinking can still fail an ordinary turn.**
 
@@ -1882,8 +1883,7 @@ answer: it cannot think harder than its own ceiling.
 These rungs are not the same notation as a thinking level written onto a pin
 (`moonshotai/kimi-k3:high`), which still takes only `low`, `medium` and `high`.
 
-DeepSeek's own API is the one exception to this shape: see *Thinking levels on DeepSeek's
-own API*.
+For direct DeepSeek connections, see *Thinking levels on DeepSeek's own API*.
 
 ## Thinking levels on DeepSeek's own API — `codeaf connect deepseek` and its `reasoning_effort` field
 

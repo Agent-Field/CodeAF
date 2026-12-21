@@ -3,6 +3,7 @@ package provider
 import (
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -558,6 +559,8 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 			// a level the person chose and never got.
 			stated := c.effortAsked(knobs.effort).budget > 0
 			wire.ReasoningEffort = reasoningEffortFor(sentEffort, stated)
+		} else if word := c.customEffort(model, c.effortAsked(knobs.effort)); sentEffort != EffortNone && word != "" {
+			wire.ReasoningEffort = word
 		} else {
 			wire.Reasoning = reasoningFor(sentEffort, thinking)
 		}
@@ -594,6 +597,30 @@ func (c *Client) effortAsked(requested effortRequest) effortRequest {
 	return effortRequest{effort: c.config.Effort, explicit: true, wall: requested.wall, lane: requested.lane}
 }
 
+// customEffort uses a native level only when this custom model advertises
+// both the field and the exact word. Read the original rung before any time
+// or context limit shrinks its budget. A gateway can translate both upper
+// budgets to high, losing the distinction between xhigh and max.
+func (c *Client) customEffort(model string, requested effortRequest) string {
+	if !modelsource.IsCustomID(c.config.SourceID) || c.config.SupportsParameter == nil || requested.effort == EffortNone || requested.effort == EffortOff {
+		return ""
+	}
+	if supported, known := c.config.SupportsParameter(model, "reasoning_effort"); !known || !supported {
+		return ""
+	}
+	word := requested.effort
+	switch requested.budget {
+	case xhighReasoningTokens:
+		word = "xhigh"
+	case maxReasoningTokens:
+		word = "max"
+	}
+	if profile, known := c.profileFor(model); known && slices.Contains(profile.Efforts, word) {
+		return string(word)
+	}
+	return ""
+}
+
 // resolveEffort decides whether the knob may travel, and in what shape.
 func (c *Client) resolveEffort(model string, requested effortRequest) Effort {
 	if c.config.DropRefusedEffort || requested.dropRefused {
@@ -601,12 +628,16 @@ func (c *Client) resolveEffort(model string, requested effortRequest) Effort {
 			return EffortNone
 		}
 	}
+	requested = c.effortAsked(requested)
 	if c.config.SupportsParameter != nil {
 		if supported, known := c.config.SupportsParameter(model, "reasoning"); known && !supported {
+			// Some custom models list only the top-level field.
+			if c.customEffort(model, requested) != "" {
+				return requested.effort
+			}
 			return EffortNone
 		}
 	}
-	requested = c.effortAsked(requested)
 	effort := c.requestedEffort(model, requested)
 	// A model that reasons unconditionally answers the disable with a 400, and
 	// no amount of operator intent changes that. What travels instead is the
