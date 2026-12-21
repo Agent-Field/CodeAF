@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -475,5 +476,47 @@ func TestTheServersOwnQuestionIsNotRewrittenBySendingItAgain(t *testing.T) {
 	order := TaskAsk{ID: OrderAskPrefix + "3", Title: "Run it now?", Options: []TaskAskOption{{ID: "go", Label: "Go"}}}
 	if _, err := ApplyPatch(fresh, TaskPatch{Ask: &order}, ann, byAnn, []WorkstreamTask{fresh}, taskIDs(), taskNow); err == nil {
 		t.Fatal("a person raised a question with a run's own id")
+	}
+}
+
+// TAKE IT BACK DURING A REVIEW IS ITS TAKE IT OVER (review round 3 of PR
+// 3170): the Inbox's Take it back on Afi's work waiting for Ann's review
+// cleared the review, unanswered, with only a "took it back" line. It is now
+// recorded as Ann's Take it over: the review is answered in the thread, the
+// work is hers in Up next, and a question still open to someone else keeps
+// the task waiting, to Up next once answered.
+func TestTakeItBackDuringAReviewIsItsTakeItOver(t *testing.T) {
+	ann := TaskActor{Handle: "ann", Edit: true, Answer: true}
+	byAnn := TaskEventBy{Kind: TaskByPerson, ID: "ann", Name: "Ann"}
+	task := WorkstreamTask{ID: "tk_a", Title: "Compare", State: TaskNeeds, Rev: 3, DoneBy: TaskDoneBy{Kind: TaskByAfi},
+		Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "ann", Name: "Ann"}}
+	review := ReviewAsk(task, "Notion wins.", nil, nil, "1")
+	review.By = &TaskEventBy{Kind: TaskByAfi, Name: "Afi"}
+	task.Ask = &review
+	out, err := ApplyPatch(task, TaskPatch{TakeBack: true}, ann, byAnn, []WorkstreamTask{task}, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Task.State != TaskUpNext || out.Task.DoneBy.ID != "ann" || out.Task.Ask != nil || out.Task.AnsweredBy == nil || out.Task.AnsweredBy.ID != "ann" {
+		t.Fatalf("taken back in review: %s by %+v, ask %v, answered by %v", out.Task.State, out.Task.DoneBy, out.Task.Ask, out.Task.AnsweredBy)
+	}
+	answered := slices.IndexFunc(out.Events, func(e WorkstreamTaskEvent) bool {
+		return e.Kind == TaskEventAnswered && e.AskID == review.ID && e.Option == ReviewTakeOver
+	})
+	if answered < 0 || !threadHas(out.Events, "Taken over by Ann") || threadHas(out.Events, "Ann took it back from Afi. What it made stays") {
+		t.Fatalf("the thread does not say the review was answered Take it over: %+v", out.Events)
+	}
+
+	person := TaskAsk{ID: "ask_p", Title: "Which tone?", Decider: &PersonRef{ID: "lena", Name: "Lena"}, By: &byAnn, Then: TaskRunning,
+		Options: []TaskAskOption{{ID: "a", Label: "A"}}}
+	task.Asks = []TaskAsk{person}
+	held, err := ApplyPatch(task, TaskPatch{TakeBack: true}, ann, byAnn, []WorkstreamTask{task}, taskIDs(), taskNow)
+	if err != nil || held.Task.State != TaskNeeds || len(held.Task.Asks) != 1 {
+		t.Fatalf("taken back with Lena's question open: %v, %s, %+v", err, held.Task.State, held.Task.Asks)
+	}
+	lena := TaskActor{Handle: "lena", Edit: true, Answer: true}
+	last, err := AnswerTask(held.Task, "ask_p", "a", "", lena, TaskEventBy{Kind: TaskByPerson, ID: "lena", Name: "Lena"}, Standin{}, taskIDs(), taskNow)
+	if err != nil || last.Task.State != TaskUpNext {
+		t.Fatalf("after Lena's answer: %v, %s", err, last.Task.State)
 	}
 }

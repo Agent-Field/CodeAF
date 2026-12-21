@@ -1713,6 +1713,17 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 			return TaskChange{}, TaskRefused("this task is done: send it back first, then change who does it")
 		}
 		from := DoerWords(t.DoneBy)
+		// TAKE IT BACK DURING A REVIEW IS ITS TAKE IT OVER (review round 3
+		// of PR 3170): the review was cleared, unanswered, by the Inbox's
+		// Take it back on work waiting for its owner. A review is answered,
+		// never cleared, so the owner's take back is recorded as their answer
+		// to it, in the thread as Take it over is.
+		review, own := TaskAsk{}, false
+		if t.Ask != nil && IsReviewAsk(*t.Ask) {
+			review, own = *t.Ask, true
+		} else if i := slices.IndexFunc(t.Asks, IsReviewAsk); i >= 0 {
+			review = t.Asks[i]
+		}
 		t.DoneBy = TaskDoneBy{Kind: TaskByPerson, ID: NormalizeHandle(t.Owner.ID), Name: firstNonEmpty(t.Owner.Name, t.Owner.ID)}
 		// The agent's own Ask goes with it: nobody is left to act on its
 		// answer. A person's Ask stays, and the task keeps waiting on it.
@@ -1727,7 +1738,31 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		if t.Ask != nil || len(t.Asks) > 0 {
 			t.State = TaskNeeds
 		}
-		event(TaskEventHanded, firstNonEmpty(by.Name, by.ID)+" took it back from "+from+". What it made stays")
+		if review.ID == "" {
+			event(TaskEventHanded, firstNonEmpty(by.Name, by.ID)+" took it back from "+from+". What it made stays")
+		} else {
+			who := PersonRef{ID: a.Handle, Name: by.Name}
+			if own {
+				t.AnsweredBy = &who
+			}
+			// As Take it over with a question still open: the owner's
+			// checkbox, in Up next once it is answered (answerReview).
+			if t.Ask != nil {
+				ask := *t.Ask
+				ask.Then = TaskUpNext
+				t.Ask = &ask
+			}
+			for i := range t.Asks {
+				t.Asks[i].Then = TaskUpNext
+			}
+			said := "Take it over"
+			if k := slices.IndexFunc(review.Options, func(o TaskAskOption) bool { return o.ID == ReviewTakeOver }); k >= 0 {
+				said = review.Options[k].Label
+			}
+			events = append(events, WorkstreamTaskEvent{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventAnswered, Text: review.Title + " · " + said,
+				Option: ReviewTakeOver, Question: review.Title, Answer: said, AskID: review.ID})
+			event(TaskEventState, reviewLine(review, ReviewTakeOver, "", who))
+		}
 	}
 	if p.DoneBy != nil && *p.DoneBy != t.DoneBy {
 		// CHANGE WHO DOES IT (org-space DESIGN §4.5). The brief, the results
