@@ -543,12 +543,17 @@ func (h *Handler) localCannot(r *http.Request, ws factory.OrgWorkstream, person,
 	if meta.Agent != "" {
 		// Someone else's agent off the organization's list lends this
 		// project its name, never its instructions: this person's computer
-		// cannot run it.
+		// cannot run it. A deleted one has none left to lend, and saying it
+		// is someone else's would send the person looking for its owner.
 		agents, err := h.config.Store.OrgAgents()
 		if err != nil {
 			return unreadable
 		}
-		if a, ok := agents[meta.Agent]; ok && !agentUsableBy(person, a) {
+		a, ok := agents[meta.Agent]
+		switch {
+		case !ok:
+			return api.ChatAgentDeletedWords
+		case !agentUsableBy(person, a):
 			return api.ChatAgentRunsOnServerWords
 		}
 	}
