@@ -3,6 +3,7 @@ package teams
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // moveFile is harbor (managed, $10 a day) over dock, with api at the top
@@ -251,4 +252,38 @@ func textsOf(notes []MoveNotice) []string {
 		out[i] = n.Team + ": " + n.Entry.Text
 	}
 	return out
+}
+
+// A MOVE LINE SAYS A LONG NAME CUT, AND A KEPT MANAGER'S NEW TEAM UNNAMED: the
+// line to the team left names at most [NameMax] runes of the team joined, and
+// [NewTeamUnnamed] turns it into "moved to a new team" in every team but the
+// new one.
+func TestMoveLinesCutLongNamesAndCanLeaveANewTeamUnnamed(t *testing.T) {
+	long := strings.Repeat("n", NameMax+40)
+	before := &File{Teams: []Team{
+		{ID: "ops", Name: "ops", Members: []Member{{Key: "k", Handle: "web"}}},
+		{ID: "new", Name: long},
+	}}
+	after := before.tidyCopy()
+	if err := after.AddMember("new", Member{Key: "k", Handle: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := after.RemoveMember("ops", "k"); err != nil {
+		t.Fatal(err)
+	}
+	notes := MemberMoveNotices(before, after)
+	by := map[string]string{}
+	for _, n := range notes {
+		by[n.Team] = n.Entry.Text
+	}
+	if want := "@web moved to " + CutName(long); by["ops"] != want || utf8.RuneCountInString(CutName(long)) != NameMax {
+		t.Fatalf("the line to ops is %q", by["ops"])
+	}
+	by = map[string]string{}
+	for _, n := range NewTeamUnnamed(notes, after, "new") {
+		by[n.Team] = n.Entry.Text
+	}
+	if by["ops"] != "@web moved to a new team" || by["new"] != "@web joined from ops" {
+		t.Fatalf("unnamed: %+v", by)
+	}
 }
