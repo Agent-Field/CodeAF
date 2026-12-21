@@ -29,7 +29,9 @@ func (o *openAsks) open(ask appOpenAsk) (*appConn, error) {
 	o.mu.Lock()
 	o.asks = append(o.asks, ask)
 	o.mu.Unlock()
-	return &appConn{Conv: &fakeConversation{model: "profile/default"}, Workspace: ask.Workspace, Transcript: appFakeTranscript, Release: func() {}}, nil
+	// Built here, as [appOpenInProcess] builds every conversation it does not
+	// join: the marks it was asked for are the belt it opened with.
+	return &appConn{Conv: &fakeConversation{model: "profile/default"}, Workspace: ask.Workspace, Transcript: appFakeTranscript, Assembled: true, Release: func() {}}, nil
 }
 
 func (o *openAsks) last(t *testing.T) appOpenAsk {

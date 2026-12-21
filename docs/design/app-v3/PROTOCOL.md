@@ -311,6 +311,17 @@ ways is app-tools-only, the narrower. Its words reach a crew member that can
 use this computer only after the person approves each delivery on a permission
 ask carrying `crew_reach` (asks methods).
 
+An agent kept off this computer by either mark is opened in the engine's own
+process or not at all: it is never joined in another codeaf window that holds
+its conversation, because a join keeps that window's belt. While another window
+holds it, an open answers `conflict` ("this conversation is open in another
+codeaf window, and the app keeps it off this computer, so it opens it only
+here; close it there, then open it again"). The marks a held conversation was
+opened under count only for an open the engine built itself, so
+`agents.set_app_tools_only` and `agents.set_off_computer` open a joined
+conversation again here, and answer `conflict` while the other window still
+holds it.
+
 The `agents.hosted` feature enables `agents.hosted_list` and the optional
 `org` connection ID on `agents.create`. The hosted list returns the caller's
 own and shared chats, newest first. Its `available` field is true when the

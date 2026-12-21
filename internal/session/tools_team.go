@@ -145,14 +145,20 @@ const (
 // the digest a turn carries, because it was asked for.
 const teamStatusBudget = 6000
 
-// managerTools are the manager's message, reading and membership verbs.
+// managerTools are the manager's message, reading and membership verbs. A
+// manager kept off this computer is told team_add's narrower listing
+// ([Agent.teamAddKept]).
 func (a *Agent) managerTools() []bare.Tool {
+	addDescription, addSchema := teamAddDescription, teamAddSchema
+	if a.config.keptOffComputer() {
+		addDescription, addSchema = teamAddKeptDescription, teamAddKeptSchema
+	}
 	return []bare.Tool{
 		{Name: teamStatusToolName, Description: teamStatusDescription, Schema: json.RawMessage(teamStatusSchema), Execute: a.teamStatusTool},
 		{Name: teamReadToolName, Description: teamReadDescription, Schema: json.RawMessage(teamReadSchema), Execute: a.teamReadTool},
 		{Name: teamSendToolName, Description: teamSendDescription, Schema: json.RawMessage(teamSendSchema), Execute: a.teamSendTool},
 		{Name: teamStopToolName, Description: teamStopDescription, Schema: json.RawMessage(teamStopSchema), Execute: a.teamStopTool},
-		{Name: teamAddToolName, Description: teamAddDescription, Schema: json.RawMessage(teamAddSchema), Execute: a.teamAddTool},
+		{Name: teamAddToolName, Description: addDescription, Schema: json.RawMessage(addSchema), Execute: a.teamAddTool},
 		{Name: teamRemoveToolName, Description: teamRemoveDescription, Schema: json.RawMessage(teamRemoveSchema), Execute: a.teamRemoveTool},
 		{Name: teamStartToolName, Description: teamStartDescription, Schema: json.RawMessage(teamStartSchema), Execute: a.teamStartTool},
 	}

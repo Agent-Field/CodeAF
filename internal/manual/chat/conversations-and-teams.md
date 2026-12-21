@@ -675,6 +675,17 @@ manager. Crews Afi starts itself are kept off this computer like Afi, so it
 messages them without asking. The same holds for Afi's panel and task chats,
 and for any agent kept off this computer.
 
+Afi adds to a crew it runs only a saved conversation that is kept off this
+computer too (`team_add`). Its list of saved conversations names each by id
+and title, never by where it is saved, and its search reads titles. A
+conversation you started yourself joins one of Afi's crews only when you add
+it in the app, and each message Afi sends it then asks you first.
+
+The app opens a conversation kept off this computer only in its own engine.
+If one is open in a terminal's codeaf, where it has the terminal's tools, the
+app does not join it there: it says the conversation is open in another
+window. Close it there, then open it in the app.
+
 ## Hand a chat to Factory
 
 Choose the Factory, repository, job title and owner. The job goes into the

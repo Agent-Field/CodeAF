@@ -615,6 +615,19 @@ func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engin
 // A nil launch leaves that engine's launch policy untouched for a naming ask.
 func appJoinExisting(ask appOpenAsk, launch *remote.LaunchShape) (*appConn, error) {
 	if ask.Transcript != "" && !ask.Minted {
+		// A CONVERSATION THE APP KEEPS OFF THIS COMPUTER IS NEVER JOINED OR
+		// LENT (review of 2026-12-21). A join keeps the belt of the window
+		// that opened it, because a join carries only a shell call's live
+		// output (engine.go's JoinedWith): an Afi conversation resumed in a
+		// terminal's codeaf would be held here with every engine hand while
+		// the app said it was kept off. It is opened in this process with its
+		// marks, or refused while another window holds it.
+		if ask.AppToolsOnly || ask.OffComputer {
+			if session.InUse(ask.Transcript) {
+				return nil, appwire.Errorf(appwire.CodeConflict, "%s", appKeptHeldElsewhere)
+			}
+			return nil, nil
+		}
 		// A JOIN CARRIES THE APP'S LAUNCH, and the engine applies what of it a
 		// conversation another window opened can carry (engine.go's JoinedWith).
 		hello := remote.Hello{Workspace: ask.Workspace, Session: ask.Transcript, Join: true, Launch: launch}
@@ -687,6 +700,10 @@ func appJoinExisting(ask appOpenAsk, launch *remote.LaunchShape) (*appConn, erro
 	}
 	return nil, nil
 }
+
+// appKeptHeldElsewhere is the refusal to open a conversation the app keeps
+// off this computer while another window holds it.
+const appKeptHeldElsewhere = "this conversation is open in another codeaf window, and the app keeps it off this computer, so it opens it only here; close it there, then open it again"
 
 // appDialStartingHost keeps the host's brief remove-to-listen grace while
 // bounding every connect and retry by the app's remaining join budget.
@@ -2389,7 +2406,7 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 	conn, err := b.open(ask)
 	if err != nil {
 		var wire *appwire.Error
-		if errors.As(err, &wire) && wire.Code == appwire.CodeUnreachable {
+		if errors.As(err, &wire) && (wire.Code == appwire.CodeUnreachable || wire.Code == appwire.CodeConflict) {
 			return appwire.Agent{}, false, wire
 		}
 		// Loopback errors may have crossed a codec and lost their Go type.
@@ -2401,8 +2418,14 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 	}
 	// What this open's belt is, so agents.set_app_tools_only and
 	// agents.set_off_computer know whether a held conversation must be opened
-	// again (appapptoolsonly.go, appoffcomputer.go).
-	b.locked(func() { a.openedReach = appReach{appToolsOnly: ask.AppToolsOnly, offComputer: ask.OffComputer} })
+	// again (appapptoolsonly.go, appoffcomputer.go). ONLY AN OPEN THIS PROCESS
+	// BUILT carries the marks it asked for: a joined or lent conversation keeps
+	// the belt its own window gave it, whatever this ask said.
+	opened := appReach{}
+	if conn.Assembled {
+		opened = appReach{appToolsOnly: ask.AppToolsOnly, offComputer: ask.OffComputer}
+	}
+	b.locked(func() { a.openedReach = opened })
 	// Opening an agent that was closed or put away takes it out again.
 	b.unmarkTidy(view.ID)
 	if boot != nil && boot.budget != nil && *boot.budget > 0 {

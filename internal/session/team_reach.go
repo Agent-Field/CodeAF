@@ -471,7 +471,8 @@ func raisedWords(question, context string, options []teams.Option) string {
 // its part in a crew: what waits for the person's yes, and what a no means.
 const crewReachRole = "You are kept off this computer, and a conversation the person started themselves can use it. " +
 	"Your words reach one of those only after the person approves them on a card, each time: a message or a post, an answer, a question you send up, a conflict you raise, and a read of its conversation. " +
-	"Members you start yourself carry your mark and need no approval. A no means nothing reached it: don't send it another way."
+	"Members you start yourself carry your mark and need no approval. A no means nothing reached it: don't send it another way. " +
+	"You add to a crew only a saved conversation kept off this computer; one that can use it joins only when the person adds it in the app."
 
 // askPersonInstead says a question this conversation would send up to the
 // manager of team id goes to the person instead: this conversation is kept
