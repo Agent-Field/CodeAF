@@ -2450,7 +2450,13 @@ func (a *Agent) startTurnLocked(ctx context.Context, user userMessage, watcher *
 				// a follow-up inheriting a cancelled one would end before it
 				// started. Interrupt and Close still reach it — both go through
 				// a.cancel, which this call replaces.
-				a.startTurnLocked(followUpContext(ctx), next.message, next.stream)
+				// A message queued as itself starts on its own context; only
+				// a correction that fell through keeps the finished turn's.
+				turn := context.Background()
+				if !next.own {
+					turn = followUpContext(ctx)
+				}
+				a.startTurnLocked(turn, next.message, next.stream)
 			} else if completed && unanswered && !a.turnEndHeldLocked(drained) && a.wakeAnsweringWithinLocked(drained.heard, drained.only, drained.answer, ctx) {
 				// SOMETHING LANDED IN THE LAST SECONDS OF THIS TURN. A task's
 				// note, or the person typing while the answer was still
@@ -2586,7 +2592,7 @@ func (a *Agent) followUpMarked(text string, person *messagePresentation, mustCal
 	user.mustCall = mustCall
 	user.fromPerson = fromPerson
 	if a.running {
-		a.followups = append(a.followups, followUp{message: user, stream: stream})
+		a.followups = append(a.followups, followUp{message: user, stream: stream, own: true})
 		return stream.out, nil
 	}
 	if err := a.railBlockLocked(); err != nil {
@@ -2605,6 +2611,10 @@ func (a *Agent) followUpMarked(text string, person *messagePresentation, mustCal
 type followUp struct {
 	message userMessage
 	stream  *eventStream
+	// own is a message queued as itself ([Agent.FollowUp]), not a correction
+	// that fell through its turn: its turn starts on a context of its own,
+	// never the finished turn's quote, signer check or evidence reader.
+	own bool
 }
 
 // nextFollowUpLocked takes the next queued message, if a turn may start for it.
