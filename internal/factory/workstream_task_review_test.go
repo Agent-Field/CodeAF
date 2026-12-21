@@ -244,3 +244,24 @@ func TestADoerIsNotChangedWhileItsWorkIsInReview(t *testing.T) {
 		t.Fatalf("after Take it over, handing it on: %v %+v %s", err, handed.Task.DoneBy, handed.Task.State)
 	}
 }
+
+// ASK OR SAY DONE, NOT BOTH (review of PR 3170): Afi's done sent with a
+// question applied the question and then done, which closed it, so the task
+// was done with no review and the question lost. The pair is refused whoever
+// sends it, and the task is as it was.
+func TestAQuestionSentWithDoneIsRefused(t *testing.T) {
+	task := WorkstreamTask{ID: "tk_a", Title: "Compare", State: TaskRunning, Rev: 3, DoneBy: TaskDoneBy{Kind: TaskByAfi},
+		Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "ann", Name: "Ann"}}
+	done, handoff := TaskDone, "Notion wins."
+	ask := TaskAsk{ID: "ask_x", Title: "Publish it too?", Options: []TaskAskOption{{ID: "o1", Label: "Yes"}, {ID: "o2", Label: "No"}}}
+	bob := TaskActor{Handle: "bob", Edit: true, Answer: true}
+	for name, p := range map[string]TaskPatch{
+		"ask":     {State: &done, Handoff: &handoff, Ask: &ask},
+		"add_ask": {State: &done, AddAsk: &TaskAsk{ID: "ask_y", Title: "Publish it?", Decider: &PersonRef{ID: "cat", Name: "Cat"}}},
+	} {
+		_, err := ApplyPatch(task, p, bob, TaskEventBy{Kind: TaskByAfi, Name: "Afi"}, []WorkstreamTask{task}, taskIDs(), taskNow)
+		if err == nil || err.Error() != ErrAskOrDone {
+			t.Fatalf("%s with done: %v", name, err)
+		}
+	}
+}

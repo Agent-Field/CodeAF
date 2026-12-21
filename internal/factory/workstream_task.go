@@ -1601,6 +1601,11 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		return TaskChange{}, ErrTaskNotStopper
 	}
 	p = askToDecider(t, p)
+	if p.State != nil && *p.State == TaskDone && (p.Ask != nil || p.AddAsk != nil) {
+		// Done closes every question on the task, so a question sent with it
+		// was lost, and with it the owner's review of Afi's work.
+		return TaskChange{}, TaskInvalid(ErrAskOrDone)
+	}
 	stamp := now.UTC().Format(time.RFC3339Nano)
 	before := t
 	asker := a.Handle != "" && NormalizeHandle(t.CreatedBy.ID) == a.Handle

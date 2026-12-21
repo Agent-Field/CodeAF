@@ -476,6 +476,36 @@ func TestAfisDoneWaitsForItsOwnersAcceptInASharedProject(t *testing.T) {
 	}
 }
 
+// ASK OR SAY DONE, NOT BOTH (review of PR 3170): Afi's done sent with a
+// question skipped the owner's review (the question was applied, then done
+// closed it), and so did one whose question was of a kind the steward lets
+// Afi decide. Both are refused with words the run can act on, the task is as
+// it was, and done on its own still waits for the owner's Accept.
+func TestAfisDoneWithAQuestionIsRefusedAndStillReviewed(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	wsID := strings.TrimPrefix(path, "/v1/workstreams/")
+	var ws api.Workstream
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &ws)
+	rules := ws.Rules
+	rules.Exceptions = []factory.AskException{{Kind: "docs wording"}}
+	o.do(t, "santosh", "PATCH", path, ws.Rev, api.WorkstreamPatch{Rules: &rules}, 200, nil)
+	made := o.task(t, "santosh", path, api.TaskCreate{Title: "Compare the tools", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	run := &agentDoor{h: o.h, id: wsID, asker: "santosh", runTask: made.ID}
+	for _, kind := range []string{"", `,"kind":"docs wording"`} {
+		_, err := run.Work(context.Background(), "ws_task_update", json.RawMessage(`{"task":"`+made.ID+`","state":"done","handoff":"Notion wins.","ask":{"title":"Publish it too?","options":[{"label":"Yes","recommended":true},{"label":"No"}]`+kind+`}}`))
+		if err == nil || !strings.Contains(err.Error(), "not both") {
+			t.Fatalf("done with a question%s: %v", kind, err)
+		}
+		if got := taskIn(t, o, path, made.ID); got.State != factory.TaskUpNext || got.Ask != nil {
+			t.Fatalf("after the refused pair the task is %s with %+v", got.State, got.Ask)
+		}
+	}
+	agentWork(t, run, "ws_task_update", `{"task":"`+made.ID+`","state":"done","handoff":"Notion wins."}`)
+	if got := taskIn(t, o, path, made.ID); got.State != factory.TaskNeeds || got.Ask == nil || !factory.IsReviewAsk(*got.Ask) {
+		t.Fatalf("done on its own is %s with %+v", got.State, got.Ask)
+	}
+}
+
 // Someone working alone keeps Afi's done as it was, and a project may say
 // either way (WorkstreamRules.AcceptsAgentWork).
 func TestAfisDoneStandsForSomeoneWorkingAlone(t *testing.T) {

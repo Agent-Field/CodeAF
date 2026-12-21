@@ -637,6 +637,13 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 	// DONE CARRIES A HAND-OFF NOTE. The next task's run starts with it, so a
 	// task an agent calls done without one is refused in words the model can
 	// act on; the run's own clean ending (finishTaskRun) writes one for it.
+	// ASK OR SAY DONE, NOT BOTH (review of PR 3170): done ends the task and
+	// closes every question on it, so the two together lost the question and
+	// skipped the owner's review. Nothing is kept, so the question can be
+	// sent again on its own.
+	if a.State != nil && *a.State == factory.TaskDone && a.Ask != nil {
+		return nil, errors.New(factory.ErrAskOrDone)
+	}
 	if a.State != nil && *a.State == factory.TaskDone && strings.TrimSpace(firstNonEmpty(derefString(a.Handoff), t.Handoff)) == "" {
 		return nil, errors.New("set handoff with done: two to four lines on what you made, what you assumed, and what the next task should know")
 	}
@@ -673,7 +680,7 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 		if err != nil {
 			return nil, err
 		}
-		reviews := a.Ask == nil && factory.ReviewsAgentWork(t, ws.RulesOrDefault(), len(d.h.wsPeopleNames(ws)))
+		reviews := factory.ReviewsAgentWork(t, ws.RulesOrDefault(), len(d.h.wsPeopleNames(ws)))
 		// A task still waiting on a question is not done by Afi's word where
 		// its work is reviewed: done there would clear the question and skip
 		// the owner's Accept.
