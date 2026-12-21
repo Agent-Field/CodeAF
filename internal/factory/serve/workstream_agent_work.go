@@ -639,7 +639,7 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 	// act on; the run's own clean ending (finishTaskRun) writes one for it.
 	// ASK OR SAY DONE, NOT BOTH (review of PR 3170): done ends the task and
 	// closes every question on it, so the two together lost the question and
-	// skipped the owner's review. Nothing is kept, so the question can be
+	// skipped the task owner's Accept. Nothing is kept, so the question can be
 	// sent again on its own.
 	if a.State != nil && *a.State == factory.TaskDone && a.Ask != nil {
 		return nil, errors.New(factory.ErrAskOrDone)

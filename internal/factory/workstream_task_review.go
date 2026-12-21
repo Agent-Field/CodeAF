@@ -58,8 +58,8 @@ const ErrInReview = "this work waits for its owner's review: Accept, Send back o
 // question on the task.
 const ErrAskOrDone = "ask or say done, not both: send the question on its own, and say done once it is answered"
 
-// ErrInReviewDoer refuses a change of who does work that waits for its
-// owner's review.
+// ErrInReviewDoer refuses a change of who does work that waits for the task
+// owner's Accept.
 const ErrInReviewDoer = "this work waits for its owner's review: Accept, Send back or Take it over first, then change who does it"
 
 // InReview is whether t's finished work waits for its owner's Accept.
