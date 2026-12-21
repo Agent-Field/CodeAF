@@ -258,11 +258,20 @@ func (h *Handler) assembleTaskPacket(ctx context.Context, d *agentDoor, ws facto
 
 	var parts []packetPart
 	var used []string
-	for _, in := range packetInputs(t) {
+	inputs := packetInputs(t)
+	// A stage's subtasks and what it worked from are read once: never a task
+	// this one names itself, never this task.
+	said := map[string]bool{t.ID: true}
+	for _, in := range inputs {
+		if in.Kind == factory.TaskInputTask {
+			said[in.ID] = true
+		}
+	}
+	for _, in := range inputs {
 		if in.Kind == factory.TaskInputFile && slices.ContainsFunc(retry, func(f retryPacketInput) bool { return f.id == in.ID }) {
 			continue
 		}
-		ps, names := h.inputParts(ctx, d, in, current)
+		ps, names := h.inputParts(ctx, d, in, current, said)
 		parts = append(parts, ps...)
 		used = append(used, names...)
 	}
@@ -362,7 +371,8 @@ func packetInputs(t factory.WorkstreamTask) []factory.TaskBriefInput {
 }
 
 // inputParts reads one input into packet parts, and the names of what it read.
-func (h *Handler) inputParts(ctx context.Context, d *agentDoor, in factory.TaskBriefInput, current []factory.WorkstreamDecision) ([]packetPart, []string) {
+// said holds the tasks the packet reads already, which a stage's parts skip.
+func (h *Handler) inputParts(ctx context.Context, d *agentDoor, in factory.TaskBriefInput, current []factory.WorkstreamDecision, said map[string]bool) ([]packetPart, []string) {
 	why := ""
 	if in.Why != "" {
 		why = " (" + in.Why + ")"
@@ -376,30 +386,9 @@ func (h *Handler) inputParts(ctx context.Context, d *agentDoor, in factory.TaskB
 		if err != nil {
 			return []packetPart{{head: "Task " + in.ID + why, lead: "It could not be read: " + packetErr(err)}}, nil
 		}
-		head := fmt.Sprintf("Result of the task %q%s", dep.Title, why)
-		var lead []string
-		if dep.State != factory.TaskDone {
-			lead = append(lead, "It is not done yet ("+dep.State+"); what it has so far is below.")
-		}
-		if dep.Handoff != "" {
-			lead = append(lead, "Its hand-off note: "+dep.Handoff)
-		}
-		if dep.Check != "" {
-			lead = append(lead, "Its check: "+dep.Check)
-		}
-		parts := []packetPart{{head: head, lead: strings.Join(lead, "\n")}}
-		names := []string{dep.Title}
-		for _, r := range dep.Results {
-			switch {
-			case r.FileID != "":
-				p, name := d.filePart(ctx, r.FileID, "Its result file: ", "")
-				parts = append(parts, p)
-				names = append(names, name)
-			case r.URL != "":
-				parts[0].lead = strings.TrimSpace(parts[0].lead + "\nIts result link: " + firstNonEmpty(r.Label, r.URL) + " " + r.URL)
-			}
-		}
-		return parts, names
+		parts, names := d.resultParts(ctx, dep, fmt.Sprintf("Result of the task %q%s", dep.Title, why), "Its result file: ")
+		ps, ns := d.stageParts(ctx, dep, said)
+		return append(parts, ps...), append(names, ns...)
 	case factory.TaskInputDecision:
 		for _, x := range current {
 			if x.ID == in.ID {
@@ -411,6 +400,73 @@ func (h *Handler) inputParts(ctx context.Context, d *agentDoor, in factory.TaskB
 		return []packetPart{{head: "Link" + why, lead: in.URL + "\nIts page is not inlined here. If you cannot open it, ask the owner for its text."}}, nil
 	}
 	return nil, nil
+}
+
+// resultParts are what one task handed on, as packet parts: a part headed
+// head that says its state, hand-off note, check line and links, then one part
+// for each result file, headed fileLead and its name.
+func (d *agentDoor) resultParts(ctx context.Context, dep factory.WorkstreamTask, head, fileLead string) ([]packetPart, []string) {
+	var lead []string
+	if dep.State != factory.TaskDone {
+		lead = append(lead, "It is not done yet ("+dep.State+"); what it has so far is below.")
+	}
+	if dep.Handoff != "" {
+		lead = append(lead, "Its hand-off note: "+dep.Handoff)
+	}
+	if dep.Check != "" {
+		lead = append(lead, "Its check: "+dep.Check)
+	}
+	parts := []packetPart{{head: head, lead: strings.Join(lead, "\n")}}
+	names := []string{dep.Title}
+	for _, r := range dep.Results {
+		switch {
+		case r.FileID != "":
+			p, name := d.filePart(ctx, r.FileID, fileLead, "")
+			parts = append(parts, p)
+			names = append(names, name)
+		case r.URL != "":
+			parts[0].lead = strings.TrimSpace(parts[0].lead + "\nIts result link: " + firstNonEmpty(r.Label, r.URL) + " " + r.URL)
+		}
+	}
+	return parts, names
+}
+
+// A TASK WITH SUBTASKS HANDS ON WHAT ITS SUBTASKS MADE, AND WHAT THEY WORKED
+// FROM (usability walkthrough 2026-12-20, reports 2 and 10). Bob's and Cat's
+// reviews were subtasks of "Have Bob and Cat review"; the decision that waited
+// on it read only the parent, which made nothing itself, and never saw the
+// reviews or the recommendation they reviewed. stageParts are, for a task
+// that has subtasks, each subtask's result and then the result of each task
+// the stage waits on, one level, skipping every task in said (which it adds
+// to). A task with no subtasks answers nothing.
+func (d *agentDoor) stageParts(ctx context.Context, dep factory.WorkstreamTask, said map[string]bool) ([]packetPart, []string) {
+	if len(dep.Subtasks) == 0 {
+		return nil, nil
+	}
+	var parts []packetPart
+	var names []string
+	read := func(id string, head func(title string) string) {
+		if said[id] {
+			return
+		}
+		said[id] = true
+		t, err := d.task(ctx, id)
+		if err != nil {
+			parts = append(parts, packetPart{head: head(id), lead: "It could not be read: " + packetErr(err)})
+			return
+		}
+		ps, ns := d.resultParts(ctx, t, head(t.Title), "Its result file: ")
+		parts, names = append(parts, ps...), append(names, ns...)
+	}
+	for _, c := range dep.Subtasks {
+		read(c.ID, func(title string) string { return fmt.Sprintf("Result of the subtask %q of %q", title, dep.Title) })
+	}
+	for _, id := range dep.WaitingOn {
+		read(id, func(title string) string {
+			return fmt.Sprintf("Result of the task %q, which %q worked from", title, dep.Title)
+		})
+	}
+	return parts, names
 }
 
 // filePart reads one file through ws_file_read (so it counts as used by the

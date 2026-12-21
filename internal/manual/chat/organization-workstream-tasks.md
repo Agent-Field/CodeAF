@@ -74,6 +74,16 @@ A person who marks their task done without writing a hand-off hands on what they
 
 When a task's run makes a document under the name of one the task already made, it rewrites that document instead of adding a second with the same name; the earlier words stay in its history. If a person has edited that document, the run changes it by suggestion or gives a new document another name.
 
+## subtasks — Add subtask, what a subtask waits on, what a parent hands on, All 2 subtasks are done
+
+**Add subtask** on a task makes a smaller task inside it. A new subtask waits on what its parent waits on, so it never reads Ready before its parent could start, and its doer sees those tasks in From earlier tasks. It starts from its parent's words: its request reads "Part of “<parent>”:" and what the parent delivers, and it keeps the parent's goal, inputs and constraints. Change its Waits on and its brief like any task's.
+
+A task with subtasks hands on what they made. A task that waits on it, its Draft the brief and its run read each subtask's hand-off note and files, and what the subtasks worked from (the tasks the parent waits on), each once. A decision after "Have Bob and Cat review" reads both reviews and the recommendation they reviewed.
+
+A parent stays open when its last subtask finishes: its owner signs it off. Its page says "All 2 subtasks are done" beside **Mark done**, and its owner's For you lists it in To do with the same words.
+
+When the plan Afi drafts for a new project names people to review or do a step ("Have Bob and Cat review"), it makes one task for each person, done by them, each waiting on what they review. A name that is nobody in the project stays on its row as "(not in this project)" until you pick who does it.
+
 ## the agent can't do a task — it asks you instead of failing: Paste what it needs, Do it myself (take it back), Drop it
 
 When the agent doing a task can't go on because an input is missing, or the task needs something it doesn't have (Afi on an organization's server has no web, so it can't open live store content), it doesn't mark the task Failed. It asks the task's owner. The task waits under Waiting on someone with the question "Can you give Afi what it needs?", its reason in its own words, and three answers:
