@@ -146,7 +146,7 @@ func (e errNest) Error() string { return string(e) }
 // teamStartSubTeam makes the child team under team, moves in the members
 // named, and writes the start that opens its manager. It answers what to hand
 // the model and whether that is a refusal.
-func (a *Agent) teamStartSubTeam(ctx context.Context, team teams.Team, role teamRole, handle, brief, name string, moving []string, model string, prov teams.Provenance) (string, bool) {
+func (a *Agent) teamStartSubTeam(ctx context.Context, args json.RawMessage, team teams.Team, role teamRole, handle, brief, name string, moving []string, model string, prov teams.Provenance) (string, bool) {
 	profile := a.config.teamProfile()
 	name = strings.Join(strings.Fields(name), " ")
 	if name == "" {
@@ -154,6 +154,32 @@ func (a *Agent) teamStartSubTeam(ctx context.Context, team teams.Team, role team
 	}
 	if reason := a.teamCapHold(profile, []teamRole{role}); reason != "" {
 		return "No sub-team starts: " + reason + ".", true
+	}
+	// A CONVERSATION KEPT OFF THIS COMPUTER ASKS FIRST when a member it
+	// moves in can use this computer (team_reach.go): the new team's note
+	// hands those members the brief's first line. A no makes no team.
+	if len(moving) > 0 {
+		if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamStartToolName, args: args, kind: teams.KindNote,
+			text: subTeamMadeNote(team.Name, handle, brief, subTeamMoving(profile, team.ID, moving)),
+			audience: func() ([]teams.Member, error) {
+				file, err := teams.LoadOpen(profile)
+				if err != nil {
+					return nil, err
+				}
+				parent, ok := file.Team(team.ID)
+				if !ok {
+					return nil, errors.New("the team is gone")
+				}
+				var members []teams.Member
+				for _, h := range moving {
+					if m, ok := teamMemberByHandle(parent, h); ok {
+						members = append(members, m)
+					}
+				}
+				return a.localMembers(ctx, members), nil
+			}}); refusal != "" {
+			return "No team was made. " + refusal, true
+		}
 	}
 	d := a.teamDefaults(profile)
 	a.team.mu.Lock()
@@ -253,10 +279,7 @@ func (a *Agent) teamStartSubTeam(ctx context.Context, team teams.Team, role team
 	if err != nil {
 		return "The team " + strconv.Quote(name) + " was made, but its manager's start could not be written to the traffic: " + err.Error(), true
 	}
-	made := fmt.Sprintf("made by the manager of %q; its manager @%s starts on the brief: %s", team.Name, handle, cutRunesTeam(firstLineTeam(brief), 200))
-	if len(moved) > 0 {
-		made += ". Moved in from " + strconv.Quote(team.Name) + ": " + strings.Join(moved, ", ")
-	}
+	made := subTeamMadeNote(team.Name, handle, brief, moved)
 	a.teamSay(profile, childID, teams.Entry{Kind: teams.KindNote, From: teams.FromSystem, To: teams.ToRoom, Text: made, Provenance: prov})
 	money := "It has no cap of its own and none above it."
 	switch {
@@ -277,6 +300,36 @@ func (a *Agent) teamStartSubTeam(ctx context.Context, team teams.Team, role team
 		said += " Moved in: " + strings.Join(moved, ", ") + "; they are its manager's to direct now, not yours."
 	}
 	return said, false
+}
+
+// subTeamMadeNote is the note a new team's room is handed when it is made:
+// who made it, its manager and the brief's first line, and who moved in.
+func subTeamMadeNote(parent, handle, brief string, moved []string) string {
+	made := fmt.Sprintf("made by the manager of %q; its manager @%s starts on the brief: %s", parent, handle, cutRunesTeam(firstLineTeam(brief), 200))
+	if len(moved) > 0 {
+		made += ". Moved in from " + strconv.Quote(parent) + ": " + strings.Join(moved, ", ")
+	}
+	return made
+}
+
+// subTeamMoving is the members of team id that moving names, as the made
+// note names them ("@web"), read now: what a card shows before the move.
+func subTeamMoving(profile, id string, moving []string) []string {
+	file, err := teams.LoadOpen(profile)
+	if err != nil {
+		return nil
+	}
+	parent, ok := file.Team(id)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, h := range moving {
+		if m, ok := teamMemberByHandle(parent, h); ok && m.Key != parent.Manager {
+			out = append(out, "@"+m.Handle)
+		}
+	}
+	return out
 }
 
 // subTeamClaim is a start this conversation was opened by that names the

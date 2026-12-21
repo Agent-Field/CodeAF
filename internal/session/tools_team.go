@@ -762,7 +762,7 @@ func (a *Agent) teamStartTool(ctx context.Context, args json.RawMessage) (string
 		model = choice.model
 	}
 	if strings.TrimSpace(parsed.Kind) == "team" {
-		said, failed := a.teamStartSubTeam(ctx, team, role, handle, brief, parsed.Name, parsed.Members, model, turnOriginFrom(ctx).provenance(role.key))
+		said, failed := a.teamStartSubTeam(ctx, args, team, role, handle, brief, parsed.Name, parsed.Members, model, turnOriginFrom(ctx).provenance(role.key))
 		return said, failed, nil
 	}
 	if strings.TrimSpace(parsed.Name) != "" || len(parsed.Members) > 0 {
