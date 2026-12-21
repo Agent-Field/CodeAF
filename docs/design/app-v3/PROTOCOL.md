@@ -946,6 +946,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `org.chats.search` | `{connection, workstream, query}` | `api.OrgChatSearch` with hits in the caller’s own and explicitly shared project chats |
 | `factory.org_workstream_chat_project` | `{connection, id, chat, name}` | `OrgWorkstream` |
 | `factory.org_workstream_chat_always_off` | `{connection, id, chat, rev}` | `AgentChatAlwaysOff` |
+| `factory.org_workstream_chat_delete` | `{connection, id, chat, confirm}` | the server's answer; `confirm` must be true |
 | `factory.org_workstream_chat_always_on` | `{connection, id, chat, name, instructions}` | `OrgAgent` |
 | `factory.org_workstream_chat_crew` | `{connection, id, chat, name, instructions, helper}` | `OrgAgent` |
 | `factory.org_myspace` | `in.OrgConn` | `{workstream, limit_usd, spent_usd, at_limit?}` |
