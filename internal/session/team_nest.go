@@ -45,6 +45,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
 	"github.com/Agent-Field/codeaf/internal/teams"
@@ -152,6 +153,9 @@ func (a *Agent) teamStartSubTeam(ctx context.Context, args json.RawMessage, team
 	if name == "" {
 		return rejectToolArguments(ctx, invalidArgumentsPrefix+"a team needs its name"), true
 	}
+	if utf8.RuneCountInString(name) > teams.NameMax {
+		return rejectToolArguments(ctx, fmt.Sprintf("%sa team's name is at most %d characters", invalidArgumentsPrefix, teams.NameMax)), true
+	}
 	if reason := a.teamCapHold(profile, []teamRole{role}); reason != "" {
 		return "No sub-team starts: " + reason + ".", true
 	}
@@ -160,7 +164,7 @@ func (a *Agent) teamStartSubTeam(ctx context.Context, args json.RawMessage, team
 	// hands those members the brief's first line. A no makes no team.
 	if len(moving) > 0 {
 		if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamStartToolName, args: args, kind: teams.KindNote,
-			text: subTeamMadeNote(team.Name, handle, brief, subTeamMoving(profile, team.ID, moving)),
+			text: subTeamMadeNote(name, team.Name, handle, brief, subTeamMoving(profile, team.ID, moving)),
 			audience: func() ([]teams.Member, error) {
 				file, err := teams.LoadOpen(profile)
 				if err != nil {
@@ -261,6 +265,13 @@ func (a *Agent) teamStartSubTeam(ctx context.Context, args json.RawMessage, team
 		}
 		childID = child.ID
 		movedIn = teams.MemberMoveNotices(snap, f)
+		// A MANAGER KEPT OFF THIS COMPUTER NAMED THE NEW TEAM, and the team
+		// left behind may hold conversations that can use this computer, which
+		// the card above did not ask about. They are told a member moved, and
+		// not the name.
+		if a.config.keptOffComputer() {
+			movedIn = teams.NewTeamUnnamed(movedIn, f, child.ID)
+		}
 		return nil
 	})
 	var refused errNest
@@ -279,7 +290,7 @@ func (a *Agent) teamStartSubTeam(ctx context.Context, args json.RawMessage, team
 	if err != nil {
 		return "The team " + strconv.Quote(name) + " was made, but its manager's start could not be written to the traffic: " + err.Error(), true
 	}
-	made := subTeamMadeNote(team.Name, handle, brief, moved)
+	made := subTeamMadeNote(name, team.Name, handle, brief, moved)
 	a.teamSay(profile, childID, teams.Entry{Kind: teams.KindNote, From: teams.FromSystem, To: teams.ToRoom, Text: made, Provenance: prov})
 	money := "It has no cap of its own and none above it."
 	switch {
@@ -303,9 +314,11 @@ func (a *Agent) teamStartSubTeam(ctx context.Context, args json.RawMessage, team
 }
 
 // subTeamMadeNote is the note a new team's room is handed when it is made:
-// who made it, its manager and the brief's first line, and who moved in.
-func subTeamMadeNote(parent, handle, brief string, moved []string) string {
-	made := fmt.Sprintf("made by the manager of %q; its manager @%s starts on the brief: %s", parent, handle, cutRunesTeam(firstLineTeam(brief), 200))
+// its name, who made it, its manager and the brief's first line, and who moved
+// in. A card that asks before a kept manager moves members in shows this note
+// whole, so the name the members will read is on it.
+func subTeamMadeNote(name, parent, handle, brief string, moved []string) string {
+	made := fmt.Sprintf("%q, made by the manager of %q; its manager @%s starts on the brief: %s", name, parent, handle, cutRunesTeam(firstLineTeam(brief), 200))
 	if len(moved) > 0 {
 		made += ". Moved in from " + strconv.Quote(parent) + ": " + strings.Join(moved, ", ")
 	}

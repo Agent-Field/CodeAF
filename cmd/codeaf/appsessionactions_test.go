@@ -191,7 +191,9 @@ func (h *actionHarness) restart() {
 			c = &actionConv{fakeConversation: &fakeConversation{script: []session.Event{{Kind: session.EventTurnDone}}}, p: h.p}
 			h.cvs[ask.Transcript] = c
 		}
-		return &appConn{Conv: c, Workspace: ask.Workspace, Transcript: ask.Transcript, Release: func() {}}, nil
+		// Built here, as the in-process opener builds every conversation it
+		// does not join: the marks it was asked for are the belt it has.
+		return &appConn{Conv: c, Workspace: ask.Workspace, Transcript: ask.Transcript, Assembled: true, Release: func() {}}, nil
 	})
 	// A conversation never spoken in has no transcript to find it by; the new
 	// process knows the ones the old one made, as a real one reads them off disk.

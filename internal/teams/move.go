@@ -406,9 +406,38 @@ func placeName(f *File, id string) string {
 		return "the top"
 	}
 	if t, ok := f.Team(id); ok && t.Name != "" {
-		return t.Name
+		return CutName(t.Name)
 	}
 	return id
+}
+
+// NameMax is the most runes a team's name may have. A model names a sub-team,
+// and the name is read in every move line about it, so it is kept short.
+const NameMax = 60
+
+// CutName is name cut to [NameMax] runes, the way a move line says it.
+func CutName(name string) string {
+	runes := []rune(name)
+	if len(runes) <= NameMax {
+		return name
+	}
+	return string(runes[:NameMax-1]) + "…"
+}
+
+// NewTeamUnnamed is notes with every `@handle moved to <name>` line about team
+// id, written to any other team, saying `moved to a new team` instead. A
+// manager kept off this computer named that team, and the teams it left are
+// read by conversations that may use this computer.
+func NewTeamUnnamed(notes []MoveNotice, after *File, id string) []MoveNotice {
+	suffix := " moved to " + placeName(after, id)
+	out := make([]MoveNotice, len(notes))
+	for i, n := range notes {
+		if n.Team != id && strings.HasSuffix(n.Entry.Text, suffix) {
+			n.Entry.Text = strings.TrimSuffix(n.Entry.Text, suffix) + " moved to a new team"
+		}
+		out[i] = n
+	}
+	return out
 }
 
 // moveEvent is one move line, from codeaf to everyone, with no member state

@@ -857,20 +857,24 @@ func (a *Agent) applyAnswer(answer Answer) {
 	if answer.From == "" {
 		answer.From = answerFromHome
 	}
-	// A CREW CARD IS NEVER ANSWERED FROM THE DOORSTEP (team_reach.go). The
-	// card is the person letting a conversation kept off this computer reach
-	// one that is not, and anything that can write this folder, the shell of
-	// the very conversation the words would reach among them, could write a
-	// yes here. Only the surface that shows the card answers it.
-	if a.crewCardAnswered(answer) {
-		return
-	}
-	_ = a.ResolveQuestion(answer)
+	// A CREW CARD IS NEVER ANSWERED FROM THE DOORSTEP, and the resolver is
+	// told this answer came from it ([Agent.resolveQuestion] says why).
+	_, _ = a.resolveQuestion(answer, true)
 }
 
-// crewCardAnswered reports whether answer would settle a crew card
-// ([Question.Crew]), whatever lane it names.
-func (a *Agent) crewCardAnswered(answer Answer) bool {
-	q, said := a.questionSaid(QuestionConsent, answerToken(answer))
-	return said && q.Crew != nil
+// crewCardNamed reports whether answer names a crew card ([Question.Crew])
+// that is still waiting, by its id or its ref, whatever lane it names.
+func (a *Agent) crewCardNamed(answer Answer) bool {
+	ref := strings.TrimSpace(answer.Ref)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, q := range a.questionWords {
+		if q.Crew == nil {
+			continue
+		}
+		if (answer.ID != 0 && q.ID == answer.ID) || (ref != "" && q.Token() == ref) {
+			return true
+		}
+	}
+	return false
 }

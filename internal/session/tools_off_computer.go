@@ -46,6 +46,13 @@ func (c Config) mayOffComputer() bool { return c.OffComputer && !c.AppToolsOnly 
 // is built and never change, so this reads fixed values.
 func (c Config) keptOffComputer() bool { return c.AppToolsOnly || c.OffComputer }
 
+// Belt is the two marks this conversation was built with: app tools only, and
+// off this computer. They never change, so a caller that holds it reads fixed
+// values.
+func (a *Agent) Belt() (appToolsOnly, offComputer bool) {
+	return a.config.AppToolsOnly, a.config.OffComputer
+}
+
 // ErrOffComputerWork is what every door that would start work on this computer
 // answers a conversation kept off it, whichever mark keeps it off: a person's
 // task (`/task`, session.act's task.start, with an effort, on a paired computer

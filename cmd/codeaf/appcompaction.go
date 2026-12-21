@@ -243,16 +243,21 @@ func (b *appBackend) CompactAgent(id string) error {
 	}
 	endWorker := b.pinReaderGated(a)
 	guard.Go("app/compact", func() {
-		defer endWorker()
-		defer func() {
-			<-appCompactSlots
-			b.locked(func() { live.compacting = false })
+		func() {
+			defer endWorker()
+			defer func() {
+				<-appCompactSlots
+				b.locked(func() { live.compacting = false })
+			}()
+			ctx, cancel := context.WithTimeout(context.Background(), session.CompactPatience)
+			result := conv.Compact(ctx)
+			cancel()
+			b.noteContext(a, live)
+			live.box.Event(appwire.EventCompactionEnded, appCompactEnded(id, result))
 		}()
-		ctx, cancel := context.WithTimeout(context.Background(), session.CompactPatience)
-		result := conv.Compact(ctx)
-		cancel()
-		b.noteContext(a, live)
-		live.box.Event(appwire.EventCompactionEnded, appCompactEnded(id, result))
+		// A conversation held wider than its mark is opened again with it once
+		// the pass has let go (appoffcomputer.go).
+		b.rebeltSettled(a, live)
 	})
 	return nil
 }
