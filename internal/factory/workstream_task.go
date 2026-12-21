@@ -754,6 +754,70 @@ func SubtasksOf(id string, all []WorkstreamTask) []TaskChild {
 	return out
 }
 
+// SubtaskWaits is what a new subtask of p waits on by default: what p waits
+// on, among the tasks of all. A subtask made under work that waits on
+// something waits on it too, so it never reads Ready before its parent could
+// start, and its doer sees what the parent was given ("From earlier tasks").
+func SubtaskWaits(p WorkstreamTask, all []WorkstreamTask) []string {
+	out := []string{}
+	for _, id := range p.WaitingOn {
+		if slices.ContainsFunc(all, func(o WorkstreamTask) bool { return o.ID == id }) && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// subtaskStartMost is the most of its parent's words a subtask's starting
+// request carries, in runes.
+const subtaskStartMost = 600
+
+// SubtaskStart is the request and brief a subtask made with neither starts
+// from: "Part of “<parent>”:" and what its parent delivers (its brief's
+// deliverable, else its request), and the parent's goal, inputs and
+// constraints, which hold for every part of it. Its own deliverable and
+// acceptance are left for whoever writes them: a part is not the whole.
+func SubtaskStart(p WorkstreamTask) (string, *TaskBrief) {
+	what := ""
+	if p.Brief != nil {
+		what = p.Brief.Deliverable
+	}
+	if strings.TrimSpace(what) == "" {
+		what = p.Request
+	}
+	what = strings.Join(strings.Fields(what), " ")
+	if r := []rune(what); len(r) > subtaskStartMost {
+		cut := string(r[:subtaskStartMost])
+		if i := strings.LastIndexByte(cut, ' '); i > len(cut)/2 {
+			cut = cut[:i]
+		}
+		what = cut + "…"
+	}
+	request := "Part of “" + p.Title + "”."
+	if what != "" {
+		request = "Part of “" + p.Title + "”: " + what
+	}
+	if p.Brief == nil {
+		return request, nil
+	}
+	b := &TaskBrief{Goal: p.Brief.Goal, Inputs: slices.Clone(p.Brief.Inputs), Constraints: slices.Clone(p.Brief.Constraints)}
+	if b.IsEmpty() {
+		b = nil
+	}
+	return request, b
+}
+
+// LessTrusted is the less trusted of two writers of the same words (a task's
+// TitleBy or RequestBy): a person only when both are. A subtask's starting
+// request is its parent's words, so it keeps its parent's writer whenever
+// that one is not a person, however it was made.
+func LessTrusted(a, b string) string {
+	if a != TaskByPerson {
+		return a
+	}
+	return b
+}
+
 // TaskQueue is a started task's place in its workstream's queue.
 type TaskQueue struct {
 	// Place counts from 1: the next of the workstream's tasks to start.
@@ -1189,10 +1253,23 @@ func NewTask(ws, id string, in TaskCreate, by PersonRef, defaultOwner TaskOwner,
 		t.Group = &g
 	}
 	if parent := strings.TrimSpace(in.Parent); parent != "" {
-		if !slices.ContainsFunc(all, func(o WorkstreamTask) bool { return o.ID == parent }) {
+		at := slices.IndexFunc(all, func(o WorkstreamTask) bool { return o.ID == parent })
+		if at < 0 {
 			return t, TaskInvalid("a subtask's parent is a task in the same workstream")
 		}
 		t.Parent = parent
+		// A SUBTASK STARTS WHERE ITS PARENT STANDS (usability walkthrough
+		// 2026-12-20, reports 3 and 4). Two reviews made under a review that
+		// waited on a recommendation each read Ready with nothing to wait on
+		// and an empty brief. Unless the create says otherwise, a subtask
+		// waits on what its parent waits on and starts from its parent's
+		// brief; both stay the subtask's own to change.
+		if in.WaitingOn == nil {
+			t.WaitingOn = SubtaskWaits(all[at], all)
+		}
+		if t.Request == "" && t.Brief == nil {
+			t.Request, t.Brief = SubtaskStart(all[at])
+		}
 	}
 	if len(in.Checklist) > 0 {
 		lines := make([]TaskCheckItem, 0, len(in.Checklist))

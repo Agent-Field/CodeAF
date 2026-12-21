@@ -443,20 +443,27 @@ func init() {
 		}
 		body := p
 		body.OrgConn, body.WS, body.Title = OrgConn{}, "", title
+		// An empty waiting_on is sent as said: a subtask made to wait on
+		// nothing must not take its parent's waits (the server's default
+		// when none is sent).
+		var waits *[]string
+		if body.WaitingOn != nil {
+			waits = &body.WaitingOn
+		}
 		return OrgRequest{Method: http.MethodPost, Path: path, Body: struct {
 			Title     string          `json:"title"`
 			Request   string          `json:"request,omitempty"`
 			Owner     json.RawMessage `json:"owner,omitempty"`
 			DoneBy    json.RawMessage `json:"done_by"`
 			CameFrom  json.RawMessage `json:"came_from,omitempty"`
-			WaitingOn []string        `json:"waiting_on,omitempty"`
+			WaitingOn *[]string       `json:"waiting_on,omitempty"`
 			Due       string          `json:"due,omitempty"`
 			Group     json.RawMessage `json:"group,omitempty"`
 			State     string          `json:"state,omitempty"`
 			WordsBy   string          `json:"words_by,omitempty"`
 			Parent    string          `json:"parent,omitempty"`
 			factory.AfiTurnRef
-		}{body.Title, body.Request, body.Owner, body.DoneBy, body.CameFrom, body.WaitingOn, body.Due, body.Group, body.State, strings.TrimSpace(body.WordsBy), strings.TrimSpace(body.Parent), body.AfiTurnRef}}, nil
+		}{body.Title, body.Request, body.Owner, body.DoneBy, body.CameFrom, waits, body.Due, body.Group, body.State, strings.TrimSpace(body.WordsBy), strings.TrimSpace(body.Parent), body.AfiTurnRef}}, nil
 	})
 	methods["factory.org_workstream_task_delete"] = orgMethod[OrgTaskUpdateParams, json.RawMessage]("factory.org_workstream_task_delete", func(p OrgTaskUpdateParams) (OrgRequest, error) {
 		path, err := orgTaskPath(p.WS, p.ID)

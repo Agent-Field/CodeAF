@@ -521,3 +521,67 @@ func TestAPersonsLastCommentsBecomeTheirHandoff(t *testing.T) {
 		t.Fatalf("a long hand-off is %d runes", len([]rune(got)))
 	}
 }
+
+// A SUBTASK STARTS WHERE ITS PARENT STANDS (usability walkthrough 2026-12-20,
+// reports 3 and 4): Bob's and Cat's reviews, made under a review that waited
+// on a recommendation, read Ready with nothing to wait on and an empty brief.
+// Unless the create says otherwise, a subtask waits on what its parent waits
+// on and starts from its parent's brief.
+func TestASubtaskWaitsOnWhatItsParentWaitsOnAndStartsFromItsBrief(t *testing.T) {
+	by := PersonRef{ID: "ann", Name: "Ann"}
+	owner := TaskOwner{Kind: TaskOwnerPerson, ID: "ann", Name: "Ann"}
+	ann := TaskDoneBy{Kind: TaskByPerson, ID: "ann", Name: "Ann"}
+	rec, _ := NewTask("ws", "rec", TaskCreate{Title: "Write the recommendation", DoneBy: TaskDoneBy{Kind: TaskByAfi}}, by, owner, nil, taskNow)
+	review, err := NewTask("ws", "review", TaskCreate{Title: "Have Bob and Cat review", Request: "Bob and Cat review the recommendation.", DoneBy: ann,
+		WaitingOn: []string{"rec"}, Brief: &TaskBrief{Goal: "Pick one weekly status format", Deliverable: "Feedback from Bob and Cat on the recommendation",
+			Acceptance: []string{"Both reviewed", "Each says what they would change"}, Constraints: []string{"No new tools"},
+			Inputs: []TaskBriefInput{{Kind: TaskInputURL, URL: "https://example.com/brief"}}}}, by, owner, []WorkstreamTask{rec}, taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := []WorkstreamTask{rec, review}
+
+	bobs, err := NewTask("ws", "bob", TaskCreate{Title: "Bob's review", DoneBy: ann, Parent: "review"}, by, owner, all, taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(bobs.WaitingOn, []string{"rec"}) {
+		t.Fatalf("a subtask waits on %v, not on what its parent waits on", bobs.WaitingOn)
+	}
+	if want := "Part of “Have Bob and Cat review”: Feedback from Bob and Cat on the recommendation"; bobs.Request != want {
+		t.Fatalf("a subtask's starting request = %q, want %q", bobs.Request, want)
+	}
+	if b := bobs.Brief; b == nil || b.Goal != "Pick one weekly status format" || b.Deliverable != "" || len(b.Acceptance) != 0 ||
+		!slices.Equal(b.Constraints, []string{"No new tools"}) || len(b.Inputs) != 1 {
+		t.Fatalf("a subtask's starting brief = %+v", b)
+	}
+
+	// What the create says is kept: no waits, its own words.
+	own, err := NewTask("ws", "own", TaskCreate{Title: "Cat's review", Request: "Read it and say what you would change.", DoneBy: ann, Parent: "review", WaitingOn: []string{}}, by, owner, all, taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(own.WaitingOn) != 0 || own.Request != "Read it and say what you would change." || own.Brief != nil {
+		t.Fatalf("a subtask made with its own waits and words = %v %q %+v", own.WaitingOn, own.Request, own.Brief)
+	}
+
+	// A parent with no brief lends its request, cut on a word; a parent with neither, its name.
+	review.Brief, review.Request = nil, strings.Repeat("word ", 200)
+	request, brief := SubtaskStart(review)
+	if brief != nil || !strings.HasPrefix(request, "Part of “Have Bob and Cat review”: word word") || !strings.HasSuffix(request, "word…") || len([]rune(request)) > 700 {
+		t.Fatalf("starting from a long request = %q, %+v", request, brief)
+	}
+	review.Request = ""
+	if request, _ := SubtaskStart(review); request != "Part of “Have Bob and Cat review”." {
+		t.Fatalf("starting from a parent with no words = %q", request)
+	}
+
+	// A plain task waits on what it is told, and nothing else.
+	plain, _ := NewTask("ws", "plain", TaskCreate{Title: "Unrelated", DoneBy: ann}, by, owner, all, taskNow)
+	if len(plain.WaitingOn) != 0 || plain.Request != "" {
+		t.Fatalf("a task with no parent = %v %q", plain.WaitingOn, plain.Request)
+	}
+	if LessTrusted(TaskByPerson, TaskByAfi) != TaskByAfi || LessTrusted(TaskByAfi, TaskByPerson) != TaskByAfi || LessTrusted(TaskByPerson, "") != "" || LessTrusted(TaskByPerson, TaskByPerson) != TaskByPerson {
+		t.Fatal("LessTrusted is a person only when both are")
+	}
+}

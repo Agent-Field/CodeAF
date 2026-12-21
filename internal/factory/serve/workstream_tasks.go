@@ -468,6 +468,11 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		// Who wrote its words: a person, or an agent through its door, or
 		// (by its own word, which only lowers trust) a desk's Afi.
 		factory.StampWords(&made, factory.WordsAuthor(wordsKind(r), body.WordsBy))
+		// A subtask's starting request is its parent's words (SubtaskStart):
+		// never more trusted than whoever wrote them there.
+		if p, ok := findTask(all, made.Parent); ok && made.Parent != "" && strings.TrimSpace(body.Request) == "" && made.Request != "" {
+			made.RequestBy = factory.LessTrusted(made.RequestBy, p.RequestBy)
+		}
 		if made.State != factory.TaskRunning {
 			if err := tw.Put(made, 0); err != nil {
 				return err
