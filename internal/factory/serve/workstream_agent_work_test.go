@@ -506,6 +506,20 @@ func TestAfisDoneWithAQuestionIsRefusedAndStillReviewed(t *testing.T) {
 	}
 }
 
+// THE DESK GATES A TASK'S REVIEW AND A STEWARD'S CONTROLS ON THE SERVER'S
+// WORDS (review of PR 3170): an organization's list says org_task_review and
+// org_task_stewards beside org_workstream_reopen.
+func TestTheServerSaysItReviewsTasksAndLetsStewardsRunThem(t *testing.T) {
+	o, _ := taskOrg(t, "edit")
+	var features api.Features
+	o.do(t, "santosh", "GET", "/v1/features", -1, nil, 200, &features)
+	for _, want := range []string{api.FeatureOrgTaskReview, api.FeatureOrgTaskStewards, api.FeatureOrgWorkstreamReopen} {
+		if !slices.Contains(features.Features, want) {
+			t.Fatalf("features lack %s: %v", want, features.Features)
+		}
+	}
+}
+
 // Someone working alone keeps Afi's done as it was, and a project may say
 // either way (WorkstreamRules.AcceptsAgentWork).
 func TestAfisDoneStandsForSomeoneWorkingAlone(t *testing.T) {

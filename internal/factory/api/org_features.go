@@ -98,6 +98,30 @@ const (
 	// to building. An older server answers 404, so a client offers Reopen
 	// only where hello and the organization's list both say this word.
 	FeatureOrgWorkstreamReopen = "org_workstream_reopen"
+	// FeatureOrgTaskReview is review before done: where a project's rule
+	// (accepts_agent_work) has the owner accept Afi's work, Afi's done on a
+	// task becomes an Ask to its owner whose id starts ask_review_, with
+	// Accept, Send back (with words) and Take it over, answered by POST
+	// /v1/workstreams/{id}/tasks/{tid}/answer (factory.org_workstream_task_answer);
+	// only Accept makes the task done. While the review is open a plain done,
+	// a change of who does it, clearing the Ask (ask null) or putting another
+	// question in its place is refused 403, and Send back is refused while
+	// another question on the task is open. An automation's runs are never
+	// reviewed. An older server marks Afi's work done at once, so a client
+	// draws the review and its answers only where hello and the
+	// organization's list both say this word.
+	FeatureOrgTaskReview = "org_task_review"
+	// FeatureOrgTaskStewards is a steward's controls on a project's tasks:
+	// whoever looks after the project reorders a task someone else owns and
+	// sets its due date and milestone (PATCH waiting_on, due, group), marks a
+	// task done for the person doing it with a reason (PATCH state done with
+	// state_reason, required), and gives a task a new owner (POST
+	// /v1/workstreams/{id}/tasks/{tid}/transfer). An older server refuses the
+	// first two to anyone but the task's owner (403), and a transfer to
+	// anyone but the owner or an organization operator who looks after the
+	// project, so a client offers them to a steward only where hello and the
+	// organization's list both say this word.
+	FeatureOrgTaskStewards = "org_task_stewards"
 	// FeatureOrgPageSuggestComment is a suggested edit made by a person with
 	// the comment verb: POST /v1/workstreams/{id}/pages/{pid}/suggestions
 	// (factory.org_workstream_page_suggest) keeps a find/replace suggestion

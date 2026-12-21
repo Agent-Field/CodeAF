@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 )
 
@@ -140,5 +141,17 @@ func TestTaskAssignmentKeepsTheCrewCapabilityOutOfThePatch(t *testing.T) {
 	want := `{"done_by":{"kind":"person","id":"bob"},"owner":{"kind":"person","id":"bob"}}`
 	if got.Method != http.MethodPatch || got.IfMatch != "3" || !got.TaskCrewDoer || string(body) != want {
 		t.Fatalf("expected the revision and capability outside the assignment patch, got %+v body %s", got, body)
+	}
+}
+
+// THE DESK GATES A TASK'S REVIEW AND A STEWARD'S CONTROLS ON THESE WORDS
+// (review of PR 3170): an engine that forwards the organization's tasks says
+// org_task_review and org_task_stewards, as the server's own list does.
+func TestHelloSaysTaskReviewAndStewards(t *testing.T) {
+	got := withFactoryOrgFeature(Hello{}, &orgTaskActionEngine{})
+	for _, want := range []string{FeatureOrgTaskReview, FeatureOrgTaskStewards} {
+		if !slices.Contains(got.Features, want) {
+			t.Fatalf("hello lacks %s: %v", want, got.Features)
+		}
 	}
 }

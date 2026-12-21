@@ -85,6 +85,10 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 		out.Features = append(out.Features, api.FeatureOrgRenameManage)
 		// A project marked done goes back to its stage (workstream_reopen.go).
 		out.Features = append(out.Features, api.FeatureOrgWorkstreamReopen)
+		// Afi's done waits for its owner's Accept (workstream_task_review.go),
+		// and a steward orders, closes and transfers a project's tasks
+		// (factory.MayOrder, factory.MayCloseFor, canGovern).
+		out.Features = append(out.Features, api.FeatureOrgTaskReview, api.FeatureOrgTaskStewards)
 		// A commenter's suggested edit (workstream_page_suggestions.go).
 		out.Features = append(out.Features, api.FeatureOrgPageSuggestComment)
 		// A page's format gate (workstream_page_format.go).
