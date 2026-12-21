@@ -540,4 +540,9 @@ func init() {
 		path, err := orgWorkstreamPath(p.ID)
 		return OrgRequest{Method: http.MethodPost, Path: path + "/unarchive"}, err
 	}), ws)
+	// A project marked done goes back to the stage it had (FeatureOrgWorkstreamReopen).
+	methods["factory.org_workstream_reopen"] = filled(orgMethod[OrgWorkstreamParams, OrgWorkstream]("factory.org_workstream_reopen", func(p OrgWorkstreamParams) (OrgRequest, error) {
+		path, err := orgWorkstreamPath(p.ID)
+		return OrgRequest{Method: http.MethodPost, Path: path + "/reopen"}, err
+	}), ws)
 }

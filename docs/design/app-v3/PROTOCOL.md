@@ -900,6 +900,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_job_add` | `in.OrgWorkstreamJobParams` | `OrgWorkstream` |
 | `factory.org_workstream_job_remove` | `in.OrgWorkstreamJobParams` | `OrgWorkstream` |
 | `factory.org_workstream_unarchive` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
+| `factory.org_workstream_reopen` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_files` | `in.OrgFilesParams` | `OrgWorkstreamFiles` |
 | `factory.org_workstream_file_create` | `in.OrgFileCreateParams` | `OrgWorkstreamFile` |
 | `factory.org_workstream_file_update` | `in.OrgFileUpdateParams` | `OrgWorkstreamFile` |
@@ -1657,7 +1658,9 @@ suggestion's author (its `by`, a person, on one no agent made) may withdraw it w
 `comment`: an update that marks proposed edits `"dropped"` (with `decided_at`) and changes
 nothing else; anything more from a person without `edit` is `forbidden`. `factory.org_workstream_job_add` and `_job_remove {id, job}` keep which
 factory jobs (by number) belong to it, one workstream per job; the workstream answers
-`jobs`. `factory.org_workstream_unarchive {id}` brings an archived one back. The
+`jobs`. `factory.org_workstream_unarchive {id}` brings an archived one back, and
+`factory.org_workstream_reopen {id}` takes one marked done back to the stage it had
+(hello `org_workstream_reopen`, which the server's features list too). The
 workstream also answers `budget_usd` (set with `factory.org_workstream_update
 {budget_usd}`, negative clears) and `spend_usd`, the spend posted against it. A
 decision a patch leaves out is kept as `superseded`, never deleted. Every author is

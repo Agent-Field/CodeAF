@@ -678,7 +678,7 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 			cur.Purpose = *body.Purpose
 		}
 		if body.Stage != nil {
-			cur.Stage = *body.Stage
+			cur.Stage, cur.DoneFrom = *body.Stage, doneFrom(before, *body.Stage)
 		}
 		if body.ReviewOn != nil {
 			on := strings.TrimSpace(*body.ReviewOn)

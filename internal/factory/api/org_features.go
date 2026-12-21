@@ -90,6 +90,14 @@ const (
 	// edit. A server without it renames for edit, so a client gates Rename
 	// on manage only where hello and the organization's list both say it.
 	FeatureOrgRenameManage = "org_rename_manage"
+	// FeatureOrgWorkstreamReopen is a project marked done taken back to the
+	// stage it had before: POST /v1/workstreams/{id}/reopen
+	// (factory.org_workstream_reopen), for whoever may change its stage, the
+	// same people who may mark it done. A server with it keeps that stage
+	// when a PATCH marks the project done; one marked done before goes back
+	// to building. An older server answers 404, so a client offers Reopen
+	// only where hello and the organization's list both say this word.
+	FeatureOrgWorkstreamReopen = "org_workstream_reopen"
 	// FeatureOrgPageSuggestComment is a suggested edit made by a person with
 	// the comment verb: POST /v1/workstreams/{id}/pages/{pid}/suggestions
 	// (factory.org_workstream_page_suggest) keeps a find/replace suggestion

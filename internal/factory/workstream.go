@@ -38,6 +38,10 @@ type OrgWorkstream struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Stage string `json:"stage"`
+	// DoneFrom is the stage it was in when someone marked it done, so
+	// reopening it puts it back there (serve's reopenWorkstream). It is empty
+	// while it is not done, and for one marked done before it was kept.
+	DoneFrom string `json:"done_from,omitempty"`
 	// ReviewOn is the date (YYYY-MM-DD) the project is next to be reviewed,
 	// as a person in it set it; empty when none is set.
 	ReviewOn string          `json:"review_on,omitempty"`

@@ -149,7 +149,7 @@ var orgKinds = map[string]bool{TeamChanged: true, WorkstreamChanged: true, Polic
 var OrgVerbs = map[string][]string{
 	TeamChanged: {"created team", "renamed team", "deleted team", "added to team", "removed from team", "set team lead", "set team intake", "changed team details"},
 	WorkstreamChanged: {"created workstream", "imported workstream", "changed workstream", "archived workstream",
-		"unarchived workstream", "deleted workstream", "changed owner", "changed sharing",
+		"unarchived workstream", "reopened workstream", "deleted workstream", "changed owner", "changed sharing",
 		"added page", "changed page", "removed page", "restored page", "changed plan",
 		"renamed page", "moved page", "raised page format", "added job", "removed job", "added wake", "changed wake",
 		"added suggestion", "changed suggestion", "set budget", "posted spend",

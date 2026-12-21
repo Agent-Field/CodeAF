@@ -13,7 +13,7 @@ import (
 // the server's answer in its shape. The hello says so.
 func TestOrgWorkstreamPartsForwardToTheServer(t *testing.T) {
 	o, wire, id := attachOrg(t)
-	for _, word := range []string{`"org_workstream_parts"`, `"org_page_suggest_comment"`} {
+	for _, word := range []string{`"org_workstream_parts"`, `"org_page_suggest_comment"`, `"org_workstream_reopen"`} {
 		if !strings.Contains(wire.hello, word) {
 			t.Fatalf("hello lacks %s: %s", word, wire.hello)
 		}
@@ -78,6 +78,7 @@ func TestOrgWorkstreamPartsForwardToTheServer(t *testing.T) {
 		{"factory.org_workstream_job_add", map[string]any{"job": 7}, "PUT /v1/workstreams/ws_1/jobs/7", "", ``},
 		{"factory.org_workstream_job_remove", map[string]any{"job": 7}, "DELETE /v1/workstreams/ws_1/jobs/7", "", ``},
 		{"factory.org_workstream_unarchive", nil, "POST /v1/workstreams/ws_1/unarchive", "", ``},
+		{"factory.org_workstream_reopen", nil, "POST /v1/workstreams/ws_1/reopen", "", ``},
 	} {
 		var out json.RawMessage
 		wire.must(tc.method, c(tc.params), &out)

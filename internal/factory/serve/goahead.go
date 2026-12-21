@@ -83,6 +83,8 @@ func (h *Handler) features(w http.ResponseWriter, r *http.Request) {
 		out.Features = append(out.Features, api.FeatureOrgPageCommentVerb)
 		// A new project name takes manage (workstreams.go patchAllowed).
 		out.Features = append(out.Features, api.FeatureOrgRenameManage)
+		// A project marked done goes back to its stage (workstream_reopen.go).
+		out.Features = append(out.Features, api.FeatureOrgWorkstreamReopen)
 		// A commenter's suggested edit (workstream_page_suggestions.go).
 		out.Features = append(out.Features, api.FeatureOrgPageSuggestComment)
 		// A page's format gate (workstream_page_format.go).

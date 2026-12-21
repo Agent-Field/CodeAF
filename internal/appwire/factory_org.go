@@ -51,6 +51,11 @@ const (
 	// Only the server changed: a client gates Rename on manage where hello and
 	// the server's features both say this word, and on edit elsewhere.
 	FeatureOrgRenameManage = api.FeatureOrgRenameManage
+	// FeatureOrgWorkstreamReopen says this engine forwards
+	// factory.org_workstream_reopen: a project marked done goes back to the
+	// stage it had (api.FeatureOrgWorkstreamReopen). A client offers Reopen
+	// where hello and the server's features both say this word.
+	FeatureOrgWorkstreamReopen = api.FeatureOrgWorkstreamReopen
 )
 
 // OrgRequest is one built request to an organization's server: the method,
@@ -631,6 +636,7 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgWorkstreams)
 		hello = withFeature(hello, FeatureOrgWorkstreamsArchived)
 		hello = withFeature(hello, FeatureOrgRenameManage)
+		hello = withFeature(hello, FeatureOrgWorkstreamReopen)
 		hello = withFeature(hello, "org_workstream_fold_undo")
 		hello = withFeature(hello, FeatureOrgRoles)
 		hello = withFeature(hello, FeatureOrgAgentRunner)
