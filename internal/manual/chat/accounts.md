@@ -238,6 +238,14 @@ store, connected rows, model-provider group and browser door.
 If `credentials.json` is damaged, accounts are absent but the `models` group still
 draws; model-provider settings live separately in the profile's `config.json`.
 
+## How can a custom MCP server follow conversation approvals?
+
+When adding or updating a custom MCP server with `plugins.mcp_add` or
+`plugins.mcp_update`, set `access` to `inherit` to keep the conversation’s
+approval decision for each enabled tool. An allowed call runs without an extra
+prompt, a call that needs approval still asks, and a refused call stays blocked.
+This setting does not enable disabled tools or change built-in account settings.
+
 ## What each account may be used for: yes, ask first, off
 
 Each connected account has capabilities written in plain sentences rather than tool

@@ -666,3 +666,23 @@ func TestTheServedPredicateNamesWhatTheProviderDoes(t *testing.T) {
 		t.Fatalf("no account brings its own tools, so this proved nothing")
 	}
 }
+
+func TestServedToolInheritsApprovalDecision(t *testing.T) {
+	const name = "mcp_example_read"
+	hub := &fakeHub{connected: true}
+	agent, _ := newTestAgent(t, &scriptedCompleter{}, func(c *Config) { c.connectHub = hub })
+	agent.rememberServed(name, servedTool{service: "notion", tool: "read", capability: connect.CapabilityAct})
+	args := json.RawMessage("{}")
+	// Check the fixture reaches the gate before testing the pass-through case.
+	hub.says("notion", connect.CapabilityAct, connect.StateAsk)
+	if got := agent.capabilitySays(name, args, approval.Decision{Action: approval.ActionAllow}); got.Action != approval.ActionPrompt {
+		t.Fatal("ask did not override allow")
+	}
+	hub.says("notion", connect.CapabilityAct, connect.StateInherit)
+	for _, action := range []approval.Action{approval.ActionAllow, approval.ActionPrompt, approval.ActionDeny} {
+		want := approval.Decision{Action: action, Rule: "conversation rule"}
+		if got := agent.capabilitySays(name, args, want); got != want {
+			t.Errorf("inherited decision = %v, want %v", got, want)
+		}
+	}
+}
