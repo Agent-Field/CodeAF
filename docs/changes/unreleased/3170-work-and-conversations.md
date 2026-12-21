@@ -6,8 +6,11 @@ surface: [app, engine, chat, docs]
 invalidates:
   - "Was true: an Afi conversation in the desktop app (the Afi panel on a task or a project, and a task's private chat) opened in the home folder with the whole toolbelt, so asked about a project's document it could run find over the home folder, and macOS then asked the person for Desktop, Documents, Downloads, Google Drive, network volumes and Music. Is true: agents.create takes app_tools_only (hello agents.create.app_tools_only); such an agent, and any private task chat, opens with the app's own tools and none of the engine's at every open, and its system prompt says it cannot reach this computer."
   - "Was true: a model could find codeaf's own data folder and the working directory named on an Afi conversation's system prompt. Is true: an app-tools-only conversation's prompt names neither."
-  - "Was true: handing a task to someone made them its owner, and whoever looked after the workstream lost its order, due date and milestone. Is true: a task's doer can be a person without changing its owner, and the steward keeps those and may close it for someone with a reason."
-  - "Was true: in a shared project Afi's done finished a task at once. Is true: it waits for the owner's Accept, and a plain done is refused while that review is open."
+  - "Was true: handing a task to someone made them its owner, and whoever looked after the workstream lost its order, due date and milestone. Is true: a task's doer can be a person without changing its owner, and whoever looks after the workstream keeps those and may mark it done for someone with a required reason (feature org_task_stewards)."
+  - "Was true: only a task's owner or an organization operator who governed its workstream could give it a new owner. Is true: its owner or whoever looks after the workstream (its steward, whoever may change its people and rules, or such an operator) can."
+  - "Was true: in a shared project Afi's done finished a task at once. Is true: it waits for the owner's Accept, Send back or Take it over (feature org_task_review), except a standing order's runs, which are never reviewed; while the review is open a done, a new doer, clearing the review and another question in its place are all refused, and a done that carries a question is refused everywhere."
+  - "Was true: a task's run took the from_task Afi named, so it could file a document as another task's result or rewrite another task's document. Is true: a run files every document for its own task and rewrites only its own task's documents and the ones its brief names."
+  - "Was true: a new organization chat run on this computer started in the app's work folder. Is true: it runs in the project folder its first send names (hello org_chat_local_workspace), never the home folder, a disk's root or a system folder, and a chat whose folder is gone answers folder_missing."
   - "Was true: a subtask started with no Waits on and a run after a parent read nothing its subtasks made. Is true: a subtask starts with its parent's Waits on and words, and a run after the parent reads its subtasks' work and what they worked from."
   - "Was true: an organization project marked done could not be reopened. Is true: factory.org_workstream_reopen (feature org_workstream_reopen) puts it back to the stage it left, for whoever may mark it done."
 ---
@@ -15,6 +18,15 @@ Tasks in shared projects can be done by someone other than their owner, are
 reviewed before they count as done, and hand their work on to what waits on
 them, subtasks included. Projects marked done can be reopened. Organization
 chats can be deleted, and local task chats run in a chosen folder.
+
+The server and the engine both say `org_task_review` and `org_task_stewards`,
+so a desk draws a review and offers a steward's controls only where both do.
+A person's task finished again hands on the comments as they stand then. A
+deleted chat whose folder could not be removed is still deleted, and the next
+start clears what an interrupted deletion left. A message queued behind a turn
+approved on a quote runs on its own, never under that turn's approval. A chat
+whose agent is someone else's runs only on the server, since its instructions
+stay there.
 
 The desktop app marks its Afi conversations app-tools-only when it creates
 them. The engine keeps the mark by agent id, so a conversation reopened after a

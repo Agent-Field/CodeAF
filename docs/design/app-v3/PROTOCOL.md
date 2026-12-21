@@ -2542,12 +2542,19 @@ group named without an id joins that workstream's group of the same name and kin
 `_task_update {ws, id, rev, ...change}` `PATCH If-Match: rev` (`edit`; rev 0 for a
 Factory task's first overlay) takes any of `title`, `request`, `owner` (send alone),
 `waiting_on` (same workstream, never itself, never a circle: 422), `due`, `group`
-(null clears), `state`, `state_reason`, `results`, `check`, `ask` (null clears) and
-`move_to` (another workstream, edit on both; the thread moves with it). Only the owner
-ticks a person task (`state` `done`). Stopping (`state` `stopped`) and `move_to` are the
+(null clears), `state`, `state_reason`, `results`, `check`, `ask` (null clears, except a
+review's: below) and `move_to` (another workstream, edit on both; the thread moves with
+it). Only the owner or the person doing it ticks a person task (`state` `done`).
+Stopping (`state` `stopped`) and `move_to` are the
 task owner's or whoever looks after the workstream's (its steward, or full access);
 anyone else gets 403 "only the task's owner or whoever looks after this workstream can
-stop or move it".
+stop or move it". `waiting_on`, `due` and `group` are the task owner's or whoever looks
+after the workstream's too (`org_task_stewards`, below); anyone else gets 403 "only the
+task's owner or whoever looks after the workstream changes its order and heading". A
+person who changes a task's `title`, `request` or `brief` without being its owner adds
+an `edited` event to its thread, whose `text` names what changed ("the brief", "the
+title and the brief"), so the owner sees who changed their task's words; the owner's own
+changes add none.
 
 | method | params in addition to `connection, ws` | result |
 |---|---|---|
@@ -2686,8 +2693,10 @@ change in `follows.changes` also carries `by`, who saved that version; an
 - Hello `workstream_task_transfer` advertises
   `workstream.tasks.transfer {ws,id,rev,owner_id}`. It sends
   `POST .../transfer` with If-Match and returns the task. The current owner or
-  an organization operator with edit and governance access can transfer it
-  to a member who can edit the workstream. The owner, revision, and handoff
+  whoever looks after the workstream (its steward, whoever may change its
+  people and rules, or an organization operator who governs it;
+  `org_task_stewards`) can transfer it to a member who can edit the
+  workstream; an agent or Afi never can. The owner, revision, and handoff
   line change in the same transaction. The legacy `owner` patch has the same
   permission checks. Legacy Everyone remains collective ownership for editors.
 - Hello `workstream_task_wont_do` advertises
@@ -2706,6 +2715,52 @@ change in `follows.changes` also carries `by`, who saved that version; an
 - Hello `workstream_task_spend` advertises optional `spend_usd` on task
   reads. It reports the settled task working-conversation spend or a visible
   Factory job's recorded lifetime spend, when a positive amount is known.
+- Hello `org_task_review` (also in the server's `/v1/features`; a desk draws
+  a review and its answers only where both say it) is REVIEW BEFORE DONE.
+  The workstream's `rules.accepts_agent_work` says who accepts Afi's finished
+  work: `""` or `"default"` (the default: the task's owner in a workstream of
+  more than one person, Afi itself for someone working alone), `"owner"`
+  (always the owner) or `"agent"` (Afi's done stands, as before). Only a task
+  Afi does with a person as its owner is reviewed, and never a Factory task or
+  a run of a standing order (`came_from.kind` `order`), whatever the rule says:
+  the person who set the order up already said what each run does. Where the
+  task is reviewed, Afi's done sets no state; the task gets an Ask to its
+  owner instead, with an id that starts `ask_review_`, the title "<doer>
+  finished. Accept the work?", Afi's hand-off and the brief's acceptance lines
+  in `detail`, the results in `files`, and the options `accept` (Accept,
+  recommended), `send_back` (Send back, with words) and `take_over` (Take it
+  over). It is answered with `_task_answer` by whoever may answer the task's
+  Ask, and handed on with `ask_hand` like any Ask. `accept` makes the task
+  done ("Accepted by <name>"), and only it releases what waits on the task;
+  when another question on the task is still open the Accept is kept on it, and
+  the last of them answered makes the task done. `send_back` runs Afi again
+  with the words as its instructions ("Sent back by <name>: <words>"), and is
+  refused (403 "another question on this task is still open; Send back once it
+  is answered, or Take it over") while another question is open. `take_over`
+  makes the owner the task's doer, `up_next`, as their own checkbox ("Taken
+  over by <name>"). While the review is open the server refuses (403) a
+  `state` `done` from anyone, Afi's run included, a change of `done_by` ("…
+  Accept, Send back or Take it over first, then change who does it"),
+  `ask: null`, and any other question put in the review's place; the owner may
+  still put it off (Later: the same Ask with a new `later_until`). A done that
+  carries a question is refused whoever sends it ("ask or say done, not both:
+  send the question on its own, and say done once it is answered"; 422 from
+  `_task_update` for `state` `done` beside `ask` or `add_ask`), and changes
+  nothing, so the question is asked on its own and never closed by the done.
+  An older server marks Afi's work done at once.
+- Hello `org_task_stewards` (also in the server's `/v1/features`; a desk
+  offers these to a steward only where both say it) is a steward's controls
+  on a workstream's tasks. Whoever looks after the workstream (its steward,
+  whoever may change its people and rules, or an organization operator who
+  governs it) may, on a task someone else owns or does: change `waiting_on`,
+  `due` and `group` (its order, due date and milestone), so handing a task on
+  never takes its sequencing from the person who looks after the project;
+  mark a person's task done for the person doing it, which needs a
+  `state_reason` (422 "say why you mark it done for <name>" without one; the
+  thread reads "Marked done by <name>: <why>"); and give it a new owner
+  (`workstream.tasks.transfer`, the `owner` patch). An older server refuses the
+  first two to anyone but the task's owner (403) and a transfer to anyone but
+  the owner or an organization operator who looks after the project.
 
 TASKS START BY THEMSELVES WHEN THEIR WAITS CLEAR (hello
 `org_task_starts`; owner decisions 2026-11-17, 1): when a tick or a run's `done` finishes
@@ -3045,7 +3100,17 @@ takes `parent`, a task id in the same workstream (another is 422). Every task
 carries `parent` when it has one, set at creation and never changed. A
 one-task read carries `subtasks: [{id, title, state}]`, oldest first: the
 parent's live children the reader can see under the task list's own
-repository and hidden-task rules. Deleted children are absent.
+repository and hidden-task rules. Deleted children are absent. A SUBTASK
+STARTS WHERE ITS PARENT STANDS: made without `waiting_on`, it waits on what
+its parent waits on (leaving out a task archived since), and made with neither
+`request` nor a brief, it starts from its parent's: the request "Part of
+“<parent>”: <what the parent delivers>" and the parent's goal, inputs and
+constraints, never its deliverable or acceptance. Both stay the subtask's own
+to change. Its `request_by` is the less trusted of its parent's `title_by` and
+whoever wrote the parent's deliverable (Afi's, when there is one). `waiting_on:
+[]` makes a subtask that waits on nothing: the engine sends the empty list on
+(it is a pointer there, so `[]` and leaving it out differ), where it used to
+drop it.
 
 With hello `workstream_task_ask_quote`, an Ask (the task's `ask` or one of
 `asks`) may carry `quote: {text, kind, by?, id?, name?, at?}`: the words the
@@ -9120,7 +9185,7 @@ Entries for hello words added by lane w4. Append below this line only.
 - Hello `org_chat_local_turns` (announced once local turns run end to end,
   spend posted included; the desk shows "This computer" only then):
   `factory.org_chat_local_send {connection, id,
-  chat, text, approval?}` runs one turn of a `run_on` chat on this engine,
+  chat, text, approval?, workspace?, steer?}` runs one turn of a `run_on` chat on this engine,
   with the person's own model key and the chat's `model` (this computer's
   default when the chat names none). Before every quote and every run the
   engine reads the chat from `factory.org_workstream_chats` and its pane from
@@ -9141,7 +9206,38 @@ Entries for hello words added by lane w4. Append below this line only.
   /v1/workstreams/{id}/spend` (`factory.org_workstream_spend`) in the
   caller's name with `chat` and `Idempotency-Key: <approval>-<n>`, retried
   under the same key, so the workstream's budget, the space's limit and the
-  monthly caps count it.
+  monthly caps count it. A chat's agent runs here only if the server sent
+  this reader its instructions (the reader's own agent, one on the
+  organization's list, or one an operator reads); someone else's agent shared
+  into the project keeps its instructions on the server, so its chat answers
+  `local_cannot` (and the engine `conflict`) "This chat’s agent is someone
+  else’s, and its instructions stay on the organization’s server. Start a
+  chat on the server with it, or choose your own agent or one on the
+  organization’s list for a chat on your computer."
+- Hello `org_chat_local_workspace` (announced beside `org_chat_local_turns`):
+  a NEW CHAT RUNS IN THE PROJECT FOLDER ITS FIRST SEND NAMES. `workspace` is
+  an absolute folder on this computer; a new chat's send without one is
+  refused (`conflict` "choose a local project folder before sending"), as is
+  the home folder, a disk's root, the folder home folders are in, a system
+  top-level folder (`/Applications`, `/Library`, `/System`, `/Users`,
+  `/Volumes`, `/private`, `/bin`, `/etc`, `/home`, `/opt`, `/tmp`, `/usr`,
+  `/var` and the like) or a link to one (`conflict` "choose a project folder,
+  not <folder>: it holds far more than one project"); a path that is missing
+  or a file is `bad_params`. A chat that already runs keeps its folder and
+  ignores `workspace`; one kept from before folders were chosen runs in the
+  home folder. When a chat's kept folder is gone or is no longer a folder,
+  every send answers `folder_missing` "this chat's folder <folder> is missing:
+  put it back, or start a new chat in another folder" and nothing runs. An
+  estimate answers `workspace` (the folder the turn runs in), `home_folder`
+  (true when that is the home folder) and `terms`, an opaque fingerprint of
+  what the estimate covers (who is signed in, this computer, the model, the
+  folder, the agent's instructions and the key), so a desk shows where the
+  turn runs before it is approved. `steer: true` sends `text` into the chat's
+  running turn as a correction, held to that turn's approval; it takes no
+  `approval` and answers `conflict` "no running turn to steer" when there is
+  none. A desk offers a new chat on this computer only where hello says
+  `org_chat_local_workspace`, and sends its folder; an older engine takes no
+  `workspace`.
 - Hello `org_chat_run_on_state`: `factory.org_chat_state_set {connection, id,
   chat, state}` (`POST /v1/workstreams/{id}/chats/{chat}/state {state}`) is a
   `run_on` chat's computer saying it is `working` or `idle`. The answer is
@@ -9171,7 +9267,7 @@ marked `in.OrgConn` carry `{connection, factory?}` as everywhere else.
 | `invites.inbox_remove` | `{link}` | `{}` (hello `invites.inbox`) |
 | `factory.access_decline` | `{link, caller}` | `FactoryAccess`: declines a saved invite (hello `invites.inbox`) |
 | `factory.agentfield_change_trigger` | `{factory, trigger, revision, viewer, remove?, changes?}` | `{factory, connection?}` (hello `factory.agentfield_change_trigger`) |
-| `factory.org_chat_local_send` | `{connection, id, chat, text, approval?}` | `{estimate?, agent?}`: a turn of an organization chat run on this computer (hello `org_chat_local_turns`) |
+| `factory.org_chat_local_send` | `{connection, id, chat, text, approval?, workspace?, steer?}` | `{estimate?, agent?, workspace?, home_folder?, terms?}`: a turn of an organization chat run on this computer (hello `org_chat_local_turns`; `workspace` and the folder rules, hello `org_chat_local_workspace`) |
 | `factory.org_chat_state_set` | `{connection, id, chat, state}` | `{state, ttl_s?}` (hello `org_chat_run_on_state`) |
 | `factory.org_person_role` | `{connection, handle, role}` | the member row; an administrator names a member admin or member (hello `org_person_roles`) |
 | `factory.org_recover_owner` | `{factory}` | `Empty` (hello `org_recover_owner`) |
