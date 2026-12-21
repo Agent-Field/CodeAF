@@ -148,6 +148,9 @@ func (a *Agent) askUp(ctx context.Context, q Question) (string, bool) {
 				}
 			}
 		}
+		if a.askPersonInstead(file, home.Team) {
+			return "", false
+		}
 		packet.Team, packet.Origin, packet.RaisedBy = home.Team, member.id, member.handle
 		packet.Parties = []teams.Party{{Key: member.key, Handle: member.handle, Team: member.id, Context: strings.TrimSpace(q.Reason)}}
 		prov := turnOriginFrom(ctx).provenance(member.key)
@@ -181,7 +184,7 @@ func (a *Agent) askUp(ctx context.Context, q Question) (string, bool) {
 		// up, home.go).
 		packet.Origin, packet.Team = manages.id, teams.Person
 		to := "the person's inbox (a decision card on the teams page)"
-		if hasHome && upThere && packet.Kind == teams.PacketQuestion {
+		if hasHome && upThere && packet.Kind == teams.PacketQuestion && !a.askPersonInstead(file, home.Team) {
 			packet.Team = home.Team
 			if team, ok := file.Team(home.Team); ok {
 				to = fmt.Sprintf("your own manager, the manager of %q", team.Name)
@@ -318,6 +321,14 @@ func (a *Agent) teamDecideTool(ctx context.Context, args json.RawMessage) (strin
 			answer = option.ID
 		}
 	}
+	// A CONVERSATION KEPT OFF THIS COMPUTER ASKS FIRST when the answer would
+	// reach an asker that is not (team_reach.go): the asker is handed it, and
+	// a conflict's parties are handed its ruling.
+	if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamDecideToolName, args: args, kind: crewReachAnswer,
+		text:     decidedWords(p, answer, strings.TrimSpace(parsed.Reason)),
+		audience: func() ([]teams.Member, error) { return a.packetAudience(ctx, p, "") }}); refusal != "" {
+		return refusal, true, nil
+	}
 	decided, err := teams.DecideFrom(a.config.teamProfile(), p.ID, teams.FromManager, answer, strings.TrimSpace(parsed.Reason), turnOriginFrom(ctx).provenance(team.Manager))
 	if err != nil {
 		return "The decision could not be recorded: " + teamErrorWords(err), true, nil
@@ -359,6 +370,13 @@ func (a *Agent) teamEscalateTool(ctx context.Context, args json.RawMessage) (str
 				where = fmt.Sprintf("the manager of %q", at.Name)
 			}
 		}
+	}
+	// A CONVERSATION KEPT OFF THIS COMPUTER ASKS FIRST when the reason would
+	// reach one that is not (team_reach.go): the asker is told it went up and
+	// why, and a manager above is handed the packet.
+	if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamEscalateToolName, args: args, kind: crewReachEscalation, text: reason,
+		audience: func() ([]teams.Member, error) { return a.packetAudience(ctx, p, to) }}); refusal != "" {
+		return refusal, true, nil
 	}
 	if _, err := teams.EscalateFrom(profile, p.ID, teams.FromManager, to, reason, turnOriginFrom(ctx).provenance(team.Manager)); err != nil {
 		return "The packet could not be sent up: " + teamErrorWords(err), true, nil

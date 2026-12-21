@@ -1881,6 +1881,13 @@ type Config struct {
 	TeamComputers func(context.Context, []teams.Member) (map[string]string, error)
 	// TeamsPaired checks the live pairing gate without importing relay setup.
 	TeamsPaired func() bool
+	// ReachesComputer says whether a team member's conversation can reach this
+	// computer: false only for one an app keeps off it by either mark. It is
+	// asked only by a conversation kept off this computer, before a crew verb
+	// hands such a member words or reads its conversation (team_reach.go). Nil,
+	// or an error, reads as true: a mark that cannot be read never lets words
+	// through unasked.
+	ReachesComputer func(teams.Member) (bool, error)
 
 	// failures is the tally the piece of work this agent belongs to keeps of its
 	// own failures (internal/taxonomy). A worker built for a task node carries

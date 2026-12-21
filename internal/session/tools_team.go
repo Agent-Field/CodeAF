@@ -353,6 +353,14 @@ func (a *Agent) teamReadTool(ctx context.Context, args json.RawMessage) (string,
 		count = teamReadDefault
 	}
 	count = min(count, teamReadMax)
+	// A CONVERSATION KEPT OFF THIS COMPUTER ASKS FIRST before it reads one
+	// that is not, whose conversation holds what it found here
+	// (team_reach.go). The read is of this member's own file, whatever it is
+	// called by the time the person answers.
+	if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamReadToolName, args: args, kind: crewReachRead,
+		audience: func() ([]teams.Member, error) { return []teams.Member{member}, nil }}); refusal != "" {
+		return refusal, true, nil
+	}
 	text, err := memberTail(member.File, count)
 	if err != nil {
 		return fmt.Sprintf("@%s's conversation could not be read: %s", member.Handle, err.Error()), true, nil
@@ -487,6 +495,12 @@ func (a *Agent) teamSendTool(ctx context.Context, args json.RawMessage) (said st
 	refusal, missed, local := a.teamSendPreflight(ctx, teamSendTargets(team, entry))
 	missedReceipt = missed
 	if refusal != "" {
+		return refusal, true, nil
+	}
+	// A CONVERSATION KEPT OFF THIS COMPUTER ASKS FIRST when the words would
+	// reach one that is not (team_reach.go).
+	if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamSendToolName, args: args, kind: kind, text: text,
+		audience: func() ([]teams.Member, error) { return a.teamAudience(ctx, team.ID, entry, true) }}); refusal != "" {
 		return refusal, true, nil
 	}
 	prov := turnOriginFrom(ctx).provenance(role.key)
@@ -883,7 +897,7 @@ func (a *Agent) teamPostTool(ctx context.Context, args json.RawMessage) (said st
 			thread = a.teamAnswering(role.boss)
 		}
 		entry.Answers = thread
-		return a.teamPostUp(team, role, entry)
+		return a.teamPostUp(ctx, args, team, role, entry)
 	}
 	entry.Answers = thread
 	targets := teamSendTargets(team, entry)
@@ -900,6 +914,13 @@ func (a *Agent) teamPostTool(ctx context.Context, args json.RawMessage) (said st
 		return refusal, true, nil
 	}
 	missedReceipt = missed
+	// A CONVERSATION KEPT OFF THIS COMPUTER ASKS FIRST when the post would
+	// reach one that is not (team_reach.go). Its audience is everyone who reads
+	// it, the manager included: a manager is told every member's post.
+	if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamPostToolName, args: args, kind: crewReachPost, text: text,
+		audience: func() ([]teams.Member, error) { return a.teamAudience(ctx, team.ID, entry, false) }}); refusal != "" {
+		return refusal, true, nil
+	}
 	// THE POST'S OWN NUMBER IS IN ITS ANSWER, ` as #N`, so the surface can find
 	// this call in the member's transcript when somebody asks to be taken to
 	// the message (tui3's teamjump.go).

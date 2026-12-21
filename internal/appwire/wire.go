@@ -543,10 +543,33 @@ type Ask struct {
 	// exact command and folder, its one check, the proposed policy, and the
 	// fixed timings it will run under.
 	KeepRunning *KeepRunning `json:"keep_running,omitempty"`
+	// CrewReach is, on a permission ask only, what an agent kept off this
+	// computer would hand crew members that can reach it, or read of theirs:
+	// who, in which crew, and the exact words. Its options are allow_once and
+	// deny alone, and the answer lasts this once.
+	CrewReach *CrewReach `json:"crew_reach,omitempty"`
 	// Asked is when the question was first put, by its own record (a
 	// proposal's, a run's), so an ask said again after a restart keeps its
 	// time for unread. It is the engine's own and never on the wire.
 	Asked time.Time `json:"-"`
+}
+
+// CrewReach is one crew verb's delivery from an agent kept off this computer
+// (app_tools_only or off_computer) to crew members the person started
+// themselves, which can reach it. Kind is what it hands them (note,
+// directive, post, answer, escalation, conflict), or read for a read of a
+// member's conversation; Text is the exact words, whole, absent for a read.
+type CrewReach struct {
+	Kind string        `json:"kind" enum:"note,directive,post,answer,escalation,conflict,read"`
+	To   []CrewReachTo `json:"to"`
+	Text string        `json:"text,omitempty"`
+}
+
+// CrewReachTo is one member a [CrewReach] reaches: its handle, without the @,
+// and the crew it manages or is in.
+type CrewReachTo struct {
+	Handle string `json:"handle,omitempty"`
+	Crew   string `json:"crew,omitempty"`
 }
 
 // AskItem is one of an ask's several questions. AllowOther is always

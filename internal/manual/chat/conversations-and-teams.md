@@ -659,6 +659,22 @@ started from a command) is not offered to it. Coding, fixing tests or editing
 files on this computer goes as a Factory job, or as a task or an ordinary chat
 in the project that holds the files; Afi says so when you ask it for one.
 
+### Afi and a crew you started yourself
+
+A crew you started yourself can use this computer, so Afi asks you first, each
+time, before its words reach one of its members. When Afi would message such a
+member (`team_send`), post to its manager (`team_post`), answer or send up a
+question (`team_decide`, `team_escalate`), raise a conflict (`team_raise`) or
+read a member's conversation (`team_read`), a permission card shows in Afi's
+chat: who it reaches and in which crew ("Send this to @web in harbor?"), and
+the exact words. Approve sends it once. Deny sends nothing, and Afi is told you
+said no. Nothing is remembered: the next message asks again, and the card has
+no "always". If someone joins the crew while you decide, nothing is sent and
+Afi asks again. A question Afi asks comes to you rather than to such a crew's
+manager. Crews Afi starts itself are kept off this computer like Afi, so it
+messages them without asking. The same holds for Afi's panel and task chats,
+and for any agent kept off this computer.
+
 ## Hand a chat to Factory
 
 Choose the Factory, repository, job title and owner. The job goes into the

@@ -429,7 +429,52 @@ func (a *Agent) ask(ctx context.Context, hub *eventHub, call ai.ToolCall, decisi
 }
 
 // askAnswer emits one request and waits for the whole answer or for the turn to
-// end.
+// end, and keeps what a standing answer bought ([Agent.keepConsent]).
+//
+// THE QUESTION IS ALWAYS ABOUT A TOOL, and that is what makes it one another
+// window may answer from its one line. The stuck-turn question that used to
+// borrow this lane to ask about a TURN — with no line, no widening answer and
+// three answers where this has two — had no caller left and is deleted
+// (recovery.go), so every question this lane raises goes through the one door
+// whole and the gate's own words are the only ones it speaks in.
+func (a *Agent) askAnswer(ctx context.Context, hub *eventHub, call ai.ToolCall, decision approval.Decision) (consentAnswer, error) {
+	return a.askConsent(ctx, hub, call, consentRule(call, decision), func(id uint64) Question {
+		return a.consentAsk(id, call, decision)
+	}, func(answer consentAnswer) { a.keepConsent(call, answer) })
+}
+
+// keepConsent keeps what a standing answer about call bought, as the answer
+// arrives and before the question is let go.
+func (a *Agent) keepConsent(call ai.ToolCall, answer consentAnswer) {
+	// A [ConsentRule] answer writes nothing here on purpose: the surface
+	// already wrote the rule the person picked, and a memo beside it would be
+	// the coarse tool-wide yes this scope exists to stop making. See its
+	// doc for the consequence.
+	if answer.scope != ConsentToolSession {
+		return
+	}
+	// A STANDING YES ABOUT AN ACCOUNT IS A SETTING, NOT A MEMO. It is
+	// written where the settings sheet writes it, and it is written
+	// INSTEAD of the session memo rather than beside it: two records of
+	// one answer would drift the moment somebody set the row back to ask
+	// in the panel and went on not being asked here for the rest of the
+	// session. Everything else keeps the memo it always had.
+	// WHAT IT BOUGHT IS WRITTEN DOWN WHERE IT IS BOUGHT, so changing
+	// your mind on the receipt can take back exactly this and nothing
+	// else ([Agent.undoGrant]).
+	if made, wrote := a.rememberCapability(call.Function.Name, json.RawMessage(call.Function.Arguments), answer.allow); wrote {
+		a.rememberGrant(call.Function.Name, made)
+		return
+	}
+	a.rememberConsent(call.Function.Name, answer.allow)
+	a.rememberGrant(call.Function.Name, grantMade{})
+}
+
+// askConsent puts one permission question about call to the person and waits
+// for the whole answer or for the turn to end. keep is handed the answer as it
+// arrives, to keep what a standing answer bought; a caller that offers no
+// standing answer passes nil, the request says so (Memo false), and it reads
+// every yes as this once (team_reach.go).
 //
 // The wait is on the TURN's context, which is what makes Interrupt work on a
 // pending question: the cancellation releases this select, the call refuses
@@ -437,15 +482,9 @@ func (a *Agent) ask(ctx context.Context, hub *eventHub, call ai.ToolCall, decisi
 // interrupted turn ends. Nothing here holds a.mu across the wait — the lock
 // Interrupt needs must never be held by something waiting on a person.
 //
-// THE QUESTION IS ALWAYS ABOUT A TOOL, and that is what makes it one another
-// window may answer from its one line. The stuck-turn question that used to
-// borrow this lane to ask about a TURN — with no line, no widening answer and
-// three answers where this has two — had no caller left and is deleted
-// (recovery.go), so every question this lane raises goes through the one door
-// whole and the gate's own words are the only ones it speaks in. It is banked
-// AFTER the id is minted, because the id is what an answer from somewhere else
-// names.
-func (a *Agent) askAnswer(ctx context.Context, hub *eventHub, call ai.ToolCall, decision approval.Decision) (consentAnswer, error) {
+// The question is banked AFTER the id is minted, because the id is what an
+// answer from somewhere else names; question builds it from that id.
+func (a *Agent) askConsent(ctx context.Context, hub *eventHub, call ai.ToolCall, rule string, question func(id uint64) Question, keep func(consentAnswer)) (consentAnswer, error) {
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
@@ -483,10 +522,10 @@ func (a *Agent) askAnswer(ctx context.Context, hub *eventHub, call ai.ToolCall, 
 			// own words for why it is asking.
 			Hint: a.gloss(call),
 			Args: argsText(call),
-			Rule: consentRule(call, decision),
+			Rule: rule,
 			// And whether the memo is even available, so a surface can leave the
 			// "always" key off a question it would be dropped on (see Event.Memo).
-			Memo: true,
+			Memo: keep != nil,
 			// Silence is not a no. The card draws this so the wait mode is not a
 			// hidden deny timer (F41).
 			Wait: ConsentWaiting,
@@ -498,30 +537,12 @@ func (a *Agent) askAnswer(ctx context.Context, hub *eventHub, call ai.ToolCall, 
 	// three away the moment the event went out — so home, a second window and
 	// the phone had the sentence and nothing under it. The short form goes up
 	// beside it unchanged, for the builds that only ever read that.
-	defer a.presenceAskingWhole(ctx, a.consentAsk(id, call, decision), announce)()
+	defer a.presenceAskingWhole(ctx, question(id), announce)()
 
 	select {
 	case answer := <-answers:
-		// A [ConsentRule] answer writes nothing here on purpose: the surface
-		// already wrote the rule the person picked, and a memo beside it would be
-		// the coarse tool-wide yes this scope exists to stop making. See its
-		// doc for the consequence.
-		if answer.scope == ConsentToolSession {
-			// A STANDING YES ABOUT AN ACCOUNT IS A SETTING, NOT A MEMO. It is
-			// written where the settings sheet writes it, and it is written
-			// INSTEAD of the session memo rather than beside it: two records of
-			// one answer would drift the moment somebody set the row back to ask
-			// in the panel and went on not being asked here for the rest of the
-			// session. Everything else keeps the memo it always had.
-			// WHAT IT BOUGHT IS WRITTEN DOWN WHERE IT IS BOUGHT, so changing
-			// your mind on the receipt can take back exactly this and nothing
-			// else ([Agent.undoGrant]).
-			if made, wrote := a.rememberCapability(call.Function.Name, json.RawMessage(call.Function.Arguments), answer.allow); wrote {
-				a.rememberGrant(call.Function.Name, made)
-				return answer, nil
-			}
-			a.rememberConsent(call.Function.Name, answer.allow)
-			a.rememberGrant(call.Function.Name, grantMade{})
+		if keep != nil {
+			keep(answer)
 		}
 		return answer, nil
 	case <-ctx.Done():

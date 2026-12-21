@@ -2578,6 +2578,12 @@ func appAskOf(agent string, q session.Question) appwire.Ask {
 		ask.Kind, ask.Subkind = appwire.AskApproval, appwire.SubkindKeepRunning
 		ask.KeepRunning = appKeepFacts(q)
 	}
+	if q.Kind == session.QuestionConsent && q.Crew != nil {
+		// A CREW REACH IS ASKED EVERY TIME (session's team_reach.go): no saved
+		// rule answers it, so the card offers none to save.
+		ask.Scopes, ask.AlwaysAsk, ask.Outside = nil, "", ""
+		ask.CrewReach = appCrewReach(*q.Crew)
+	}
 	for _, option := range appOptionsOf(q) {
 		if option.id == appwire.OptionAlways && q.Kind == session.QuestionConsent && len(ask.Scopes) == 0 {
 			continue
@@ -2596,6 +2602,15 @@ func appAskOf(agent string, q session.Question) appwire.Ask {
 		}
 	}
 	return ask
+}
+
+// appCrewReach is a crew reach in the app's words.
+func appCrewReach(reach session.CrewReach) *appwire.CrewReach {
+	out := &appwire.CrewReach{Kind: reach.Kind, Text: reach.Text, To: make([]appwire.CrewReachTo, 0, len(reach.To))}
+	for _, to := range reach.To {
+		out.To = append(out.To, appwire.CrewReachTo{Handle: to.Handle, Crew: to.Crew})
+	}
+	return out
 }
 
 // appAskQuestionsOf is a question's several questions in the app's words,

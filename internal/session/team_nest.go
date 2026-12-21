@@ -607,6 +607,16 @@ func (a *Agent) teamRaiseTool(ctx context.Context, args json.RawMessage) (string
 			return refusal, true, nil
 		}
 	}
+	// A CONVERSATION KEPT OFF THIS COMPUTER ASKS FIRST when the conflict would
+	// reach one that is not (team_reach.go): the decider is handed it whole,
+	// and every other party is told it was raised.
+	if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamRaiseToolName, args: args, kind: crewReachConflict,
+		text: raisedWords(question, strings.TrimSpace(parsed.Context), options),
+		audience: func() ([]teams.Member, error) {
+			return a.raiseAudience(ctx, parties[1:], partyKeys)
+		}}); refusal != "" {
+		return refusal, true, nil
+	}
 	prov := turnOriginFrom(ctx).provenance(role.key)
 	raised, err := teams.RaiseFrom(profile, teams.Packet{
 		Team: decider, Origin: origin, Kind: teams.PacketConflict, RaisedBy: role.handle,
@@ -707,7 +717,7 @@ func readableBelow(profile string, team teams.Team, words string) (teams.Member,
 // teamPostUp is a post to the manager from a member of a sub-team with no
 // manager of its own: written to the log of the team whose manager it answers
 // to, marked with the sub-team it came from, and that manager roused.
-func (a *Agent) teamPostUp(team teams.Team, role teamRole, entry teams.Entry) (string, bool, error) {
+func (a *Agent) teamPostUp(ctx context.Context, args json.RawMessage, team teams.Team, role teamRole, entry teams.Entry) (string, bool, error) {
 	profile := a.config.teamProfile()
 	if a.teamsSharing() {
 		if file, _, _, _ := a.teamSnapshot(profile); file != nil {
@@ -719,6 +729,12 @@ func (a *Agent) teamPostUp(team teams.Team, role teamRole, entry teams.Entry) (s
 				}
 			}
 		}
+	}
+	// A CONVERSATION KEPT OFF THIS COMPUTER ASKS FIRST when the line would
+	// reach a manager above that is not (team_reach.go).
+	if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamPostToolName, args: args, kind: crewReachPost, text: entry.Text,
+		audience: func() ([]teams.Member, error) { return a.bossManager(ctx, role.boss) }}); refusal != "" {
+		return refusal, true, nil
 	}
 	entry.Member = role.key
 	entry.Text = fmt.Sprintf("(from %q, a team under yours with no manager of its own) %s", team.Name, entry.Text)

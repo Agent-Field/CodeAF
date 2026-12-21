@@ -565,6 +565,9 @@ func (a *Agent) teamBoundaryFor(person bool) string {
 	if a.config.mayStage() && !lead {
 		role = teamStageRoleBlock(roles)
 	}
+	if role != "" && a.config.keptOffComputer() {
+		role += "\n\n" + crewReachRole
+	}
 	var releases []string
 	if a.team.file != nil {
 		for _, t := range a.team.file.Teams {

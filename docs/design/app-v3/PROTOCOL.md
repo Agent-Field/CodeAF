@@ -307,7 +307,9 @@ because asking it what it serves starts it. Its page names no folder, shell
 or data folder and says what it can reach. Every agent it starts carries the
 mark: a crew member its manager starts, a route worker, a moved turn. Attached
 files reach it as their words, as for `app_tools_only`. An agent marked both
-ways is app-tools-only, the narrower.
+ways is app-tools-only, the narrower. Its words reach a crew member that can
+use this computer only after the person approves each delivery on a permission
+ask carrying `crew_reach` (asks methods).
 
 The `agents.hosted` feature enables `agents.hosted_list` and the optional
 `org` connection ID on `agents.create`. The hosted list returns the caller's
@@ -601,6 +603,30 @@ the ask's Decline option with `asks.answer`, which refuses any `text` on a
 secret ask (`bad_params`) and so never carries the value. `keeps_for_s` is how long the engine
 keeps the value in a private file the agent's commands read (the model's own
 `request_secret`); absent, the value goes to its lane (a connection's key).
+
+A permission ask can carry `crew_reach: {kind, to: [{handle?, crew?}],
+text?}` (owner, 2026-12-21). An agent kept off this computer
+(`app_tools_only` or `off_computer`) raises it before a crew verb hands words
+to a crew member the person started themselves, which has neither mark and
+can use this computer: `team_send` (`kind` `note` or `directive`),
+`team_post` (`post`), `team_decide` (`answer`), `team_escalate`
+(`escalation`) and `team_raise` (`conflict`), and before `team_read` reads
+such a member's conversation (`read`, with no `text`). `to` names each such
+member with the crew it manages or is in; `text` is the exact words, whole.
+Members a kept agent starts carry its mark and are never asked about. The
+ask's `title` says what and to whom (`Send this to @web in harbor?`, `Read
+@web's conversation in harbor?`) and `detail` why. Its options are
+`allow_once` and `deny` alone, with no `scopes`, `always_ask` or `outside`:
+nothing is saved and the next delivery asks again. `allow_once` delivers it
+once; `deny` delivers nothing and tells the agent plainly that the person
+said no. If, after the yes, the delivery would reach a member that can use
+this computer and was not on the ask (one that joined while the person
+decided), nothing is delivered and the agent is told to try again, which asks
+again. With nobody to ask, nothing is delivered. The engine reads each
+member's marks from the app's state file when it asks; a mark it cannot read
+counts as a member that can use this computer. A question such an agent asks
+with `ask` goes to the person rather than up to a crew manager that can use
+this computer.
 
 ## attachments methods
 

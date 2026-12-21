@@ -811,6 +811,11 @@ type Question struct {
 	// surface draws its command, folder and check from the card itself rather
 	// than from Head and Reason. Nil on every other question.
 	Keep *KeepNotice `json:"keep,omitempty"`
+	// Crew is what a crew verb would hand conversations that can reach this
+	// computer, from one kept off it (team_reach.go): who, in which crew, and
+	// the exact words, so a surface shows them whole. Nil on every other
+	// question.
+	Crew *CrewReach `json:"crew,omitempty"`
 	// Deadline is when a clock takes the question, and it is ZERO ON EVERY
 	// QUESTION THAT HAS NO CLOCK — which is all of them but the task proposal
 	// today. A WAIT THAT ENDED IS NOT A NO (consent.go): what a deadline does is

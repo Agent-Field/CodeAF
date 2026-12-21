@@ -1,9 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/remote"
+	"github.com/Agent-Field/codeaf/internal/session"
+	teamstore "github.com/Agent-Field/codeaf/internal/teams"
 )
 
 // ── AN AGENT KEPT OFF THIS COMPUTER THAT STILL REACHES PAST IT ──────────────
@@ -79,3 +83,37 @@ func (b *appBackend) SetOffComputer(id string) (appwire.OffComputerSet, error) {
 }
 
 var _ appwire.OffComputerSetter = (*appBackend)(nil)
+
+// appKeepMarks is how a conversation the app opens is kept off this computer:
+// the launch's two marks, and the app's own marks for every crew member it
+// could hand words to, which a kept conversation reads before it asks the
+// person (session's team_reach.go).
+func appKeepMarks(cfg *session.Config, launch *remote.LaunchShape) {
+	if launch != nil {
+		cfg.AppToolsOnly = launch.AppToolsOnly
+		cfg.OffComputer = launch.OffComputer
+	}
+	cfg.ReachesComputer = appReachesComputer
+}
+
+// appReachesComputer is [session.Config.ReachesComputer] for every
+// conversation this process opens: a crew member's conversation can reach
+// this computer unless the app keeps it off by either mark
+// ([appBackend.reach]). Only a conversation kept off this computer asks it,
+// before its words reach another one (session's team_reach.go). With no app
+// in this process, or a mark that cannot be read, the member can reach it, so
+// the person is asked.
+func appReachesComputer(member teamstore.Member) (bool, error) {
+	b := appClientToolsBackend.Load()
+	if b == nil {
+		return true, errNoAppHere
+	}
+	r, err := b.reach(appMemberAgent(member))
+	if err != nil {
+		return true, err
+	}
+	return !r.kept(), nil
+}
+
+// errNoAppHere is why a mark cannot be read in a process with no app.
+var errNoAppHere = errors.New("no app runs in this process to say whether the conversation is kept off this computer")
