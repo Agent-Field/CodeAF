@@ -2835,7 +2835,12 @@ change in `follows.changes` also carries `by`, who saved that version; an
   in `detail`, the results in `files`, and the options `accept` (Accept,
   recommended), `send_back` (Send back, with words) and `take_over` (Take it
   over). It is answered with `_task_answer` by whoever may answer the task's
-  Ask, and handed on with `ask_hand` like any Ask. `accept` makes the task
+  Ask, with one of those three options: words alone answer nothing in it and
+  are refused (422 "a review is answered Accept, Send back with what to
+  change, or Take it over"). Only the task's owner hands it to someone else
+  with `ask_hand`; anyone else who may hand an Ask on only gives it back to the
+  owner (403 "this work waits for its owner's review: only they hand it to
+  someone else"). `accept` makes the task
   done ("Accepted by <name>"), and only it releases what waits on the task;
   when another question on the task is still open the Accept is kept on it, and
   the last of them answered makes the task done. `send_back` runs Afi again
@@ -2843,7 +2848,9 @@ change in `follows.changes` also carries `by`, who saved that version; an
   refused (403 "another question on this task is still open; Send back once it
   is answered, or Take it over") while another question is open. `take_over`
   makes the owner the task's doer, `up_next`, as their own checkbox ("Taken
-  over by <name>"). While the review is open the server refuses (403) a
+  over by <name>"). The owner's `take_back` while the review is open is that
+  same answer: the thread records the review answered `take_over` and "Taken
+  over by <name>", never a review cleared. While the review is open the server refuses (403) a
   `state` `done` from anyone, Afi's run included, a change of `done_by` ("…
   Accept, Send back or Take it over first, then change who does it"),
   `ask: null`, and any other question put in the review's place, and any other
@@ -2857,6 +2864,11 @@ change in `follows.changes` also carries `by`, who saved that version; an
   send the question on its own, and say done once it is answered"; 422 from
   `_task_update` for `state` `done` beside `ask` or `add_ask`), and changes
   nothing, so the question is asked on its own and never closed by the done.
+  Before the work reaches review, a `state` `done` on a task whose Afi work
+  the project reviews is the owner's alone: from anyone else, a bot of theirs
+  included, it is refused whatever the task's state (403 "Afi's work on this
+  task goes to its owner for review, so only they mark it done"), so nobody
+  skips the review or closes a question to the owner unanswered.
   An older server marks Afi's work done at once.
 - Hello `org_task_stewards` (also in the server's `/v1/features`; a desk
   offers these to a steward only where both say it) is a steward's controls
@@ -3178,9 +3190,13 @@ Ask; `asks` are its other open Asks, each `{..., decider: {id, name}}`, and the 
 `ask` or `add_ask` keeps none a client gives (its `by` is whoever sent it), the same
 Ask sent again (Later) keeps what it had, and an Ask a person or a bot sends may not
 take the id of one of the server's own questions (`ask_review_`, `ask_cant_`,
-`ask_team_review_`, `ask_invite_`, `ask_file_`, `ask_decision_`, `ask_limit_`; 422
-"that id is one the server gives its own questions; send the question without an
-id"). An option
+`ask_team_review_`, `ask_invite_`, `ask_file_`, `ask_decision_`, `ask_limit_`,
+`order:`; 422 "that id is one the server gives its own questions; send the
+question without an id"). One of the server's own questions sent again with its
+id is only put off: the stored question is kept whole and only its `later_until`
+is taken, so its title, options, `kind` and `reversible` stay as the server asked
+them. `asked_at` is the server's too: a new Ask is asked when the server receives
+it, whatever `asked_at` it carries, and the same Ask sent again keeps its own. An option
 may carry `decides`, the decision its answer records in one line. Under hello
 `workstream_task_ask_files` an Ask may also carry `files` (up to 5 workstream file
 ids it is about) and an option `picture` (the id of an uploaded image file that shows

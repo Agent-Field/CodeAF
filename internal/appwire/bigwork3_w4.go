@@ -74,9 +74,11 @@ func init() {
 // workspace (an absolute folder; never none, the home folder, a disk's root
 // or a system folder), the estimate answers the folder it will run in
 // (workspace, home_folder for a chat kept in the home folder) and terms, and
-// a chat whose kept folder is gone answers folder_missing. A desk that sends
-// no workspace has every new chat refused, so it offers "This computer" only
-// while this is said.
+// a chat whose kept folder is gone answers folder_missing. A new chat whose
+// send carries no workspace (a desk older than this word) runs in its
+// project's own folder under WorkAF/Projects in the home folder, made if it is
+// missing, as the desk would propose it; it is never refused for that, nor run
+// in the home folder itself.
 const FeatureOrgChatLocalWorkspace = "org_chat_local_workspace"
 
 func init() {

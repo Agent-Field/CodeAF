@@ -18,6 +18,11 @@ invalidates:
   - "Was true: only a task's owner or an organization operator who governed its workstream could give it a new owner. Is true: its owner or whoever looks after the workstream (its steward, whoever may change its people and rules, or such an operator) can."
   - "Was true: in a shared project Afi's done finished a task at once. Is true: it waits for the owner's Accept, Send back or Take it over (feature org_task_review), except a standing order's runs, which are never reviewed; while the review is open a done, a new doer, clearing the review, another question in its place and any other change of state but won't do are all refused, and a done that carries a question is refused everywhere."
   - "Was true: an Ask sent to a task kept the then and by its sender gave, so anyone who edits could raise one whose answer, by whoever it named, made someone else's task done and released what waits on it, and could say someone else had raised it. Is true: who raised an Ask, where its answer leaves the task and the decision it goes against are the server's, and an Ask a person or a bot sends may not take the id of one of the server's own questions."
+  - "Was true: where a project reviewed Afi's work, anyone who edits, or their bot, could mark the owner's Afi task done before it reached review, from running, up next, stopped, failed or waiting on the owner's answer, skipping the review and closing that question unanswered. Is true: only the task's owner marks it done; anyone else is refused 403 (Afi's work on this task goes to its owner for review, so only they mark it done)."
+  - "Was true: whoever looked after a project could hand the owner's review to themselves with ask_hand and accept Afi's work. Is true: only the task's owner hands their review to someone else; anyone else may only give it back to the owner, and is refused 403 otherwise."
+  - "Was true: a review answered in words alone, with no option, answered nothing in it, yet the task ran again and Afi restarted with no Sent back line, even while another question was open. Is true: it is refused 422; a review is answered Accept, Send back with words, or Take it over, and the desk offers no Reply on a review."
+  - "Was true: anyone who edits could send one of the server's own questions again with its id (a can't-do, limit or file question on someone else's task) and change its title, options, kind or reversible, or back-date its asked_at past the stand-in's wait. Is true: the same id sent again keeps the stored question and takes only later_until, a new question is asked when the server receives it whatever asked_at it carries, and a run's own order: id is one of the server's."
+  - "Was true: the owner's Take it back on Afi's work waiting for their review cleared the review unanswered. Is true: it is recorded as their Take it over answer to the review, in the thread as Take it over is."
   - "Was true: a task's run took the from_task Afi named, so it could file a document as another task's result or rewrite another task's document. Is true: a run files every document for its own task and rewrites only its own task's documents and the ones its brief names."
   - "Was true: a new organization chat run on this computer started in the app's work folder. Is true: it runs in the project folder its first send names (hello org_chat_local_workspace), never the home folder, a disk's root, a disk mounted on a folder, a folder that holds the home folder or a system folder; a first send that names none, as an older desk's does, runs in the folder a newer desk proposes for the chat's project (WorkAF/Projects/Project-… in the home folder, made private if missing); and a chat whose folder is gone answers folder_missing."
   - "Was true: a subtask started with no Waits on and a run after a parent read nothing its subtasks made. Is true: a subtask starts with its parent's Waits on and words, and a run after the parent reads its subtasks' work and what they worked from."
@@ -35,9 +40,12 @@ home folder is in, is refused.
 The server and the engine both say `org_task_review` and `org_task_stewards`,
 so a desk draws a review and offers a steward's controls only where both do.
 A task in review keeps waiting on it: it is not stopped or restarted until the
-review is answered, though Won't do still closes it. Who raised a question and
-what its answer does to the task are the server's to say, so a question someone
-adds cannot mark another person's task done.
+review is answered, though Won't do still closes it. Who raised a question,
+when, and what its answer does to the task are the server's to say, so a question someone
+adds cannot mark another person's task done, and the server's own questions are
+only put off, never rewritten. Only the owner marks reviewed Afi work done,
+hands their review on, or takes it back, which answers the review as Take it
+over; a review is answered by one of its three answers, never by words alone.
 A person's task finished again hands on the comments as they stand then. A
 deleted chat whose folder could not be removed is still deleted, and the next
 start clears what an interrupted deletion left. A message queued behind a turn
