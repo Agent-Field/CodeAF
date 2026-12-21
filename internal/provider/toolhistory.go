@@ -59,3 +59,73 @@ func readableToolHistory(messages []ai.Message) []ai.Message {
 	}
 	return rewritten
 }
+
+// groupToolResults keeps task notifications from splitting a tool batch on
+// endpoints that require immediate replies. Only user and tool rows move, so
+// assistant indexes (including their reasoning) and the journal stay intact.
+func groupToolResults(messages []ai.Message) []ai.Message {
+	var out []ai.Message
+	for i, message := range messages {
+		n := len(message.ToolCalls)
+		if message.Role != "assistant" || n == 0 {
+			continue
+		}
+		start := i + 1
+		end, results := start, 0
+		for end < len(messages) && results < n {
+			role := messages[end].Role
+			if role != "user" && role != "tool" {
+				break
+			}
+			if role == "tool" {
+				results++
+			}
+			end++
+		}
+		if results != n || end == start+n {
+			continue
+		}
+		batch := messages[start:end]
+		if !matchesToolBatch(message.ToolCalls, batch) {
+			continue
+		}
+		if out == nil {
+			out = append([]ai.Message(nil), messages...)
+		}
+		tool, user := start, start+n
+		for _, row := range batch {
+			if row.Role == "tool" {
+				out[tool] = row
+				tool++
+			} else {
+				out[user] = row
+				user++
+			}
+		}
+	}
+	if out == nil {
+		return messages
+	}
+	return out
+}
+
+// Never move a result on the strength of its position alone.
+func matchesToolBatch(calls []ai.ToolCall, batch []ai.Message) bool {
+	pending := make(map[string]bool, len(calls))
+	for _, call := range calls {
+		if call.ID == "" || pending[call.ID] {
+			return false
+		}
+		pending[call.ID] = true
+	}
+	for _, row := range batch {
+		if row.Role != "tool" {
+			continue
+		}
+		if !pending[row.ToolCallID] {
+			return false
+		}
+		delete(pending, row.ToolCallID)
+	}
+	return len(pending) == 0
+}
