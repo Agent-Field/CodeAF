@@ -4104,6 +4104,9 @@ func (b *appBackend) workEvent(id string, live *appLive, event session.Event) {
 	case session.EventTaskUpdate, session.EventTaskProposal:
 		if event.Task != nil {
 			b.taskNotice(id, live, event.Task, event.Kind == session.EventTaskProposal)
+			if event.Kind == session.EventTaskUpdate && appTaskSettled(string(event.Task.State)) {
+				b.workSettled(id, live)
+			}
 		}
 	case session.EventTaskPhase:
 		if event.TaskPhase != nil {
@@ -4112,6 +4115,9 @@ func (b *appBackend) workEvent(id string, live *appLive, event session.Event) {
 	case session.EventJobUpdate:
 		if event.Job != nil {
 			b.processMoved(id, live, event.Job)
+			if event.Job.State != session.JobRunning {
+				b.workSettled(id, live)
+			}
 		}
 	case session.EventRenderUpdate:
 		if event.Render != nil {
@@ -4125,6 +4131,17 @@ func (b *appBackend) workEvent(id string, live *appLive, event session.Event) {
 		if event.Artifact != nil {
 			b.artifactCreated(id, live, *event.Artifact)
 		}
+	}
+}
+
+// workSettled is a task or process of agent id ending: a conversation held
+// wider than its mark for it is opened again with its mark once nothing else
+// keeps it (appoffcomputer.go).
+func (b *appBackend) workSettled(id string, live *appLive) {
+	var a *appAgent
+	b.locked(func() { a = b.agents[id] })
+	if a != nil {
+		b.rebeltSettled(a, live)
 	}
 }
 

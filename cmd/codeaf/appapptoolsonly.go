@@ -99,7 +99,9 @@ func (b *appBackend) appToolsOnlyShown(id string) bool {
 // mark already kept: its reply is not cut off, its views say the belt it has
 // until then, and it is opened again off the computer when the reply ends
 // (appoffcomputer.go's [beltWider]). A chat another computer holds is
-// refused, because its tools are that computer's to set.
+// refused, because its tools are that computer's to set. One another window
+// on this computer holds is refused as a conflict with the mark already kept:
+// it is not said as kept while that window has it.
 func (b *appBackend) SetAppToolsOnly(id string) (appwire.AppToolsOnlySet, error) {
 	a, err := b.find(id)
 	if err != nil {
@@ -117,6 +119,15 @@ func (b *appBackend) SetAppToolsOnly(id string) (appwire.AppToolsOnlySet, error)
 	defer a.gate.Unlock()
 	if _, err := b.rebeltLocked(a); err != nil {
 		return appwire.AppToolsOnlySet{}, err
+	}
+	// Another window holding it keeps its belt until it lets it go
+	// (appoffcomputer.go's heldReach).
+	reach, err := b.heldReach(id)
+	if err != nil {
+		return appwire.AppToolsOnlySet{}, err
+	}
+	if !reach.appToolsOnly {
+		return appwire.AppToolsOnlySet{}, appwire.Errorf(appwire.CodeConflict, "%s", appMarkHeldElsewhere)
 	}
 	b.locked(func() { a.view.AppToolsOnly, a.view.OffComputer = true, true })
 	return appwire.AppToolsOnlySet{AgentID: id, AppToolsOnly: true}, nil

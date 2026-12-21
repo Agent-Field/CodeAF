@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
@@ -44,7 +45,9 @@ func (b *appBackend) keepOffComputer(id string) error {
 // has, and it is opened again with the mark when its reply ends ([beltWider]).
 // A conversation already opened off the computer, by either mark, is left as
 // it is: an app-tools-only one keeps its narrower belt. A chat another computer
-// holds is refused, because its tools are that computer's to set.
+// holds is refused, because its tools are that computer's to set. One another
+// window on this computer holds is refused as a conflict with the mark already
+// kept: it is not said as kept while that window has it.
 func (b *appBackend) SetOffComputer(id string) (appwire.OffComputerSet, error) {
 	a, err := b.find(id)
 	if err != nil {
@@ -63,9 +66,22 @@ func (b *appBackend) SetOffComputer(id string) (appwire.OffComputerSet, error) {
 	if _, err := b.rebeltLocked(a); err != nil {
 		return appwire.OffComputerSet{}, err
 	}
+	// ANOTHER WINDOW HOLDING IT KEEPS THE BELT IT OPENED IT WITH, so the mark
+	// is not said as kept until that window lets it go ([appBackend.heldReach]).
+	reach, err := b.heldReach(id)
+	if err != nil {
+		return appwire.OffComputerSet{}, err
+	}
+	if !reach.kept() {
+		return appwire.OffComputerSet{}, appwire.Errorf(appwire.CodeConflict, "%s", appMarkHeldElsewhere)
+	}
 	b.locked(func() { a.view.OffComputer = true })
 	return appwire.OffComputerSet{AgentID: id, OffComputer: true}, nil
 }
+
+// appMarkHeldElsewhere is the refusal to say a mark holds while another window
+// has the conversation open with the belt it opened it with.
+const appMarkHeldElsewhere = "this conversation is open in another codeaf window, which can still use this computer; it is kept off this computer once that window lets it go"
 
 // ── A HELD CONVERSATION WIDER THAN ITS MARK ─────────────────────────────────
 //
@@ -81,7 +97,17 @@ func (b *appBackend) SetOffComputer(id string) (appwire.OffComputerSet, error) {
 //   - it starts no turn of the app's: a send, a retry or a queued message
 //     opens it again with its marks first ([appBackend.startTurnLocked]);
 //   - and it is opened again with its marks as soon as its reply ends
-//     ([appBackend.sendQueued]), so it does not wait for the next send.
+//     ([appBackend.sendQueued]), so it does not wait for the next send. A
+//     reply that ends with work it waits on still running (a task, a quick
+//     task, a process), an adopted steer or a compaction keeps it held until
+//     that settles, and it is opened again then ([appBackend.rebeltSettled]).
+//
+// A CONVERSATION ANOTHER PROCESS HOLDS (a host, a terminal, the team-resume
+// door) has the belt that process opened it with, which the app cannot read.
+// While it is held there and not here, its views and a crew count it as one
+// that can use this computer, whatever its marks say; a conversation held in
+// this process by something other than the app says the belt it was built
+// with.
 
 // beltWider reports whether a conversation opened with opened has a wider belt
 // than the marks stored for it now.
@@ -90,29 +116,79 @@ func beltWider(stored, opened appReach) bool {
 }
 
 // heldReach is how far agent id reaches now: its marks ([appBackend.reach]),
-// narrowed to the belt of the conversation this process holds for it when that
-// was opened wider. offComputer then says kept by either mark, as a view's
-// off_computer does.
+// narrowed to the belt of the conversation as it is held now when that was
+// opened wider: by this app, by something else in this process, or by another
+// process, whose belt is unknown and so counts as the whole one. offComputer
+// then says kept by either mark, as a view's off_computer does.
 func (b *appBackend) heldReach(id string) (appReach, error) {
+	return b.heldReachAt(id, "")
+}
+
+// heldReachAt is [appBackend.heldReach] for a conversation whose transcript
+// the caller knows, when the app holds no record of it.
+func (b *appBackend) heldReachAt(id, transcript string) (appReach, error) {
 	stored, err := b.reach(id)
 	if err != nil {
 		return appReach{}, err
 	}
-	reach := stored
+	if !stored.kept() {
+		return stored, nil
+	}
+	var mine, remote bool
+	var opened appReach
 	b.locked(func() {
 		a := b.agents[id]
-		if a == nil || a.live == nil || a.hosted != nil || a.liveRemote != nil || !beltWider(stored, a.openedReach) {
+		if a == nil {
 			return
 		}
-		reach = appReach{appToolsOnly: stored.appToolsOnly && a.openedReach.appToolsOnly, offComputer: a.openedReach.kept()}
+		mine, remote = a.live != nil, a.hosted != nil || a.liveRemote != nil
+		opened = a.openedReach
+		if a.transcript != "" {
+			transcript = a.transcript
+		}
 	})
-	return reach, nil
+	switch {
+	case remote:
+		return stored, nil
+	case mine:
+		return narrowedReach(stored, opened), nil
+	}
+	if held, ok := heldElsewhere(transcript); ok {
+		return narrowedReach(stored, held), nil
+	}
+	return stored, nil
+}
+
+// narrowedReach is stored narrowed to held, when held is the wider belt.
+func narrowedReach(stored, held appReach) appReach {
+	if !beltWider(stored, held) {
+		return stored
+	}
+	return appReach{appToolsOnly: stored.appToolsOnly && held.appToolsOnly, offComputer: held.kept()}
+}
+
+// heldElsewhere is the belt of a conversation the app does not hold, while
+// something else holds it: the marks it was built with when that is in this
+// process, and none (the whole belt) when it is another process.
+func heldElsewhere(transcript string) (appReach, bool) {
+	if transcript == "" {
+		return appReach{}, false
+	}
+	if agent, ok := session.LiveAgentFor(transcript); ok {
+		tools, off := agent.Belt()
+		return appReach{appToolsOnly: tools, offComputer: off}, true
+	}
+	if session.InUse(transcript) {
+		return appReach{}, true
+	}
+	return appReach{}, false
 }
 
 // rebeltLocked opens a's held conversation again with its marks when it was
-// opened with a wider belt, and reports whether it did. One answering now is
-// refused busy; one not held here, or held on another computer, is left
-// alone. A mark that cannot be read is its own refusal. Callers hold a.gate.
+// opened with a wider belt, and reports whether it did. One answering now, or
+// waiting on work it started, is refused busy and stays held; one not held
+// here, or held on another computer, is left alone. A mark that cannot be read
+// is its own refusal. Callers hold a.gate.
 func (b *appBackend) rebeltLocked(a *appAgent) (bool, error) {
 	var id string
 	b.locked(func() { id = a.view.ID })
@@ -120,27 +196,76 @@ func (b *appBackend) rebeltLocked(a *appAgent) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var wider, busy bool
+	var wider bool
+	var live *appLive
 	b.locked(func() {
 		if a.live == nil || a.hosted != nil || a.liveRemote != nil {
 			return
 		}
+		live = a.live
 		wider = beltWider(stored, a.openedReach)
-		busy = a.live.running || a.live.compacting
 	})
 	if !wider {
 		return false, nil
 	}
-	if busy {
-		return false, appwire.Errorf(appwire.CodeBusy, "this conversation is answering; it is kept off this computer from now on, and opened again that way when its reply ends")
+	if err := b.beltBusy(a, live); err != nil {
+		return false, err
 	}
+	// LETTING GO WAITS FOR READERS WITH a.gate OPEN, so a turn, a pass or an
+	// adopted steer may have started meanwhile: it is asked again, and a
+	// conversation that became busy stays held.
 	b.lockRelease(a)
+	if err := b.beltBusy(a, live); err != nil {
+		b.locked(func() { a.releasing = false })
+		return false, err
+	}
 	b.release(a)
 	b.locked(func() { a.releasing = false })
 	if _, _, err := b.ensureLocked(a); err != nil {
 		return false, fmt.Errorf("the conversation is kept off this computer from its next open, and could not be opened again now: %w", err)
 	}
 	return true, nil
+}
+
+// beltBusy is why live may not be let go to be opened again now, nil when it
+// may: it is no longer a's, a turn, a compaction or an adopted steer runs on
+// it, or a task, quick task or process it waits on is still running.
+func (b *appBackend) beltBusy(a *appAgent, live *appLive) error {
+	var gone, busy bool
+	b.locked(func() {
+		gone = a.live != live
+		busy = live.running || live.compacting || live.adopting > 0
+	})
+	if gone || busy {
+		return appwire.Errorf(appwire.CodeBusy, "this conversation is answering; it is kept off this computer from now on, and opened again that way when its reply ends")
+	}
+	if !appLiveWorkSettled(live) {
+		return appwire.Errorf(appwire.CodeBusy, "this conversation has work running; it is kept off this computer from now on, and opened again that way when that work ends")
+	}
+	return nil
+}
+
+// rebeltSettled opens a's held conversation again with its marks once what
+// kept it held has settled (a compaction, a task, a process), and sends what
+// was queued behind it, as a reply's end does ([appBackend.sendQueued]). It
+// runs on its own goroutine, so a lane that calls it never waits on a.gate.
+func (b *appBackend) rebeltSettled(a *appAgent, live *appLive) {
+	guard.Go("app/rebelt", func() {
+		var id string
+		var opened appReach
+		skip := false
+		b.locked(func() {
+			skip = a.live != live || a.hosted != nil || a.liveRemote != nil
+			id, opened = a.view.ID, a.openedReach
+		})
+		if skip {
+			return
+		}
+		if stored, err := b.reach(id); err != nil || !beltWider(stored, opened) {
+			return
+		}
+		b.sendQueued(a, live)
+	})
 }
 
 var _ appwire.OffComputerSetter = (*appBackend)(nil)
@@ -170,8 +295,9 @@ func appReachesComputer(member teamstore.Member) (bool, error) {
 		return true, errNoAppHere
 	}
 	// A held conversation opened wider than its mark can use this computer
-	// until it is opened again ([appBackend.heldReach]).
-	r, err := b.heldReach(appMemberAgent(member))
+	// until it is opened again, and so can one another process holds
+	// ([appBackend.heldReach]).
+	r, err := b.heldReachAt(appMemberAgent(member), member.File)
 	if err != nil {
 		return true, err
 	}

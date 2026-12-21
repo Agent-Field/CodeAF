@@ -88,7 +88,9 @@ func resumeTeamConversation(file, workspace string, attach func(string) (net.Con
 // and the whole belt (assembleEngine's appKeepMarks), and PROTOCOL's rule is
 // that a kept conversation is opened in the app's engine with its marks or not
 // at all. So the door refuses one the app's state file marks, by either mark or
-// as a private task chat, and one whose marks cannot be read; the traffic
+// as a private task chat, one titled as a private task chat, one outside this
+// codeaf home when this home keeps no state file to speak for it, and one
+// whose marks cannot be read; the traffic
 // waits for it, and the app hands it over when it opens the conversation (the
 // app's own door opens its agents itself, appteamresume.go).
 
@@ -103,7 +105,7 @@ func appKeptHeadless(file string) error {
 	if b := appClientToolsBackend.Load(); b != nil {
 		reach, err = b.reach(id)
 	} else {
-		reach, err = appStateReach(id)
+		reach, err = appStateReach(id, file)
 	}
 	if err != nil {
 		return fmt.Errorf("whether the app keeps it off this computer could not be read, so it is not opened without the app (%v)", err)
@@ -111,15 +113,32 @@ func appKeptHeadless(file string) error {
 	if reach.kept() {
 		return errKeptHeadless
 	}
+	// A PRIVATE TASK CHAT IS KEPT BY ITS TITLE TOO, as the app reads it
+	// ([appBackend.reach]); here the title is the session's own record.
+	meta, err := session.LoadMeta(session.DirOf(file))
+	if err != nil {
+		return fmt.Errorf("whether the app keeps it off this computer could not be read, so it is not opened without the app (%v)", err)
+	}
+	if strings.TrimSpace(meta.Title) == privateTaskAfiTitle {
+		return errKeptHeadless
+	}
 	return nil
 }
 
+// errOtherHome is why a conversation outside this codeaf home has no marks
+// here to read: its app keeps them in its own home.
+var errOtherHome = errors.New("the conversation is outside this codeaf home, and this home keeps no app state to say how it is kept")
+
 // appStateReach is [appBackend.reach] read from the app's state file on disk,
-// for a process with no app in it. A file that is not there marks nothing; one
-// that cannot be read or parsed is an error.
-func appStateReach(id string) (appReach, error) {
+// for a process with no app in it. A file that is not there marks nothing for
+// a conversation in this home, and is an error for one outside it; one that
+// cannot be read or parsed is an error.
+func appStateReach(id, file string) (appReach, error) {
 	raw, err := os.ReadFile(appStatePath())
 	if errors.Is(err, os.ErrNotExist) {
+		if !home.Contains(home.Dir(), file) {
+			return appReach{}, errOtherHome
+		}
 		return appReach{}, nil
 	}
 	if err != nil {

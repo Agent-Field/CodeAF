@@ -531,7 +531,15 @@ func (b *appBackend) sendQueued(a *appAgent, live *appLive) {
 	var current bool
 	b.locked(func() { current = a.live == live })
 	if current {
-		if reopened, err := b.rebeltLocked(a); err == nil && reopened {
+		reopened, err := b.rebeltLocked(a)
+		if err != nil {
+			// NOTHING QUEUED IS TAKEN while it is not opened again: it is
+			// still held for work it waits on, which reopens it when it
+			// settles ([appBackend.rebeltSettled]), or it could not be opened,
+			// and the next open sends what waits.
+			return
+		}
+		if reopened {
 			var view appwire.Agent
 			b.locked(func() { view, live = a.view, a.live })
 			b.emit.Emit(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
@@ -567,7 +575,7 @@ func (b *appBackend) sendQueued(a *appAgent, live *appLive) {
 	}
 	if _, err := b.sendLocked(a, next.text, next.clientID, shown); err != nil {
 		var refusal *appwire.Error
-		if errors.As(err, &refusal) && refusal.Code == appwire.CodeConflict {
+		if errors.As(err, &refusal) && (refusal.Code == appwire.CodeConflict || refusal.Code == appwire.CodeBusy) {
 			b.locked(func() {
 				a.queue = append([]appQueued{next}, a.queue...)
 				queued = appQueuedOf(a.queue)
