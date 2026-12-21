@@ -25,6 +25,9 @@ func TestReviewsAgentWorkFollowsThePeopleAndTheRule(t *testing.T) {
 		{"a person's task", WorkstreamTask{ID: "tk_b", DoneBy: TaskDoneBy{Kind: TaskByPerson, ID: "bob"}, Owner: afi.Owner}, "", 3, false},
 		{"owned by everyone", WorkstreamTask{ID: "tk_c", DoneBy: afi.DoneBy, Owner: TaskOwner{Kind: TaskOwnerEveryone}}, "", 3, false},
 		{"a Factory job", WorkstreamTask{ID: JobTaskID(4), DoneBy: afi.DoneBy, Owner: afi.Owner}, AcceptsAgentWorkOwner, 3, false},
+		{"an automation's run", WorkstreamTask{ID: "tk_d", DoneBy: afi.DoneBy, Owner: afi.Owner, CameFrom: TaskCameFrom{Kind: TaskByOrder, OrderID: "or_1", Run: 2}}, "", 3, false},
+		{"an automation's run, owner reviews", WorkstreamTask{ID: "tk_e", DoneBy: afi.DoneBy, Owner: afi.Owner, CameFrom: TaskCameFrom{Kind: TaskByOrder, OrderID: "or_1", Run: 3}}, AcceptsAgentWorkOwner, 3, false},
+		{"a task a person asked for", WorkstreamTask{ID: "tk_f", DoneBy: afi.DoneBy, Owner: afi.Owner, CameFrom: TaskCameFrom{Kind: TaskByPerson, ID: "ann"}}, "", 3, true},
 	} {
 		if got := ReviewsAgentWork(c.t, WorkstreamRules{AcceptsAgentWork: c.rule}, c.people); got != c.want {
 			t.Errorf("%s: reviews = %v, want %v", c.name, got, c.want)

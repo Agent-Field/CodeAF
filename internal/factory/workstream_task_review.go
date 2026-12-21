@@ -20,7 +20,8 @@ import (
 //
 // Whether a project reviews is its rule (WorkstreamRules.AcceptsAgentWork):
 // by default only a project with more than one person does, so someone
-// working alone keeps today's speed.
+// working alone keeps today's speed. An automation's runs are never reviewed
+// (ReviewsAgentWork).
 
 // ReviewAskID prefixes the Ask a task waits on while its owner reviews it.
 const ReviewAskID = "ask_review_"
@@ -37,7 +38,8 @@ const (
 	// AcceptsAgentWorkDefault: the owner reviews in a project of more than
 	// one person, and Afi's done stands for someone working alone.
 	AcceptsAgentWorkDefault = "default"
-	// AcceptsAgentWorkOwner: the owner reviews every finished Afi task.
+	// AcceptsAgentWorkOwner: the owner reviews every finished Afi task but
+	// an automation's runs.
 	AcceptsAgentWorkOwner = "owner"
 	// AcceptsAgentWorkAgent: Afi's done stands, as it always had.
 	AcceptsAgentWorkAgent = "agent"
@@ -66,12 +68,18 @@ func InReview(t WorkstreamTask) bool { return slices.ContainsFunc(OpenAsks(t), I
 // ReviewsAgentWork is whether Afi's done on t waits for its owner's Accept,
 // under rules r, in a project of `people` people. Only Afi's own tasks with a
 // person as owner are reviewed: a Factory task's state is its job's, and an
-// agent cannot accept its own work for itself.
+// agent cannot accept its own work for itself. A run of an automation (a task
+// that came from an order) is not reviewed either: the person who set the
+// automation up already said what each run does, and a review per run would
+// leave every scheduled run waiting on an Accept.
 func ReviewsAgentWork(t WorkstreamTask, r WorkstreamRules, people int) bool {
 	if t.DoneBy.Kind != TaskByAfi || t.Owner.Kind != TaskOwnerPerson || strings.TrimSpace(t.Owner.ID) == "" {
 		return false
 	}
 	if _, job := IsJobTask(t.ID); job {
+		return false
+	}
+	if t.CameFrom.Kind == TaskByOrder {
 		return false
 	}
 	switch r.AcceptsAgentWork {

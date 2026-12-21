@@ -112,6 +112,7 @@ type WorkstreamRules struct {
 	// "" is the default, its owner when the project has more than one person
 	// and Afi itself otherwise; AcceptsAgentWorkOwner always waits for the
 	// owner's Accept, AcceptsAgentWorkAgent never does ([ReviewsAgentWork]).
+	// An automation's runs are never reviewed, whatever it says.
 	// A write that leaves it empty keeps the kept setting, so "default" says
 	// the default on purpose, as "outward" does for the ask rule.
 	AcceptsAgentWork string `json:"accepts_agent_work,omitempty" jsonschema:"enum=,enum=default,enum=owner,enum=agent"`
