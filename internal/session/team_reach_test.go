@@ -505,6 +505,49 @@ func TestACrewCardIsNotAnsweredFromTheDoorstep(t *testing.T) {
 	}
 }
 
+// NO ANSWERS-FILE LINE SETTLES A CREW CARD, whatever lane, ref or sender it
+// names: the block is in the resolver and matches the card by id or ref.
+func TestNoAnswersFileLineSettlesACrewCard(t *testing.T) {
+	r := newReachRig(t, managerOf, nil)
+	done := r.run(r.a.teamSendTool, `{"to":"web","text":"doorstep words"}`)
+	q := r.card(t, done)
+	lines := []Answer{
+		{Kind: QuestionConsent, ID: q.ID, Ref: "x", Key: "1", Picked: []string{"1"}},
+		{Kind: QuestionConsent, ID: q.ID, Ref: "x", Key: "3"},
+		{Kind: QuestionConsent, ID: q.ID, Key: "1", From: "app"},
+		{Kind: QuestionConsent, ID: q.ID, Key: "3", Dismissed: true},
+		{Kind: QuestionTask, ID: q.ID, Key: "1"},
+		{Kind: QuestionTask, ID: 99, Ref: q.Token(), Key: "1"},
+		{ID: q.ID, Key: "1"},
+	}
+	for _, kind := range []QuestionKind{QuestionConnect, QuestionHarness, QuestionSubharness,
+		QuestionSubharnessAsk, QuestionLanding, QuestionConflict, QuestionFuel, QuestionAsk,
+		QuestionFactory, QuestionRecipe, QuestionItem, QuestionAutomation, QuestionKeep} {
+		lines = append(lines, Answer{Kind: kind, ID: q.ID, Ref: q.Token(), Key: "1", Change: "approve"})
+	}
+	for _, line := range lines {
+		if err := deliverAnswer(r.a.config.Place.Dir, line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.a.drainAnswers()
+	select {
+	case d := <-done:
+		t.Fatalf("an answers-file line settled the crew card: %+v (lines sent %d)", d, r.said(t, "doorstep words"))
+	case <-time.After(200 * time.Millisecond):
+	}
+	if _, waiting := r.a.questionSaid(QuestionConsent, q.Token()); !waiting {
+		t.Fatal("the crew card is no longer waiting")
+	}
+	if _, err := r.a.ResolveQuestionWithOutcome(Answer{Kind: QuestionConsent, ID: q.ID, Key: "1", From: answerFromHome}); err == nil {
+		t.Fatal("an answer marked from home settled the crew card")
+	}
+	r.a.ResolveConsent(q.ID, false)
+	if d := r.result(t, done); !d.failed || r.said(t, "doorstep words") != 0 {
+		t.Fatalf("the person's no answered %+v", d)
+	}
+}
+
 // A KEPT MEMBER'S QUESTION GOES TO THE PERSON, AND ITS WORDS STAY THERE: the
 // waiting event a manager that can use this computer is handed, and woken on,
 // says only that the member waits. A manager kept off this computer too is
