@@ -482,3 +482,25 @@ func TestAKeptConversationInACrewIsToldWhatWaitsForThePerson(t *testing.T) {
 		t.Fatalf("a manager with the computer's role:\n%s", role)
 	}
 }
+
+// A CREW CARD IS NOT ANSWERED FROM THE DOORSTEP: a yes written to the session
+// folder's answers file leaves the card waiting and sends nothing, and the
+// person's own answer still settles it.
+func TestACrewCardIsNotAnsweredFromTheDoorstep(t *testing.T) {
+	r := newReachRig(t, managerOf, nil)
+	done := r.run(r.a.teamSendTool, `{"to":"web","text":"doorstep words"}`)
+	q := r.card(t, done)
+	r.a.applyAnswer(Answer{Kind: QuestionConsent, ID: q.ID, Key: "1"})
+	select {
+	case d := <-done:
+		t.Fatalf("a doorstep yes settled the crew card: %+v", d)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if n := r.said(t, "doorstep words"); n != 0 {
+		t.Fatalf("a doorstep yes sent %d line(s)", n)
+	}
+	r.a.ResolveConsent(q.ID, false)
+	if d := r.result(t, done); !d.failed || r.said(t, "doorstep words") != 0 {
+		t.Fatalf("the person's no answered %+v", d)
+	}
+}
