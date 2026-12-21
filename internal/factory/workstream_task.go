@@ -1712,6 +1712,11 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 			return TaskChange{}, TaskRefused("this task is running: stop it, then hand it to someone else")
 		case t.State == TaskDone:
 			return TaskChange{}, TaskRefused("this task is done: send it back first, then change who does it")
+		case InReview(before):
+			// The review is the owner's: a new doer would leave Send back
+			// running with nothing behind it and Accept marking their task
+			// done on Afi's work. Take it over ends the review first.
+			return TaskChange{}, TaskRefused(ErrInReviewDoer)
 		}
 		if err := checkDoneBy(d); err != nil {
 			return TaskChange{}, err
@@ -1783,6 +1788,25 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 	}
 	if p.Handoff != nil {
 		t.Handoff = cutWords(strings.TrimSpace(*p.Handoff), TaskHandoffMost)
+	}
+	if t.Ask != nil && IsReviewAsk(*t.Ask) && (p.ClearAsk || p.Ask != nil) {
+		// A REVIEW IS ANSWERED, NEVER CLEARED OR REPLACED (review of PR 3170):
+		// "ask": null, or another question in its place, let anyone who edits
+		// then mark Afi's work done without its owner's Accept. Only
+		// AnswerTask, by whoever may answer the review, closes it. Its owner
+		// may still put it off (Later, the same Ask with a new later_until),
+		// and Afi's own door may raise a fresh review in its place when its
+		// run says done again.
+		switch {
+		case p.ClearAsk:
+			return TaskChange{}, TaskRefused(ErrInReview)
+		case p.Ask.ID == t.Ask.ID:
+			ask := *t.Ask
+			ask.LaterUntil = p.Ask.LaterUntil
+			p.Ask = &ask
+		case !IsReviewAsk(*p.Ask) || by.Kind == TaskByPerson:
+			return TaskChange{}, TaskRefused(ErrInReview)
+		}
 	}
 	if p.ClearAsk {
 		t.Ask = nil

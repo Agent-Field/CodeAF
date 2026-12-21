@@ -52,6 +52,10 @@ func IsReviewAsk(ask TaskAsk) bool { return strings.HasPrefix(ask.ID, ReviewAskI
 // ErrInReview refuses a done on work that waits for its owner's Accept.
 const ErrInReview = "this work waits for its owner's review: Accept, Send back or Take it over answers it"
 
+// ErrInReviewDoer refuses a change of who does work that waits for its
+// owner's review.
+const ErrInReviewDoer = "this work waits for its owner's review: Accept, Send back or Take it over first, then change who does it"
+
 // InReview is whether t's finished work waits for its owner's Accept.
 func InReview(t WorkstreamTask) bool { return slices.ContainsFunc(OpenAsks(t), IsReviewAsk) }
 

@@ -159,3 +159,88 @@ func threadHas(events []WorkstreamTaskEvent, text string) bool {
 	}
 	return false
 }
+
+// A REVIEW IS ANSWERED, NEVER CLEARED OR REPLACED (review of PR 3170): an
+// editor who is not the owner cleared the review Ask, or put another question
+// in its place, and then marked Afi's work done without its owner's Accept.
+// Both are refused for the owner and an editor alike; Later on the review
+// still works, and Afi's own door may raise a fresh review when it says done
+// again.
+func TestAReviewIsNotClearedOrReplacedToSkipTheAccept(t *testing.T) {
+	review := func() WorkstreamTask {
+		task := WorkstreamTask{ID: "tk_a", Title: "Compare", State: TaskNeeds, Rev: 3, DoneBy: TaskDoneBy{Kind: TaskByAfi},
+			Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "ann", Name: "Ann"}}
+		ask := ReviewAsk(task, "Notion wins.", nil, nil, "1")
+		task.Ask = &ask
+		return task
+	}
+	done := TaskDone
+	other := TaskAsk{ID: "ask_other", Title: "Which tone?", Options: []TaskAskOption{{ID: "a", Label: "A"}}}
+	for _, who := range []string{"ann", "bob"} {
+		actor := TaskActor{Handle: who, Edit: true, Answer: true}
+		by := TaskEventBy{Kind: TaskByPerson, ID: who, Name: who}
+		for name, p := range map[string]TaskPatch{"clear": {ClearAsk: true}, "replace": {Ask: &other}} {
+			task := review()
+			out, err := ApplyPatch(task, p, actor, by, []WorkstreamTask{task}, taskIDs(), taskNow)
+			if err == nil {
+				fin, err := ApplyPatch(out.Task, TaskPatch{State: &done}, actor, by, []WorkstreamTask{out.Task}, taskIDs(), taskNow)
+				if err == nil {
+					t.Fatalf("%s: %s then done made the reviewed task %s", who, name, fin.Task.State)
+				}
+				t.Fatalf("%s: %s of the review was kept: ask %+v", who, name, out.Task.Ask)
+			}
+			if !strings.Contains(err.Error(), "review") {
+				t.Fatalf("%s: %s refused in other words: %v", who, name, err)
+			}
+		}
+	}
+	ann := TaskActor{Handle: "ann", Edit: true, Answer: true}
+	byAnn := TaskEventBy{Kind: TaskByPerson, ID: "ann", Name: "Ann"}
+	task := review()
+	later := *task.Ask
+	later.LaterUntil, later.Title, later.Options = "2026-11-20", "Done, nothing to check", []TaskAskOption{{ID: ReviewAccept, Label: "Accept"}}
+	out, err := ApplyPatch(task, TaskPatch{Ask: &later}, ann, byAnn, []WorkstreamTask{task}, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatalf("Later on the review: %v", err)
+	}
+	if out.Task.Ask.LaterUntil != "2026-11-20" || out.Task.Ask.Title != task.Ask.Title || len(out.Task.Ask.Options) != 3 {
+		t.Fatalf("Later changed the review itself: %+v", out.Task.Ask)
+	}
+	forged := ReviewAsk(task, "Looks fine.", nil, nil, "2")
+	if _, err := ApplyPatch(task, TaskPatch{Ask: &forged}, ann, byAnn, []WorkstreamTask{task}, taskIDs(), taskNow); err == nil {
+		t.Fatal("a person replaced the review with one of their own")
+	}
+	again, err := ApplyPatch(task, TaskPatch{Ask: &forged}, ann, TaskEventBy{Kind: TaskByAfi, Name: "Afi"}, []WorkstreamTask{task}, taskIDs(), taskNow)
+	if err != nil || !IsReviewAsk(*again.Task.Ask) || again.Task.Ask.ID != forged.ID {
+		t.Fatalf("Afi's fresh review in place of the old: %v", err)
+	}
+}
+
+// WHO DOES REVIEWED WORK CHANGES ONLY ONCE THE REVIEW IS ANSWERED (review of
+// PR 3170): a new doer while Afi's work waited left Send back "running" with
+// nothing behind it, and Accept marked the new doer's task done on Afi's work.
+// The owner and the steward are both refused; Take it over ends the review,
+// and then the doer may change.
+func TestADoerIsNotChangedWhileItsWorkIsInReview(t *testing.T) {
+	task := WorkstreamTask{ID: "tk_a", Title: "Compare", State: TaskNeeds, Rev: 3, DoneBy: TaskDoneBy{Kind: TaskByAfi},
+		Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "ann", Name: "Ann"}}
+	ask := ReviewAsk(task, "Notion wins.", nil, nil, "1")
+	task.Ask = &ask
+	lena := &TaskDoneBy{Kind: TaskByPerson, ID: "lena", Name: "Lena"}
+	ann := TaskActor{Handle: "ann", Edit: true, Answer: true}
+	byAnn := TaskEventBy{Kind: TaskByPerson, ID: "ann", Name: "Ann"}
+	for _, a := range []TaskActor{ann, {Handle: "sam", Edit: true, Answer: true, Govern: true}} {
+		_, err := ApplyPatch(task, TaskPatch{DoneBy: lena}, a, TaskEventBy{Kind: TaskByPerson, ID: a.Handle, Name: a.Handle}, []WorkstreamTask{task}, taskIDs(), taskNow)
+		if err == nil || !strings.Contains(err.Error(), "review") {
+			t.Fatalf("%s changed who does work in review: %v", a.Handle, err)
+		}
+	}
+	took, err := AnswerTask(task, "", ReviewTakeOver, "", ann, byAnn, Standin{}, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handed, err := ApplyPatch(took.Task, TaskPatch{DoneBy: lena}, ann, byAnn, []WorkstreamTask{took.Task}, taskIDs(), taskNow)
+	if err != nil || handed.Task.DoneBy.ID != "lena" || handed.Task.State != TaskUpNext {
+		t.Fatalf("after Take it over, handing it on: %v %+v %s", err, handed.Task.DoneBy, handed.Task.State)
+	}
+}
