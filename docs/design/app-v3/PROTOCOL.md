@@ -334,7 +334,14 @@ here; close it there, then open it again"). The marks a held conversation was
 opened under count only for an open the engine built itself, so
 `agents.set_app_tools_only` and `agents.set_off_computer` open a joined
 conversation again here, and answer `conflict` while the other window still
-holds it.
+holds it. They answer `conflict` too, with the mark kept, for an agent the
+engine does not hold while another codeaf window or a host does ("this
+conversation is open in another codeaf window, which can still use this
+computer; it is kept off this computer once that window lets it go"). Until
+that window lets it go, its rows and opens omit the mark and a kept agent's
+crew asks before its words reach it, since the engine cannot read the belt
+that window gave it; the same holds when the engine let it go to open it
+again and that open was refused.
 
 A conversation the engine holds with a wider belt than its marks now say (the
 `busy` answer of `agents.set_app_tools_only` or `agents.set_off_computer` keeps
@@ -343,10 +350,17 @@ the mark while the reply runs) is said as the belt it has: its rows, opens and
 until a row says the mark keeps asking, and a kept agent's crew asks before
 its words reach it. The engine opens it again with its marks when its reply
 ends, and before any turn the app starts on it (a send, a retry, a queued
-message). A crew's wake never opens a kept agent outside the app: when nothing
-holds it, the engine's door refuses an agent the app's state file keeps off
-this computer, or whose marks it cannot read, and the traffic waits until the
-app opens it.
+message). It is not opened again while a turn, a compaction or an adopted
+steer runs, or a task, quick task or process it waits on still runs: the mark
+answers `busy` then (for the work: "this conversation has work running; it is
+kept off this computer from now on, and opened again that way when that work
+ends"), a send answers `busy`, a queued message stays queued, and it is opened again
+when that work or compaction ends. A crew's wake never opens a kept agent
+outside the app: when nothing holds it, the engine's door refuses an agent the
+app's state file keeps off this computer, one whose session is titled as a
+private task chat, one outside this codeaf home when this home keeps no app
+state file, or one whose marks it cannot read, and the traffic waits until
+the app opens it.
 
 The `agents.hosted` feature enables `agents.hosted_list` and the optional
 `org` connection ID on `agents.create`. The hosted list returns the caller's
@@ -669,10 +683,13 @@ The waiting event a crew manager that can use this computer reads of such an
 agent says only that it is waiting on the person, never the question's words.
 A kept manager's `team_start` of `kind` `team` that moves in a member that can
 use this computer raises the ask first (`kind` `note`, `text` the note the
-moved members read, which carries the brief's first line); `deny` makes no
-team. An ask carrying `crew_reach` is answered only through a surface that
-shows it: an answer left in the session folder's answers file does not settle
-it. `use_service` with an id nobody has lists only the accounts such an agent
+moved members read, which carries the new team's name and the brief's first
+line); `deny` makes no team. The team the members left reads only that each
+moved to a new team, never the name a kept manager chose. `team_start` refuses
+a team name over 60 characters for every manager, and move lines cut a longer
+name. An ask carrying `crew_reach` is answered only through a surface that
+shows it: no line left in the session folder's answers file settles it,
+whatever kind, ref or sender the line names. `use_service` with an id nobody has lists only the accounts such an agent
 may reach.
 
 ## attachments methods
