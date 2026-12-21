@@ -1847,6 +1847,16 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 	} else if p.Ask != nil {
 		ask := *p.Ask
 		same := t.Ask != nil && t.Ask.ID == ask.ID
+		if same && isServerAsk(ask.ID) {
+			// THE SERVER'S OWN QUESTION SENT AGAIN IS PUT OFF, NEVER REWRITTEN
+			// (review round 3 of PR 3170): anyone who edits relabelled the
+			// options, kind, reversibility or title of a can't-do, limit or
+			// file question on someone else's task, or back-dated it past the
+			// stand-in's wait. As for a review, only Later is taken.
+			kept := *t.Ask
+			kept.LaterUntil = ask.LaterUntil
+			ask = kept
+		}
 		if same && !a.owns(t) && ask.LaterUntil != t.Ask.LaterUntil {
 			return TaskChange{}, ErrTaskNotAnswerer
 		}
@@ -2248,7 +2258,12 @@ func validState(s string) bool {
 // server's own answer doors), so an Ask a person or a bot sends never takes
 // one of their ids. The server's own agent door (TaskByAfi) raises a review
 // and a can't-do Ask through ApplyPatch.
-var serverAskIDs = []string{ReviewAskID, CantDoAskID, TeamReviewAskID, InviteChaseAskID, FileChangedAskID, ConflictAskID, LimitAskID}
+var serverAskIDs = []string{ReviewAskID, CantDoAskID, TeamReviewAskID, InviteChaseAskID, FileChangedAskID, ConflictAskID, LimitAskID, OrderAskPrefix}
+
+// isServerAsk is whether id is one of the server's own questions.
+func isServerAsk(id string) bool {
+	return slices.ContainsFunc(serverAskIDs, func(prefix string) bool { return strings.HasPrefix(id, prefix) })
+}
 
 // serverAskFields keeps what only the server says about an Ask a client sent
 // (review of PR 3170): who raised it, where its answer leaves the task, the
@@ -2259,13 +2274,17 @@ var serverAskIDs = []string{ReviewAskID, CantDoAskID, TeamReviewAskID, InviteCha
 // later) keeps what the server gave it; a new one has none of them, and one
 // from anyone but the server's own agent never takes an id of the server's
 // own questions.
+//
+// WHEN IT WAS ASKED IS THE SERVER'S TOO: a new Ask is asked now, and the same
+// one sent again keeps its time, so nobody back-dates a question past the
+// stand-in's wait (Standin.Covers).
 func serverAskFields(ask *TaskAsk, kept *TaskAsk, by TaskEventBy) error {
 	if kept != nil {
-		ask.By, ask.Then, ask.Against, ask.Views = kept.By, kept.Then, kept.Against, kept.Views
+		ask.By, ask.Then, ask.Against, ask.Views, ask.AskedAt = kept.By, kept.Then, kept.Against, kept.Views, kept.AskedAt
 		return nil
 	}
-	ask.By, ask.Then, ask.Against, ask.Views = nil, "", nil, nil
-	if by.Kind != TaskByAfi && slices.ContainsFunc(serverAskIDs, func(prefix string) bool { return strings.HasPrefix(ask.ID, prefix) }) {
+	ask.By, ask.Then, ask.Against, ask.Views, ask.AskedAt = nil, "", nil, nil, ""
+	if by.Kind != TaskByAfi && isServerAsk(ask.ID) {
 		return TaskInvalid("that id is one the server gives its own questions; send the question without an id")
 	}
 	return nil

@@ -3,6 +3,7 @@ package factory
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // Who accepts Afi's finished work (design note Fix 2): its owner in a project
@@ -418,5 +419,61 @@ func TestAReviewIsNotAnsweredInWordsAlone(t *testing.T) {
 	back, err := AnswerTask(task, review.ID, ReviewSendBack, "redo the pricing", ann, byAnn, Standin{}, taskIDs(), taskNow)
 	if err != nil || !threadHas(back.Events, "Sent back by Ann: redo the pricing") {
 		t.Fatalf("Send back with words: %v, %+v", err, back.Events)
+	}
+}
+
+// THE SERVER'S OWN QUESTION SENT AGAIN IS PUT OFF, NEVER REWRITTEN (review
+// round 3 of PR 3170): Bob, who edits, sent Afi's can't-do question on Ann's
+// task again with its id, relabelling its options and title and back-dating
+// it so the stand-in could answer at once. The stored question stays as it
+// was asked; Ann's Later on it is still taken. A new question is asked now,
+// whatever time it says, and a run's own "Run … now?" id is the server's.
+func TestTheServersOwnQuestionIsNotRewrittenBySendingItAgain(t *testing.T) {
+	bob := TaskActor{Handle: "bob", Edit: true, Answer: true}
+	byBob := TaskEventBy{Kind: TaskByPerson, ID: "bob", Name: "Bob"}
+	ann := TaskActor{Handle: "ann", Edit: true, Answer: true}
+	byAnn := TaskEventBy{Kind: TaskByPerson, ID: "ann", Name: "Ann"}
+	task := WorkstreamTask{ID: "tk_a", Title: "Compare", State: TaskNeeds, Rev: 3, DoneBy: TaskDoneBy{Kind: TaskByAfi},
+		Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "ann", Name: "Ann"}}
+	cant := CantDoAsk("Afi", "no key", "1")
+	cant.AskedAt = "2026-11-16T11:59:00Z"
+	cant.By = &TaskEventBy{Kind: TaskByAfi, Name: "Afi"}
+	task.Ask = &cant
+	forged := cant
+	forged.Title, forged.Kind, forged.Reversible, forged.AskedAt = "Afi is fine. Let it carry on?", "choice", true, "2026-01-01T00:00:00Z"
+	forged.Options = []TaskAskOption{{ID: CantDoDrop, Label: "Carry on", Recommended: true}}
+	out, err := ApplyPatch(task, TaskPatch{Ask: &forged}, bob, byBob, []WorkstreamTask{task}, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatalf("the same question sent again: %v", err)
+	}
+	got := out.Task.Ask
+	if got.Title != cant.Title || got.AskedAt != cant.AskedAt || got.Reversible || got.Kind != AskKind(cant.Kind) || len(got.Options) != 3 || got.Options[2].Label != "Drop it" {
+		t.Fatalf("Bob rewrote Afi's question: %+v", *got)
+	}
+	if (Standin{ID: "cat"}).Covers(got.AskedAt, taskNow) {
+		t.Fatal("the back-dated question let the stand-in answer at once")
+	}
+	later := cant
+	later.LaterUntil, later.Title = "2026-11-20", "Something else"
+	put, err := ApplyPatch(task, TaskPatch{Ask: &later}, ann, byAnn, []WorkstreamTask{task}, taskIDs(), taskNow)
+	if err != nil || put.Task.Ask.LaterUntil != "2026-11-20" || put.Task.Ask.Title != cant.Title {
+		t.Fatalf("Ann's Later on Afi's question: %v, %+v", err, put.Task.Ask)
+	}
+
+	fresh := WorkstreamTask{ID: "tk_b", Title: "Plan", State: TaskUpNext, Rev: 1, DoneBy: TaskDoneBy{Kind: TaskByPerson, ID: "ann", Name: "Ann"},
+		Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "ann", Name: "Ann"}}
+	old := TaskAsk{Title: "Which venue?", AskedAt: "2026-01-01T00:00:00Z", Options: []TaskAskOption{{ID: "a", Label: "A"}}}
+	asked, err := ApplyPatch(fresh, TaskPatch{Ask: &old}, ann, byAnn, []WorkstreamTask{fresh}, taskIDs(), taskNow)
+	if err != nil || asked.Task.Ask.AskedAt != taskNow.Format(time.RFC3339Nano) {
+		t.Fatalf("a new question keeps the time it was sent with: %v, %+v", err, asked.Task.Ask)
+	}
+	added := TaskAsk{Title: "Book it?", AskedAt: "2026-01-01T00:00:00Z", Decider: &PersonRef{ID: "bob", Name: "Bob"}}
+	more, err := ApplyPatch(fresh, TaskPatch{AddAsk: &added}, ann, byAnn, []WorkstreamTask{fresh}, taskIDs(), taskNow)
+	if err != nil || more.Task.Asks[0].AskedAt != taskNow.Format(time.RFC3339Nano) {
+		t.Fatalf("an added question keeps the time it was sent with: %v, %+v", err, more.Task.Asks)
+	}
+	order := TaskAsk{ID: OrderAskPrefix + "3", Title: "Run it now?", Options: []TaskAskOption{{ID: "go", Label: "Go"}}}
+	if _, err := ApplyPatch(fresh, TaskPatch{Ask: &order}, ann, byAnn, []WorkstreamTask{fresh}, taskIDs(), taskNow); err == nil {
+		t.Fatal("a person raised a question with a run's own id")
 	}
 }
