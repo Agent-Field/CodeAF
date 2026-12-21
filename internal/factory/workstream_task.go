@@ -1842,13 +1842,21 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		t.Ask = nil
 	} else if p.Ask != nil {
 		ask := *p.Ask
-		if t.Ask != nil && t.Ask.ID == ask.ID && !a.owns(t) && ask.LaterUntil != t.Ask.LaterUntil {
+		same := t.Ask != nil && t.Ask.ID == ask.ID
+		if same && !a.owns(t) && ask.LaterUntil != t.Ask.LaterUntil {
 			return TaskChange{}, ErrTaskNotAnswerer
+		}
+		var kept *TaskAsk
+		if same {
+			kept = t.Ask
+		}
+		if err := serverAskFields(&ask, kept, by); err != nil {
+			return TaskChange{}, err
 		}
 		if err := checkAsk(&ask, stamp); err != nil {
 			return TaskChange{}, err
 		}
-		if ask.By == nil && (t.Ask == nil || t.Ask.ID != ask.ID) {
+		if ask.By == nil && !same {
 			b := by
 			ask.By = &b
 		}
@@ -1860,6 +1868,9 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 	}
 	if p.AddAsk != nil {
 		ask := *p.AddAsk
+		if err := serverAskFields(&ask, nil, by); err != nil {
+			return TaskChange{}, err
+		}
 		if ask.Decider == nil || strings.TrimSpace(ask.Decider.ID) == "" {
 			return TaskChange{}, TaskInvalid("an Ask names its one decider")
 		}
@@ -2083,9 +2094,16 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		}
 		// REVIEWED WORK IS DONE BY ITS ACCEPT ALONE: a plain done would clear
 		// the review and release what waits on the task, by its doer saying
-		// done again or by anyone who edits.
-		if *p.State == TaskDone && InReview(before) {
+		// done again or by anyone who edits. Nor does it stop, run or go back
+		// to up next while the review waits (review of PR 3170): the review
+		// stayed open on a task no longer waiting on it, where no answer
+		// reaches it (AnswerTask answers only a task that waits). Won't do
+		// closes it, its review with it.
+		switch {
+		case *p.State == TaskDone && InReview(before):
 			return TaskChange{}, TaskRefused(ErrInReview)
+		case *p.State != TaskWontDo && InReview(before):
+			return TaskChange{}, TaskRefused(ErrInReviewState)
 		}
 		t.State = *p.State
 		if closedFor {
@@ -2202,6 +2220,35 @@ func validState(s string) bool {
 		return true
 	}
 	return false
+}
+
+// serverAskIDs prefix the questions only the server raises. Their answers
+// accept work, take it over, stop it, hand it to someone else, let a run go
+// past its limit or record an exception to a decision (AnswerTask, and the
+// server's own answer doors), so an Ask a person or a bot sends never takes
+// one of their ids. The server's own agent door (TaskByAfi) raises a review
+// and a can't-do Ask through ApplyPatch.
+var serverAskIDs = []string{ReviewAskID, CantDoAskID, TeamReviewAskID, InviteChaseAskID, FileChangedAskID, ConflictAskID, LimitAskID}
+
+// serverAskFields keeps what only the server says about an Ask a client sent
+// (review of PR 3170): who raised it, where its answer leaves the task, the
+// decision it goes against and the views others gave on it. A client's own
+// then and by were kept, so anyone who edits could raise an Ask whose answer,
+// by whoever it named, marked someone else's task done, and say someone else
+// had raised it. The same Ask sent again (kept, as when it is put off till
+// later) keeps what the server gave it; a new one has none of them, and one
+// from anyone but the server's own agent never takes an id of the server's
+// own questions.
+func serverAskFields(ask *TaskAsk, kept *TaskAsk, by TaskEventBy) error {
+	if kept != nil {
+		ask.By, ask.Then, ask.Against, ask.Views = kept.By, kept.Then, kept.Against, kept.Views
+		return nil
+	}
+	ask.By, ask.Then, ask.Against, ask.Views = nil, "", nil, nil
+	if by.Kind != TaskByAfi && slices.ContainsFunc(serverAskIDs, func(prefix string) bool { return strings.HasPrefix(ask.ID, prefix) }) {
+		return TaskInvalid("that id is one the server gives its own questions; send the question without an id")
+	}
+	return nil
 }
 
 func checkAsk(a *TaskAsk, stamp string) error {
@@ -3093,6 +3140,10 @@ func IsCantDoAsk(ask TaskAsk) bool { return strings.HasPrefix(ask.ID, CantDoAskI
 
 // FileChangedAskID prefixes the Ask a changed file puts on a running task.
 const FileChangedAskID = "ask_file_"
+
+// LimitAskID prefixes the Ask a run's pause at a spending, step or time
+// limit puts to the task's owner (the server's workstream_task_limits.go).
+const LimitAskID = "ask_limit_"
 
 // FlagForFile marks a RUNNING task whose agent read `file` before someone
 // changed it (DESIGN: "Marco's running task is flagged because a file it read
