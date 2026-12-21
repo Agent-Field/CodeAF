@@ -575,6 +575,14 @@ func (a *Agent) TaskRoutingAct(ctx context.Context, id string, act TaskRoutingAc
 	if err := a.CheckWork(); err != nil {
 		return TaskRoutingResult{}, err
 	}
+	// Kept off this computer, no part is retried and no task is run again here
+	// (tools_off_computer.go); a waiting task's start is refused at its own door
+	// ([Agent.RetryParkedTask]).
+	if act.PartRetry != nil || act.Rerun || act.Kind == TaskRoutingRetry {
+		if err := a.config.offComputerWork(); err != nil {
+			return TaskRoutingResult{}, err
+		}
+	}
 	if act.PartRetry != nil {
 		return a.rerunTaskPart(ctx, id, *act.PartRetry)
 	}
@@ -1582,6 +1590,10 @@ func (a *Agent) RetryParkedTask(n uint64) error {
 	}
 	defer a.endJournalWork()
 	if err := a.CheckWork(); err != nil {
+		return err
+	}
+	// Kept off this computer, a waiting task is never started (tools_off_computer.go).
+	if err := a.config.offComputerWork(); err != nil {
 		return err
 	}
 	a.loadParked(n)

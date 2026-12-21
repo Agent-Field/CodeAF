@@ -54,6 +54,10 @@ func IsReviewAsk(ask TaskAsk) bool { return strings.HasPrefix(ask.ID, ReviewAskI
 // ErrInReview refuses a done on work that waits for its owner's Accept.
 const ErrInReview = "this work waits for its owner's review: Accept, Send back or Take it over answers it"
 
+// ErrInReviewState refuses any other change of state while the review waits:
+// the review would stay open on a task no answer reaches.
+const ErrInReviewState = "this work waits for its owner's review, so it cannot be stopped or restarted now: Accept, Send back or Take it over answers it"
+
 // ErrAskOrDone refuses a question sent together with done: done closes every
 // question on the task.
 const ErrAskOrDone = "ask or say done, not both: send the question on its own, and say done once it is answered"

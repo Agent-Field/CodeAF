@@ -75,6 +75,10 @@ func (a *Agent) continueRemoteRun(ctx context.Context, kept TaskNotice) (string,
 // local work. The copy comparison and result restore share remoteMu, so a late
 // result cannot pass between the comparison and the abandonment write.
 func (a *Agent) RunTaskHere(ctx context.Context, row uint64) (string, error) {
+	// Kept off this computer, nothing is brought here to run (tools_off_computer.go).
+	if err := a.config.offComputerWork(); err != nil {
+		return "", err
+	}
 	epoch, err := a.beltAdmissionEpoch()
 	if err != nil {
 		return "", err

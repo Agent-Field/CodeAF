@@ -239,6 +239,11 @@ func init() {
 				}
 			}
 			if persona == "" {
+				// A DELETED AGENT HAS NO INSTRUCTIONS LEFT: the chat row still
+				// names it, by the server's word for one, and no handle.
+				if row.Agent.Name == api.DeletedAgentName && row.Agent.Handle == "" {
+					return nil, Errorf(CodeConflict, "%s", api.ChatAgentDeletedWords)
+				}
 				// SOMEONE ELSE'S AGENT STAYS ON THE SERVER: an agent shared
 				// into a project lends its name, never its instructions, so a
 				// turn on this computer cannot carry them (the server's

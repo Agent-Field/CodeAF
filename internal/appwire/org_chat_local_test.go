@@ -3,6 +3,7 @@ package appwire
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -216,5 +217,29 @@ func TestOrgChatLocalUsesAnyAgentWhoseInstructionsItMayRead(t *testing.T) {
 	e.agents = []api.OrgAgent{{ID: "shared", Name: "Copywriter", Owner: "abir"}}
 	if err := send(); err == nil || e.turn != nil || !strings.Contains(err.Error(), "someone else") {
 		t.Fatalf("an agent whose instructions stay on the server: %v %+v", err, e.turn)
+	}
+}
+
+// A CHAT WHOSE OWN AGENT WAS DELETED IS TOLD SO, and what to do: it used to be
+// told its agent was someone else's, which sent the person looking for an owner
+// that does not exist.
+func TestOrgChatLocalSaysAChatsAgentWasDeleted(t *testing.T) {
+	e := fenced("")
+	e.agent = &api.AgentRef{ID: "gone", Name: api.DeletedAgentName}
+	send := func() error {
+		raw, _ := json.Marshal(map[string]string{"connection": "c1", "id": "ws_a", "chat": localWireChat, "text": "Hi"})
+		_, err := methods["factory.org_chat_local_send"].call(e, raw)
+		return err
+	}
+	err := send()
+	var wire *Error
+	if err == nil || e.turn != nil || !errors.As(err, &wire) || wire.Code != CodeConflict || wire.Message != api.ChatAgentDeletedWords {
+		t.Fatalf("a chat whose agent was deleted: %v %+v", err, e.turn)
+	}
+	// An agent that merely carries that name and a handle is not taken for a
+	// deleted one.
+	e.agent = &api.AgentRef{ID: "named", Name: api.DeletedAgentName, Handle: "named-agent"}
+	if err := send(); err == nil || !strings.Contains(err.Error(), "someone else") {
+		t.Fatalf("an unlisted agent named like a deleted one: %v", err)
 	}
 }

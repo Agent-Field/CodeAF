@@ -60,7 +60,7 @@ const (
 	pauseSteps                = "steps"
 	pauseWall                 = "time"
 
-	limitAskPrefix = "ask_limit_"
+	limitAskPrefix = factory.LimitAskID
 	limitKeepGoing = "keep_going"
 	limitStopHere  = "stop_here"
 )

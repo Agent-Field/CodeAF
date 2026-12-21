@@ -110,3 +110,89 @@ func TestOrgLocalFolderRefusesBroadFoldersAndSaysAMissingOne(t *testing.T) {
 		t.Fatalf("a project folder in the home folder: %s %t %v", dir, warning, err)
 	}
 }
+
+// A DISK OR A FOLDER THAT HOLDS THE HOME FOLDER IS NOT ONE PROJECT (review of
+// PR 3170): macOS's volume folders, a disk mounted on a folder of its own
+// (/Volumes/<disk>, /mnt/<disk>) and any folder the home folder is in were
+// taken as a new chat's project folder, because only the home folder, the
+// folder home folders are in and a fixed list were refused.
+func TestOrgLocalFolderRefusesDisksAndFoldersThatHoldHome(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "people", "staff", "me")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	code := func(err error) string {
+		var wire *appwire.Error
+		if errors.As(err, &wire) {
+			return wire.Code
+		}
+		return ""
+	}
+	link := filepath.Join(t.TempDir(), "people")
+	if err := os.Symlink(filepath.Join(root, "people"), link); err != nil {
+		t.Fatal(err)
+	}
+	broad := []string{
+		// The home folder's grandparent, and a link to it: neither is the
+		// folder home folders are in, and both hold the home folder.
+		filepath.Join(root, "people"), link,
+	}
+	// macOS's volume folders, and a disk mounted on one of them: the data
+	// volume holds /Users/<you> under another name and shares the system
+	// volume's device number.
+	for _, volume := range []string{"/System/Volumes", "/System/Volumes/Data", "/System/Volumes/Preboot", "/dev/shm"} {
+		if info, err := os.Stat(volume); err == nil && info.IsDir() {
+			broad = append(broad, volume)
+		}
+	}
+	for _, folder := range broad {
+		for _, resumed := range []bool{false, true} {
+			if _, _, err := orgLocalFolder(folder, resumed); code(err) != appwire.CodeConflict {
+				t.Errorf("%s (resumed %v) was taken as a project folder: %v", folder, resumed, err)
+			}
+		}
+	}
+	// A project in the home folder, and one beside it, are still projects.
+	for _, project := range []string{filepath.Join(home, "launch"), filepath.Join(root, "people", "staff", "shared")} {
+		if err := os.MkdirAll(project, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if dir, isHome, err := orgLocalFolder(project, false); err != nil || isHome || dir != project {
+			t.Errorf("the project folder %s: %s %v %v", project, dir, isHome, err)
+		}
+	}
+}
+
+// THE MAC'S DATA VOLUME HOLDS THE HOME FOLDER UNDER ANOTHER NAME, and the test
+// that finds it is not fooled by a project with a link to the home folder in it.
+func TestOrgLocalHoldsHomeSeesTheHomeFolderUnderAnotherName(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home folder")
+	}
+	data := "/System/Volumes/Data"
+	if info, err := os.Stat(filepath.Join(data, home)); err != nil || !info.IsDir() {
+		t.Skip("no data volume holding the home folder here")
+	}
+	dir, err := os.Stat(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !orgLocalHoldsHome(data, dir, home) {
+		t.Fatalf("%s holds %s and was not seen to", data, home)
+	}
+	project := t.TempDir()
+	if err := os.Symlink(home, filepath.Join(project, filepath.Base(home))); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if orgLocalHoldsHome(project, info, home) {
+		t.Fatal("a project with a link to the home folder in it was taken for one that holds it")
+	}
+}

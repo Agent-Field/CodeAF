@@ -252,7 +252,7 @@ func (h *Handler) myChats(ws, person string, forOwner bool) []api.AgentChat {
 			row.Crew = a.Helper != ""
 		} else if m.Agent != "" {
 			// A deleted agent still names its chat, so the chat stays readable.
-			ref := api.AgentRef{ID: m.Agent, Name: "An agent that was deleted"}
+			ref := api.AgentRef{ID: m.Agent, Name: api.DeletedAgentName}
 			if a, ok := agents[m.Agent]; ok {
 				ref.Name, ref.Handle = a.Name, a.Handle
 			}

@@ -68,6 +68,12 @@ func (a *Agent) resumeInterruptedRun(g *TaskGraph, kept TaskNotice) {
 	if a.holdRecovered(heldBelt) {
 		return
 	}
+	// A CONVERSATION KEPT OFF THIS COMPUTER RECOVERS NO RUN, one it started before
+	// it was marked included: the row stays interrupted and no worker starts
+	// here (tools_off_computer.go).
+	if a.config.keptOffComputer() {
+		return
+	}
 	if kept.PendingRun == nil {
 		a.resumeAdmittedRun(g, kept)
 		return

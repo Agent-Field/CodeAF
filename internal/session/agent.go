@@ -164,6 +164,9 @@ func (a *Agent) newChildAgent(config Config) (*Agent, error) {
 func newAgent(config Config, client Completer) (*Agent, error) {
 	// A BLINDERS RUN OPENS ON A CONFIG WITH NOTHING ELSE IN IT (minimal.go).
 	config.applyMinimalContext()
+	// AND ONE KEPT OFF THIS COMPUTER OPENS WITH NO SAVED PROCEDURE OR PROGRAM
+	// THAT WOULD RUN HERE (tools_off_computer.go).
+	config.applyOffComputer()
 	if config.googleData == nil {
 		config.googleData = &atomic.Bool{}
 	}

@@ -260,7 +260,21 @@ sets it on its Afi conversations.
 What the mark keeps out: a marked conversation never starts a task, a quick
 task or a hand-over (no route judge, no move of a reply into a task, which
 answers `engine` with the reason), every agent it makes inherits the mark,
-and a member its crew manager starts is created marked. Its system prompt
+and a member its crew manager starts is created marked. No other door starts
+work here for it either, whichever mark it carries: `session.actions` shows
+`task.start` and `program.start` unavailable with the words `this conversation
+is kept off this computer, so it starts no work here: start the work as a task
+in the project that holds its files`, and `session.act` refuses both with
+`bad_params` and those words before anything is claimed (`memory.remember`
+stays). The same words refuse a task started any other way (`/task`, with an
+effort, on a paired computer, over a workspace set), a program, a planner run,
+a saved harness or sub-harness, and a task, run, part or waiting task carried
+on, done again, released, recovered or brought here; `processes.actions` shows
+a command's `rerun` unavailable with `unsupported` and `processes.rerun`
+refuses it. Its saved harnesses, sub-harnesses and programs are taken away
+when it opens, so no offer card is raised for a harness's cues and `/harness`
+finds none. Stopping, holding, dismissing and landing what already ran stay
+open. Its system prompt
 names no folder, shell or state folder, it is told of no attached place, and
 its memory shows only the person's own lines. A file attached to one of its
 messages is sent as words, never as a path: a text file's first 200,000
@@ -1047,7 +1061,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `org.chats.search` | `{connection, workstream, query}` | `api.OrgChatSearch` with hits in the caller’s own and explicitly shared project chats |
 | `factory.org_workstream_chat_project` | `{connection, id, chat, name}` | `OrgWorkstream` |
 | `factory.org_workstream_chat_always_off` | `{connection, id, chat, rev}` | `AgentChatAlwaysOff` |
-| `factory.org_workstream_chat_delete` | `{connection, id, chat, confirm}` | the server's answer; `confirm` must be true |
+| `factory.org_workstream_chat_delete` | `{connection, id, chat, confirm}` | `{deleted: true}` (hello `org_chat_delete`): deletes the caller's own chat for good, offered where its row in `factory.org_workstream_chats` says `actions.delete` (the caller's own, idle, not always on or linked to a runner, task or automation, and none of its tasks running, up next or waiting); `confirm` must be true (`bad_params`). The server answers `not_found` for a chat that is not the caller's there, `forbidden` when the caller may not manage it or the project is archived, and `conflict` while its tasks still need it, while it is linked or while it runs |
 | `factory.org_workstream_chat_always_on` | `{connection, id, chat, name, instructions}` | `OrgAgent` |
 | `factory.org_workstream_chat_crew` | `{connection, id, chat, name, instructions, helper}` | `OrgAgent` |
 | `factory.org_myspace` | `in.OrgConn` | `{workstream, limit_usd, spent_usd, at_limit?}` |
@@ -2832,8 +2846,13 @@ change in `follows.changes` also carries `by`, who saved that version; an
   over by <name>"). While the review is open the server refuses (403) a
   `state` `done` from anyone, Afi's run included, a change of `done_by` ("…
   Accept, Send back or Take it over first, then change who does it"),
-  `ask: null`, and any other question put in the review's place; the owner may
-  still put it off (Later: the same Ask with a new `later_until`). A done that
+  `ask: null`, and any other question put in the review's place, and any other
+  `state` but `wont_do` (`stopped`, `running`, `up_next` and the rest: "this
+  work waits for its owner's review, so it cannot be stopped or restarted now:
+  Accept, Send back or Take it over answers it"), which would leave the review
+  open on a task no answer reaches; `wont_do`, by whoever may stop the task,
+  closes it and its review. The owner may still put the review off (Later:
+  the same Ask with a new `later_until`). A done that
   carries a question is refused whoever sends it ("ask or say done, not both:
   send the question on its own, and say done once it is answered"; 422 from
   `_task_update` for `state` `done` beside `ask` or `add_ask`), and changes
@@ -3154,7 +3173,14 @@ An engine whose hello carries `org_workstream_decisions` adds Asks, views and de
 Ask; `asks` are its other open Asks, each `{..., decider: {id, name}}`, and the task is
 `needs` while any is open. Every Ask may carry `by` (who raised it, a thread `by`),
 `views` `[{by: {id, name}, text, at}]` (one per person, never the decider's) and
-`against` `{decision, text, by, why}` (the Ask the decision check raised); an option
+`against` `{decision, text, by, why}` (the Ask the decision check raised). These, and
+`then` (the state its answer leaves the task in), are the server's: a new Ask sent in
+`ask` or `add_ask` keeps none a client gives (its `by` is whoever sent it), the same
+Ask sent again (Later) keeps what it had, and an Ask a person or a bot sends may not
+take the id of one of the server's own questions (`ask_review_`, `ask_cant_`,
+`ask_team_review_`, `ask_invite_`, `ask_file_`, `ask_decision_`, `ask_limit_`; 422
+"that id is one the server gives its own questions; send the question without an
+id"). An option
 may carry `decides`, the decision its answer records in one line. Under hello
 `workstream_task_ask_files` an Ask may also carry `files` (up to 5 workstream file
 ids it is about) and an option `picture` (the id of an uploaded image file that shows
@@ -9297,23 +9323,41 @@ Entries for hello words added by lane w4. Append below this line only.
   /v1/workstreams/{id}/spend` (`factory.org_workstream_spend`) in the
   caller's name with `chat` and `Idempotency-Key: <approval>-<n>`, retried
   under the same key, so the workstream's budget, the space's limit and the
-  monthly caps count it. A chat's agent runs here only if the server sent
-  this reader its instructions (the reader's own agent, one on the
-  organization's list, or one an operator reads); someone else's agent shared
-  into the project keeps its instructions on the server, so its chat answers
-  `local_cannot` (and the engine `conflict`) "This chat’s agent is someone
-  else’s, and its instructions stay on the organization’s server. Start a
-  chat on the server with it, or choose your own agent or one on the
-  organization’s list for a chat on your computer."
+  monthly caps count it. A chat's agent runs here only when it is the
+  reader's own or one on the organization's list. Any other agent shared into
+  the project, one whose instructions an operator may read included, keeps its
+  instructions on the server, so its chat answers `local_cannot` (and the
+  engine `conflict`) "This chat’s agent is someone else’s, and its
+  instructions stay on the organization’s server. Start a chat on the server
+  with it, or choose your own agent or one on the organization’s list for a
+  chat on your computer."; the engine also refuses with those words an agent
+  whose instructions the server did not send it. A chat whose agent was
+  deleted answers `local_cannot` (and the engine `conflict`, even from a
+  server that does not say so: its row names the agent "An agent that was
+  deleted" with no handle) "This chat’s agent was deleted. Start a new chat to
+  keep working."
 - Hello `org_chat_local_workspace` (announced beside `org_chat_local_turns`):
   a NEW CHAT RUNS IN THE PROJECT FOLDER ITS FIRST SEND NAMES. `workspace` is
-  an absolute folder on this computer; a new chat's send without one is
-  refused (`conflict` "choose a local project folder before sending"), as is
-  the home folder, a disk's root, the folder home folders are in, a system
-  top-level folder (`/Applications`, `/Library`, `/System`, `/Users`,
-  `/Volumes`, `/private`, `/bin`, `/etc`, `/home`, `/opt`, `/tmp`, `/usr`,
-  `/var` and the like) or a link to one (`conflict` "choose a project folder,
-  not <folder>: it holds far more than one project"); a path that is missing
+  an absolute folder on this computer. A new chat's send without one (a desk
+  older than this word sends none) runs in the folder a newer desk proposes
+  for the chat's project, made private if it is missing:
+  `<home>/WorkAF/Projects/Project-<16 hex>`, the hex being the start of the
+  sha256 of the JSON pair `[scope, project id]`, where scope is the JSON
+  triple `[the window's home key, the connection, the signed-in handle]`
+  (crates/core's project_folder.rs, the window's state/projectFolder.ts); a
+  chat whose project cannot be named so (no signed-in handle) runs in
+  `<home>/WorkAF/Projects/Chat-<16 hex>`, its own. No folder on that way may
+  be a link, so it is never the home folder; one that is answers `conflict`
+  and nothing runs. A send that names a folder refuses
+  the home folder, a disk's root, a disk mounted on a folder of its own
+  (`/Volumes/<disk>`, `/mnt/<disk>`: its device is not its parent's), the
+  folder home folders are in, any folder that holds the home folder (one of
+  its parents, or macOS's `/System/Volumes/Data`, which holds it under
+  another name), a system top-level folder (`/Applications`, `/Library`,
+  `/System`, `/System/Volumes`, `/Users`, `/Volumes`, `/private`, `/bin`,
+  `/etc`, `/home`, `/opt`, `/tmp`, `/usr`, `/var` and the like) or a link to
+  one (`conflict` "choose a project folder, not <folder>: it holds far more
+  than one project"); a path that is missing
   or a file is `bad_params`. A chat that already runs keeps its folder and
   ignores `workspace`; one kept from before folders were chosen runs in the
   home folder. When a chat's kept folder is gone or is no longer a folder,
@@ -9324,11 +9368,16 @@ Entries for hello words added by lane w4. Append below this line only.
   what the estimate covers (who is signed in, this computer, the model, the
   folder, the agent's instructions and the key), so a desk shows where the
   turn runs before it is approved. `steer: true` sends `text` into the chat's
-  running turn as a correction, held to that turn's approval; it takes no
-  `approval` and answers `conflict` "no running turn to steer" when there is
-  none. A desk offers a new chat on this computer only where hello says
-  `org_chat_local_workspace`, and sends its folder; an older engine takes no
-  `workspace`.
+  running turn as a correction, held to that turn's approval. It takes no
+  `approval`: a steer that carries one, or one for a chat with no turn on this
+  computer yet, answers `conflict` "no running turn to steer"; one whose chat's
+  turn has ended answers `busy` "nothing is running to steer; send it as a
+  message". A desk names a folder and sends `workspace` only where hello says
+  `org_chat_local_workspace`. Where hello says only `org_chat_local_turns` (an
+  engine from before that word) it still offers a new chat on this computer,
+  sends no `workspace` and claims no folder, since that engine runs the chat in
+  its own folder as before; while hello's features are still unknown it sends
+  nothing.
 - Hello `org_chat_run_on_state`: `factory.org_chat_state_set {connection, id,
   chat, state}` (`POST /v1/workstreams/{id}/chats/{chat}/state {state}`) is a
   `run_on` chat's computer saying it is `working` or `idle`. The answer is

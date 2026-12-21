@@ -77,6 +77,11 @@ func (a *Agent) StartTask(ctx context.Context, brief string, solo bool) (uint64,
 	if err := a.CheckWork(); err != nil {
 		return 0, "", "", err
 	}
+	// A CONVERSATION KEPT OFF THIS COMPUTER STARTS NO TASK (tools_off_computer.go):
+	// both roads below start a worker that works here.
+	if err := a.config.offComputerWork(); err != nil {
+		return 0, "", "", err
+	}
 	brief = strings.TrimSpace(brief)
 	if brief == "" {
 		return 0, "", "", errors.New("a task needs a brief")
