@@ -75,6 +75,43 @@ const ErrReviewedDone = "Afi's work on this task goes to its owner for review, s
 // task's owner.
 const ErrReviewHand = "this work waits for its owner's review: only they hand it to someone else"
 
+// ErrReviewOwner refuses a change of the task's owner while its review waits,
+// by anyone but that owner: the review is the owner's, and whoever owns the
+// task answers it.
+const ErrReviewOwner = "this work waits for its owner's review: only they hand the task to someone else"
+
+// ErrReviewEveryone refuses handing a task in review to Everyone: a review is
+// one person's to answer.
+const ErrReviewEveryone = "this work waits for its owner's review: hand the task to one person, who then reviews it"
+
+// ErrReviewedDoer refuses a change of who does Afi's work, away from Afi, by
+// anyone but the task's owner, where the project reviews Afi's work: the new
+// doer's done would stand where Afi's waits for the owner's Accept.
+const ErrReviewedDoer = "Afi's work on this task goes to its owner for review, so only they change who does it"
+
+// ErrServerAskKept refuses clearing or replacing one of the server's own
+// questions by anyone but the task's owner: the task would wait on nothing, or
+// on a look-alike whose answer the server never acts on.
+const ErrServerAskKept = "this question is answered, never cleared or replaced: only the task's owner may take it away"
+
+// ReviewOwnerChange is whether the owner of t may change to `to` by the person
+// handle, while t's work waits for its owner's review (nil when it does not
+// wait). A REVIEW IS ITS OWNER'S (review round 4 of PR 3170): whoever looked
+// after the project made themselves the task's owner, or made it Everyone's,
+// and the review, which goes to whoever owns the task, was then theirs to
+// accept. Only the owner hands a task in review on, and only to one person.
+func ReviewOwnerChange(t WorkstreamTask, handle string, to TaskOwner) error {
+	switch {
+	case !InReview(t) || (to.Kind == t.Owner.Kind && NormalizeHandle(to.ID) == NormalizeHandle(t.Owner.ID)):
+		return nil
+	case t.Owner.Kind != TaskOwnerPerson || handle == "" || NormalizeHandle(t.Owner.ID) != NormalizeHandle(handle):
+		return TaskRefused(ErrReviewOwner)
+	case to.Kind != TaskOwnerPerson:
+		return TaskRefused(ErrReviewEveryone)
+	}
+	return nil
+}
+
 // ErrReviewWords refuses an answer in words alone to a review.
 const ErrReviewWords = "a review is answered Accept, Send back with what to change, or Take it over"
 
@@ -88,6 +125,14 @@ func InReview(t WorkstreamTask) bool { return slices.ContainsFunc(OpenAsks(t), I
 // that came from an order) is not reviewed either: the person who set the
 // automation up already said what each run does, and a review per run would
 // leave every scheduled run waiting on an Accept.
+//
+// AN AUTOMATION'S RUN IS ONE THE AUTOMATION MADE (review round 4 of PR 3170):
+// anyone who edits could create a task that said it came from an order, for
+// someone else, and Afi's work on it was never reviewed. A run of an order
+// the server runs is the server's own (ServerOrderTask; a client never sends
+// one, see ClientCameFrom). An order a person's desk runs is the desk's, and
+// the server cannot see it, so its run is exempt only when it is that
+// person's own: made by the task's owner.
 func ReviewsAgentWork(t WorkstreamTask, r WorkstreamRules, people int) bool {
 	if t.DoneBy.Kind != TaskByAfi || t.Owner.Kind != TaskOwnerPerson || strings.TrimSpace(t.Owner.ID) == "" {
 		return false
@@ -95,7 +140,7 @@ func ReviewsAgentWork(t WorkstreamTask, r WorkstreamRules, people int) bool {
 	if _, job := IsJobTask(t.ID); job {
 		return false
 	}
-	if t.CameFrom.Kind == TaskByOrder {
+	if t.CameFrom.Kind == TaskByOrder && (ServerOrderTask(t) || NormalizeHandle(t.CreatedBy.ID) == NormalizeHandle(t.Owner.ID)) {
 		return false
 	}
 	switch r.AcceptsAgentWork {
@@ -210,4 +255,57 @@ func reviewLine(ask TaskAsk, option, words string, who PersonRef) string {
 		return "Taken over by " + name
 	}
 	return ""
+}
+
+// ErrMovedReviewedDone refuses a task moved into a project, from another
+// place, that says Afi's work on it is done, or is done once a question is
+// answered, by anyone but its owner, where the project reviews Afi's work.
+const ErrMovedReviewedDone = "Afi's work on this task goes to its owner for review, so only they move it here done"
+
+// ErrMovedServerAsk refuses moving a task out while one of the server's own
+// questions waits on it: its answer acts here, and the place it moves to
+// could not tell it from one a client wrote.
+const ErrMovedServerAsk = "Answer the question waiting on this task before moving it"
+
+// CheckMovedIn checks a task moved into a project from another place (a
+// place transfer's payload), whose document the client sends whole, by the
+// person moving it, under the project's rules r and its `people` people.
+// THE MOVE DOES NOT MAKE AFI'S WORK DONE (review round 4 of PR 3170): whoever
+// looked after a project released a task in review and accepted it back,
+// edited to done with no review, and it stood done with nobody's Accept.
+// Where the project reviews Afi's work, a moved task that is done, or that a
+// question's answer makes done, comes only from its owner. Where it came
+// from is not taken from the document: a run of an order is not exempt here.
+func CheckMovedIn(t WorkstreamTask, mover string, r WorkstreamRules, people int) error {
+	plain := t
+	plain.CameFrom = TaskCameFrom{}
+	if !ReviewsAgentWork(plain, r, people) || (mover != "" && NormalizeHandle(t.Owner.ID) == NormalizeHandle(mover)) {
+		return nil
+	}
+	if t.State == TaskDone || slices.ContainsFunc(OpenAsks(t), func(a TaskAsk) bool { return a.Then == TaskDone }) {
+		return TaskRefused(ErrMovedReviewedDone)
+	}
+	return nil
+}
+
+// ServerAskOpen is whether one of the server's own questions waits on t
+// (isServerAsk): a review, a can't-do, a file, a limit, a decision's
+// exception or an automation's "Run … now?".
+func ServerAskOpen(t WorkstreamTask) bool {
+	return slices.ContainsFunc(OpenAsks(t), func(a TaskAsk) bool { return isServerAsk(t, a.ID) })
+}
+
+// StampMovedAsks gives every question on a moved task the time it arrived
+// (stamp): its document is the client's, and a question back-dated past the
+// stand-in's wait would let the stand-in answer it at once (Standin.Covers).
+func StampMovedAsks(t *WorkstreamTask, stamp string) {
+	if t.Ask != nil {
+		ask := *t.Ask
+		ask.AskedAt = stamp
+		t.Ask = &ask
+	}
+	t.Asks = slices.Clone(t.Asks)
+	for i := range t.Asks {
+		t.Asks[i].AskedAt = stamp
+	}
 }

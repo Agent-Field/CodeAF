@@ -2849,8 +2849,14 @@ change in `follows.changes` also carries `by`, who saved that version; an
   more than one person, Afi itself for someone working alone), `"owner"`
   (always the owner) or `"agent"` (Afi's done stands, as before). Only a task
   Afi does with a person as its owner is reviewed, and never a Factory task or
-  a run of a standing order (`came_from.kind` `order`), whatever the rule says:
-  the person who set the order up already said what each run does. Where the
+  a run of a standing order, whatever the rule says: the person who set the
+  order up already said what each run does. A run is one the order made: of an
+  order the server runs (`came_from.order_id` starts `or_`, which a client's
+  `_task_create` may not name: 422 "a run of one of this project's automations
+  is made by the automation; send the task without it"), or of an order a
+  person's desk runs that the task's owner made (`created_by` is its owner);
+  a task someone else made for the owner that says it came from an order is
+  reviewed. Where the
   task is reviewed, Afi's done sets no state; the task gets an Ask to its
   owner instead, with an id that starts `ask_review_`, the title "<doer>
   finished. Accept the work?", Afi's hand-off and the brief's acceptance lines
@@ -2862,7 +2868,23 @@ change in `follows.changes` also carries `by`, who saved that version; an
   change, or Take it over"). Only the task's owner hands it to someone else
   with `ask_hand`; anyone else who may hand an Ask on only gives it back to the
   owner (403 "this work waits for its owner's review: only they hand it to
-  someone else"). `accept` makes the task
+  someone else"). Nor does anyone but the owner give the task a new owner
+  while the review is open, by the `owner` patch or `workstream.tasks.transfer`
+  (403 "this work waits for its owner's review: only they hand the task to
+  someone else"), since whoever owns the task answers its review; the owner
+  hands it to one person, who then reviews it, never to Everyone (403 "this
+  work waits for its owner's review: hand the task to one person, who then
+  reviews it"). A task in review is not moved to another place: a place
+  transfer's `release` or `inspect` of it is refused (403 "this work waits for
+  its owner's review: Accept, Send back or Take it over answers it"), as is
+  one of a task any other of the server's own questions waits on (403 "Answer
+  the question waiting on this task before moving it"). A task moved in
+  (`prepare`, `accept`) whose document says Afi's work is done, or that an
+  open question's `then` makes done, is refused where the project reviews
+  Afi's work to anyone but its owner (403 "Afi's work on this task goes to its
+  owner for review, so only they move it here done"), whatever its
+  `came_from`; a moved-in task in review is refused too, and every question on
+  a moved-in task is asked (`asked_at`) when it arrives. `accept` makes the task
   done ("Accepted by <name>"), and only it releases what waits on the task;
   when another question on the task is still open the Accept is kept on it, and
   the last of them answered makes the task done. `send_back` runs Afi again
@@ -2890,7 +2912,13 @@ change in `follows.changes` also carries `by`, who saved that version; an
   the project reviews is the owner's alone: from anyone else, a bot of theirs
   included, it is refused whatever the task's state (403 "Afi's work on this
   task goes to its owner for review, so only they mark it done"), so nobody
-  skips the review or closes a question to the owner unanswered.
+  skips the review or closes a question to the owner unanswered. Nor does
+  anyone else change its `done_by` away from Afi, whatever its state (403
+  "Afi's work on this task goes to its owner for review, so only they change
+  who does it"), which would let them tick it themselves; `wont_do` stays
+  theirs. The owner's `take_back`, with or without a review, leaves every
+  question still open to someone else going back to `up_next`, the owner's
+  checkbox, once answered.
   An older server marks Afi's work done at once.
 - Hello `org_task_stewards` (also in the server's `/v1/features`; a desk
   offers these to a steward only where both say it) is a steward's controls
@@ -2902,7 +2930,8 @@ change in `follows.changes` also carries `by`, who saved that version; an
   mark a person's task done for the person doing it, which needs a
   `state_reason` (422 "say why you mark it done for <name>" without one; the
   thread reads "Marked done by <name>: <why>"); and give it a new owner
-  (`workstream.tasks.transfer`, the `owner` patch). An older server refuses the
+  (`workstream.tasks.transfer`, the `owner` patch), except while its review
+  waits (`org_task_review`, above). An older server refuses the
   first two to anyone but the task's owner (403) and a transfer to anyone but
   the owner or an organization operator who looks after the project.
 
@@ -3220,7 +3249,11 @@ question without an id"). A desk that runs its own order still asks its runs'
 id is only put off: the stored question is kept whole and only its `later_until`
 is taken, so its title, options, `kind` and `reversible` stay as the server asked
 them. `asked_at` is the server's too: a new Ask is asked when the server receives
-it, whatever `asked_at` it carries, and the same Ask sent again keeps its own. An option
+it, whatever `asked_at` it carries, and the same Ask sent again keeps its own.
+One of the server's own questions is answered, not cleared or replaced: `ask: null`,
+or another question in its place, from anyone but the task's owner (or the server's
+own agent) is refused (403 "this question is answered, never cleared or replaced:
+only the task's owner may take it away"). An option
 may carry `decides`, the decision its answer records in one line. Under hello
 `workstream_task_ask_files` an Ask may also carry `files` (up to 5 workstream file
 ids it is about) and an option `picture` (the id of an uploaded image file that shows

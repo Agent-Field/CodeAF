@@ -58,6 +58,18 @@ func ServerOrderTask(t WorkstreamTask) bool {
 	return t.CameFrom.Kind == TaskByOrder && strings.HasPrefix(t.CameFrom.OrderID, ServerOrderPrefix)
 }
 
+// ClientCameFrom refuses where a client says a task it makes came from: never
+// a run of an order the server runs (review round 4 of PR 3170). Such a run
+// is the server's own, and is not reviewed (ReviewsAgentWork), so anyone who
+// edits could say Afi's work on a task they made for someone else came from
+// one, and it was never reviewed.
+func ClientCameFrom(c *TaskCameFrom) error {
+	if c != nil && c.Kind == TaskByOrder && strings.HasPrefix(c.OrderID, ServerOrderPrefix) {
+		return TaskInvalid("a run of one of this project's automations is made by the automation; send the task without it")
+	}
+	return nil
+}
+
 // OrderGroupPrefix is the id of an order's group in Tasks: "order:<id>".
 const OrderGroupPrefix = "order:"
 

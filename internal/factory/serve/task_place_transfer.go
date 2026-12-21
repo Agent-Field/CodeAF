@@ -4,6 +4,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/factory"
 	"github.com/Agent-Field/codeaf/internal/factory/api"
@@ -18,8 +19,13 @@ func transferableTask(t factory.WorkstreamTask) error {
 	default:
 		return factory.TaskRefused("Stop this task before moving it")
 	}
-	if _, job := factory.IsJobTask(t.ID); job || t.DoneBy.Kind == "factory" || t.DoneBy.Kind == "chat" || t.Parent != "" || t.RetryActive {
+	if _, job := factory.IsJobTask(t.ID); job || t.DoneBy.Kind == "factory" || t.DoneBy.Kind == "chat" || t.Parent != "" || t.RetryActive || factory.ServerOrderTask(t) {
 		return factory.TaskRefused("This task stays in its current project")
+	}
+	// A task in review stays where its owner answers it (review round 4 of
+	// PR 3170): a review is answered, and a move would end it unanswered.
+	if factory.InReview(t) {
+		return factory.TaskRefused(factory.ErrInReview)
 	}
 	if len(t.WaitingOn) != 0 {
 		return factory.TaskRefused("Unlink the tasks this task waits on before moving it")
@@ -68,6 +74,12 @@ func (h *Handler) taskPlaceTransfer(w http.ResponseWriter, r *http.Request) {
 		if h.taskRefused(w, factory.CheckTask(*t, nil)) {
 			return
 		}
+		// The document is the client's: it may not make Afi's work done
+		// without the owner, and its questions are asked when they arrive.
+		if h.taskRefused(w, factory.CheckMovedIn(*t, v.Handle, ws.RulesOrDefault(), len(h.wsPeopleNames(ws)))) {
+			return
+		}
+		factory.StampMovedAsks(t, h.clock().UTC().Format(time.RFC3339Nano))
 		for _, event := range req.Payload.Events {
 			if event.Task != id || event.ID == "" {
 				h.fail(w, http.StatusUnprocessableEntity, "The transferred thread contains a line from another task")
@@ -94,7 +106,15 @@ func (h *Handler) taskPlaceTransfer(w http.ResponseWriter, r *http.Request) {
 		if h.taskTurnRunning(current.ID, task.ID) {
 			return factory.TaskRefused("Stop this task before moving it")
 		}
-		return transferableTask(*task)
+		if err := transferableTask(*task); err != nil {
+			return err
+		}
+		// The server's own questions stay where their answers act: a task
+		// leaving with one could arrive with it dropped or rewritten.
+		if factory.ServerAskOpen(*task) {
+			return factory.TaskRefused(factory.ErrMovedServerAsk)
+		}
+		return nil
 	})
 	if h.taskRefused(w, err) {
 		return

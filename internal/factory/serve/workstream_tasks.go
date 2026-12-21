@@ -439,6 +439,9 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "a Factory task is its job: add the job to the workstream instead")
 		return
 	}
+	if h.taskRefused(w, factory.ClientCameFrom(body.CameFrom)) {
+		return
+	}
 	if body.DoneBy.Kind == factory.TaskByAgent || body.DoneBy.Kind == factory.TaskByCrew {
 		d, err := h.checkDoer(ws, body.DoneBy)
 		if h.taskRefused(w, err) {
@@ -708,7 +711,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	// (factory.ReviewsAgentWork): where it does, only the task's owner marks
 	// Afi's work done (factory.ErrReviewedDone).
 	people := 0
-	if p.State != nil && *p.State == factory.TaskDone {
+	if (p.State != nil && *p.State == factory.TaskDone) || p.DoneBy != nil {
 		people = len(h.wsPeopleNames(ws))
 	}
 	err = h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
@@ -723,7 +726,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if t.Rev != rev {
 			return store.ErrTaskStale
 		}
-		p.Reviewed = p.State != nil && *p.State == factory.TaskDone && factory.ReviewsAgentWork(t, ws.RulesOrDefault(), people)
+		p.Reviewed = ((p.State != nil && *p.State == factory.TaskDone) || p.DoneBy != nil) && factory.ReviewsAgentWork(t, ws.RulesOrDefault(), people)
 		// Check the stored questions, including any hidden from this agent.
 		if byAgent && factory.BypassesPendingDecision(t, p) {
 			return factory.TaskRefused("wait for the pending decision before changing this task's state or replacing its question")
@@ -954,6 +957,11 @@ func (h *Handler) checkTaskTransfer(r *http.Request, ws factory.OrgWorkstream, v
 	admin := v.canGovern(ws)
 	if agent || afi || (!owns && !admin) {
 		return factory.ErrTaskNotOwner
+	}
+	// A task in review is its owner's alone to hand on, and to one person
+	// (factory.ReviewOwnerChange): whoever owns the task answers its review.
+	if err := factory.ReviewOwnerChange(t, v.Handle, *to); err != nil {
+		return err
 	}
 	if to.Kind == factory.TaskOwnerEveryone && r.Method == http.MethodPatch {
 		*to = factory.TaskOwner{Kind: factory.TaskOwnerEveryone}

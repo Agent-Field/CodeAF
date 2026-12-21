@@ -1570,7 +1570,8 @@ type TaskPatch struct {
 	Archived *bool `json:"archived,omitempty"`
 	// Reviewed is the server's word, never a client's: whether the project
 	// reviews this task's Afi work (ReviewsAgentWork). There only the task's
-	// owner marks it done (ErrReviewedDone).
+	// owner marks it done (ErrReviewedDone) or takes it off Afi
+	// (ErrReviewedDoer).
 	Reviewed bool `json:"-"`
 }
 
@@ -1678,6 +1679,9 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		if err := checkOwner(*p.Owner); err != nil {
 			return TaskChange{}, err
 		}
+		if err := ReviewOwnerChange(before, a.Handle, *p.Owner); err != nil {
+			return TaskChange{}, err
+		}
 		t.Owner = *p.Owner
 		t.HandedBy, t.HandedAt = handedBy(t.Owner, by), handedAt(t.Owner, by, stamp)
 		event(TaskEventHanded, "Handed to "+ownerWords(t.Owner))
@@ -1738,22 +1742,24 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		if t.Ask != nil || len(t.Asks) > 0 {
 			t.State = TaskNeeds
 		}
+		// THE OWNER'S CHECKBOX, IN UP NEXT ONCE WHAT IS STILL ASKED IS
+		// ANSWERED, with a review or without (review round 4 of PR 3170): a
+		// person's question kept the "then" it had while Afi worked, so its
+		// answer set the owner's own task running with nothing behind it.
+		if t.Ask != nil {
+			ask := *t.Ask
+			ask.Then = TaskUpNext
+			t.Ask = &ask
+		}
+		for i := range t.Asks {
+			t.Asks[i].Then = TaskUpNext
+		}
 		if review.ID == "" {
 			event(TaskEventHanded, firstNonEmpty(by.Name, by.ID)+" took it back from "+from+". What it made stays")
 		} else {
 			who := PersonRef{ID: a.Handle, Name: by.Name}
 			if own {
 				t.AnsweredBy = &who
-			}
-			// As Take it over with a question still open: the owner's
-			// checkbox, in Up next once it is answered (answerReview).
-			if t.Ask != nil {
-				ask := *t.Ask
-				ask.Then = TaskUpNext
-				t.Ask = &ask
-			}
-			for i := range t.Asks {
-				t.Asks[i].Then = TaskUpNext
 			}
 			said := "Take it over"
 			if k := slices.IndexFunc(review.Options, func(o TaskAskOption) bool { return o.ID == ReviewTakeOver }); k >= 0 {
@@ -1786,6 +1792,13 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 			// running with nothing behind it and Accept marking their task
 			// done on Afi's work. Take it over ends the review first.
 			return TaskChange{}, TaskRefused(ErrInReviewDoer)
+		case p.Reviewed && before.DoneBy.Kind == TaskByAfi && d.Kind != TaskByAfi && !a.owns(before):
+			// NOR DOES ANYONE BUT ITS OWNER TAKE AFI'S WORK OFF IT BEFORE THE
+			// REVIEW (review round 4 of PR 3170): whoever looked after the
+			// project made themselves its doer, then ticked it, or marked it
+			// done for themselves, and the owner never accepted Afi's work.
+			// Won't do stays theirs, as Stop does.
+			return TaskChange{}, TaskRefused(ErrReviewedDoer)
 		}
 		if err := checkDoneBy(d); err != nil {
 			return TaskChange{}, err
@@ -1876,6 +1889,15 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		case !IsReviewAsk(*p.Ask) || by.Kind == TaskByPerson:
 			return TaskChange{}, TaskRefused(ErrInReview)
 		}
+	}
+	if t.Ask != nil && (p.ClearAsk || (p.Ask != nil && p.Ask.ID != t.Ask.ID)) && isServerAsk(t, t.Ask.ID) &&
+		by.Kind != TaskByAfi && !a.owns(t) {
+		// THE SERVER'S QUESTION IS ANSWERED, NOT CLEARED OR REPLACED, by
+		// anyone but the task's owner (review round 4 of PR 3170): "ask": null
+		// left a can't-do, file or limit question's task waiting on nothing,
+		// and a look-alike in its place, with a new id, set the task running
+		// on its answer. The server's own agent door still raises a fresh one.
+		return TaskChange{}, TaskRefused(ErrServerAskKept)
 	}
 	if p.ClearAsk {
 		t.Ask = nil
