@@ -556,6 +556,13 @@ func TestASubtaskWaitsOnWhatItsParentWaitsOnAndStartsFromItsBrief(t *testing.T) 
 		t.Fatalf("a subtask's starting brief = %+v", b)
 	}
 
+	// A wait archived since is put away, not taken on again (review of PR 3170).
+	archived := rec
+	archived.State, archived.ArchivedAt = TaskDone, "2026-12-19T09:00:00Z"
+	if got := SubtaskWaits(review, []WorkstreamTask{archived, review}); len(got) != 0 {
+		t.Fatalf("a subtask takes its parent's archived wait: %v", got)
+	}
+
 	// What the create says is kept: no waits, its own words.
 	own, err := NewTask("ws", "own", TaskCreate{Title: "Cat's review", Request: "Read it and say what you would change.", DoneBy: ann, Parent: "review", WaitingOn: []string{}}, by, owner, all, taskNow)
 	if err != nil {

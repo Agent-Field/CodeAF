@@ -755,13 +755,15 @@ func SubtasksOf(id string, all []WorkstreamTask) []TaskChild {
 }
 
 // SubtaskWaits is what a new subtask of p waits on by default: what p waits
-// on, among the tasks of all. A subtask made under work that waits on
-// something waits on it too, so it never reads Ready before its parent could
-// start, and its doer sees what the parent was given ("From earlier tasks").
+// on, among the tasks of all, leaving out any archived since. A subtask made
+// under work that waits on something waits on it too, so it never reads
+// Ready before its parent could start, and its doer sees what the parent was
+// given ("From earlier tasks"); an archived task is put away, and a new task
+// that waited on it would show it back in the plan.
 func SubtaskWaits(p WorkstreamTask, all []WorkstreamTask) []string {
 	out := []string{}
 	for _, id := range p.WaitingOn {
-		if slices.ContainsFunc(all, func(o WorkstreamTask) bool { return o.ID == id }) && !slices.Contains(out, id) {
+		if slices.ContainsFunc(all, func(o WorkstreamTask) bool { return o.ID == id && o.ArchivedAt == "" }) && !slices.Contains(out, id) {
 			out = append(out, id)
 		}
 	}
