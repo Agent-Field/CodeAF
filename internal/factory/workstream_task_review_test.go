@@ -345,3 +345,51 @@ func TestOnlyTheOwnerMarksReviewedAfiWorkDone(t *testing.T) {
 		}
 	}
 }
+
+// A REVIEW IS ITS OWNER'S TO HAND ON (review round 3 of PR 3170): a steward,
+// who may hand on any Ask, handed Ann's review to themselves and accepted
+// Afi's work without Ann. A steward is refused handing it to themselves or to
+// anyone else; Ann may still hand it to Lena, Lena may not pass it further,
+// and Lena or the steward may give it back to Ann.
+func TestOnlyTheOwnerHandsTheirReviewToSomeoneElse(t *testing.T) {
+	cat := TaskActor{Handle: "cat", Edit: true, Answer: true, Govern: true}
+	byCat := TaskEventBy{Kind: TaskByPerson, ID: "cat", Name: "Cat"}
+	ann := TaskActor{Handle: "ann", Edit: true, Answer: true}
+	byAnn := TaskEventBy{Kind: TaskByPerson, ID: "ann", Name: "Ann"}
+	lena := TaskActor{Handle: "lena", Edit: true, Answer: true}
+	byLena := TaskEventBy{Kind: TaskByPerson, ID: "lena", Name: "Lena"}
+	task := WorkstreamTask{ID: "tk_a", Title: "Compare", State: TaskNeeds, Rev: 3, DoneBy: TaskDoneBy{Kind: TaskByAfi},
+		Owner: TaskOwner{Kind: TaskOwnerPerson, ID: "ann", Name: "Ann"}}
+	review := ReviewAsk(task, "Notion wins.", nil, nil, "1")
+	task.Ask = &review
+	hand := func(from WorkstreamTask, to string, a TaskActor, by TaskEventBy) (TaskChange, error) {
+		return ApplyPatch(from, TaskPatch{AskHand: &TaskAskHand{Ask: review.ID, To: PersonRef{ID: to, Name: to}}}, a, by, []WorkstreamTask{from}, taskIDs(), taskNow)
+	}
+	for _, to := range []string{"cat", "lena"} {
+		if _, err := hand(task, to, cat, byCat); err == nil || err.Error() != ErrReviewHand {
+			t.Fatalf("the steward handed Ann's review to %s: %v", to, err)
+		}
+	}
+	toLena, err := hand(task, "lena", ann, byAnn)
+	if err != nil {
+		t.Fatalf("Ann hands her review to Lena: %v", err)
+	}
+	if _, err := hand(toLena.Task, "cat", lena, byLena); err == nil || err.Error() != ErrReviewHand {
+		t.Fatalf("Lena passed Ann's review on to Cat: %v", err)
+	}
+	if _, err := hand(toLena.Task, "cat", cat, byCat); err == nil || err.Error() != ErrReviewHand {
+		t.Fatalf("the steward took the review from Lena: %v", err)
+	}
+	for name, who := range map[string]struct {
+		a  TaskActor
+		by TaskEventBy
+	}{"lena": {lena, byLena}, "cat": {cat, byCat}} {
+		back, err := hand(toLena.Task, "ann", who.a, who.by)
+		if err != nil {
+			t.Fatalf("%s gives the review back to Ann: %v", name, err)
+		}
+		if _, err := AnswerTask(back.Task, review.ID, ReviewAccept, "", cat, byCat, Standin{}, taskIDs(), taskNow); err == nil {
+			t.Fatalf("the steward accepted the review given back to Ann")
+		}
+	}
+}

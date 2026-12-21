@@ -1958,6 +1958,13 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		switch {
 		case to.ID == "":
 			return TaskChange{}, TaskInvalid("an Ask is handed to one person")
+		case IsReviewAsk(ask) && !a.owns(t) && to.ID != NormalizeHandle(t.Owner.ID):
+			// A REVIEW IS ITS OWNER'S TO HAND ON (review round 3 of PR
+			// 3170): whoever looked after the project handed the owner's
+			// review to themselves and accepted Afi's work. Only the owner
+			// gives their review to someone else; anyone else who may hand
+			// it on only gives it back to the owner.
+			return TaskChange{}, TaskRefused(ErrReviewHand)
 		case to.ID == NormalizeHandle(AskDecider(t, ask).ID):
 			return TaskChange{}, TaskInvalid(firstNonEmpty(to.Name, to.ID) + " already decides this Ask")
 		}

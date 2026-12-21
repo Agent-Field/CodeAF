@@ -71,6 +71,10 @@ const ErrInReviewDoer = "this work waits for its owner's review: Accept, Send ba
 // their own done, makes it done.
 const ErrReviewedDone = "Afi's work on this task goes to its owner for review, so only they mark it done"
 
+// ErrReviewHand refuses handing a review to someone else by anyone but the
+// task's owner.
+const ErrReviewHand = "this work waits for its owner's review: only they hand it to someone else"
+
 // InReview is whether t's finished work waits for its owner's Accept.
 func InReview(t WorkstreamTask) bool { return slices.ContainsFunc(OpenAsks(t), IsReviewAsk) }
 
