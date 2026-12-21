@@ -3191,8 +3191,10 @@ Ask; `asks` are its other open Asks, each `{..., decider: {id, name}}`, and the 
 Ask sent again (Later) keeps what it had, and an Ask a person or a bot sends may not
 take the id of one of the server's own questions (`ask_review_`, `ask_cant_`,
 `ask_team_review_`, `ask_invite_`, `ask_file_`, `ask_decision_`, `ask_limit_`,
-`order:`; 422 "that id is one the server gives its own questions; send the
-question without an id"). One of the server's own questions sent again with its
+and `order:` on a run of a standing order the server runs, whose `came_from.order_id`
+starts `or_`; 422 "that id is one the server gives its own questions; send the
+question without an id"). A desk that runs its own order still asks its runs'
+`order:` question itself. One of the server's own questions sent again with its
 id is only put off: the stored question is kept whole and only its `later_until`
 is taken, so its title, options, `kind` and `reversible` stay as the server asked
 them. `asked_at` is the server's too: a new Ask is asked when the server receives

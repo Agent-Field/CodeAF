@@ -46,6 +46,18 @@ const (
 // OrderAskPrefix is the id of a run's own "Run … now?" Ask: "order:<run>".
 const OrderAskPrefix = "order:"
 
+// ServerOrderPrefix prefixes the id of a standing order the server runs; an
+// order a person's desk runs has an id of the desk's own.
+const ServerOrderPrefix = "or_"
+
+// ServerOrderTask is whether t is a run of a standing order the server runs,
+// whose "Run … now?" Ask (OrderAskPrefix) only the server raises and whose
+// answer the server acts on. A run of an order a person's desk runs is asked
+// by that desk.
+func ServerOrderTask(t WorkstreamTask) bool {
+	return t.CameFrom.Kind == TaskByOrder && strings.HasPrefix(t.CameFrom.OrderID, ServerOrderPrefix)
+}
+
 // OrderGroupPrefix is the id of an order's group in Tasks: "order:<id>".
 const OrderGroupPrefix = "order:"
 

@@ -1882,7 +1882,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 	} else if p.Ask != nil {
 		ask := *p.Ask
 		same := t.Ask != nil && t.Ask.ID == ask.ID
-		if same && isServerAsk(ask.ID) {
+		if same && isServerAsk(t, ask.ID) {
 			// THE SERVER'S OWN QUESTION SENT AGAIN IS PUT OFF, NEVER REWRITTEN
 			// (review round 3 of PR 3170): anyone who edits relabelled the
 			// options, kind, reversibility or title of a can't-do, limit or
@@ -1899,7 +1899,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		if same {
 			kept = t.Ask
 		}
-		if err := serverAskFields(&ask, kept, by); err != nil {
+		if err := serverAskFields(t, &ask, kept, by); err != nil {
 			return TaskChange{}, err
 		}
 		if err := checkAsk(&ask, stamp); err != nil {
@@ -1917,7 +1917,7 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 	}
 	if p.AddAsk != nil {
 		ask := *p.AddAsk
-		if err := serverAskFields(&ask, nil, by); err != nil {
+		if err := serverAskFields(t, &ask, nil, by); err != nil {
 			return TaskChange{}, err
 		}
 		if ask.Decider == nil || strings.TrimSpace(ask.Decider.ID) == "" {
@@ -2293,10 +2293,16 @@ func validState(s string) bool {
 // server's own answer doors), so an Ask a person or a bot sends never takes
 // one of their ids. The server's own agent door (TaskByAfi) raises a review
 // and a can't-do Ask through ApplyPatch.
-var serverAskIDs = []string{ReviewAskID, CantDoAskID, TeamReviewAskID, InviteChaseAskID, FileChangedAskID, ConflictAskID, LimitAskID, OrderAskPrefix}
+var serverAskIDs = []string{ReviewAskID, CantDoAskID, TeamReviewAskID, InviteChaseAskID, FileChangedAskID, ConflictAskID, LimitAskID}
 
-// isServerAsk is whether id is one of the server's own questions.
-func isServerAsk(id string) bool {
+// isServerAsk is whether id, on t, is one of the server's own questions: one
+// of serverAskIDs, or the "Run … now?" of a run of an order the server runs
+// (ServerOrderTask). A desk that runs its own order asks its runs' question
+// itself, so on its runs that id stays the desk's.
+func isServerAsk(t WorkstreamTask, id string) bool {
+	if strings.HasPrefix(id, OrderAskPrefix) && ServerOrderTask(t) {
+		return true
+	}
 	return slices.ContainsFunc(serverAskIDs, func(prefix string) bool { return strings.HasPrefix(id, prefix) })
 }
 
@@ -2313,13 +2319,13 @@ func isServerAsk(id string) bool {
 // WHEN IT WAS ASKED IS THE SERVER'S TOO: a new Ask is asked now, and the same
 // one sent again keeps its time, so nobody back-dates a question past the
 // stand-in's wait (Standin.Covers).
-func serverAskFields(ask *TaskAsk, kept *TaskAsk, by TaskEventBy) error {
+func serverAskFields(t WorkstreamTask, ask *TaskAsk, kept *TaskAsk, by TaskEventBy) error {
 	if kept != nil {
 		ask.By, ask.Then, ask.Against, ask.Views, ask.AskedAt = kept.By, kept.Then, kept.Against, kept.Views, kept.AskedAt
 		return nil
 	}
 	ask.By, ask.Then, ask.Against, ask.Views, ask.AskedAt = nil, "", nil, nil, ""
-	if by.Kind != TaskByAfi && isServerAsk(ask.ID) {
+	if by.Kind != TaskByAfi && isServerAsk(t, ask.ID) {
 		return TaskInvalid("that id is one the server gives its own questions; send the question without an id")
 	}
 	return nil

@@ -428,7 +428,8 @@ func TestAReviewIsNotAnsweredInWordsAlone(t *testing.T) {
 // task again with its id, relabelling its options and title and back-dating
 // it so the stand-in could answer at once. The stored question stays as it
 // was asked; Ann's Later on it is still taken. A new question is asked now,
-// whatever time it says, and a run's own "Run … now?" id is the server's.
+// whatever time it says, and the "Run … now?" of an order the server runs is
+// the server's, while a desk still asks its own order's run.
 func TestTheServersOwnQuestionIsNotRewrittenBySendingItAgain(t *testing.T) {
 	bob := TaskActor{Handle: "bob", Edit: true, Answer: true}
 	byBob := TaskEventBy{Kind: TaskByPerson, ID: "bob", Name: "Bob"}
@@ -473,9 +474,18 @@ func TestTheServersOwnQuestionIsNotRewrittenBySendingItAgain(t *testing.T) {
 	if err != nil || more.Task.Asks[0].AskedAt != taskNow.Format(time.RFC3339Nano) {
 		t.Fatalf("an added question keeps the time it was sent with: %v, %+v", err, more.Task.Asks)
 	}
+	// A run of an order the server runs: its "Run … now?" is the server's. A
+	// run of an order Ann's desk runs: her desk asks it, as it always has.
 	order := TaskAsk{ID: OrderAskPrefix + "3", Title: "Run it now?", Options: []TaskAskOption{{ID: "go", Label: "Go"}}}
-	if _, err := ApplyPatch(fresh, TaskPatch{Ask: &order}, ann, byAnn, []WorkstreamTask{fresh}, taskIDs(), taskNow); err == nil {
-		t.Fatal("a person raised a question with a run's own id")
+	run := fresh
+	run.DoneBy, run.CameFrom = TaskDoneBy{Kind: TaskByAfi}, TaskCameFrom{Kind: TaskByOrder, OrderID: ServerOrderPrefix + "1", Run: 3}
+	if _, err := ApplyPatch(run, TaskPatch{Ask: &order}, ann, byAnn, []WorkstreamTask{run}, taskIDs(), taskNow); err == nil {
+		t.Fatal("a person raised the server's run question on a run of its order")
+	}
+	desk := run
+	desk.CameFrom.OrderID = "a1b2"
+	if _, err := ApplyPatch(desk, TaskPatch{Ask: &order}, ann, byAnn, []WorkstreamTask{desk}, taskIDs(), taskNow); err != nil {
+		t.Fatalf("Ann's desk asked its own order's run: %v", err)
 	}
 }
 
