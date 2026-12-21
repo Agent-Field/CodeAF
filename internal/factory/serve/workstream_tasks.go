@@ -754,7 +754,11 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		// A person who marks their task done without a hand-off hands on
 		// what they said on it (factory.HandoffFromComments, walkthrough
 		// #74): a reviewer's verdict reaches the task waiting on the review.
-		if t.State != factory.TaskDone && out.Task.State == factory.TaskDone && p.Handoff == nil && strings.TrimSpace(out.Task.Handoff) == "" {
+		// Each done says it again, so a task reopened and finished again
+		// hands on what was said since (review of PR 3170); a hand-off
+		// someone wrote is kept (factory.CommentHandoff).
+		if t.State != factory.TaskDone && out.Task.State == factory.TaskDone && p.Handoff == nil &&
+			(strings.TrimSpace(out.Task.Handoff) == "" || factory.CommentHandoff(out.Task.Handoff)) {
 			thread, err := tw.Events(ws.ID, tid)
 			if err != nil {
 				return err

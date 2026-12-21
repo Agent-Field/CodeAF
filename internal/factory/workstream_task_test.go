@@ -513,6 +513,12 @@ func TestAPersonsLastCommentsBecomeTheirHandoff(t *testing.T) {
 	if got := HandoffFromComments(review, thread[1:3]); got != "" {
 		t.Fatalf("no comment of the doer's made a hand-off: %q", got)
 	}
+	for h, want := range map[string]bool{HandoffFromComments(review, thread): true, "All checked.": false, "": false,
+		"Bob commented on the draft.": false, "“Quoted” commented: “x”": false} {
+		if CommentHandoff(h) != want {
+			t.Fatalf("CommentHandoff(%q) = %v", h, !want)
+		}
+	}
 	if got := HandoffFromComments(afiTask("t1", "bob"), thread); got != "" {
 		t.Fatalf("an agent's task took a person's comments as its hand-off: %q", got)
 	}

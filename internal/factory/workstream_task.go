@@ -578,6 +578,15 @@ func HandoffFromComments(t WorkstreamTask, thread []WorkstreamTaskEvent) string 
 	return cutWords(name+" commented: "+strings.Join(said, " "), TaskHandoffMost)
 }
 
+// CommentHandoff is whether h is a hand-off [HandoffFromComments] made
+// ("<name> commented: “…”"). A later done makes it again from the comments as
+// they stand then, so a task reopened and finished again hands on what was
+// said since; a hand-off someone wrote is kept as written.
+func CommentHandoff(h string) bool {
+	name, rest, ok := strings.Cut(h, " commented: “")
+	return ok && strings.TrimSpace(name) != "" && !strings.ContainsAny(name, "“”\n") && rest != ""
+}
+
 // WorkstreamTask is one task.
 // TaskRetryAttempt keeps the approval and the outcome it superseded.
 type TaskRetryAttempt struct {

@@ -390,12 +390,27 @@ func TestMarkingAPersonsTaskDoneHandsOnTheirComments(t *testing.T) {
 		t.Fatalf("the review's hand-off is %q", review.Handoff)
 	}
 
+	// Reopened and finished again, it hands on what was said since (review
+	// of PR 3170): the first verdict no longer stands for the second.
+	o.do(t, "abir", "PATCH", url, rev(review.ID), map[string]any{"state": factory.TaskUpNext}, 200, &review)
+	o.do(t, "abir", "POST", url+"/comment", -1, map[string]string{"text": "Second look: the team plan is fine after all."}, 201, nil)
+	o.do(t, "abir", "PATCH", url, rev(review.ID), map[string]any{"state": factory.TaskDone}, 200, &review)
+	if !strings.Contains(review.Handoff, "“Second look: the team plan is fine after all.”") {
+		t.Fatalf("the review finished again hands on %q", review.Handoff)
+	}
+
 	written := o.task(t, "santosh", path, api.TaskCreate{Title: "Check the numbers", DoneBy: abir})
 	wurl := path + "/tasks/" + written.ID
 	o.do(t, "abir", "POST", wurl+"/comment", -1, map[string]string{"text": "Two typos."}, 201, nil)
 	o.do(t, "abir", "PATCH", wurl, rev(written.ID), map[string]any{"state": factory.TaskDone, "handoff": "All checked."}, 200, &written)
 	if written.Handoff != "All checked." {
 		t.Fatalf("a written hand-off became %q", written.Handoff)
+	}
+	// A written hand-off is kept when the task is finished again.
+	o.do(t, "abir", "PATCH", wurl, rev(written.ID), map[string]any{"state": factory.TaskUpNext}, 200, &written)
+	o.do(t, "abir", "PATCH", wurl, rev(written.ID), map[string]any{"state": factory.TaskDone}, 200, &written)
+	if written.Handoff != "All checked." {
+		t.Fatalf("a written hand-off finished again became %q", written.Handoff)
 	}
 }
 
