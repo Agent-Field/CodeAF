@@ -166,6 +166,9 @@ func (a *Agent) writeTeamEvent(event teamEvent) {
 		if event.byPerson[role.id] {
 			text = teams.StoppedByPerson
 		}
+		if event.state == teams.StateAsking && a.askingWithheldIn(profile, role) {
+			text = teamAskingWithheld
+		}
 		// The event answers what the member was last told by its manager, so
 		// the rail folds it into that thread's reply (internal/teams' thread.go).
 		err := teams.AppendTraffic(profile, role.id, teams.Entry{
@@ -311,6 +314,41 @@ func (a *Agent) teamAsking(ctx context.Context, q Question) func() {
 	}
 }
 
+// teamAskingWithheld is what a waiting event says in place of the question
+// when the conversation is kept off this computer and the manager it reaches
+// is not ([Agent.askingWithheldIn]): the question went to the person, and its
+// words are not handed, or woken, into a conversation that can use this
+// computer without the person's yes. The fixed line still wakes the manager,
+// which learns only that the member waits.
+const teamAskingWithheld = "is waiting on the person"
+
+// askingWithheldIn reports whether a waiting event of this conversation's in
+// role's team keeps the question's words back: this conversation is kept off
+// this computer, and the manager the event reaches (the team's own, else the
+// one it answers to) can use it. A manager that cannot be read is one that
+// can.
+func (a *Agent) askingWithheldIn(profile string, role teamRole) bool {
+	if !a.config.keptOffComputer() {
+		return false
+	}
+	file, err := teams.LoadOpen(profile)
+	if err != nil {
+		return true
+	}
+	team, ok := file.Team(role.id)
+	if ok && team.Manager == "" && role.boss != "" {
+		team, ok = file.Team(role.boss)
+	}
+	if !ok {
+		return true
+	}
+	manager, ok := team.Member(team.Manager)
+	if !ok {
+		return true
+	}
+	return len(a.reaching([]teams.Member{manager})) > 0
+}
+
 // askingWords is what a waiting event says: the gate's own line for a
 // permission prompt ("needs your ok to run bash"), and the question for
 // anything else.
@@ -378,7 +416,7 @@ func askingFromEvents(state teams.MemberState, last time.Time, member teams.Memb
 			return state
 		}
 		state.State = teams.StateAsking
-		if state.Question == "" {
+		if state.Question == "" && entry.Text != teamAskingWithheld {
 			state.Question = strings.TrimPrefix(entry.Text, "asks: ")
 		}
 		return state

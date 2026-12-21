@@ -895,6 +895,10 @@ func teamEventLines(entries []teams.Entry) []string {
 			}
 			lines = append(lines, who+" "+text)
 		case teams.StateAsking:
+			if text == teamAskingWithheld {
+				lines = append(lines, who+" "+teamAskingWithheld)
+				continue
+			}
 			lines = append(lines, who+" is waiting on the person: "+strings.TrimPrefix(text, "asks: "))
 		case teams.StateIdle:
 			if text == teams.StoppedByPerson {
