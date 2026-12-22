@@ -239,7 +239,9 @@ func (a *app) teamDropMember(d teamDrag) tea.Cmd {
 		return nil
 	}
 	target, _ := a.teamByID(d.over)
-	add := teamstore.Member{Key: m.Key, File: m.File, Where: m.Where, Word: m.Word}
+	// It joins the team it is dropped on now: that team's earlier traffic is
+	// not handed to it ([teamstore.Member.JoinedAt]).
+	add := teamstore.Member{Key: m.Key, File: m.File, Where: m.Where, Word: m.Word, JoinedAt: a.now()}
 	name := a.teamDragMemberName()
 	if err := a.teamEdit(func(f *teamstore.File) error { return f.AddMember(d.over, add) }); err != nil {
 		a.tp.msg = name + " was not added: " + err.Error()

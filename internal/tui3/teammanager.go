@@ -113,7 +113,13 @@ func (a *app) teamMakeManager(id string, tab chatTab, expected ...string) error 
 	if _, err := a.teamAt(id); err != nil {
 		return err
 	}
-	m := teamFromTabs("", []chatTab{tab}, a.now()).Members
+	now := a.now()
+	m := teamFromTabs("", []chatTab{tab}, now).Members
+	// It joins now, when it was not a member: the team's earlier traffic is
+	// not handed to it ([teamstore.Member.JoinedAt]).
+	for k := range m {
+		m[k].JoinedAt = now
+	}
 	return a.teamEdit(func(f *teamstore.File) error {
 		if len(expected) > 0 {
 			current, ok := f.Team(id)

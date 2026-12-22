@@ -201,6 +201,46 @@ func (c Config) reachesComputer(member teams.Member) bool {
 	return reaches || err != nil
 }
 
+// memberKept is [Config.ReachesComputer] read cautiously the other way, for
+// words a member's conversation wrote reaching this one: no hook and a mark
+// that cannot be read are both a member kept off this computer, so its words
+// are held back.
+func (c Config) memberKept(member teams.Member) bool {
+	if c.ReachesComputer == nil {
+		return true
+	}
+	reaches, err := c.ReachesComputer(member)
+	return !reaches || err != nil
+}
+
+// A KEPT MEMBER'S QUESTION IS THE PERSON'S, AND ITS WORDS STAY THERE. Its
+// waiting event already says only that it waits ([teamAskingWithheld]); the
+// digest and team_status read the question off its journal too, so a manager
+// that can use this computer is told it asks the person in the app, without
+// the words. A manager kept off this computer too reads them as before.
+
+// teamQuestionWithheld is what a digest says in place of a kept member's
+// question to a manager that can use this computer.
+const teamQuestionWithheld = "the person in the app"
+
+// withholdKeptQuestions blanks, in states, the question of every member of
+// team kept off this computer (or whose mark cannot be read), when this
+// conversation can use this computer.
+func (a *Agent) withholdKeptQuestions(team teams.Team, states map[string]teams.MemberState) {
+	if a.config.keptOffComputer() {
+		return
+	}
+	for _, member := range team.Members {
+		state, ok := states[member.Key]
+		if !ok || state.Question == "" || !a.config.memberKept(member) {
+			continue
+		}
+		state.Question = ""
+		state.QuestionTo = teamQuestionWithheld
+		states[member.Key] = state
+	}
+}
+
 // reachTo is members as the card names them: each handle with its crew.
 func (a *Agent) reachTo(members []teams.Member) []CrewReachTo {
 	file, _ := teams.LoadOpen(a.config.teamProfile())

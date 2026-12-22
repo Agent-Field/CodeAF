@@ -37,6 +37,9 @@ type MemberState struct {
 	SinceActive time.Duration
 	// Question is the question the member is waiting on a person for, if any.
 	Question string
+	// QuestionTo, with no Question, is who the member asks when its words are
+	// kept from this reader: the digest names it and quotes nothing.
+	QuestionTo string
 	// Files are the files the member has touched.
 	Files []string
 	// ReportsTo is the name of the team whose manager this member reports to
@@ -213,6 +216,8 @@ func memberLine(m Member, s MemberState, manager bool, last string) string {
 	}
 	if q := oneLine(s.Question); q != "" {
 		fmt.Fprintf(&b, ". Asking: %q", cutRunes(q, digestQuestion))
+	} else if to := oneLine(s.QuestionTo); to != "" {
+		b.WriteString(". Asking " + to)
 	}
 	if len(s.Files) > 0 {
 		shown := s.Files

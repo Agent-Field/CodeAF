@@ -342,12 +342,19 @@ func (b *appBackend) memberMove(t teamstore.Team, m teamstore.Member, agent, to 
 	if m.Key == t.Manager {
 		return "", appwire.Errorf(appwire.CodeBadParams, "the manager does not move; make another member manager first")
 	}
+	now := b.now()
 	err := b.crewEdit(func(f *teamstore.File) error {
 		moved := m
 		moved.Home, moved.Started = false, false
 		// Its start line stays on the crew it leaves, so it is not waiting on
 		// one here. A pause goes with it: the person paused the member.
 		moved.Standby = false
+		// IT JOINS THE NEW CREW NOW, as any member the person adds does
+		// ([appBackend.agentMember]): it reads none of that crew's earlier
+		// traffic, which a manager kept off this computer may have written
+		// with no card while nobody there could use it, and no start line of
+		// the crew it left is its own here.
+		moved.JoinedAt, moved.StartID, moved.StartEntry, moved.StartOrigin = now, "", "", ""
 		if err := f.AddMember(to, moved); err != nil {
 			return err
 		}

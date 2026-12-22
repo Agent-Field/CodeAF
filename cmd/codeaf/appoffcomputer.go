@@ -286,12 +286,20 @@ func appKeepMarks(cfg *session.Config, launch *remote.LaunchShape) {
 // conversation this process opens: a crew member's conversation can reach
 // this computer unless the app keeps it off by either mark
 // ([appBackend.reach]). Only a conversation kept off this computer asks it,
-// before its words reach another one (session's team_reach.go). With no app
-// in this process, or a mark that cannot be read, the member can reach it, so
-// the person is asked.
+// before its words reach another one (session's team_reach.go), and a
+// conversation that can use this computer asks it before it reads a member's
+// question in its digest. With no app in this process the app's state file
+// speaks for the marks, as it does for the team-resume door
+// ([appKeptHeadless]): a member it marks by neither, nor by title, can reach
+// this computer. Any other member with no app here, or a mark that cannot be
+// read, is unknown: the kept side asks the person, and a digest keeps the
+// question back.
 func appReachesComputer(member teamstore.Member) (bool, error) {
 	b := appClientToolsBackend.Load()
 	if b == nil {
+		if member.File != "" && appKeptHeadless(member.File) == nil {
+			return true, nil
+		}
 		return true, errNoAppHere
 	}
 	// A held conversation opened wider than its mark can use this computer

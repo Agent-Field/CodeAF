@@ -1882,11 +1882,13 @@ type Config struct {
 	// TeamsPaired checks the live pairing gate without importing relay setup.
 	TeamsPaired func() bool
 	// ReachesComputer says whether a team member's conversation can reach this
-	// computer: false only for one an app keeps off it by either mark. It is
-	// asked only by a conversation kept off this computer, before a crew verb
-	// hands such a member words or reads its conversation (team_reach.go). Nil,
-	// or an error, reads as true: a mark that cannot be read never lets words
-	// through unasked.
+	// computer: false only for one an app keeps off it by either mark. A
+	// conversation kept off this computer asks it before a crew verb hands such
+	// a member words or reads its conversation (team_reach.go): nil, or an
+	// error, reads as true there, so a mark that cannot be read never lets
+	// words through unasked. One that can use this computer asks it before its
+	// digest quotes a member's question ([Agent.withholdKeptQuestions]): nil,
+	// or an error, reads as kept there, so the words stay back.
 	ReachesComputer func(teams.Member) (bool, error)
 
 	// failures is the tally the piece of work this agent belongs to keeps of its
@@ -4117,6 +4119,11 @@ type Agent struct {
 	// (consent.go).
 	consentSeq uint64
 	consent    map[uint64]chan consentAnswer
+	// crewConsent is the token of each consent wait in consent that is a crew
+	// card ([Question.Crew]), by id, marked when the wait is registered and
+	// before the card is raised, so the answers file can never settle one in
+	// between ([Agent.crewCardNamed]).
+	crewConsent map[uint64]string
 	// consentMemo is the "don't ask me again for this tool" answer, for this
 	// agent's life only. It is never persisted — a session-scoped answer that
 	// outlived the session would be a settings change nobody made.
