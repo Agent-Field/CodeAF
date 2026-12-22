@@ -868,6 +868,13 @@ func (a *Agent) crewCardNamed(answer Answer) bool {
 	ref := strings.TrimSpace(answer.Ref)
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// A wait marked a crew card when it was registered, before its card is
+	// banked ([Agent.askConsent]).
+	for id, token := range a.crewConsent {
+		if (answer.ID != 0 && id == answer.ID) || (ref != "" && token == ref) {
+			return true
+		}
+	}
 	for _, q := range a.questionWords {
 		if q.Crew == nil {
 			continue

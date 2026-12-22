@@ -492,11 +492,33 @@ func (a *Agent) askConsent(ctx context.Context, hub *eventHub, call ai.ToolCall,
 	}
 	a.consentSeq++
 	id := a.consentSeq
+	a.mu.Unlock()
+	// THE CARD IS BUILT BEFORE ITS WAIT IS REGISTERED, so a crew card is
+	// marked one in the same breath (review round 5): between the wait and
+	// the card's banking an answers-file line naming the id found a wait the
+	// doorstep refusal could not yet tell was a crew card.
+	q := question(id)
 	answers := make(chan consentAnswer, 1)
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return consentAnswer{}, errAgentClosed
+	}
 	if a.consent == nil {
 		a.consent = make(map[uint64]chan consentAnswer, 1)
 	}
 	a.consent[id] = answers
+	if q.Crew != nil {
+		if a.crewConsent == nil {
+			a.crewConsent = map[uint64]string{}
+		}
+		a.crewConsent[id] = q.Token()
+		defer func() {
+			a.mu.Lock()
+			delete(a.crewConsent, id)
+			a.mu.Unlock()
+		}()
+	}
 	a.mu.Unlock()
 
 	// THE REQUEST NAMES THE ROW, and it is the lane's own announcement: the
@@ -537,7 +559,7 @@ func (a *Agent) askConsent(ctx context.Context, hub *eventHub, call ai.ToolCall,
 	// three away the moment the event went out — so home, a second window and
 	// the phone had the sentence and nothing under it. The short form goes up
 	// beside it unchanged, for the builds that only ever read that.
-	defer a.presenceAskingWhole(ctx, question(id), announce)()
+	defer a.presenceAskingWhole(ctx, q, announce)()
 
 	select {
 	case answer := <-answers:

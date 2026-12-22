@@ -814,3 +814,59 @@ func TestALineToOneMemberFollowsItsKeyThroughAHandleSwap(t *testing.T) {
 		t.Fatalf("the member the line was sent to lost it with its handle:\n%s", news)
 	}
 }
+
+// A CREW CARD IS MARKED ONE WHEN ITS WAIT IS REGISTERED (review round 5): an
+// answers-file line naming its id while the card is still being raised does
+// not settle it, and the person's own answer does.
+func TestACrewCardIsMarkedBeforeItsWaitCanBeAnswered(t *testing.T) {
+	r := newReachRig(t, managerOf, nil)
+	r.a.mu.Lock()
+	id, hub := r.a.consentSeq+1, r.a.hub
+	r.a.mu.Unlock()
+	call := ai.ToolCall{ID: "c1", Type: "function", Function: ai.ToolCallFunction{Name: "team_send", Arguments: `{"to":"web","text":"doorstep words"}`}}
+	reach := CrewReach{Kind: teams.KindNote, Text: "doorstep words", To: []CrewReachTo{{Handle: "web", Crew: "harbor"}}}
+	building, release := make(chan struct{}), make(chan struct{})
+	done := make(chan consentAnswer, 1)
+	go func() {
+		answer, _ := r.a.askConsent(context.Background(), hub, call, "rule", func(id uint64) Question {
+			close(building)
+			<-release
+			return reachQuestion(id, call, reach)
+		}, nil)
+		done <- answer
+	}()
+	<-building
+	r.a.applyAnswer(Answer{Kind: QuestionConsent, ID: id, Key: "1"})
+	close(release)
+	deadline := time.After(10 * time.Second)
+	for raised := false; !raised; {
+		select {
+		case e := <-r.questions:
+			raised = e.Kind == EventQuestion && e.Question != nil && e.Question.ID == id
+		case answer := <-done:
+			t.Fatalf("an answers-file line settled the crew card while it was raised: %+v", answer)
+		case <-deadline:
+			t.Fatal("the card was not raised")
+		}
+	}
+	select {
+	case answer := <-done:
+		t.Fatalf("an answers-file line settled the crew card: %+v", answer)
+	case <-time.After(200 * time.Millisecond):
+	}
+	r.a.ResolveConsent(id, false)
+	select {
+	case answer := <-done:
+		if answer.allow {
+			t.Fatalf("the person's no answered %+v", answer)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the person's answer did not settle the card")
+	}
+	r.a.mu.Lock()
+	left := len(r.a.crewConsent)
+	r.a.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d crew card mark(s) outlived their wait", left)
+	}
+}

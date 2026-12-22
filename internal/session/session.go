@@ -4119,6 +4119,11 @@ type Agent struct {
 	// (consent.go).
 	consentSeq uint64
 	consent    map[uint64]chan consentAnswer
+	// crewConsent is the token of each consent wait in consent that is a crew
+	// card ([Question.Crew]), by id, marked when the wait is registered and
+	// before the card is raised, so the answers file can never settle one in
+	// between ([Agent.crewCardNamed]).
+	crewConsent map[uint64]string
 	// consentMemo is the "don't ask me again for this tool" answer, for this
 	// agent's life only. It is never persisted — a session-scoped answer that
 	// outlived the session would be a settings change nobody made.
