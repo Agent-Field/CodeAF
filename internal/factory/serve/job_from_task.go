@@ -38,7 +38,13 @@ func (h *Handler) jobFromTaskRefused(w http.ResponseWriter, body api.NewJob, hom
 		h.fail(w, http.StatusNotFound, errJobFromTaskGone.Error())
 		return true
 	}
-	return h.handRefused(w, factory.CheckHandToJob(t, taskActor(v, home)))
+	return h.handRefused(w, factory.CheckHandToJob(t, taskActor(v, home), h.handReviewed(t, home)))
+}
+
+// handReviewed is whether Afi's work on t waits for its owner's review in
+// home.
+func (h *Handler) handReviewed(t factory.WorkstreamTask, home factory.OrgWorkstream) bool {
+	return factory.ReviewsAgentWork(t, home.RulesOrDefault(), len(h.wsPeopleNames(home)))
 }
 
 // handRefused writes a hand-over refusal: a task that runs or is done is a
@@ -61,6 +67,10 @@ func (h *Handler) handTaskToJob(r *http.Request, home factory.OrgWorkstream, v V
 	if err != nil {
 		return err
 	}
+	// Read before the write: the project's people, for whether Afi's work on
+	// the task waits for its owner's review.
+	people := len(h.wsPeopleNames(home))
+	reviewed := func(t factory.WorkstreamTask) bool { return factory.ReviewsAgentWork(t, home.RulesOrDefault(), people) }
 	var changed []factory.WorkstreamTask
 	err = h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
 		all, err := readTasksIn(tw, home, jobs)
@@ -71,7 +81,7 @@ func (h *Handler) handTaskToJob(r *http.Request, home factory.OrgWorkstream, v V
 		if !found {
 			return store.ErrTaskGone
 		}
-		if err := factory.CheckHandToJob(t, taskActor(v, home)); err != nil {
+		if err := factory.CheckHandToJob(t, taskActor(v, home), reviewed(t)); err != nil {
 			return err
 		}
 		overlay, rewait, line := factory.HandToJob(t, job, all, h.taskBy(r, v), h.newTaskID("te_"), h.clock())
