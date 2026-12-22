@@ -2986,9 +2986,9 @@ change in `follows.changes` also carries `by`, who saved that version; an
   `overturned_by` as the record has them, and Afi's work the project it left
   reviews arrives only where it is reviewed and its owner can edit (403 "Afi's
   work on this task goes to its owner for review, so only they move it where
-  they would not review it"); from another server, any `done_by` other than
-  Afi on work the project would review is refused (403 "only the task's owner
-  changes who does it on the way: …"). A moved-in task one of the server's
+  they would not review it"); from another server, an agent or a person other
+  than its owner as `done_by`, on work the project would review, is refused
+  (403 "only the task's owner changes who does it on the way: …"). A moved-in task one of the server's
   own questions waits on (a can't-do, a limit, a changed file, a decision's
   exception and the rest) is refused whoever moves it (403 "Answer the
   question waiting on this task before moving it"). When Afi says done on
