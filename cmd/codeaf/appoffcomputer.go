@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/guard"
@@ -294,8 +295,25 @@ func appKeepMarks(cfg *session.Config, launch *remote.LaunchShape) {
 // this computer. Any other member with no app here, or a mark that cannot be
 // read, is unknown: the kept side asks the person, and a digest keeps the
 // question back.
+//
+// A MEMBER THAT NAMES ONLY A CONVERSATION ID, a key with no path and no file,
+// is that conversation by id (review round 6): the maker of a team, read by its
+// own marks when it is in no team now ([appMemberByID]).
 func appReachesComputer(member teamstore.Member) (bool, error) {
 	b := appClientToolsBackend.Load()
+	if id, ok := appMemberByID(member); ok {
+		var r appReach
+		var err error
+		if b == nil {
+			r, err = appStateReach(id, "")
+		} else {
+			r, err = b.heldReachAt(id, "")
+		}
+		if err != nil {
+			return true, err
+		}
+		return !r.kept(), nil
+	}
 	if b == nil {
 		if member.File != "" && appKeptHeadless(member.File) == nil {
 			return true, nil
@@ -310,6 +328,16 @@ func appReachesComputer(member teamstore.Member) (bool, error) {
 		return true, err
 	}
 	return !r.kept(), nil
+}
+
+// appMemberByID is the conversation id a member names when it names only
+// that: no file, and a key that is no path.
+func appMemberByID(member teamstore.Member) (string, bool) {
+	key := strings.TrimSpace(member.Key)
+	if strings.TrimSpace(member.File) != "" || key == "" || strings.ContainsAny(key, `/\`) || key == "." || key == ".." {
+		return "", false
+	}
+	return key, true
 }
 
 // errNoAppHere is why a mark cannot be read in a process with no app.

@@ -739,22 +739,11 @@ func (a *Agent) teamWakeManager(profile string, roles []teamRole, batch map[stri
 		a.teamWakeDeclined(profile, cause, d, now)
 		return
 	}
-	news := a.teamBoundary()
-	var groups []string
-	for id, entries := range batch {
-		role := byID[id]
-		if lines := teamEventLines(entries); len(lines) > 0 {
-			groups = append(groups, fmt.Sprintf("What your members in %q did:\n%s", role.name, strings.Join(lines, "\n")))
-		}
-	}
-	if news != "" {
-		groups = append(groups, news)
-	}
-	if len(groups) == 0 {
+	note := a.teamWakeManagerNote(byID, batch, a.teamBoundary())
+	if note == "" {
 		return
 	}
-	d := a.wakeWith(teamWakeManagerLead + "\n\n" + teamWakeDeliveryRule + "\n\n" +
-		strings.Join(groups, "\n\n"))
+	d := a.wakeWith(note)
 	if d.verdict == wakeStarts {
 		a.teamWakeCount(now)
 		a.team.mu.Lock()
@@ -762,6 +751,36 @@ func (a *Agent) teamWakeManager(profile string, roles []teamRole, batch map[stri
 		a.team.mu.Unlock()
 	}
 	a.sayWake(profile, cause, d, now)
+}
+
+// teamWakeManagerNote is the note a manager's wake starts on: what its
+// members did in each team of batch, then what the boundary handed over
+// (news), "" for nothing. EVERY WORD OF IT GOES THROUGH THE ONE DOOR
+// (team_keptwords.go).
+func (a *Agent) teamWakeManagerNote(byID map[string]teamRole, batch map[string][]teams.Entry, news string) string {
+	a.team.mu.Lock()
+	file := a.team.file
+	a.team.mu.Unlock()
+	door := a.keptWordsFor(file, time.Time{})
+	var groups []string
+	for id, entries := range batch {
+		role := byID[id]
+		role.id = id
+		if lines := teamEventLines(door.at(id, role.joinedAt).entries(entries)); len(lines) > 0 {
+			name := role.name
+			if shown := door.roles([]teamRole{role}); len(shown) == 1 {
+				name = shown[0].name
+			}
+			groups = append(groups, fmt.Sprintf("What your members in %q did:\n%s", name, strings.Join(lines, "\n")))
+		}
+	}
+	if news != "" {
+		groups = append(groups, news)
+	}
+	if len(groups) == 0 {
+		return ""
+	}
+	return teamWakeManagerLead + "\n\n" + teamWakeDeliveryRule + "\n\n" + strings.Join(groups, "\n\n")
 }
 
 // teamWakeWith is [Agent.wakeWith] as a yes or no: whether a turn was started

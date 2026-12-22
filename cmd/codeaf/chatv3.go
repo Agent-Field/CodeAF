@@ -1126,15 +1126,21 @@ func v3ConfigFor(proc *v3Process, opts v3Options, workspace string, place sessio
 		// The page names codeaf's own data folder when CODEAF_HOME moved it
 		// ([session.Config.StateHome]), so a model that read `~/.codeaf` in the
 		// manual does not go looking in the person's default home instead.
-		StateHome:      v3StateHome(),
-		TeamComputers:  teamComputers,
-		TeamsPaired:    teamPaired,
-		Workspace:      workspace,
-		Model:          chosen,
-		APIKey:         settings.APIKey,
-		BaseURL:        settings.BaseURL,
-		Sources:        settings.Sources,
-		CompactEnabled: !opts.NoCompact,
+		StateHome:     v3StateHome(),
+		TeamComputers: teamComputers,
+		TeamsPaired:   teamPaired,
+		// EVERY V3 DOOR READS THE APP'S MARKS (review round 6): a chat opened
+		// with --no-host or --once, or by a terminal window's seam, reads a crew
+		// member's mark from the app's state file as a hosted one does, rather
+		// than counting every member kept for want of the hook
+		// ([appReachesComputer]).
+		ReachesComputer: appReachesComputer,
+		Workspace:       workspace,
+		Model:           chosen,
+		APIKey:          settings.APIKey,
+		BaseURL:         settings.BaseURL,
+		Sources:         settings.Sources,
+		CompactEnabled:  !opts.NoCompact,
 		// Carry the saved reader choice into the live chat and its tasks.
 		DocumentEngine: settings.DocumentEngine,
 		SessionFile:    transcript,

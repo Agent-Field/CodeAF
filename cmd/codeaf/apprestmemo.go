@@ -534,7 +534,9 @@ func appLiveWorkSettled(live *appLive) bool {
 // appTasksMove reports whether any of tasks moves without the person: one
 // running or landing, or one waiting that is queued behind a slot, the
 // machine or a rate limit (its Waiting says so), on a task that moves or
-// that the list does not hold, or on tasks all done, so about to start.
+// that the list does not hold, or on tasks all done, so about to start; and
+// a task-graph node queued with nothing to wait on (review round 6), which
+// starts at its turn.
 func appTasksMove(tasks []session.AppTaskView) bool {
 	byID := make(map[string]session.AppTaskView, len(tasks))
 	for _, task := range tasks {
@@ -560,7 +562,7 @@ func appTasksMove(tasks []session.AppTaskView) bool {
 		case "running", "landing":
 			answer = true
 		case "waiting":
-			if strings.TrimSpace(task.Waiting) != "" {
+			if task.Queued || strings.TrimSpace(task.Waiting) != "" {
 				answer = true
 				break
 			}

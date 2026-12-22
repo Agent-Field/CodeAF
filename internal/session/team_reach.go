@@ -71,6 +71,14 @@ type reachAsk struct {
 	args json.RawMessage
 	// kind and text are [CrewReach.Kind] and [CrewReach.Text].
 	kind, text string
+	// words are the pieces of text that are delivered on their own (a
+	// packet's question, each option, each side's context), each shown whole
+	// in text: a yes approves each of them, as it approves text
+	// ([teams.Card]).
+	words []string
+	// fresh, when set, is asked after a yes whether what the card showed is
+	// still what will be delivered; a refusal it answers stops the delivery.
+	fresh func() string
 	// audience is who on this computer the delivery reaches, read when it is
 	// asked: once before the card, and again after a yes.
 	audience func() ([]teams.Member, error)
@@ -113,6 +121,15 @@ func (a *Agent) askBeforeReach(ctx context.Context, r reachAsk) string {
 	if len(joined) > 0 {
 		return reachChanged(r.kind, a.reachTo(joined))
 	}
+	if r.fresh != nil {
+		if refusal := r.fresh(); refusal != "" {
+			return refusal
+		}
+	}
+	// WHAT THE PERSON APPROVED IS WRITTEN DOWN, so a reader that can use this
+	// computer reads these words where they turn up (team_keptwords.go). A
+	// record that cannot be written leaves them shown as kept words there.
+	_ = teams.Card(a.config.teamProfile(), append([]string{r.text}, r.words...)...)
 	return ""
 }
 
@@ -220,26 +237,8 @@ func (c Config) memberKept(member teams.Member) bool {
 // the words. A manager kept off this computer too reads them as before.
 
 // teamQuestionWithheld is what a digest says in place of a kept member's
-// question to a manager that can use this computer.
+// question to a manager that can use this computer ([keptWords.states]).
 const teamQuestionWithheld = "the person in the app"
-
-// withholdKeptQuestions blanks, in states, the question of every member of
-// team kept off this computer (or whose mark cannot be read), when this
-// conversation can use this computer.
-func (a *Agent) withholdKeptQuestions(team teams.Team, states map[string]teams.MemberState) {
-	if a.config.keptOffComputer() {
-		return
-	}
-	for _, member := range team.Members {
-		state, ok := states[member.Key]
-		if !ok || state.Question == "" || !a.config.memberKept(member) {
-			continue
-		}
-		state.Question = ""
-		state.QuestionTo = teamQuestionWithheld
-		states[member.Key] = state
-	}
-}
 
 // reachTo is members as the card names them: each handle with its crew.
 func (a *Agent) reachTo(members []teams.Member) []CrewReachTo {

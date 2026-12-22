@@ -462,9 +462,16 @@ const teamBriefText = teams.BriefTextMax
 // performs a start and the manager already knows what it asked for.
 func teamBriefLine(role teamRole, entry teams.Entry) string {
 	// The start that made this membership is its own by identity, whatever
-	// the member has been renamed to since; one written before that was kept
-	// is its own by the handle it was addressed to.
-	own := entry.To == role.handle || (role.startID != "" && entry.ID == role.startID)
+	// the member has been renamed to since, AND ONLY BY IDENTITY (review round
+	// 6): a handle the person gave this member after the start was written
+	// does not make another's brief its own. Only a membership that carries
+	// neither a start nor a join, which no build since starts were kept
+	// writes, is matched by the handle the start was addressed to; the words
+	// still pass the one door (team_keptwords.go).
+	own := role.startID != "" && entry.ID == role.startID
+	if role.startID == "" && role.joinedAt.IsZero() {
+		own = entry.To == role.handle
+	}
 	if role.manager || role.handle == "" || entry.From != teams.FromManager || !own {
 		return ""
 	}

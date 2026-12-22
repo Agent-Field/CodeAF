@@ -27,6 +27,10 @@ type AppTaskView struct {
 	// Waiting is why a task that has not started yet waits, in a person's
 	// words ([taskWaitingWords]); "" for a task nothing holds.
 	Waiting string
+	// Queued says the task is a node of this conversation's task graph,
+	// queued with nothing to wait on and nothing holding it: it starts as soon
+	// as its turn comes, without the person.
+	Queued bool
 	// RetriedAs is the task that took a retried run row's work on
 	// ([Agent.retryRunRow]); "" for a row nobody retried.
 	RetriedAs  string
@@ -382,6 +386,7 @@ func (a *Agent) appGraphTasks(out []AppTaskView, cap float64, ids map[string]boo
 		for _, id := range node.dependsOn {
 			view.Waits = append(view.Waits, strconv.FormatUint(id, 10))
 		}
+		view.Queued = node.queuedFreeLocked(view.State)
 		if node.state == TaskQueued && node.held != "" {
 			why := ""
 			if node.held == waitingMachineBusy {
@@ -404,6 +409,12 @@ func (a *Agent) appGraphTasks(out []AppTaskView, cap float64, ids map[string]boo
 		out = append(out, view)
 	}
 	return out
+}
+
+// queuedFreeLocked is whether the node, read as state, is queued with
+// nothing to wait on, so starts at its turn ([AppTaskView.Queued]).
+func (node *TaskNode) queuedFreeLocked(state string) bool {
+	return node.state == TaskQueued && len(node.dependsOn) == 0 && state == "waiting"
 }
 
 func (a *Agent) AppTask(id string) (AppTaskView, bool, error) {

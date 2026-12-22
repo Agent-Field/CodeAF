@@ -42,7 +42,7 @@ func (a *Agent) mentionNote(text string) string {
 			continue
 		}
 		seenTeam[slug] = true
-		if block := mentionTeamBlock(profile, self, slug, now, a.teamsSharing()); block != "" {
+		if block := mentionTeamBlock(profile, self, slug, now, a.teamsSharing(), a.keptWordsFor(nil, time.Time{})); block != "" {
 			blocks = append(blocks, block)
 		}
 	}
@@ -77,7 +77,9 @@ func mentionTeam(profile string, match func(teams.Team) bool) (teams.Team, bool)
 	return teams.Team{}, false
 }
 
-func mentionTeamBlock(profile, self, slug string, now time.Time, sharing bool) string {
+// mentionTeamBlock is the team slug names, as words reads it: every word in
+// it through the one door (team_keptwords.go).
+func mentionTeamBlock(profile, self, slug string, now time.Time, sharing bool, words *keptWords) string {
 	if profile == "" {
 		return ""
 	}
@@ -96,8 +98,14 @@ func mentionTeamBlock(profile, self, slug string, now time.Time, sharing bool) s
 			states[m.Key] = st
 		}
 	}
-	body := teams.Digest(team, states, recentOf(log), mentionTeamBudget)
-	return "Team reference (" + team.Name + "):\n" + body
+	if file, err := teams.LoadOpen(profile); err == nil && words != nil && words.open {
+		words.file = file
+	}
+	words = words.at(team.ID, time.Time{})
+	words.states(team, states)
+	shown := words.team(team)
+	body := teams.Digest(shown, states, words.entries(recentOf(log)), mentionTeamBudget)
+	return "Team reference (" + shown.Name + "):\n" + body
 }
 
 func mentionChatBlock(profile, bucket, self, token string, now time.Time) string {

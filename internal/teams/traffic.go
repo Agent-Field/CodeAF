@@ -103,6 +103,15 @@ type Entry struct {
 	// Handles is who a message to several members is for, in the order the
 	// sender named them; empty on every other entry (thread.go).
 	Handles []string `json:"handles,omitempty"`
+	// ToKeys is, beside Handles, each addressee's conversation key, stamped
+	// when the entry is written ([AppendTraffic]): "" for a handle nobody held
+	// then. A reader matches a line to several by key, so a handle the person
+	// gives another member before the line is read does not hand it over.
+	ToKeys []string `json:"to_keys,omitempty"`
+	// WordsBy is, on a line codeaf writes on a conversation's behalf (a new
+	// team's note), the conversation key whose words it quotes. A reader that
+	// can use this computer judges those words by that conversation's mark.
+	WordsBy string `json:"words_by,omitempty"`
 	// Answers is the id of the entry this one answers, which is what threads
 	// the log: a member's reply names the manager's message it replies to, and
 	// the events its turn raises name the same one. Empty on an entry that
@@ -259,6 +268,13 @@ func appendTrafficLifecycleLocked(profileDir, teamID string, e Entry, closing bo
 			return ""
 		}
 		e.FromKey, e.ToKey = identity(e.From), identity(e.To)
+		e.ToKeys = nil
+		if e.To == ToSeveral && len(e.Handles) > 0 {
+			e.ToKeys = make([]string, len(e.Handles))
+			for i, handle := range e.Handles {
+				e.ToKeys[i] = identity(handle)
+			}
+		}
 	}
 
 	if err := safeTeamID(teamID); err != nil {

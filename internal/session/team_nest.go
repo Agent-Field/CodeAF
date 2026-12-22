@@ -164,7 +164,7 @@ func (a *Agent) teamStartSubTeam(ctx context.Context, args json.RawMessage, team
 	// hands those members the brief's first line. A no makes no team.
 	if len(moving) > 0 {
 		if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamStartToolName, args: args, kind: teams.KindNote,
-			text: subTeamMadeNote(name, team.Name, handle, brief, subTeamMoving(profile, team.ID, moving)),
+			text: subTeamMadeNote(name, team.Name, handle, brief, subTeamMoving(profile, team.ID, moving)), words: []string{name},
 			audience: func() ([]teams.Member, error) {
 				file, err := teams.LoadOpen(profile)
 				if err != nil {
@@ -291,7 +291,7 @@ func (a *Agent) teamStartSubTeam(ctx context.Context, args json.RawMessage, team
 		return "The team " + strconv.Quote(name) + " was made, but its manager's start could not be written to the traffic: " + err.Error(), true
 	}
 	made := subTeamMadeNote(name, team.Name, handle, brief, moved)
-	a.teamSay(profile, childID, teams.Entry{Kind: teams.KindNote, From: teams.FromSystem, To: teams.ToRoom, Text: made, Provenance: prov})
+	a.teamSay(profile, childID, teams.Entry{Kind: teams.KindNote, From: teams.FromSystem, To: teams.ToRoom, Text: made, WordsBy: role.key, Provenance: prov})
 	money := "It has no cap of its own and none above it."
 	switch {
 	case capUSD > 0:
@@ -677,7 +677,8 @@ func (a *Agent) teamRaiseTool(ctx context.Context, args json.RawMessage) (string
 	// reach one that is not (team_reach.go): the decider is handed it whole,
 	// and every other party is told it was raised.
 	if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamRaiseToolName, args: args, kind: crewReachConflict,
-		text: raisedWords(question, strings.TrimSpace(parsed.Context), options),
+		text:  raisedWords(question, strings.TrimSpace(parsed.Context), options),
+		words: packetWords(teams.Packet{Question: question, Parties: []teams.Party{{Context: strings.TrimSpace(parsed.Context)}}, Options: options}),
 		audience: func() ([]teams.Member, error) {
 			return a.raiseAudience(ctx, parties[1:], partyKeys)
 		}}); refusal != "" {
