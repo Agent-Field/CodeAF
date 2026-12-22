@@ -12,6 +12,7 @@ import (
 
 	"github.com/Agent-Field/codeaf/internal/config"
 	"github.com/Agent-Field/codeaf/internal/credits"
+	"github.com/Agent-Field/codeaf/internal/env"
 	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/remote"
@@ -155,6 +156,8 @@ func creditProfileKey(t *testing.T, a *app) {
 	t.Helper()
 	t.Setenv(config.APIKeyEnv, "")
 	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("CODEAF_BASE_URL", "")
+	t.Setenv(env.Legacy("CODEAF_BASE_URL"), "")
 	if err := config.WriteAPIKey(a.profileDir, "credit-test-key"); err != nil {
 		t.Fatal(err)
 	}
