@@ -2936,6 +2936,32 @@ change in `follows.changes` also carries `by`, who saved that version; an
   theirs. The owner's `take_back`, with or without a review, leaves every
   question still open to someone else going back to `up_next`, the owner's
   checkbox, once answered.
+  A MOVE KEEPS THE REVIEW. From anyone but the task's owner (the owner this
+  server kept, when it kept the task), a task moved in by a place transfer
+  arrives with `came_from`, `created_by`, `undoable` and `answered_by` as this
+  server kept them in the project it left; from another server a `came_from`
+  of kind `order` is dropped, `created_by` is the mover, and no `undoable` or
+  `answered_by` comes with it. A `done_by` other than the one it left with is
+  refused (403 "only the task's owner changes who does it on the way: move it
+  as it is, then change who does it"); from another server, so is a person
+  other than its owner doing Afi's work where the project would review it.
+  `move_to` refuses a task in review (403 "this work waits for its owner's
+  review: Accept, Send back or Take it over answers it"); from anyone but the
+  owner it refuses Afi's work the project reviews going where it would not be
+  reviewed, or where its owner cannot edit (403 "Afi's work on this task goes
+  to its owner for review, so only they move it where they would not review
+  it"), and Afi's work arriving done where it is reviewed (403 "… so only they
+  move it here done"). A review's answer is never undone (`undo_answer`: 403
+  "a review's answer stands and is not undone"). When the owner of a task in
+  review is removed from the project, or stays and can no longer edit it, the
+  review ends as Take it over for whoever the task is handed to: it is their
+  checkbox, `up_next` (once any other open question is answered), and the
+  thread says "<owner> can no longer review Afi's work, so it is taken over by
+  <name>"; with nobody to take it, the task is Everyone's, `up_next`, still
+  Afi's to do. An owner lowered to view keeps their other tasks. An answer to
+  a task that changed after the server read it and before its write is
+  refused (409 "this task changed while you answered; read it again, then
+  answer") and keeps nothing.
   An older server marks Afi's work done at once.
 - Hello `org_task_stewards` (also in the server's `/v1/features`; a desk
   offers these to a steward only where both say it) is a steward's controls

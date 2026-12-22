@@ -74,18 +74,17 @@ func (h *Handler) taskPlaceTransfer(w http.ResponseWriter, r *http.Request) {
 		if h.taskRefused(w, factory.CheckTask(*t, nil)) {
 			return
 		}
-		// The document is the client's: it may not make Afi's work done
-		// without the owner, and its questions are asked when they arrive.
-		if h.taskRefused(w, factory.CheckMovedIn(*t, v.Handle, ws.RulesOrDefault(), len(h.wsPeopleNames(ws)))) {
-			return
-		}
-		factory.StampMovedAsks(t, h.clock().UTC().Format(time.RFC3339Nano))
 		for _, event := range req.Payload.Events {
 			if event.Task != id || event.ID == "" {
 				h.fail(w, http.StatusUnprocessableEntity, "The transferred thread contains a line from another task")
 				return
 			}
 		}
+	}
+	// Read before the write: who moves it, and the project's people.
+	mover, people := factory.PersonRef{ID: v.Handle, Name: h.personNames()(v.Handle)}, 0
+	if req.Payload != nil {
+		people = len(h.wsPeopleNames(ws))
 	}
 	out, err := h.config.Store.TransferTask(ws.ID, id, v.Handle, req, func(current factory.OrgWorkstream, task *factory.WorkstreamTask) error {
 		if !v.canSee(current) {
@@ -114,6 +113,18 @@ func (h *Handler) taskPlaceTransfer(w http.ResponseWriter, r *http.Request) {
 		if factory.ServerAskOpen(*task) {
 			return factory.TaskRefused(factory.ErrMovedServerAsk)
 		}
+		return nil
+	}, func(record *factory.WorkstreamTask) error {
+		// The document is the client's: from anyone but the task's owner it
+		// arrives as this server last kept it (factory.MovedIn), it may not
+		// make Afi's work done, and its questions are asked when they arrive.
+		t := &req.Payload.Task
+		admitted, err := factory.MovedIn(*t, mover, record, ws.RulesOrDefault(), people)
+		if err != nil {
+			return err
+		}
+		*t = admitted
+		factory.StampMovedAsks(t, h.clock().UTC().Format(time.RFC3339Nano))
 		return nil
 	})
 	if h.taskRefused(w, err) {

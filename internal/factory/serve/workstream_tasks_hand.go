@@ -17,7 +17,7 @@ import (
 // rules' fallback, else the steward; a change to a file's contents stops the
 // running tasks that read it on a question to their owner.
 
-func init() { WorkstreamPeopleRemoved = handTasksOn }
+func init() { WorkstreamPeopleRemoved, WorkstreamEditLost = handTasksOn, handReviewsOn }
 
 // handTasksOn hands removed people's open tasks, in ws and every workstream
 // inside it, to `to`. A Factory task's hand-off is kept as its overlay, as a
@@ -39,16 +39,33 @@ func init() { WorkstreamPeopleRemoved = handTasksOn }
 // of those falls back to its own fallback, steward or owner, whoever can edit
 // it ([Handler.recipientIn]).
 func handTasksOn(h *Handler, r *http.Request, wsIDs []string, removed []string, to string) {
-	names := h.personNames()
+	preferred, by := handOnBy(h, r, to)
+	if err := h.handTasksAway(h.access(), wsIDs, removed, preferred, by, nil); err != nil {
+		slog.Error("could not hand on the open tasks of people who left", "error", err)
+	}
+}
+
+// handReviewsOn hands on the tasks in review owned by lowered, who stayed
+// among ws's people and can no longer edit it, as handTasksOn hands a
+// leaver's: their review could not be answered, and it ends as Take it over
+// by whoever takes the task ([factory.HandOn]). Their other tasks stay theirs.
+func handReviewsOn(h *Handler, r *http.Request, wsIDs []string, lowered []string, to string) {
+	preferred, by := handOnBy(h, r, to)
+	if err := h.handTasksAway(h.access(), wsIDs, lowered, preferred, by, factory.InReview); err != nil {
+		slog.Error("could not end the reviews of people who can no longer edit", "error", err)
+	}
+}
+
+// handOnBy is who a hand-on prefers (the remover, when they take the work)
+// and who it is said by.
+func handOnBy(h *Handler, r *http.Request, to string) (string, factory.TaskEventBy) {
 	actor := factory.NormalizeHandle(h.orgActor(r))
-	by := factory.TaskEventBy{Kind: factory.TaskByPerson, ID: h.orgActor(r), Name: names(h.orgActor(r))}
+	by := factory.TaskEventBy{Kind: factory.TaskByPerson, ID: h.orgActor(r), Name: h.personNames()(h.orgActor(r))}
 	preferred := ""
 	if actor != "" && factory.NormalizeHandle(to) == actor {
 		preferred = actor
 	}
-	if err := h.handTasksAway(h.access(), wsIDs, removed, preferred, by); err != nil {
-		slog.Error("could not hand on the open tasks of people who left", "error", err)
-	}
+	return preferred, by
 }
 
 // handTasksAway is the one reconciliation every loss of a workstream goes
@@ -60,8 +77,9 @@ func handTasksOn(h *Handler, r *http.Request, wsIDs []string, removed []string, 
 // it, a task they owned goes to Everyone ([factory.HandOn]). It is safe to
 // run again: a task already handed on belongs to someone who can edit it, so
 // a second run changes nothing and writes no second hand-off or notice.
-// Every workstream is tried; the error joins the ones that failed.
-func (h *Handler) handTasksAway(acc *Access, wsIDs []string, removed []string, preferred string, by factory.TaskEventBy) error {
+// Every workstream is tried; the error joins the ones that failed. only,
+// when not nil, is which of their tasks go; the rest stay as they are.
+func (h *Handler) handTasksAway(acc *Access, wsIDs []string, removed []string, preferred string, by factory.TaskEventBy, only func(factory.WorkstreamTask) bool) error {
 	if h.config.Store == nil || len(removed) == 0 {
 		return nil
 	}
@@ -102,6 +120,9 @@ func (h *Handler) handTasksAway(acc *Access, wsIDs []string, removed []string, p
 				return err
 			}
 			for _, t := range kept {
+				if only != nil && !only(t) {
+					continue
+				}
 				next, events, changed := factory.HandOn(t, gone, to, name, by, h.newTaskID("te_"), now)
 				if !changed {
 					continue
@@ -224,7 +245,7 @@ func (h *Handler) handTasksOnGrantsGone(acc *Access, gone []acl.Grant, remover s
 		}
 		people := slices.Sorted(maps.Keys(reached[id]))
 		ids := append([]string{id}, factory.ChildrenOf(all, id)...)
-		if err := h.handTasksAway(acc, ids, people, remover, by); err != nil {
+		if err := h.handTasksAway(acc, ids, people, remover, by, nil); err != nil {
 			failed = append(failed, err)
 		}
 	}

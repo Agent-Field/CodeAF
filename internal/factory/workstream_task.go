@@ -2056,6 +2056,11 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		}
 		ans := t.Undoable[k]
 		switch {
+		case IsReviewAsk(ans.Ask):
+			// A REVIEW'S ANSWER STANDS (review round 5 of PR 3170): a moved-in
+			// document carried an answered review as undoable, and its undo
+			// opened the review for whoever wrote the entry to decide.
+			return TaskChange{}, TaskRefused(ErrReviewUndo)
 		case NormalizeHandle(ans.By.ID) != a.Handle:
 			return TaskChange{}, TaskRefused("only " + firstNonEmpty(ans.By.Name, ans.By.ID) + " can undo their answer")
 		case t.State == TaskDone:
@@ -2551,7 +2556,7 @@ func AnswerTask(t WorkstreamTask, askID, option, words string, a TaskActor, by T
 	// them) is not taken back by a click, even on a reversible Ask: its plain
 	// buttons stay undoable, it does not.
 	wordsAnswer := opt != nil && opt.Words
-	if (ask.Reversible && !wordsAnswer || AskFromPerson(ask)) && t.State != TaskDone {
+	if (ask.Reversible && !wordsAnswer || AskFromPerson(ask)) && t.State != TaskDone && !IsReviewAsk(ask) {
 		// A REVERSIBLE ASK'S ANSWER CAN BE UNDONE FROM ITS TASK: kept here
 		// with the decision it made, so the undo withdraws exactly that one.
 		// So can the answer to a person's question: it lets nothing happen by
@@ -3103,9 +3108,15 @@ func HandOn(t WorkstreamTask, removed map[string]bool, to, name string, by TaskE
 	}
 	changed := false
 	stamp := now.UTC().Format(time.RFC3339Nano)
+	ended := ""
 	if t.Owner.Kind == TaskOwnerPerson && removed[NormalizeHandle(t.Owner.ID)] {
+		left := firstNonEmpty(t.Owner.Name, t.Owner.ID)
+		review := InReview(t)
 		t.Owner, changed = owner, true
 		t.HandedBy, t.HandedAt = handedBy(t.Owner, by), handedAt(t.Owner, by, stamp)
+		if review {
+			t, ended = endLostReview(t, left, to, owner.Name)
+		}
 	}
 	if to != "" && t.DoneBy.Kind == TaskByPerson && removed[NormalizeHandle(t.DoneBy.ID)] {
 		t.DoneBy, changed = TaskDoneBy{Kind: TaskByPerson, ID: to, Name: owner.Name}, true
@@ -3114,7 +3125,49 @@ func HandOn(t WorkstreamTask, removed map[string]bool, to, name string, by TaskE
 		return t, nil, false
 	}
 	t.Rev, t.UpdatedAt = t.Rev+1, stamp
-	return t, []WorkstreamTaskEvent{{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventHanded, Text: "Handed to " + ownerWords(owner)}}, true
+	events := []WorkstreamTaskEvent{{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventHanded, Text: "Handed to " + ownerWords(owner)}}
+	if ended != "" {
+		events = append(events, WorkstreamTaskEvent{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventState, Text: ended})
+	}
+	return t, events, true
+}
+
+// endLostReview ends the review of t, whose owner (left) can no longer edit
+// its project, as Take it over by `to`, who now holds the task (name), and
+// answers the thread's line. A REVIEW IS NOT PASSED ON FOR ACCEPTANCE (review
+// round 5 of PR 3170): whoever looked after the project removed the task's
+// owner, or lowered them to view, was handed the open review with the task and
+// accepted Afi's work. Now the work goes back to not done, in Up next, and
+// whoever takes the task does it themselves. Nobody to take it leaves Afi as
+// its doer, in Up next, for whoever picks it up.
+func endLostReview(t WorkstreamTask, left, to, name string) (WorkstreamTask, string) {
+	if t.Ask != nil && IsReviewAsk(*t.Ask) {
+		t.Ask = nil
+	}
+	t.Asks = slices.DeleteFunc(slices.Clone(t.Asks), IsReviewAsk)
+	if len(t.Asks) == 0 {
+		t.Asks = nil
+	}
+	line := left + " can no longer review Afi's work, so it is back in Up next"
+	if to != "" {
+		t.DoneBy = TaskDoneBy{Kind: TaskByPerson, ID: to, Name: firstNonEmpty(name, to)}
+		line = left + " can no longer review Afi's work, so it is taken over by " + firstNonEmpty(name, to)
+	}
+	if t.Ask == nil && len(t.Asks) == 0 {
+		t.State = TaskUpNext
+		return t, line
+	}
+	// Another question still open keeps the task waiting; its answer leaves
+	// it in Up next, as Take it over does (answerReview).
+	if t.Ask != nil {
+		ask := *t.Ask
+		ask.Then = TaskUpNext
+		t.Ask = &ask
+	}
+	for i := range t.Asks {
+		t.Asks[i].Then = TaskUpNext
+	}
+	return t, line
 }
 
 // TaskRequest is a request into a workstream: what is wanted, and the work

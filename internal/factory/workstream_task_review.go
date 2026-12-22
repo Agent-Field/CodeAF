@@ -112,6 +112,10 @@ func ReviewOwnerChange(t WorkstreamTask, handle string, to TaskOwner) error {
 	return nil
 }
 
+// ErrReviewUndo refuses undoing a review's answer: Accept, Send back and Take
+// it over each stand once given.
+const ErrReviewUndo = "a review's answer stands and is not undone"
+
 // ErrReviewWords refuses an answer in words alone to a review.
 const ErrReviewWords = "a review is answered Accept, Send back with what to change, or Take it over"
 
@@ -282,10 +286,16 @@ func CheckMovedIn(t WorkstreamTask, mover string, r WorkstreamRules, people int)
 	if !ReviewsAgentWork(plain, r, people) || (mover != "" && NormalizeHandle(t.Owner.ID) == NormalizeHandle(mover)) {
 		return nil
 	}
-	if t.State == TaskDone || slices.ContainsFunc(OpenAsks(t), func(a TaskAsk) bool { return a.Then == TaskDone }) {
+	if arrivesDone(t) {
 		return TaskRefused(ErrMovedReviewedDone)
 	}
 	return nil
+}
+
+// arrivesDone is whether t is done, or is done once a question on it is
+// answered.
+func arrivesDone(t WorkstreamTask) bool {
+	return t.State == TaskDone || slices.ContainsFunc(OpenAsks(t), func(a TaskAsk) bool { return a.Then == TaskDone })
 }
 
 // ServerAskOpen is whether one of the server's own questions waits on t
@@ -308,4 +318,101 @@ func StampMovedAsks(t *WorkstreamTask, stamp string) {
 	for i := range t.Asks {
 		t.Asks[i].AskedAt = stamp
 	}
+}
+
+// ErrMovedDoer refuses a moved task whose doer is not the one it left with,
+// by anyone but its owner: Afi's work would arrive as someone else's, whose
+// done needs nobody's Accept.
+const ErrMovedDoer = "only the task's owner changes who does it on the way: move it as it is, then change who does it"
+
+// MovedIn is t, a task moved into a project from another place (a place
+// transfer's payload, whose document the client sends whole), as the project
+// keeps it, moved by mover under the project's rules r and its `people`
+// people. record is this server's own copy of the task as it left one of its
+// projects (still there, or the receipt of its release), nil when it comes
+// from another server.
+//
+// A MOVE IS NOT A REWRITE OF WHY THE TASK IS REVIEWED (review round 5 of PR
+// 3170): whoever looked after a project released the owner's Afi task and
+// accepted it back saying it came from an automation the owner made, so Afi's
+// done stood with no review; or saying they did it themselves, then ticked
+// it; or carrying an answered review as undoable, whose undo opened it for
+// them to decide. From anyone but its owner (record's, when there is one):
+//   - where it came from, who made it and the answers kept on it are the
+//     server's (record's), never the document's; from another server, an
+//     automation's run is not taken from the document, and the mover made it;
+//   - who does it is the one it left with; from another server, a person
+//     other than its owner does not do Afi's work where it would be reviewed;
+//   - Afi's work does not arrive done (CheckMovedIn).
+func MovedIn(t WorkstreamTask, mover PersonRef, record *WorkstreamTask, r WorkstreamRules, people int) (WorkstreamTask, error) {
+	owner := t.Owner
+	if record != nil {
+		owner = record.Owner
+	}
+	if mover.ID != "" && owner.Kind == TaskOwnerPerson && NormalizeHandle(owner.ID) == NormalizeHandle(mover.ID) {
+		return t, nil
+	}
+	if record != nil {
+		t.CameFrom, t.CreatedBy, t.Undoable, t.AnsweredBy = record.CameFrom, record.CreatedBy, record.Undoable, record.AnsweredBy
+		if !sameDoer(t.DoneBy, record.DoneBy) {
+			return t, TaskRefused(ErrMovedDoer)
+		}
+	} else {
+		if t.CameFrom.Kind == TaskByOrder {
+			t.CameFrom = TaskCameFrom{}
+		}
+		t.CreatedBy, t.Undoable, t.AnsweredBy = mover, nil, nil
+		afi := t
+		afi.DoneBy = TaskDoneBy{Kind: TaskByAfi}
+		if t.DoneBy.Kind == TaskByPerson && NormalizeHandle(t.DoneBy.ID) != NormalizeHandle(t.Owner.ID) && ReviewsAgentWork(afi, r, people) {
+			return t, TaskRefused(ErrMovedDoer)
+		}
+	}
+	return t, CheckMovedIn(t, "", r, people)
+}
+
+// sameDoer is whether a and b name the same doer, whatever name each shows.
+func sameDoer(a, b TaskDoneBy) bool {
+	return a.Kind == b.Kind && NormalizeHandle(a.ID) == NormalizeHandle(b.ID) && a.ChatID == b.ChatID && a.Job == b.Job &&
+		a.AgentID == b.AgentID && a.Crew == b.Crew && a.CrewID == b.CrewID
+}
+
+// ErrMovedOutOfReview refuses moving the owner's Afi work, by anyone but its
+// owner, to a project where it would not wait for their review, or where they
+// could not answer one.
+const ErrMovedOutOfReview = "Afi's work on this task goes to its owner for review, so only they move it where they would not review it"
+
+// ReviewPlace is a project as CheckMoveTo reads it, for whether Afi's work
+// waits there for the task's owner: its rules, its number of people, and
+// whether the task's owner may edit it.
+type ReviewPlace struct {
+	Rules      WorkstreamRules
+	People     int
+	OwnerEdits bool
+}
+
+// CheckMoveTo checks t, as a move from one project (from) to another (to)
+// would leave it, moved by the person mover. NOR DOES A MOVE BETWEEN
+// PROJECTS LAUNDER THE REVIEW (review round 5 of PR 3170): whoever looked
+// after the project moved the owner's Afi task into one where nobody reviews
+// (one only they were in), it became done there, and they moved it back done.
+//   - A task in review stays where its owner answers it, whoever moves it.
+//   - Anyone but its owner moves Afi's work only where it is reviewed as it
+//     was, by an owner who may edit there, and never in done where it is
+//     reviewed (as CheckMovedIn; here where it came from is the server's).
+func CheckMoveTo(t WorkstreamTask, mover string, from, to ReviewPlace) error {
+	if InReview(t) {
+		return TaskRefused(ErrInReview)
+	}
+	if mover != "" && t.Owner.Kind == TaskOwnerPerson && NormalizeHandle(t.Owner.ID) == NormalizeHandle(mover) {
+		return nil
+	}
+	reviewed := ReviewsAgentWork(t, to.Rules, to.People)
+	if ReviewsAgentWork(t, from.Rules, from.People) && (!reviewed || !to.OwnerEdits) {
+		return TaskRefused(ErrMovedOutOfReview)
+	}
+	if reviewed && arrivesDone(t) {
+		return TaskRefused(ErrMovedReviewedDone)
+	}
+	return nil
 }

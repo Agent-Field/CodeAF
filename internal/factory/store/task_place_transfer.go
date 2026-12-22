@@ -30,7 +30,11 @@ type TaskPlaceTransfer struct {
 // TransferTask serializes task starts and both ends of a transfer with task writes.
 // A released task has no live row. Its immutable receipt is readable by the same
 // caller on retry. An accepted receipt never creates the task a second time.
-func (st *Store) TransferTask(ws, id, person string, req TaskPlaceTransfer, authorize func(factory.OrgWorkstream, *factory.WorkstreamTask) error) (*TaskTransferPayload, error) {
+//
+// admit is told, in the same write, before a prepare or an accept is kept,
+// this server's own record of the task arriving (movedRecord), nil when it has
+// none; it may change req.Payload's task, which is then what is kept.
+func (st *Store) TransferTask(ws, id, person string, req TaskPlaceTransfer, authorize func(factory.OrgWorkstream, *factory.WorkstreamTask) error, admit func(record *factory.WorkstreamTask) error) (*TaskTransferPayload, error) {
 	var out *TaskTransferPayload
 	err := st.EditWorkstreamTasks(func(tw TaskWrite) error {
 		project, found, err := readWorkstream(tw.tx, ws)
@@ -53,6 +57,15 @@ func (st *Store) TransferTask(ws, id, person string, req TaskPlaceTransfer, auth
 		case "prepare", "accept":
 			if phase == "accepted" || (phase == "prepared" && req.Action == "prepare") {
 				return nil
+			}
+			if admit != nil {
+				record, err := movedRecord(tw.tx, ws, id, req.Rev)
+				if err != nil {
+					return err
+				}
+				if err := admit(record); err != nil {
+					return err
+				}
 			}
 			if (req.Action == "accept" && phase != "prepared") || (req.Action == "prepare" && phase != "") {
 				return ErrTaskStale
@@ -139,4 +152,36 @@ func (st *Store) TransferTask(ws, id, person string, req TaskPlaceTransfer, auth
 		}
 	})
 	return out, err
+}
+
+// movedRecord is this server's own record of task id arriving in ws at rev:
+// the task as another of its projects keeps it now, at that rev (before its
+// release), else as its latest release at that rev left it. nil when there is
+// neither: the task comes from another server.
+func movedRecord(tx *sql.Tx, ws, id string, rev int) (*factory.WorkstreamTask, error) {
+	var kept int
+	var doc string
+	err := tx.QueryRow(`SELECT rev, doc FROM tasks WHERE id=? AND ws<>? AND rev=?
+		AND NOT EXISTS (SELECT 1 FROM task_deletions d WHERE d.ws=tasks.ws AND d.id=tasks.id)
+		ORDER BY rowid DESC LIMIT 1`, id, ws, rev).Scan(&kept, &doc)
+	switch {
+	case err == nil:
+		task, err := decodeWorkstreamTask(kept, doc)
+		return &task, err
+	case !errors.Is(err, sql.ErrNoRows):
+		return nil, err
+	}
+	err = tx.QueryRow(`SELECT payload FROM task_place_transfers WHERE task=? AND rev=? AND phase='released'
+		ORDER BY rowid DESC LIMIT 1`, id, rev).Scan(&doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var released TaskTransferPayload
+	if err := json.Unmarshal([]byte(doc), &released); err != nil {
+		return nil, err
+	}
+	return &released.Task, nil
 }

@@ -258,22 +258,34 @@ func (h *Handler) peopleOf(ws factory.OrgWorkstream) map[string]bool {
 // tasks on; nil hands nothing.
 var WorkstreamPeopleRemoved func(h *Handler, r *http.Request, ws []string, removed []string, to string)
 
-// peopleChanged tells [WorkstreamPeopleRemoved] who left ws.
+// WorkstreamEditLost is told, after a save, who is still among a
+// workstream's people but can no longer edit it (lowered to view), and who
+// takes their open work, as [WorkstreamPeopleRemoved] is. The task list sets
+// it to end the reviews they can no longer answer; nil ends none.
+var WorkstreamEditLost func(h *Handler, r *http.Request, ws []string, lowered []string, to string)
+
+// peopleChanged tells [WorkstreamPeopleRemoved] who left ws, and
+// [WorkstreamEditLost] who stayed and can no longer edit it.
 func (h *Handler) peopleChanged(r *http.Request, before, after factory.OrgWorkstream, all factory.OrgWorkstreams) {
-	if WorkstreamPeopleRemoved == nil {
+	if WorkstreamPeopleRemoved == nil && WorkstreamEditLost == nil {
 		return
 	}
 	had, has := h.peopleOf(before), h.peopleOf(after)
-	var removed []string
+	acc := h.access()
+	var removed, lowered []string
 	for p := range had {
-		if !has[p] {
+		switch {
+		case !has[p]:
 			removed = append(removed, p)
+		case h.viewerWith(p, acc).canWrite(before) && !h.viewerWith(p, acc).canWrite(after):
+			lowered = append(lowered, p)
 		}
 	}
-	if len(removed) == 0 {
+	if len(removed) == 0 && len(lowered) == 0 {
 		return
 	}
 	sort.Strings(removed)
+	sort.Strings(lowered)
 	// REMOVING SOMEONE OFFERS THEIR TASKS TO THE REMOVER (build spec v2,
 	// screen 16): whoever took them out is the one who knows where their work
 	// goes next, and it arrives in their Inbox to hand on. A remover no longer
@@ -284,7 +296,12 @@ func (h *Handler) peopleChanged(r *http.Request, before, after factory.OrgWorkst
 		to = who
 	}
 	ids := append([]string{after.ID}, factory.ChildrenOf(all, after.ID)...)
-	WorkstreamPeopleRemoved(h, r, ids, removed, to)
+	if len(removed) > 0 && WorkstreamPeopleRemoved != nil {
+		WorkstreamPeopleRemoved(h, r, ids, removed, to)
+	}
+	if len(lowered) > 0 && WorkstreamEditLost != nil {
+		WorkstreamEditLost(h, r, ids, lowered, to)
+	}
 }
 
 // ── create and patch ──
