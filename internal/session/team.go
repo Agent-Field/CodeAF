@@ -998,7 +998,7 @@ func teamLine(role teamRole, entry teams.Entry) string {
 	if entry.From == role.handle && role.handle != "" {
 		return ""
 	}
-	if entry.To != teams.ToRoom && !entry.Addressed(role.handle) {
+	if entry.To != teams.ToRoom && !teamAddressedTo(role, entry) {
 		return ""
 	}
 	// A MEMBER IS TOLD EACH LINE'S NUMBER, "#42", so a reply can name the
@@ -1024,6 +1024,28 @@ func teamLine(role teamRole, entry teams.Entry) string {
 		return word + teamAimed(entry.To, false) + number + ": " + text
 	}
 	return teamSpeaker(entry.From) + teamAimed(entry.To, false) + number + ": " + text
+}
+
+// teamAddressedTo reports whether entry is addressed to this conversation in
+// role's team.
+//
+// A LINE TO ONE MEMBER IS ITS OWN BY KEY, NOT BY HANDLE (review round 5): the
+// log stamps the addressee's conversation key on it when it is written
+// ([teams.Entry.ToKey]), and a person can give that handle to another member
+// before the addressee reads it, so a line a manager kept off this computer
+// sent to its kept member would reach a member that can use this computer
+// with no card. A line with no key (one written before keys, or to a handle
+// nobody held) is matched by handle as before; everyone and several are
+// matched by handle.
+func teamAddressedTo(role teamRole, entry teams.Entry) bool {
+	switch entry.To {
+	case teams.ToEveryone, teams.ToSeveral, teams.ToRoom, teams.ToManager:
+		return entry.Addressed(role.handle)
+	}
+	if entry.ToKey != "" && role.key != "" {
+		return entry.ToKey == role.key
+	}
+	return entry.Addressed(role.handle)
 }
 
 // teamNumber is a delivered line's number with the space before it, " #42",

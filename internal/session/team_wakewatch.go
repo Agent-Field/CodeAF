@@ -633,7 +633,7 @@ func teamWakes(role teamRole, entry teams.Entry) bool {
 	if entry.Kind != teams.KindDirective || entry.From != teams.FromManager || strings.TrimSpace(entry.Text) == "" || role.shared {
 		return false
 	}
-	return entry.Addressed(role.handle)
+	return teamAddressedTo(role, entry)
 }
 
 // ── the two wakes ───────────────────────────────────────────────────────────

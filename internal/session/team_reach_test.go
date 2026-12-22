@@ -777,3 +777,40 @@ func teamNamed(file *teams.File, name string) bool {
 	}
 	return false
 }
+
+// A LINE TO ONE MEMBER FOLLOWS ITS KEY, NOT ITS HANDLE (review round 5): a
+// kept manager's line to its kept member @bot is not read by a member that can
+// use this computer the person renamed @bot before the line was read, and the
+// member it was sent to still reads it under its new handle.
+func TestALineToOneMemberFollowsItsKeyThroughAHandleSwap(t *testing.T) {
+	words := "RENAMED MEMBER SHOULD NOT SEE THIS"
+	n := newTeamTree(t, "boss", "bot", "shell")
+	harbor := n.team(t, "harbor", "", "boss", n.member(t, "boss", "boss"), n.member(t, "bot", "bot"), n.member(t, "shell", "shell"))
+	shell, bot := n.agent(t, "shell"), n.agent(t, "bot")
+	shell.teamBoundary()
+	bot.teamBoundary()
+	shellKey, botKey := n.key(t, "shell"), n.key(t, "bot")
+	boss := teamAgent(t, n.fixture, n.paths["boss"], nil, func(c *Config) {
+		c.OffComputer = true
+		c.AskConsent = true
+		c.ReachesComputer = func(m teams.Member) (bool, error) { return m.Key == shellKey, nil }
+	})
+	boss.teamBoundary()
+	if said, failed, err := boss.teamSendTool(context.Background(), json.RawMessage(`{"to":"bot","text":"`+words+`"}`)); failed || err != nil {
+		t.Fatalf("the send to the kept member answered %q (%v)", said, err)
+	}
+	if err := teams.Update(n.fixture.profile, func(f *teams.File) error {
+		if err := f.SetHandle(harbor, botKey, "old"); err != nil {
+			return err
+		}
+		return f.SetHandle(harbor, shellKey, "bot")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if news := shell.teamBoundary(); strings.Contains(news, "RENAMED MEMBER") {
+		t.Fatalf("a member that can use this computer read a line to the handle it took:\n%s", news)
+	}
+	if news := bot.teamBoundary(); !strings.Contains(news, "RENAMED MEMBER") {
+		t.Fatalf("the member the line was sent to lost it with its handle:\n%s", news)
+	}
+}
