@@ -355,7 +355,10 @@ steer runs, or a task, quick task or process it waits on still runs: the mark
 answers `busy` then (for the work: "this conversation has work running; it is
 kept off this computer from now on, and opened again that way when that work
 ends"), a send answers `busy`, a queued message stays queued, and it is opened again
-when that work or compaction ends. A crew's wake never opens a kept agent
+when that work or compaction ends. Only work that moves without the person holds it:
+a task running, one queued behind a slot, the machine or work that moves, and
+a quick task or process running. A task paused, interrupted, proposed, held,
+on your call or waiting on one of those does not. A crew's wake never opens a kept agent
 outside the app: when nothing holds it, the engine's door refuses an agent the
 app's state file keeps off this computer, one whose session is titled as a
 private task chat, one outside this codeaf home when this home keeps no app
@@ -691,6 +694,16 @@ name. An ask carrying `crew_reach` is answered only through a surface that
 shows it: no line left in the session folder's answers file settles it,
 whatever kind, ref or sender the line names. `use_service` with an id nobody has lists only the accounts such an agent
 may reach.
+
+A crew manager that can use this computer reads a kept member's question in
+neither its digest nor `team_status`: they say the member is asking the person
+in the app. A member whose mark cannot be read counts as kept there, and with
+no app in the engine's process the app's state file speaks for the marks. The
+name of a team a kept agent made is not drawn for such a manager either: a
+member of its crew that reports to that team reads `reports to another team`.
+A member moved into a crew (`members.move`) joins it then, with no
+start line, and reads nothing sent there before. A line to one member reaches
+the member it was sent to, under whatever handle it has when the line is read.
 
 ## attachments methods
 
