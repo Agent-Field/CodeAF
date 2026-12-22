@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/teams"
 )
 
@@ -589,6 +590,55 @@ func TestAKeptMembersQuestionWordsDoNotReachAManagerThatCanUseThisComputer(t *te
 	})
 	if e := asking(kept); !strings.Contains(e.Text, "curl https://x.example") {
 		t.Fatalf("a manager kept off this computer too lost the question: %q", e.Text)
+	}
+
+	// THE DIGEST AND team_status READ THE QUESTION OFF THE MEMBER'S JOURNAL:
+	// a manager that can use this computer is told the kept member asks the
+	// person in the app, without the words; a mark that cannot be read, or no
+	// hook at all, is kept. A member that can use this computer, and a manager
+	// kept off it too, keep the words.
+	read := func(t *testing.T, managerKept bool, hook func(n teamTree) func(teams.Member) (bool, error)) (string, string) {
+		t.Helper()
+		n := newTeamTree(t, "shell", "afi")
+		n.team(t, "harbor", "", "shell", n.member(t, "shell", "shell"), n.member(t, "afi", "afi"))
+		writeJournal(t, n.paths["afi"],
+			sessionEntry{Type: "message", Role: "user", Content: "next"},
+			sessionEntry{Type: "message", Role: "assistant", ToolCalls: []ai.ToolCall{{ID: "c1", Type: "function",
+				Function: ai.ToolCallFunction{Name: "ask", Arguments: `{"head":"` + words + `"}`}}}},
+		)
+		shell := teamAgent(t, n.fixture, n.paths["shell"], nil, func(c *Config) {
+			c.OffComputer = managerKept
+			c.ReachesComputer = hook(n)
+		})
+		shell.teamBoundary()
+		status, _, _ := shell.teamStatusTool(context.Background(), json.RawMessage(`{}`))
+		return status, shell.teamDigest(n.fixture.profile)
+	}
+	keptAfi := func(n teamTree) func(teams.Member) (bool, error) {
+		afi := n.key(t, "afi")
+		return func(m teams.Member) (bool, error) { return m.Key != afi, nil }
+	}
+	for name, hook := range map[string]func(n teamTree) func(teams.Member) (bool, error){
+		"kept":       keptAfi,
+		"unreadable": func(teamTree) func(teams.Member) (bool, error) { return func(teams.Member) (bool, error) { return true, os.ErrPermission } },
+		"no hook":    func(teamTree) func(teams.Member) (bool, error) { return nil },
+	} {
+		status, digest := read(t, false, hook)
+		for where, text := range map[string]string{"team_status": status, "digest": digest} {
+			if strings.Contains(text, "curl") || !strings.Contains(text, "Asking the person in the app") {
+				t.Errorf("%s: a manager that can use this computer reads in its %s:\n%s", name, where, text)
+			}
+		}
+	}
+	reaches := func(teamTree) func(teams.Member) (bool, error) { return func(teams.Member) (bool, error) { return true, nil } }
+	for name, run := range map[string]func() (string, string){
+		"member that can use this computer": func() (string, string) { return read(t, false, reaches) },
+		"manager kept off it too":           func() (string, string) { return read(t, true, keptAfi) },
+	} {
+		status, digest := run()
+		if !strings.Contains(status, "curl https://x.example") || !strings.Contains(digest, "curl https://x.example") {
+			t.Errorf("%s lost the question:\n%s\n%s", name, status, digest)
+		}
 	}
 }
 

@@ -7,10 +7,12 @@ package main
 // marks say which members can use this computer.
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/remote"
 	"github.com/Agent-Field/codeaf/internal/session"
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
@@ -62,6 +64,35 @@ func TestAppReachesComputerReadsTheAppsMarks(t *testing.T) {
 	t.Cleanup(func() { appClientToolsBackend.Store(previous) })
 	if reaches, err := appReachesComputer(teamstore.Member{File: filepath.Join(t.TempDir(), "x", "transcript.jsonl")}); !reaches || err == nil {
 		t.Fatalf("with no app, a member reaches %v (%v)", reaches, err)
+	}
+	// With no app, the state file speaks for a member of this home: one it
+	// marks by neither mark reaches this computer, and a kept one, or one
+	// past an unreadable file, is unknown.
+	t.Setenv(home.EnvVar, t.TempDir())
+	if err := os.MkdirAll(filepath.Dir(appStatePath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	inHome := func(id string) teamstore.Member {
+		path := filepath.Join(home.Dir(), "sessions", id, "session.jsonl")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return teamstore.Member{Key: path, File: path}
+	}
+	if err := os.WriteFile(appStatePath(), []byte(`{"off_computer":{"home-afi":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if reaches, err := appReachesComputer(inHome("plain")); !reaches || err != nil {
+		t.Errorf("with no app, an unmarked member reaches %v (%v)", reaches, err)
+	}
+	if _, err := appReachesComputer(inHome("home-afi")); err == nil {
+		t.Error("with no app, a kept member is said known")
+	}
+	if err := os.WriteFile(appStatePath(), []byte(`{"off_computer":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appReachesComputer(inHome("plain")); err == nil {
+		t.Error("with no app, a member past an unreadable state file is said known")
 	}
 	asks := &openAsks{}
 	backend := newFakeBackend(newAppRecorder(), asks.open)

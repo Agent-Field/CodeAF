@@ -278,6 +278,7 @@ func (a *Agent) teamStatusTool(ctx context.Context, args json.RawMessage) (strin
 	log, _ := teams.ReadHistory(profile, team.ID, teamStateLook, a.teamsSharing())
 	file, _, _, _ := a.teamSnapshot(profile)
 	states := memberStates(team, keys, time.Now(), log, &a.team.journals)
+	a.withholdKeptQuestions(team, states)
 	markShared(file, team, states)
 	markPaused(file, team, states)
 	return teams.Digest(team, states, recentOf(log), teamStatusBudget) + waitingOn(profile, team), false, nil
