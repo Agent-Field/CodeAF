@@ -140,8 +140,10 @@ func TestAMovedMemberJoinsItsNewCrewWhenItMoves(t *testing.T) {
 	backend, _, _, harbor := crewBackend(t)
 	shell := teamstore.Member{Key: "/state/v3/places/proj/d0d0d0d0/transcript.jsonl", File: "/state/v3/places/proj/d0d0d0d0/transcript.jsonl", Where: "/w", Word: "shell", Handle: "shell"}
 	for name, seat := range map[string]func(*teamstore.Member){
-		"started": func(m *teamstore.Member) { m.Started, m.StartID, m.StartEntry, m.JoinedAt = true, "s1", "s1", time.Time{} },
-		"added":   func(m *teamstore.Member) { m.JoinedAt = time.Now().Add(-time.Hour) },
+		"started": func(m *teamstore.Member) {
+			m.Started, m.StartID, m.StartEntry, m.JoinedAt = true, "s1", "s1", time.Time{}
+		},
+		"added": func(m *teamstore.Member) { m.JoinedAt = time.Now().Add(-time.Hour) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			dock := teamstore.NewID()

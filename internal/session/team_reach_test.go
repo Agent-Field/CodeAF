@@ -619,9 +619,11 @@ func TestAKeptMembersQuestionWordsDoNotReachAManagerThatCanUseThisComputer(t *te
 		return func(m teams.Member) (bool, error) { return m.Key != afi, nil }
 	}
 	for name, hook := range map[string]func(n teamTree) func(teams.Member) (bool, error){
-		"kept":       keptAfi,
-		"unreadable": func(teamTree) func(teams.Member) (bool, error) { return func(teams.Member) (bool, error) { return true, os.ErrPermission } },
-		"no hook":    func(teamTree) func(teams.Member) (bool, error) { return nil },
+		"kept": keptAfi,
+		"unreadable": func(teamTree) func(teams.Member) (bool, error) {
+			return func(teams.Member) (bool, error) { return true, os.ErrPermission }
+		},
+		"no hook": func(teamTree) func(teams.Member) (bool, error) { return nil },
 	} {
 		status, digest := read(t, false, hook)
 		for where, text := range map[string]string{"team_status": status, "digest": digest} {
@@ -630,7 +632,9 @@ func TestAKeptMembersQuestionWordsDoNotReachAManagerThatCanUseThisComputer(t *te
 			}
 		}
 	}
-	reaches := func(teamTree) func(teams.Member) (bool, error) { return func(teams.Member) (bool, error) { return true, nil } }
+	reaches := func(teamTree) func(teams.Member) (bool, error) {
+		return func(teams.Member) (bool, error) { return true, nil }
+	}
 	for name, run := range map[string]func() (string, string){
 		"member that can use this computer": func() (string, string) { return read(t, false, reaches) },
 		"manager kept off it too":           func() (string, string) { return read(t, true, keptAfi) },
