@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/home"
@@ -128,5 +129,49 @@ func TestEveryConversationTheAppOpensReadsTheAppsMarksForItsCrew(t *testing.T) {
 		if launch != nil && (cfg.OffComputer != launch.OffComputer || cfg.AppToolsOnly != launch.AppToolsOnly) {
 			t.Errorf("a conversation opened with %+v is kept %v/%v", launch, cfg.OffComputer, cfg.AppToolsOnly)
 		}
+	}
+}
+
+// A MEMBER THE PERSON MOVES JOINS ITS NEW CREW WHEN IT MOVES (review round 5):
+// it carries no joining moment or start line of the crew it left, so it reads
+// none of the new crew's earlier traffic, which a manager kept off this
+// computer may have written with no card while nobody there could use it.
+func TestAMovedMemberJoinsItsNewCrewWhenItMoves(t *testing.T) {
+	backend, _, _, harbor := crewBackend(t)
+	shell := teamstore.Member{Key: "/state/v3/places/proj/d0d0d0d0/transcript.jsonl", File: "/state/v3/places/proj/d0d0d0d0/transcript.jsonl", Where: "/w", Word: "shell", Handle: "shell"}
+	for name, seat := range map[string]func(*teamstore.Member){
+		"started": func(m *teamstore.Member) { m.Started, m.StartID, m.StartEntry, m.JoinedAt = true, "s1", "s1", time.Time{} },
+		"added":   func(m *teamstore.Member) { m.JoinedAt = time.Now().Add(-time.Hour) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dock := teamstore.NewID()
+			m := shell
+			seat(&m)
+			if err := teamstore.Update(backend.profileDir, func(f *teamstore.File) error {
+				f.Teams = append(f.Teams, teamstore.Team{ID: dock, Name: "dock-" + name, Made: time.Now()})
+				return f.AddMember(dock, m)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			before := time.Now().Add(-time.Second)
+			if _, err := backend.Member("move", appwire.MemberAsk{Crew: dock, Agent: appMemberAgent(m), To: harbor}); err != nil {
+				t.Fatal(err)
+			}
+			f, err := teamstore.Load(backend.profileDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			team, _ := f.Team(harbor)
+			got, ok := team.Member(m.Key)
+			if !ok {
+				t.Fatal("the member did not move")
+			}
+			if got.JoinedAt.Before(before) || got.StartID != "" || got.StartEntry != "" || got.Started {
+				t.Fatalf("the moved member joined at %v with start %q/%q (started %v)", got.JoinedAt, got.StartID, got.StartEntry, got.Started)
+			}
+			if err := teamstore.Update(backend.profileDir, func(f *teamstore.File) error { return f.RemoveMember(harbor, m.Key) }); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

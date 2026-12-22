@@ -323,6 +323,11 @@ func TestDraggingAMemberRowOntoATeamAddsIt(t *testing.T) {
 	if !h.Holds(key) || !d.Holds(key) {
 		t.Fatalf("the drop moved rather than added: harbor %v dock %v", h.Holds(key), d.Holds(key))
 	}
+	// It joins harbor when it is dropped: harbor's earlier traffic is not
+	// handed to it (review round 5).
+	if m, _ := h.Member(key); m.JoinedAt.IsZero() {
+		t.Fatal("the dropped member carries no joining moment")
+	}
 }
 
 // SPACE PICKS TEAMS ON THE RAIL, AND ONE MOVE INTO… MOVES THEM ALL.
