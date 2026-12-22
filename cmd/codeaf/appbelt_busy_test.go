@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Agent-Field/codeaf/internal/appwire"
+	"github.com/Agent-Field/codeaf/internal/session"
 	teamstore "github.com/Agent-Field/codeaf/internal/teams"
 )
 
@@ -114,5 +115,61 @@ func TestASendOnAHeldConversationWiderThanItsMarkOpensItAgainFirst(t *testing.T)
 	wide.mu.Unlock()
 	if leaked != 0 {
 		t.Fatal("the send reached the conversation opened with the whole belt")
+	}
+}
+
+// ONLY WORK THAT MOVES WITHOUT THE PERSON KEEPS A MARKED CONVERSATION HELD
+// (review round 5): a task paused, interrupted, proposed, held, on your call,
+// or waiting on one of those, waits for the person, so a send opens the
+// conversation again with its mark. A task running, one queued behind the
+// machine, and one waiting on a running task keep it held, and the send is
+// refused busy.
+func TestOnlyWorkThatMovesWithoutThePersonKeepsAMarkedConversationHeld(t *testing.T) {
+	cases := map[string]struct {
+		tasks []session.AppTaskView
+		busy  bool
+	}{
+		"paused":         {tasks: []session.AppTaskView{{ID: "1", State: "paused"}}},
+		"interrupted":    {tasks: []session.AppTaskView{{ID: "1", State: "interrupted"}}},
+		"proposed":       {tasks: []session.AppTaskView{{ID: "1", State: "proposed"}}},
+		"held":           {tasks: []session.AppTaskView{{ID: "1", State: "held"}}},
+		"your call":      {tasks: []session.AppTaskView{{ID: "1", State: "your_call"}}},
+		"unknown word":   {tasks: []session.AppTaskView{{ID: "1", State: "incomplete"}}},
+		"on your call":   {tasks: []session.AppTaskView{{ID: "1", State: "your_call"}, {ID: "2", State: "waiting", Waits: []string{"1"}}}},
+		"undriven":       {tasks: []session.AppTaskView{{ID: "1", State: "waiting"}}},
+		"running":        {tasks: []session.AppTaskView{{ID: "1", State: "running"}}, busy: true},
+		"on the machine": {tasks: []session.AppTaskView{{ID: "1", State: "waiting", Waiting: "Waiting for this computer"}}, busy: true},
+		"on a running":   {tasks: []session.AppTaskView{{ID: "1", State: "running"}, {ID: "2", State: "waiting", Waits: []string{"1"}}}, busy: true},
+		"on done work":   {tasks: []session.AppTaskView{{ID: "1", State: "done"}, {ID: "2", State: "waiting", Waits: []string{"1"}}}, busy: true},
+		"on an unknown":  {tasks: []session.AppTaskView{{ID: "2", State: "waiting", Waits: []string{"9"}}}, busy: true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			asks := &openAsks{}
+			backend := newFakeBackend(newAppRecorder(), asks.open)
+			defer backend.Close()
+			agent, err := mustCreate(t, backend, appwire.CreateAsk{Workspace: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, _ := backend.find(agent.ID)
+			var conv *fakeConversation
+			backend.locked(func() { conv = a.live.conn.Conv.(*fakeConversation) })
+			conv.mu.Lock()
+			conv.appTasks = c.tasks
+			conv.mu.Unlock()
+			opened := len(asks.asks)
+			_, setErr := backend.SetOffComputer(agent.ID)
+			if c.busy != (wireCode(setErr) == appwire.CodeBusy) {
+				t.Fatalf("the mark answered %v", setErr)
+			}
+			_, sendErr := backend.Send(agent.ID, "hello", "")
+			if busy := wireCode(sendErr) == appwire.CodeBusy; busy != c.busy {
+				t.Fatalf("a send answered %v, want busy %v", sendErr, c.busy)
+			}
+			if !c.busy && (len(asks.asks) == opened || !asks.last(t).OffComputer) {
+				t.Fatalf("the send did not open the conversation again off this computer (%d opens)", len(asks.asks)-opened)
+			}
+		})
 	}
 }
