@@ -904,7 +904,23 @@ func (b *appBackend) crewAct(run *appCrewRun, read appCrewRead, t teamstore.Team
 		}
 		_ = b.Stop(agent)
 	case teamstore.KindStart:
-		manager, ok := t.Member(t.Manager)
+		// THE START IS ITS WRITER'S, and so are the marks it starts with
+		// (review round 6): the log stamped the manager that wrote the line
+		// ([teamstore.Entry.FromKey]), and a start the person's change of
+		// manager overtook is not carried out, since the new member would take
+		// the new manager's marks with the old one's brief. A line written
+		// before writers were stamped is the manager's.
+		writer := strings.TrimSpace(e.FromKey)
+		if writer == "" {
+			writer = t.Manager
+		}
+		if writer != t.Manager {
+			if was, ok := t.Member(writer); ok && b.isHeld(appMemberAgent(was)) {
+				b.crewNote(was, "did not start @"+strings.TrimSpace(e.To)+": you are no longer this crew's manager")
+			}
+			return
+		}
+		manager, ok := t.Member(writer)
 		if !ok || !b.isHeld(appMemberAgent(manager)) {
 			return
 		}
