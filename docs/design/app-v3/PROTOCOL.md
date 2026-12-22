@@ -705,6 +705,28 @@ A member moved into a crew (`members.move`) joins it then, with no
 start line, and reads nothing sent there before. A line to one member reaches
 the member it was sent to, under whatever handle it has when the line is read.
 
+Review round 6 put every word of team text that reaches a conversation that
+can use this computer through one door, whoever manages the crew: delivered
+lines, the digest and `team_status` (members, traffic, what waits on it, a
+packet's question, options, context, recommendation and trail), the role
+note's roster, refusals that name where a member reports, team names, start
+briefs, escalations and wake text. Words a conversation kept off this computer
+wrote, or one whose mark cannot be read, read as not shown unless the person
+approved those exact words on a `crew_reach` card, and nothing sent before the
+reader joined is shown; a conversation the person makes manager of a kept crew
+reads its traffic and open questions only so. The engine keeps a digest of
+each approved text in the profile's `teams/carded.txt`. A `team_escalate`
+card's `text` is the packet's whole words (its question, each party's context,
+its options, its recommendation and earlier hops) with the reason, and a packet
+changed while the person decided is not sent. A traffic line to several
+members carries `to_keys`, one conversation key per handle, and reaches each
+member it was written to by key; a codeaf line quoting a member's words
+carries `words_by`, that member's key. A start reaches only the member started
+for it. A start line its writer no longer manages when the app reads it is not
+carried out, and the writer is told. The maker of a team that is in no team now
+is read by its own marks. `team_read` of a kept member's conversation by a
+manager that can use this computer is an open owner decision and unchanged.
+
 ## attachments methods
 
 | method | params | result |
