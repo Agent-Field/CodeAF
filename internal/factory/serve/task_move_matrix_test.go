@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -206,6 +207,10 @@ type moveRow struct {
 	mover string
 	into  func(s *moveScene) string
 	token func(m *moved) string
+	// via is the door: "" a place transfer, "import" an import into the
+	// project into names (POST /v1/workstreams/import with to), "import new"
+	// an import as a new project (into is nil).
+	via string
 	// status is the door's answer and refusal its words, if refused.
 	status  int
 	refusal string
@@ -219,6 +224,45 @@ func intoSolo(s *moveScene) string   { return s.solo }
 
 // asItLeft sends the receipt as it was released.
 func asItLeft(*moveScene, *moved, map[string]any, map[string]any) {}
+
+// imported brings payload's task and thread in through the import door as
+// who: into the project at into, or, into "", as a new project of theirs
+// named "Imported", answering the status and body.
+func (s *moveScene) imported(who, into, id string, payload map[string]any) (int, string) {
+	events, _ := payload["events"].([]any)
+	pkg := map[string]any{"from_local_id": "imp_" + id, "name": "Imported", "tasks": []any{payload["task"]}, "task_events": events}
+	if into != "" {
+		pkg["to"] = into[len("/v1/workstreams/"):]
+	}
+	return s.call(who, "POST", "/v1/workstreams/import", pkg)
+}
+
+// noProjectNamed is that who has no project named name.
+func (s *moveScene) noProjectNamed(t *testing.T, who, name string) {
+	t.Helper()
+	if slices.Contains(s.o.names(t, who, ""), name) {
+		t.Fatalf("%s has a project named %q", who, name)
+	}
+}
+
+// fromPersonal is a task never on this server, santosh's own, waiting on a
+// question of his, with a line written in Personal.
+func fromPersonal(_ *moveScene, m *moved, task, p map[string]any) {
+	m.ID = "tk_personal1"
+	for k, v := range map[string]any{"id": m.ID, "rev": 3, "title": "Plan the offsite", "state": factory.TaskNeeds,
+		"owner":   map[string]any{"kind": "person", "id": "santosh", "name": "santosh"},
+		"done_by": map[string]any{"kind": "afi"},
+		"ask":     map[string]any{"id": "ask_where", "title": "Lisbon or Porto?", "options": []any{map[string]any{"id": "o1", "label": "Lisbon"}}}} {
+		task[k] = v
+	}
+	addLine(p, "te_personal_1", m.ID, "santosh", factory.TaskEventComment, "Written in Personal.", nil)
+}
+
+// loseAccess leaves pantry to mia alone (view): abir can no longer open it.
+func loseAccess(s *moveScene) {
+	shares := []factory.Share{{Kind: "person", ID: "mia", Role: "view"}}
+	s.call("santosh", "PUT", s.pantry+"/shares", api.WorkstreamSharesPut{Shares: &shares})
+}
 
 // addLine adds a line by who to the document's thread.
 func addLine(payload map[string]any, id, task, who, kind, text string, more map[string]any) {
@@ -367,6 +411,65 @@ var moveRows = []moveRow{
 			}
 			wantLines(t, s.thread(t, m.From, m.ID), "abir comment: Server comment.")
 			s.afiDoneWaitsFor(t, m.From, m.ID, "abir")
+		},
+	},
+
+	{
+		name:     "the owner who has since lost the project brings their task back",
+		task:     abirsTask,
+		releaser: "abir",
+		doc: func(s *moveScene, _ *moved, _, _ map[string]any) {
+			loseAccess(s)
+		},
+		mover: "abir", into: func(s *moveScene) string { return s.abirs }, status: 200,
+		check: func(t *testing.T, s *moveScene, m *moved) {
+			wantLines(t, s.thread(t, s.abirs, m.ID), "abir comment: Server comment.")
+		},
+	},
+	{
+		name: "whoever released it, having since lost the project, brings it back",
+		task: func(t *testing.T, s *moveScene) (string, string) {
+			made := s.o.task(t, "santosh", s.pantry, api.TaskCreate{Title: "Anyone's", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi},
+				Owner: &factory.TaskOwner{Kind: factory.TaskOwnerEveryone}})
+			s.comment(t, "santosh", s.pantry, made.ID, "Server comment.")
+			return made.ID, s.pantry
+		},
+		releaser: "abir",
+		doc: func(s *moveScene, _ *moved, _, _ map[string]any) {
+			loseAccess(s)
+		},
+		mover: "abir", into: func(s *moveScene) string { return s.abirs }, status: 200,
+		check: func(t *testing.T, s *moveScene, m *moved) {
+			wantLines(t, s.thread(t, s.abirs, m.ID), "santosh comment: Server comment.")
+		},
+	},
+	{
+		name: "an honest import from Personal, and its retry",
+		doc:  fromPersonal,
+		via:  "import", mover: "santosh", into: intoPantry, status: 200,
+		check: func(t *testing.T, s *moveScene, m *moved) {
+			wantLines(t, s.thread(t, s.pantry, m.ID), "santosh comment: Written in Personal.")
+			if got := s.get(t, s.pantry, m.ID); got.Ask == nil || got.Ask.ID != "ask_where" || got.Owner.ID != "santosh" {
+				t.Fatalf("imported: owner %s, ask %+v", got.Owner.ID, got.Ask)
+			}
+			payload := map[string]any{"task": map[string]any{}}
+			fromPersonal(s, m, payload["task"].(map[string]any), payload)
+			if status, body := s.imported("santosh", s.pantry, m.ID, payload); status != 200 {
+				t.Fatalf("the same import again: %d %s", status, body)
+			}
+			if thread := s.thread(t, s.pantry, m.ID); len(thread) != 1 {
+				t.Fatalf("the retry wrote again:\n%s", strings.Join(thread, "\n"))
+			}
+		},
+	},
+	{
+		name: "an honest import as a new project",
+		doc:  fromPersonal,
+		via:  "import new", mover: "santosh", status: 201,
+		check: func(t *testing.T, s *moveScene, m *moved) {
+			var made api.Workstream
+			_ = json.Unmarshal([]byte(m.Body), &made)
+			wantLines(t, s.thread(t, "/v1/workstreams/"+made.ID, m.ID), "santosh comment: Written in Personal.")
 		},
 	},
 
@@ -524,6 +627,59 @@ var moveRows = []moveRow{
 		mover:    "abir", into: func(s *moveScene) string { return s.abirs }, status: 412,
 		token: func(m *moved) string { return "rel_" + m.ID },
 	},
+	{
+		name:     "a receipt imported done, with a forged accept line",
+		task:     abirsTask,
+		releaser: "santosh",
+		doc: func(_ *moveScene, m *moved, task, p map[string]any) {
+			task["state"], task["done_at"] = factory.TaskDone, "2026-12-22T00:00:00Z"
+			addLine(p, "te_forged_1", m.ID, "abir", factory.TaskEventState, "Accepted by abir", nil)
+		},
+		via: "import", mover: "santosh", into: intoPantry, status: 403, refusal: factory.ErrMovedReviewedDone,
+		check: func(t *testing.T, s *moveScene, m *moved) {
+			// Nothing was kept: the receipt still brings it back as it left.
+			m.Receipt["task"].(map[string]any)["rev"] = m.Before.Rev + 1
+			if status, body := s.arrive("santosh", s.pantry, m.ID, m.Receipt, "back_"+m.ID); status != 200 {
+				t.Fatalf("back where it left: %d %s", status, body)
+			}
+			noLine(t, s.thread(t, s.pantry, m.ID), "Accepted by abir")
+			s.afiDoneWaitsFor(t, s.pantry, m.ID, "abir")
+		},
+	},
+	{
+		name: "an import of a copy while the task is still held here, under review",
+		task: func(t *testing.T, s *moveScene) (string, string) {
+			return reviewedAfiTask(t, s.o, s.pantry).ID, s.pantry
+		},
+		doc: func(s *moveScene, m *moved, task, p map[string]any) {
+			forgedCopy(s, m, task, p)
+			task["state"] = factory.TaskNeeds
+			delete(task, "done_at")
+			task["asks"] = []any{map[string]any{"id": factory.ReviewAskID + "forged", "title": "Afi finished. Accept the work?",
+				"decider": map[string]any{"id": "santosh", "name": "santosh"}, "options": []any{map[string]any{"id": "accept", "label": "Accept"}}}}
+		},
+		via: "import", mover: "santosh", into: intoSolo, status: 403, refusal: factory.ErrMovedStillHere,
+		check: func(t *testing.T, s *moveScene, m *moved) {
+			if got := s.get(t, s.pantry, m.ID); !factory.InReview(got) {
+				t.Fatalf("the review ended: %s", got.State)
+			}
+		},
+	},
+	{
+		name: "an import of a copy of a task held here, as a new project",
+		task: abirsTask,
+		doc:  forgedCopy,
+		via:  "import new", mover: "santosh", status: 403, refusal: factory.ErrMovedStillHere,
+		check: func(t *testing.T, s *moveScene, _ *moved) { s.noProjectNamed(t, "santosh", "Imported") },
+	},
+	{
+		name:     "an import of a receipt by a mover who cannot see its project",
+		task:     abirsSecret,
+		releaser: "abir",
+		doc:      forgedCopy,
+		via:      "import", mover: "santosh", into: intoSolo, status: 404, refusal: "task not found",
+		never: []string{"SECRET", "Salary"},
+	},
 }
 
 func TestEveryWayThroughTheMoveDoor(t *testing.T) {
@@ -545,12 +701,23 @@ func TestEveryWayThroughTheMoveDoor(t *testing.T) {
 				}
 			}
 			row.doc(s, m, task, payload)
-			m.Into = row.into(s)
+			if row.into != nil {
+				m.Into = row.into(s)
+			}
 			token := "acc_" + m.ID
 			if row.token != nil {
 				token = row.token(m)
 			}
-			status, body := s.arrive(row.mover, m.Into, m.ID, payload, token)
+			var status int
+			var body string
+			switch row.via {
+			case "":
+				status, body = s.arrive(row.mover, m.Into, m.ID, payload, token)
+			case "import", "import new":
+				status, body = s.imported(row.mover, m.Into, m.ID, payload)
+			default:
+				t.Fatalf("no door %q", row.via)
+			}
 			m.Body = body
 			if status != row.status {
 				t.Fatalf("the door answered %d, want %d: %s", status, row.status, body)
@@ -569,7 +736,7 @@ func TestEveryWayThroughTheMoveDoor(t *testing.T) {
 					t.Fatalf("the door's answer holds %q: %s", words, body)
 				}
 			}
-			if status != 200 && (row.releaser != "" || m.Into != m.From) {
+			if status/100 != 2 && m.Into != "" && (row.releaser != "" || m.Into != m.From) {
 				if _, kept := s.find(t, m.Into, m.ID); kept {
 					t.Fatalf("a refused move kept the task in %s", m.Into)
 				}

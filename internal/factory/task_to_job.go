@@ -14,7 +14,16 @@ var ErrTaskBusyForJob = errors.New("this task is running or done: stop it or sen
 // CheckHandToJob says whether a may hand task t to a new Factory job: only
 // someone who may change who does it ([MayChangeDoer]), never a task that is
 // already a Factory job, and never while it runs or once it is done.
-func CheckHandToJob(t WorkstreamTask, a TaskActor) error {
+// reviewed is whether Afi's work on t waits for the task owner to accept it where it
+// is ([ReviewsAgentWork]).
+//
+// A JOB IS A NEW DOER (review round 8 of PR 3170): whoever looked after the
+// project handed the owner's Afi task, its review open, to a Factory job; the
+// review was gone, and the task was done when the job ended. Now a hand-over
+// is a change of who does it: refused while the review waits, from anyone
+// (ErrInReviewDoer), and refused to anyone but the owner on Afi's work that
+// would be reviewed (ErrReviewedDoer).
+func CheckHandToJob(t WorkstreamTask, a TaskActor, reviewed bool) error {
 	if _, job := IsJobTask(t.ID); job || t.DoneBy.Kind == TaskByFactory {
 		return TaskInvalid("this task is already a Factory job")
 	}
@@ -23,6 +32,12 @@ func CheckHandToJob(t WorkstreamTask, a TaskActor) error {
 	}
 	if t.State == TaskRunning || t.State == TaskDone {
 		return ErrTaskBusyForJob
+	}
+	if InReview(t) {
+		return TaskRefused(ErrInReviewDoer)
+	}
+	if reviewed && t.DoneBy.Kind == TaskByAfi && !a.owns(t) {
+		return TaskRefused(ErrReviewedDoer)
 	}
 	return nil
 }
