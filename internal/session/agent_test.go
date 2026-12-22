@@ -23,6 +23,7 @@ import (
 	lanes "github.com/Agent-Field/codeaf/internal/lane"
 	"github.com/Agent-Field/codeaf/internal/provider"
 	"github.com/Agent-Field/codeaf/internal/search"
+	"github.com/Agent-Field/codeaf/internal/teams"
 )
 
 // ── the scripted completer ──────────────────────────────────────────────────
@@ -265,6 +266,11 @@ func newTestAgent(t *testing.T, completer Completer, mutate func(*Config)) (*Age
 		// off says so in mutate; a test that says nothing gets the product's own
 		// posture.
 		TaskAudit: true,
+		// The product opens every conversation with the app's marks
+		// (cmd/codeaf's appKeepMarks), and a missing hook reads every crew
+		// member as kept. A test that draws no marks has every conversation
+		// able to use this computer; one that draws them says so in mutate.
+		ReachesComputer: testReachesComputer,
 	}
 	if mutate != nil {
 		mutate(&config)
@@ -279,6 +285,10 @@ func newTestAgent(t *testing.T, completer Completer, mutate func(*Config)) (*Age
 	ownTestAgent(t, agent)
 	return agent, workspace
 }
+
+// testReachesComputer is a test's marks when it draws none: every member's
+// conversation can use this computer.
+func testReachesComputer(teams.Member) (bool, error) { return true, nil }
 
 // newTestProviderAgent preserves the public constructor while giving its
 // test the same accounting ownership as newTestAgent.

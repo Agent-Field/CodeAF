@@ -190,6 +190,10 @@ func (a *Agent) teamTarget(want string, manager bool) (teams.Team, teamRole, str
 		return teams.Team{}, teamRole{}, "The teams file could not be read: " + err.Error()
 	}
 	defaults := a.teamDefaults(profile)
+	// EVERY NAME IT ANSWERS WITH GOES THROUGH THE ONE DOOR
+	// (team_keptwords.go): a team is chosen by its own name, and named in
+	// a refusal, and in the team handed back, as this conversation may read it.
+	door := a.keptWordsFor(file, time.Time{})
 	var fits []teamRole
 	for _, role := range rolesFor(file, keys, defaults) {
 		if manager && role.manager || !manager && !role.manager && role.managed {
@@ -211,12 +215,12 @@ func (a *Agent) teamTarget(want string, manager bool) (teams.Team, teamRole, str
 			}
 		}
 		if len(chosen) != 1 {
-			for _, role := range rolesFor(file, keys, defaults) {
+			for _, role := range door.roles(rolesFor(file, keys, defaults)) {
 				if !role.manager || !strings.EqualFold(role.name, want) {
 					continue
 				}
 				above := make([]teamRole, 0, len(fits))
-				for _, candidate := range fits {
+				for _, candidate := range door.roles(fits) {
 					if candidate.id != role.id {
 						above = append(above, candidate)
 					}
@@ -225,18 +229,18 @@ func (a *Agent) teamTarget(want string, manager bool) (teams.Team, teamRole, str
 					return teams.Team{}, teamRole{}, fmt.Sprintf("You manage %q; team_post is for the team above you, %q.", role.name, above[0].name)
 				}
 			}
-			return teams.Team{}, teamRole{}, fmt.Sprintf("There is no one team called %q here. Yours are: %s.", want, strings.Join(sortedTeamNames(fits), ", "))
+			return teams.Team{}, teamRole{}, fmt.Sprintf("There is no one team called %q here. Yours are: %s.", want, strings.Join(sortedTeamNames(door.roles(fits)), ", "))
 		}
 		fits = chosen
 	}
 	if len(fits) > 1 {
-		return teams.Team{}, teamRole{}, "You are in more than one team: " + strings.Join(sortedTeamNames(fits), ", ") + ". Say which with team."
+		return teams.Team{}, teamRole{}, "You are in more than one team: " + strings.Join(sortedTeamNames(door.roles(fits)), ", ") + ". Say which with team."
 	}
 	team, _ := file.Team(fits[0].id)
 	if manager {
 		team = managedView(file, team)
 	}
-	return team, fits[0], ""
+	return door.team(team), door.roles(fits)[0], ""
 }
 
 // teamMemberByHandle is the member a handle names, forgiving a leading @.
@@ -278,10 +282,23 @@ func (a *Agent) teamStatusTool(ctx context.Context, args json.RawMessage) (strin
 	log, _ := teams.ReadHistory(profile, team.ID, teamStateLook, a.teamsSharing())
 	file, _, _, _ := a.teamSnapshot(profile)
 	states := memberStates(team, keys, time.Now(), log, &a.team.journals)
-	a.withholdKeptQuestions(team, states)
-	a.markShared(file, team, states)
+	since := time.Time{}
+	if member, ok := memberOf(team, keys); ok {
+		since = member.JoinedAt
+	}
+	words := a.keptWordsFor(file, since)
+	return a.teamDigestOf(file, team, since, states, log, teamStatusBudget) + waitingOn(profile, team, words), false, nil
+}
+
+// teamDigestOf is team's digest for this conversation, which holds its place
+// in team since: every word in it through the one door
+// ([Agent.keptWordsFor]).
+func (a *Agent) teamDigestOf(file *teams.File, team teams.Team, since time.Time, states map[string]teams.MemberState, log []teams.Entry, budget int) string {
+	words := a.keptWordsFor(file, since).at(team.ID, since)
+	words.states(team, states)
+	a.markShared(file, team, states, words)
 	markPaused(file, team, states)
-	return teams.Digest(team, states, recentOf(log), teamStatusBudget) + waitingOn(profile, team), false, nil
+	return teams.Digest(words.team(team), states, words.entries(recentOf(log)), budget)
 }
 
 // markShared marks each member of team that reports to another team's
@@ -291,8 +308,9 @@ func (a *Agent) teamStatusTool(ctx context.Context, args json.RawMessage) (strin
 // A TEAM A CONVERSATION KEPT OFF THIS COMPUTER NAMED IS NOT NAMED HERE to a
 // reader that can use this computer (review round 5): the card that asked
 // before members moved into it covered only those members, and the name is
-// the kept model's words. Such a reader reads `reports to another team`.
-func (a *Agent) markShared(file *teams.File, team teams.Team, states map[string]teams.MemberState) {
+// the kept model's words. Such a reader reads `reports to another team`
+// ([keptWords.name]).
+func (a *Agent) markShared(file *teams.File, team teams.Team, states map[string]teams.MemberState, words *keptWords) {
 	if file == nil {
 		return
 	}
@@ -309,44 +327,15 @@ func (a *Agent) markShared(file *teams.File, team teams.Team, states map[string]
 			continue
 		}
 		state := states[member.Key]
-		state.ReportsTo = at.Name
-		if a.keptNamed(file, at) {
-			state.ReportsTo = teamNamedKept
-		}
+		state.ReportsTo = words.name(at)
 		states[member.Key] = state
 	}
-}
-
-// teamNamedKept is what a reader that can use this computer is told in place
-// of the name of a team a conversation kept off this computer named.
-const teamNamedKept = "another team"
-
-// keptNamed reports whether t's name is kept from this conversation: it can
-// use this computer, and the conversation that made t is kept off it, or
-// cannot be read or found (fail safe). A team the person made, or one made
-// before its maker was kept, is named.
-func (a *Agent) keptNamed(file *teams.File, t teams.Team) bool {
-	if a.config.keptOffComputer() {
-		return false
-	}
-	maker := strings.TrimSpace(t.CreatedBy)
-	if maker == "" || maker == "person" {
-		return false
-	}
-	for _, other := range file.Teams {
-		for _, m := range other.Members {
-			if teams.ConversationName(m.Key) == maker || teams.ConversationName(m.File) == maker {
-				return a.config.memberKept(m)
-			}
-		}
-	}
-	return true
 }
 
 // waitingOn is the packets waiting on team's manager, one line each, "" for
 // none: what a status answer adds after the digest so a manager that missed a
 // delivery still finds what it owes.
-func waitingOn(profile string, team teams.Team) string {
+func waitingOn(profile string, team teams.Team, words *keptWords) string {
 	waiting, _, err := teams.OpenPackets(profile, team.ID)
 	if err != nil || len(waiting) == 0 {
 		return ""
@@ -354,6 +343,7 @@ func waitingOn(profile string, team teams.Team) string {
 	var b strings.Builder
 	b.WriteString("\nWaiting on you (team_decide or team_escalate):\n")
 	for _, p := range waiting {
+		p = words.packet(p)
 		fmt.Fprintf(&b, "- %s %s from %s: %s\n", p.ID, p.Kind, raiserName(p.RaisedBy), cutRunesTeam(oneLineTeam(p.Question), 200))
 	}
 	return b.String()
@@ -513,7 +503,9 @@ func (a *Agent) teamSendTool(ctx context.Context, args json.RawMessage) (said st
 		return refusal, true, nil
 	}
 	file, _, _, _ := a.teamSnapshot(a.config.teamProfile())
-	entry, refusal := teamSendAddress(file, team, parsed.To, kind)
+	// Its refusals name teams: they are composed off the teams as the one
+	// door reads them (team_keptwords.go).
+	entry, refusal := teamSendAddress(a.keptWordsFor(file, time.Time{}).view(file), team, parsed.To, kind)
 	if refusal != "" {
 		return refusal, true, nil
 	}
@@ -723,6 +715,9 @@ func (a *Agent) teamStopTool(ctx context.Context, args json.RawMessage) (string,
 		return refusal, true, nil
 	}
 	file, _, _, _ := a.teamSnapshot(a.config.teamProfile())
+	// Its refusals name teams: they are composed off the teams as the one
+	// door reads them (team_keptwords.go).
+	file = a.keptWordsFor(file, time.Time{}).view(file)
 	member, ok := teamMemberByHandle(team, parsed.Handle)
 	if !ok || member.Key == team.Manager {
 		if pointer := subTeamPointer(file, team, parsed.Handle, "a stop"); pointer != "" && !ok {

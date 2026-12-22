@@ -561,9 +561,12 @@ func (a *Agent) teamBoundaryFor(person bool) string {
 		a.team.mu.Lock()
 		roles = a.teamRolesLocked(profile)
 	}
-	role := teamRoleBlock(roles, a.team.file, lead)
+	// THE ROLE NOTE NAMES TEAMS AND MEMBERS, so it is composed off the teams
+	// as the one door reads them (team_keptwords.go).
+	door := a.keptWordsFor(a.team.file, time.Time{})
+	role := teamRoleBlock(door.roles(roles), door.view(a.team.file), lead)
 	if a.config.mayStage() && !lead {
-		role = teamStageRoleBlock(roles)
+		role = teamStageRoleBlock(door.roles(roles))
 	}
 	if role != "" && a.config.keptOffComputer() {
 		role += "\n\n" + crewReachRole
@@ -580,7 +583,7 @@ func (a *Agent) teamBoundaryFor(person bool) string {
 						a.team.released = map[string]bool{}
 					}
 					a.team.released[t.ID] = true
-					releases = append(releases, "Team "+t.Name+" has been disbanded. Your membership in it has ended.")
+					releases = append(releases, "Team "+a.keptWordsFor(a.team.file, time.Time{}).name(t)+" has been disbanded. Your membership in it has ended.")
 					break
 				}
 			}
@@ -772,6 +775,7 @@ func (a *Agent) teamNewsLocked(profile string, roles []teamRole, person bool) st
 	// write per step cost a file per step.
 	save := false
 	var groups []string
+	door := a.keptWordsFor(a.team.file, time.Time{})
 	for _, role := range roles {
 		// A PAUSED MEMBERSHIP'S TRAFFIC WAITS FOR THE RESUME, whatever started
 		// this turn. A sub-task landing or a command ending is not the person
@@ -796,6 +800,7 @@ func (a *Agent) teamNewsLocked(profile string, roles []teamRole, person bool) st
 			continue
 		}
 		var lines []string
+		words := door.at(role.id, role.joinedAt)
 		for _, entry := range entries {
 			cursor = entry.ID
 			if teamWakes(role, entry) {
@@ -804,7 +809,13 @@ func (a *Agent) teamNewsLocked(profile string, roles []teamRole, person bool) st
 			if !role.joinedAt.IsZero() && entry.At.Before(role.joinedAt) && !a.teamOwnStart(role, entry) {
 				continue
 			}
-			if line := a.teamEntryLineLocked(profile, role, entry); line != "" {
+			// EVERY LINE THROUGH THE ONE DOOR (team_keptwords.go): its words
+			// as this conversation may read them, or nothing.
+			read, shown := words.entry(entry)
+			if !shown {
+				continue
+			}
+			if line := a.teamEntryLineLocked(profile, role, read, words); line != "" {
 				lines = append(lines, line)
 				if role.standby && entry.Kind == teams.KindStart && !role.manager {
 					// Its start line is handed over: standby is over.
@@ -917,10 +928,10 @@ func (a *Agent) firstTeamCursor(profile string, role teamRole) string {
 // manager as the instruction it is (and the wrap-up's clock started,
 // team_wrapup.go), and everything else by [teamLine]. The caller holds
 // a.team.mu.
-func (a *Agent) teamEntryLineLocked(profile string, role teamRole, entry teams.Entry) string {
+func (a *Agent) teamEntryLineLocked(profile string, role teamRole, entry teams.Entry, words *keptWords) string {
 	switch {
 	case entry.Kind == teams.KindPacket:
-		line, told := teamPacketLine(profile, role, entry)
+		line, told := teamPacketLine(profile, role, entry, words)
 		if told != "" {
 			a.team.told = append(a.team.told, told)
 		}
@@ -931,7 +942,7 @@ func (a *Agent) teamEntryLineLocked(profile string, role teamRole, entry teams.E
 			return ""
 		}
 		a.team.claims = append(a.team.claims, subTeamClaim{team: entry.Team, parent: role.id, key: role.key})
-		return subTeamBriefLine(a.team.file, entry, line)
+		return subTeamBriefLine(words.view(a.team.file), entry, line)
 	case role.manager && teams.IsWrapUp(entry):
 		a.teamWrapUpBeginLocked(role, entry.At)
 		return wrapUpLine(role, entry)
@@ -1035,11 +1046,29 @@ func teamLine(role teamRole, entry teams.Entry) string {
 // before the addressee reads it, so a line a manager kept off this computer
 // sent to its kept member would reach a member that can use this computer
 // with no card. A line with no key (one written before keys, or to a handle
-// nobody held) is matched by handle as before; everyone and several are
-// matched by handle.
+// nobody held) is matched by handle as before; everyone is matched by handle.
+//
+// AND SO IS A LINE TO SEVERAL, addressee by addressee (review round 6): the log
+// stamps each one's key beside its handle ([teams.Entry.ToKeys]).
 func teamAddressedTo(role teamRole, entry teams.Entry) bool {
 	switch entry.To {
-	case teams.ToEveryone, teams.ToSeveral, teams.ToRoom, teams.ToManager:
+	case teams.ToSeveral:
+		if len(entry.ToKeys) != len(entry.Handles) {
+			return entry.Addressed(role.handle)
+		}
+		for i, handle := range entry.Handles {
+			if key := entry.ToKeys[i]; key != "" && role.key != "" {
+				if key == role.key {
+					return true
+				}
+				continue
+			}
+			if role.handle != "" && handle == role.handle {
+				return true
+			}
+		}
+		return false
+	case teams.ToEveryone, teams.ToRoom, teams.ToManager:
 		return entry.Addressed(role.handle)
 	}
 	if entry.ToKey != "" && role.key != "" {
@@ -1351,10 +1380,7 @@ func (a *Agent) teamDigestWithSharing(profile string, sharing bool) string {
 		team = managedView(file, team)
 		log, _ := teams.ReadHistory(profile, role.id, teamStateLook, sharing)
 		states := memberStates(team, keys, now, log, &a.team.journals)
-		a.withholdKeptQuestions(team, states)
-		a.markShared(file, team, states)
-		markPaused(file, team, states)
-		parts = append(parts, teams.Digest(team, states, recentOf(log), teamDigestBudget))
+		parts = append(parts, a.teamDigestOf(file, team, role.joinedAt, states, log, teamDigestBudget))
 	}
 	return strings.TrimSpace(strings.Join(parts, "\n\n"))
 }

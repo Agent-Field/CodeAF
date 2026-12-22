@@ -365,7 +365,9 @@ func TestEveryCrewVerbThatReachesAConversationThatCanUseThisComputerAsks(t *test
 			verb: func(r reachRig) func(context.Context, json.RawMessage) (string, bool, error) {
 				return r.a.teamEscalateTool
 			},
-			want:      CrewReach{Kind: crewReachEscalation, Text: "the person picks colours", To: []CrewReachTo{{Handle: "web", Crew: "harbor"}}},
+			// The card shows the packet's whole words with the reason (review
+			// round 6): they are what goes up.
+			want:      CrewReach{Kind: crewReachEscalation, Text: "which colour?\n\nWhy it goes up: the person picks colours", To: []CrewReachTo{{Handle: "web", Crew: "harbor"}}},
 			head:      "Send this to @web in harbor?",
 			untouched: stillWaiting,
 		},

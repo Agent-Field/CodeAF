@@ -1887,7 +1887,7 @@ type Config struct {
 	// a member words or reads its conversation (team_reach.go): nil, or an
 	// error, reads as true there, so a mark that cannot be read never lets
 	// words through unasked. One that can use this computer asks it before its
-	// digest quotes a member's question ([Agent.withholdKeptQuestions]): nil,
+	// digest or any crew text quotes a member's words ([Agent.keptWordsFor]): nil,
 	// or an error, reads as kept there, so the words stay back.
 	ReachesComputer func(teams.Member) (bool, error)
 
