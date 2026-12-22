@@ -252,28 +252,6 @@ func (h *Handler) tellPastLimit(ws factory.OrgWorkstream, now time.Time) {
 	_ = h.publishWorkstreamPart(ws, api.PartSpend, "", "", ws.Rev, false)
 }
 
-// approvePastLimit keeps that someone who can change ws said Keep going at
-// its monthly limit, for the rest of this month. It is a no-op where the
-// project does not ask at its limit or the viewer cannot change it.
-func (h *Handler) approvePastLimit(r *http.Request, ws factory.OrgWorkstream, v Viewer) error {
-	if ws.AtCapChoice() != factory.AtCapAsk || v.Agent != nil || isBotCall(r) || !v.canWrite(ws) {
-		return nil
-	}
-	month := h.clock().UTC().Format(scopeMonth)
-	_, saved, err := h.editPart(ws.ID, v, func(cur *factory.OrgWorkstream, _ factory.OrgWorkstreams) (bool, error) {
-		if cur.AtCapChoice() != factory.AtCapAsk || cur.PastLimitApprovedMonth == month {
-			return false, nil
-		}
-		cur.PastLimitApprovedMonth = month
-		return true, nil
-	})
-	if err != nil || saved.PastLimitApprovedMonth != month {
-		return err
-	}
-	h.recordWorkstream(r, ws.ID, "set monthly spending cap", "let paid work go past the limit this month")
-	return h.publishWorkstreamPart(saved, api.PartSpend, "", h.orgActor(r), saved.Rev, false)
-}
-
 func (h *Handler) checkJobProjectMonthlyCap(job int) error {
 	st := h.config.Store
 	if st == nil {

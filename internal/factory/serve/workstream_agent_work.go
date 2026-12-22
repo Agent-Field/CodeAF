@@ -539,7 +539,7 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 		return nil, errors.New("who does a task and its place in its group are changed in Tasks here, not from a conversation: say what to change, and the person changes it in Tasks")
 	}
 	decidedLine := ""
-	reviewed := false
+	reviewed, unreviewable := false, false
 	id := strings.TrimSpace(a.Task)
 	t, err := d.task(ctx, id)
 	if err != nil {
@@ -697,6 +697,12 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 			delete(p, "state_reason")
 			p["ask"] = factory.ReviewAsk(t, handoff, files, waiting, strconv.FormatInt(time.Now().UnixNano(), 36))
 			reviewed = true
+			// AN OWNER WHO CANNOT EDIT HERE CANNOT REVIEW (review round 6 of
+			// PR 3170): one lowered while Afi worked was skipped by the
+			// lowering's hand-on, which ends only reviews already open, and
+			// Afi's done then raised a review nobody could answer. It ends as
+			// that hand-on ends one, once it is raised (endReviewNobodyCanAnswer).
+			unreviewable = t.Owner.Kind == factory.TaskOwnerPerson && !d.h.viewerOf(t.Owner.ID).canWrite(ws)
 		}
 	}
 	if a.Ask != nil {
@@ -887,6 +893,19 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 		}
 		if t, err = d.task(ctx, id); err != nil {
 			return nil, err
+		}
+	}
+	if unreviewable {
+		owner := firstNonEmpty(t.Owner.Name, t.Owner.ID)
+		if t, err = d.h.endReviewNobodyCanAnswer(ctx, d, t); err != nil {
+			return nil, err
+		}
+		if !factory.InReview(t) {
+			holder := "whoever picks it up"
+			if t.Owner.Kind == factory.TaskOwnerPerson {
+				holder = firstNonEmpty(t.Owner.Name, t.Owner.ID)
+			}
+			return map[string]any{"said": fmt.Sprintf("%s can no longer review %q, so it is back in Up next for %s to finish. Your work and hand-off are kept with it. Stop here.", owner, t.Title, holder), "task": taskBrief(t)}, nil
 		}
 	}
 	said := fmt.Sprintf("Changed %q.", t.Title)

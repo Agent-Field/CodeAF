@@ -33,8 +33,15 @@ type TaskPlaceTransfer struct {
 //
 // admit is told, in the same write, before a prepare or an accept is kept,
 // this server's own record of the task arriving (movedRecord), nil when it has
-// none; it may change req.Payload's task, which is then what is kept.
-func (st *Store) TransferTask(ws, id, person string, req TaskPlaceTransfer, authorize func(factory.OrgWorkstream, *factory.WorkstreamTask) error, admit func(record *factory.WorkstreamTask) error) (*TaskTransferPayload, error) {
+// none; it may change req.Payload's task and thread, which are then what is
+// kept.
+//
+// ON ONE SERVER, ONLY A RELEASED TASK ARRIVES (review round 6 of PR 3170): a
+// prepare and an accept needed no release, so whoever looked after a project
+// copied a task still in review there, done, into a project of their own.
+// Neither is kept while another of this server's projects holds the task,
+// even hidden.
+func (st *Store) TransferTask(ws, id, person string, req TaskPlaceTransfer, authorize func(factory.OrgWorkstream, *factory.WorkstreamTask) error, admit func(record *TaskTransferPayload) error) (*TaskTransferPayload, error) {
 	var out *TaskTransferPayload
 	err := st.EditWorkstreamTasks(func(tw TaskWrite) error {
 		project, found, err := readWorkstream(tw.tx, ws)
@@ -58,8 +65,15 @@ func (st *Store) TransferTask(ws, id, person string, req TaskPlaceTransfer, auth
 			if phase == "accepted" || (phase == "prepared" && req.Action == "prepare") {
 				return nil
 			}
+			var held bool
+			if err := tw.tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND ws<>?)`, id, ws).Scan(&held); err != nil {
+				return err
+			}
+			if held {
+				return factory.TaskRefused(factory.ErrMovedStillHere)
+			}
 			if admit != nil {
-				record, err := movedRecord(tw.tx, ws, id, req.Rev)
+				record, err := movedRecord(tw, id)
 				if err != nil {
 					return err
 				}
@@ -154,25 +168,29 @@ func (st *Store) TransferTask(ws, id, person string, req TaskPlaceTransfer, auth
 	return out, err
 }
 
-// movedRecord is this server's own record of task id arriving in ws at rev:
-// the task as another of its projects keeps it now, at that rev (before its
-// release), else as its latest release at that rev left it. nil when there is
-// neither: the task comes from another server.
-func movedRecord(tx *sql.Tx, ws, id string, rev int) (*factory.WorkstreamTask, error) {
+// movedRecord is this server's own record of task id arriving, found by the
+// id alone: the task as one of its projects keeps it now, hidden or not, else
+// as its latest release left it, with its thread. nil when there is neither:
+// the task comes from another server. The revision a move names is the
+// client's, so it never picks the record (review round 6 of PR 3170).
+func movedRecord(tw TaskWrite, id string) (*TaskTransferPayload, error) {
 	var kept int
-	var doc string
-	err := tx.QueryRow(`SELECT rev, doc FROM tasks WHERE id=? AND ws<>? AND rev=?
-		AND NOT EXISTS (SELECT 1 FROM task_deletions d WHERE d.ws=tasks.ws AND d.id=tasks.id)
-		ORDER BY rowid DESC LIMIT 1`, id, ws, rev).Scan(&kept, &doc)
+	var ws, doc string
+	err := tw.tx.QueryRow(`SELECT ws, rev, doc FROM tasks WHERE id=? ORDER BY rowid DESC LIMIT 1`, id).Scan(&ws, &kept, &doc)
 	switch {
 	case err == nil:
 		task, err := decodeWorkstreamTask(kept, doc)
-		return &task, err
+		if err != nil {
+			return nil, err
+		}
+		task.WS = ws
+		events, err := tw.Events(ws, id)
+		return &TaskTransferPayload{Task: task, Events: events}, err
 	case !errors.Is(err, sql.ErrNoRows):
 		return nil, err
 	}
-	err = tx.QueryRow(`SELECT payload FROM task_place_transfers WHERE task=? AND rev=? AND phase='released'
-		ORDER BY rowid DESC LIMIT 1`, id, rev).Scan(&doc)
+	err = tw.tx.QueryRow(`SELECT payload FROM task_place_transfers WHERE task=? AND phase='released'
+		ORDER BY rowid DESC LIMIT 1`, id).Scan(&doc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -183,5 +201,5 @@ func movedRecord(tx *sql.Tx, ws, id string, rev int) (*factory.WorkstreamTask, e
 	if err := json.Unmarshal([]byte(doc), &released); err != nil {
 		return nil, err
 	}
-	return &released.Task, nil
+	return &released, nil
 }

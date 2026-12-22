@@ -325,37 +325,76 @@ func StampMovedAsks(t *WorkstreamTask, stamp string) {
 // done needs nobody's Accept.
 const ErrMovedDoer = "only the task's owner changes who does it on the way: move it as it is, then change who does it"
 
+// ErrMovedStillHere refuses a task arriving in one of this server's projects
+// while another of them still holds it: on one server, only a task released
+// from its project arrives in another.
+const ErrMovedStillHere = "This task is still in another project here. Move it from there."
+
+// MovedRecord is this server's own record of a task arriving in one of its
+// projects: the task and its thread as it last left one of them (the receipt
+// of its release, or the task still kept there), and that project as
+// CheckMoveTo reads it.
+type MovedRecord struct {
+	Task   WorkstreamTask
+	Events []WorkstreamTaskEvent
+	From   ReviewPlace
+}
+
 // MovedIn is t, a task moved into a project from another place (a place
-// transfer's payload, whose document the client sends whole), as the project
-// keeps it, moved by mover under the project's rules r and its `people`
-// people. record is this server's own copy of the task as it left one of its
-// projects (still there, or the receipt of its release), nil when it comes
-// from another server.
+// transfer's payload, whose document and thread (events) the client sends
+// whole), as the project (to) keeps it, moved by mover. record is this
+// server's own record of the task, found by its id alone (whatever revision
+// the move names), nil when it comes from another server.
 //
 // A MOVE IS NOT A REWRITE OF WHY THE TASK IS REVIEWED (review round 5 of PR
 // 3170): whoever looked after a project released the owner's Afi task and
 // accepted it back saying it came from an automation the owner made, so Afi's
 // done stood with no review; or saying they did it themselves, then ticked
 // it; or carrying an answered review as undoable, whose undo opened it for
-// them to decide. From anyone but its owner (record's, when there is one):
-//   - where it came from, who made it and the answers kept on it are the
+// them to decide. NOR AT ANOTHER REVISION (review round 6): the record was
+// looked up at the revision the move named, so the same move at any other
+// revision found none and arrived done. From anyone but its owner (record's,
+// when there is one):
+//   - where it came from, who made it, the answers kept on it, who sent it
+//     back, stopped it or overturned what Afi assumed, and its thread are the
 //     server's (record's), never the document's; from another server, an
 //     automation's run is not taken from the document, and the mover made it;
-//   - who does it is the one it left with; from another server, a person
-//     other than its owner does not do Afi's work where it would be reviewed;
+//   - who does it is the one it left with; from another server, nobody but
+//     Afi does Afi's work where it would be reviewed;
+//   - Afi's work reviewed where it left is reviewed where it arrives, by an
+//     owner who may edit there (CheckMoveTo);
 //   - Afi's work does not arrive done (CheckMovedIn).
-func MovedIn(t WorkstreamTask, mover PersonRef, record *WorkstreamTask, r WorkstreamRules, people int) (WorkstreamTask, error) {
+//
+// From anyone, one of the server's own questions does not arrive: release
+// refuses one, so a document carrying one wrote it (ErrMovedServerAsk).
+func MovedIn(t WorkstreamTask, events []WorkstreamTaskEvent, mover PersonRef, record *MovedRecord, to ReviewPlace) (WorkstreamTask, []WorkstreamTaskEvent, error) {
+	if ServerAskOpen(t) {
+		return t, events, TaskRefused(ErrMovedServerAsk)
+	}
 	owner := t.Owner
 	if record != nil {
-		owner = record.Owner
+		owner = record.Task.Owner
 	}
 	if mover.ID != "" && owner.Kind == TaskOwnerPerson && NormalizeHandle(owner.ID) == NormalizeHandle(mover.ID) {
-		return t, nil
+		return t, events, nil
 	}
 	if record != nil {
-		t.CameFrom, t.CreatedBy, t.Undoable, t.AnsweredBy = record.CameFrom, record.CreatedBy, record.Undoable, record.AnsweredBy
-		if !sameDoer(t.DoneBy, record.DoneBy) {
-			return t, TaskRefused(ErrMovedDoer)
+		kept := record.Task
+		t.CameFrom, t.CreatedBy, t.Undoable, t.AnsweredBy = kept.CameFrom, kept.CreatedBy, kept.Undoable, kept.AnsweredBy
+		t.SentBack, t.StoppedBy = kept.SentBack, kept.StoppedBy
+		t.Assumed = slices.Clone(t.Assumed)
+		for i := range t.Assumed {
+			t.Assumed[i].OverturnedBy = nil
+			if j := slices.IndexFunc(kept.Assumed, func(a TaskAssumed) bool { return a.ID == t.Assumed[i].ID }); j >= 0 {
+				t.Assumed[i].OverturnedBy = kept.Assumed[j].OverturnedBy
+			}
+		}
+		events = slices.Clone(record.Events)
+		if !sameDoer(t.DoneBy, kept.DoneBy) {
+			return t, events, TaskRefused(ErrMovedDoer)
+		}
+		if ReviewsAgentWork(kept, record.From.Rules, record.From.People) && (!ReviewsAgentWork(t, to.Rules, to.People) || !to.OwnerEdits) {
+			return t, events, TaskRefused(ErrMovedOutOfReview)
 		}
 	} else {
 		if t.CameFrom.Kind == TaskByOrder {
@@ -364,11 +403,11 @@ func MovedIn(t WorkstreamTask, mover PersonRef, record *WorkstreamTask, r Workst
 		t.CreatedBy, t.Undoable, t.AnsweredBy = mover, nil, nil
 		afi := t
 		afi.DoneBy = TaskDoneBy{Kind: TaskByAfi}
-		if t.DoneBy.Kind == TaskByPerson && NormalizeHandle(t.DoneBy.ID) != NormalizeHandle(t.Owner.ID) && ReviewsAgentWork(afi, r, people) {
-			return t, TaskRefused(ErrMovedDoer)
+		if t.DoneBy.Kind != TaskByAfi && ReviewsAgentWork(afi, to.Rules, to.People) {
+			return t, events, TaskRefused(ErrMovedDoer)
 		}
 	}
-	return t, CheckMovedIn(t, "", r, people)
+	return t, events, CheckMovedIn(t, "", to.Rules, to.People)
 }
 
 // sameDoer is whether a and b name the same doer, whatever name each shows.

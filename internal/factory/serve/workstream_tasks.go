@@ -776,11 +776,9 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 			if factory.InReview(t) {
 				return factory.TaskRefused(factory.ErrInReview)
 			}
-			owner := out.Task.Owner
-			edits := owner.Kind != factory.TaskOwnerPerson || h.viewerOf(factory.NormalizeHandle(owner.ID)).canWrite(target)
 			if err := factory.CheckMoveTo(out.Task, v.Handle,
 				factory.ReviewPlace{Rules: ws.RulesOrDefault(), People: people, OwnerEdits: true},
-				factory.ReviewPlace{Rules: target.RulesOrDefault(), People: targetPeople, OwnerEdits: edits}); err != nil {
+				factory.ReviewPlace{Rules: target.RulesOrDefault(), People: targetPeople, OwnerEdits: h.ownerEdits(out.Task.Owner, target)}); err != nil {
 				return err
 			}
 		}
@@ -1070,12 +1068,11 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		change.Decisions = nil
 	}
 	// A project that asks its owner at its monthly limit: Keep going from
-	// someone who can change it lets paid work go on this month.
-	if limit && body.Option == limitKeepGoing && isProjectCapAsk(asked) {
-		if h.failed(w, h.approvePastLimit(r, ws, v)) {
-			return
-		}
-	}
+	// someone who can change it lets paid work go on this month. It is kept
+	// in the answer's own write, so an answer refused there keeps none of it
+	// (review round 6 of PR 3170).
+	approves := limit && body.Option == limitKeepGoing && isProjectCapAsk(asked) && v.Agent == nil && !isBotCall(r)
+	var approved *factory.OrgWorkstream
 	// A delegated approval covers the answer only. An Afi task can keep
 	// that answer and wait for the person to start any paid continuation.
 	if delegated && change.Task.DoneBy.Kind == factory.TaskByAfi && change.Task.State == factory.TaskRunning {
@@ -1171,6 +1168,17 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 			if err := tw.Put(change.Task, cur.Rev); err != nil {
 				return err
 			}
+			if approves {
+				// Before the run starts in this write: the run reads the
+				// limit only once this write is kept.
+				saved, changed, err := tw.ApprovePastLimit(ws.ID, now.Format(scopeMonth), v.canWrite)
+				if err != nil {
+					return err
+				}
+				if changed {
+					approved = &saved
+				}
+			}
 			if accepted {
 				all, err := readTasksIn(tw, ws, jobs)
 				if err != nil {
@@ -1221,6 +1229,10 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.taskRefused(w, err) {
 		return
+	}
+	if approved != nil {
+		h.recordWorkstream(r, ws.ID, "set monthly spending cap", "let paid work go past the limit this month")
+		_ = h.publishWorkstreamPart(*approved, api.PartSpend, "", h.orgActor(r), approved.Rev, false)
 	}
 	h.recordWorkstream(r, ws.ID, "answered task", t.ID)
 	h.keepDecisions(r, ws.ID, v, change.Decisions)

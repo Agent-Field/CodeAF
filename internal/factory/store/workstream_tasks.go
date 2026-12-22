@@ -327,6 +327,21 @@ func (w TaskWrite) Put(t factory.WorkstreamTask, rev int) error {
 	return w.keepTaskNotices(t)
 }
 
+// ApprovePastLimit keeps, in this write, that paid work in ws may go past its
+// monthly limit for month, where ws asks at its limit and may says the
+// approver may change it. changed is false when there was nothing to keep.
+func (w TaskWrite) ApprovePastLimit(ws, month string, may func(factory.OrgWorkstream) bool) (saved factory.OrgWorkstream, changed bool, err error) {
+	cur, found, err := readWorkstream(w.tx, ws)
+	if err != nil || !found {
+		return cur, false, err
+	}
+	if cur.ArchivedAt != nil || cur.AtCapChoice() != factory.AtCapAsk || cur.PastLimitApprovedMonth == month || !may(cur) {
+		return cur, false, nil
+	}
+	cur.PastLimitApprovedMonth, cur.Rev = month, cur.Rev+1
+	return cur, true, putWorkstream(w.tx, cur)
+}
+
 // Delete forgets task id of ws; its thread stays only when the task moves
 // (Move), never here.
 func (w TaskWrite) Delete(ws, id string) error {

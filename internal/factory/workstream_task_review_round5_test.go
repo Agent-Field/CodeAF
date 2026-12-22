@@ -52,14 +52,14 @@ func TestAMovedTaskArrivesAsItLeft(t *testing.T) {
 	doc.AnsweredBy = &PersonRef{ID: "cat"}
 	doc.Undoable = []TaskAnswered{{Ask: TaskAsk{ID: ReviewAskID + "9"}, Option: ReviewAccept, By: cat}}
 
-	got, err := MovedIn(doc, cat, &record, WorkstreamRules{}, 3)
+	got, err := moveIn(doc, cat, &record, 3)
 	if err != nil || got.CameFrom != record.CameFrom || got.CreatedBy != record.CreatedBy || got.Undoable != nil || got.AnsweredBy != nil {
 		t.Fatalf("from this server: %v, came from %+v, made by %+v, undoable %+v, answered by %v", err, got.CameFrom, got.CreatedBy, got.Undoable, got.AnsweredBy)
 	}
 	if !ReviewsAgentWork(got, WorkstreamRules{}, 3) {
 		t.Fatal("Afi's work arrived unreviewed")
 	}
-	got, err = MovedIn(doc, cat, nil, WorkstreamRules{}, 3)
+	got, err = moveIn(doc, cat, nil, 3)
 	if err != nil || got.CameFrom.Kind == TaskByOrder || got.CreatedBy != cat || got.Undoable != nil || got.AnsweredBy != nil {
 		t.Fatalf("from another server: %v, came from %+v, made by %+v, undoable %+v", err, got.CameFrom, got.CreatedBy, got.Undoable)
 	}
@@ -67,24 +67,35 @@ func TestAMovedTaskArrivesAsItLeft(t *testing.T) {
 	cats := doc
 	cats.DoneBy = TaskDoneBy{Kind: TaskByPerson, ID: "cat", Name: "Cat"}
 	for name, rec := range map[string]*WorkstreamTask{"from this server": &record, "from another server": nil} {
-		if _, err := MovedIn(cats, cat, rec, WorkstreamRules{}, 3); err == nil || err.Error() != ErrMovedDoer {
+		if _, err := moveIn(cats, cat, rec, 3); err == nil || err.Error() != ErrMovedDoer {
 			t.Fatalf("%s, Cat made herself the doer: %v", name, err)
 		}
 	}
-	if _, err := MovedIn(cats, cat, nil, WorkstreamRules{}, 1); err != nil {
+	if _, err := moveIn(cats, cat, nil, 1); err != nil {
 		t.Fatalf("from another server, where nobody reviews: %v", err)
 	}
 	done := doc
 	done.State = TaskDone
-	if _, err := MovedIn(done, cat, &record, WorkstreamRules{}, 3); err == nil || err.Error() != ErrMovedReviewedDone {
+	if _, err := moveIn(done, cat, &record, 3); err == nil || err.Error() != ErrMovedReviewedDone {
 		t.Fatalf("Cat moved in Ann's Afi work done: %v", err)
 	}
 
 	// Ann's own move keeps her document.
-	got, err = MovedIn(cats, PersonRef{ID: "ann"}, &record, WorkstreamRules{}, 3)
+	got, err = moveIn(cats, PersonRef{ID: "ann"}, &record, 3)
 	if err != nil || got.DoneBy.ID != "cat" || got.CameFrom.Kind != TaskByOrder {
 		t.Fatalf("Ann's own move: %v, %+v", err, got)
 	}
+}
+
+// moveIn is MovedIn of doc by mover, under the default rules, into a project
+// of `people` people its owner edits, record kept in one alike.
+func moveIn(doc WorkstreamTask, mover PersonRef, record *WorkstreamTask, people int) (WorkstreamTask, error) {
+	var kept *MovedRecord
+	if record != nil {
+		kept = &MovedRecord{Task: *record, From: ReviewPlace{People: people, OwnerEdits: true}}
+	}
+	got, _, err := MovedIn(doc, nil, mover, kept, ReviewPlace{People: people, OwnerEdits: true})
+	return got, err
 }
 
 // NOR DOES A MOVE BETWEEN PROJECTS LAUNDER THE REVIEW (review round 5 of PR

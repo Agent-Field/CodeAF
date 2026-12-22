@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"maps"
@@ -54,6 +55,22 @@ func handReviewsOn(h *Handler, r *http.Request, wsIDs []string, lowered []string
 	if err := h.handTasksAway(h.access(), wsIDs, lowered, preferred, by, factory.InReview); err != nil {
 		slog.Error("could not end the reviews of people who can no longer edit", "error", err)
 	}
+}
+
+// lostReviewBy says a review was ended by the server, raised for an owner who
+// could no longer edit its project.
+var lostReviewBy = factory.TaskEventBy{Kind: factory.TaskBySystem, ID: "organization", Name: "Access change"}
+
+// endReviewNobodyCanAnswer ends the review just raised on t, in the door's
+// workstream, whose owner can no longer edit it, as handReviewsOn ends one
+// open when they lost edit: the task goes to the workstream's recipient, who
+// takes it over ([factory.HandOn]). t as it now stands is returned.
+func (h *Handler) endReviewNobodyCanAnswer(ctx context.Context, d *agentDoor, t factory.WorkstreamTask) (factory.WorkstreamTask, error) {
+	only := func(x factory.WorkstreamTask) bool { return x.ID == t.ID && factory.InReview(x) }
+	if err := h.handTasksAway(h.access(), []string{d.id}, []string{t.Owner.ID}, "", lostReviewBy, only); err != nil {
+		return t, err
+	}
+	return d.task(ctx, t.ID)
 }
 
 // handOnBy is who a hand-on prefers (the remover, when they take the work)

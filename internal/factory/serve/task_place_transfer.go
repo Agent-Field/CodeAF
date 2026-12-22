@@ -114,16 +114,26 @@ func (h *Handler) taskPlaceTransfer(w http.ResponseWriter, r *http.Request) {
 			return factory.TaskRefused(factory.ErrMovedServerAsk)
 		}
 		return nil
-	}, func(record *factory.WorkstreamTask) error {
+	}, func(record *store.TaskTransferPayload) error {
 		// The document is the client's: from anyone but the task's owner it
-		// arrives as this server last kept it (factory.MovedIn), it may not
-		// make Afi's work done, and its questions are asked when they arrive.
+		// arrives as this server last kept it (factory.MovedIn), reviewed
+		// where it was reviewed, it may not make Afi's work done, and its
+		// questions are asked when they arrive.
 		t := &req.Payload.Task
-		admitted, err := factory.MovedIn(*t, mover, record, ws.RulesOrDefault(), people)
+		var kept *factory.MovedRecord
+		if record != nil {
+			from, err := h.reviewPlaceOf(record.Task.WS)
+			if err != nil {
+				return err
+			}
+			kept = &factory.MovedRecord{Task: record.Task, Events: record.Events, From: from}
+		}
+		to := factory.ReviewPlace{Rules: ws.RulesOrDefault(), People: people, OwnerEdits: h.ownerEdits(t.Owner, ws)}
+		admitted, events, err := factory.MovedIn(*t, req.Payload.Events, mover, kept, to)
 		if err != nil {
 			return err
 		}
-		*t = admitted
+		*t, req.Payload.Events = admitted, events
 		factory.StampMovedAsks(t, h.clock().UTC().Format(time.RFC3339Nano))
 		return nil
 	})
@@ -139,4 +149,24 @@ func (h *Handler) taskPlaceTransfer(w http.ResponseWriter, r *http.Request) {
 		out.Events = h.taskEventsForClient(r, out.Events)
 	}
 	h.write(w, http.StatusOK, map[string]any{"payload": out})
+}
+
+// reviewPlaceOf is the project id as factory.CheckMoveTo reads where a task
+// left: its rules and its number of people. A project gone since is read as
+// one that reviews every finished Afi task, so its going spares none.
+func (h *Handler) reviewPlaceOf(id string) (factory.ReviewPlace, error) {
+	from, found, err := h.config.Store.Workstream(id)
+	if err != nil {
+		return factory.ReviewPlace{}, err
+	}
+	if !found {
+		return factory.ReviewPlace{Rules: factory.WorkstreamRules{AcceptsAgentWork: factory.AcceptsAgentWorkOwner}}, nil
+	}
+	return factory.ReviewPlace{Rules: from.RulesOrDefault(), People: len(h.wsPeopleNames(from)), OwnerEdits: true}, nil
+}
+
+// ownerEdits is whether owner, a task's owner, may edit ws: always, for a task
+// that is everyone's.
+func (h *Handler) ownerEdits(owner factory.TaskOwner, ws factory.OrgWorkstream) bool {
+	return owner.Kind != factory.TaskOwnerPerson || h.viewerOf(factory.NormalizeHandle(owner.ID)).canWrite(ws)
 }
