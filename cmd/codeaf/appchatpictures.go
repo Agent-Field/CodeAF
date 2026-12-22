@@ -182,7 +182,7 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 	started := false
 	defer func() {
 		if !started {
-			b.locked(func() { a.pictureRequest = "" })
+			b.pictureRequestOver(a, live)
 			release(nil)
 		}
 	}()
@@ -208,7 +208,7 @@ func (b *appBackend) AskChatPicture(p appwire.ChatPictureAskParams) (appwire.Cha
 		var terminalID string
 		defer func() {
 			release(actual)
-			b.locked(func() { a.pictureRequest = "" })
+			b.pictureRequestOver(a, live)
 			if terminalID != "" {
 				b.emitAppFooter(a, terminalID)
 			}
@@ -555,4 +555,17 @@ func appMarkInterruptedPictures(kept []appKeptFooter, active string) {
 			entry.Picture = &updated
 		}
 	}
+}
+
+// pictureRequestOver ends a's chat picture request and sends what was queued
+// behind it (review round 5): a queued message refused busy by the request
+// went back on the queue, and nothing else sent it until the next reply
+// ended. The send runs on its own goroutine, because the request's own lane
+// may still hold the conversation's gate.
+func (b *appBackend) pictureRequestOver(a *appAgent, live *appLive) {
+	b.locked(func() { a.pictureRequest = "" })
+	if live == nil {
+		return
+	}
+	guard.Go("app/picture-queued", func() { b.sendQueued(a, live) })
 }
