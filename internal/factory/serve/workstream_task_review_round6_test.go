@@ -158,7 +158,8 @@ func TestAReviewRaisedForAnOwnerWhoCannotEditEndsAsTakeItOver(t *testing.T) {
 // A STEWARD'S MOVE KEEPS THE THREAD AND WHO DID WHAT (review round 6 of PR
 // 3170): santosh moved abir's task back with its thread rewritten and with
 // abir named as who stopped it, sent it back and overturned what Afi
-// assumed. Now each is this server's record.
+// assumed. Now each is this server's record; a line the document adds
+// arrives only as santosh's own comment (review round 7), never as abir's.
 func TestAStewardsMoveKeepsTheThreadAndWhoDidWhat(t *testing.T) {
 	o, path := taskOrg(t, "edit")
 	own := o.task(t, "abir", path, api.TaskCreate{Title: "Compare the tools", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
@@ -187,9 +188,10 @@ func TestAStewardsMoveKeepsTheThreadAndWhoDidWhat(t *testing.T) {
 	o.do(t, "santosh", "GET", path+"/tasks/"+own.ID+"/events", -1, nil, 200, &thread)
 	said := []string{}
 	for _, e := range thread.Events {
-		said = append(said, e.Text)
+		said = append(said, e.By.ID+" "+e.Kind+": "+e.Text)
 	}
-	if !strings.Contains(strings.Join(said, "\n"), "Use the March numbers.") || strings.Contains(strings.Join(said, "\n"), "Ship it as is.") {
+	if got := strings.Join(said, "\n"); !strings.Contains(got, "abir comment: Use the March numbers.") ||
+		!strings.Contains(got, "santosh comment: Ship it as is.") || strings.Contains(got, "abir comment: Ship it as is.") {
 		t.Fatalf("the thread was rewritten: %q", said)
 	}
 }

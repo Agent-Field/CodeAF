@@ -2996,6 +2996,28 @@ change in `follows.changes` also carries `by`, who saved that version; an
   at once as Take it over, as above, and the run is told so. Keep going on a
   pause at the project's monthly limit lets paid work past it only with the
   answer: an answer refused 409 keeps no approval.
+  A RECORD IS ONLY FOR WHOEVER COULD READ IT, AND NOTHING WRITTEN ON THE WAY
+  IS LOST. A `prepare` or `accept` whose record is in, or left, a project the
+  mover cannot see is refused as for no task at all (404 "task not found"),
+  never as one held there, and keeps nothing; that project gone, only the
+  task's owner or whoever released it may use the record. The record's thread
+  is kept, and each line of the document's `events` whose `id` it lacks
+  follows it: from the task's owner (the record's) as written, from anyone
+  else as the mover's own plain `comment` with the line's words, so none
+  stands as a review, a decision, an answer or another person's word. A
+  changed `done_by` is refused (403 as above) only on a task a person owns
+  whose Afi work is reviewed where it left or where it arrives; from another
+  server, only a person other than its `owner`, or an agent, doing Afi's work
+  where the project would review it, so its owner may do it. When the
+  document names another owner than a release's receipt and the mover is
+  neither that receipt's owner nor whoever released it, the task was handed
+  on elsewhere: it is judged as one from another server, with the receipt's
+  thread before the document's lines. A `token` names one transfer: sent again
+  for another project, task, `rev` or `person`, it is refused (412) and keeps
+  nothing. A task released and then refused where it was going is not lost:
+  send `release` again, to the project it left, under the same `token` to read
+  its receipt, then `prepare` and `accept` that under a new token back into
+  that project, or wherever else it may arrive.
   An older server marks Afi's work done at once.
 - Hello `org_task_stewards` (also in the server's `/v1/features`; a desk
   offers these to a steward only where both say it) is a steward's controls

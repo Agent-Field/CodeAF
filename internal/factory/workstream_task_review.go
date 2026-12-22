@@ -322,7 +322,8 @@ func StampMovedAsks(t *WorkstreamTask, stamp string) {
 
 // ErrMovedDoer refuses a moved task whose doer is not the one it left with,
 // by anyone but its owner: Afi's work would arrive as someone else's, whose
-// done needs nobody's Accept.
+// done needs nobody's Accept. Only a task a person owns is refused it, so
+// "the task's owner" always names someone.
 const ErrMovedDoer = "only the task's owner changes who does it on the way: move it as it is, then change who does it"
 
 // ErrMovedStillHere refuses a task arriving in one of this server's projects
@@ -334,10 +335,62 @@ const ErrMovedStillHere = "This task is still in another project here. Move it f
 // projects: the task and its thread as it last left one of them (the receipt
 // of its release, or the task still kept there), and that project as
 // CheckMoveTo reads it.
+//
+// Receipt is whether the record is a release's receipt rather than the task as
+// a project keeps it now, and ReleasedBy who released it.
 type MovedRecord struct {
-	Task   WorkstreamTask
-	Events []WorkstreamTaskEvent
-	From   ReviewPlace
+	Task       WorkstreamTask
+	Events     []WorkstreamTaskEvent
+	From       ReviewPlace
+	Receipt    bool
+	ReleasedBy string
+}
+
+// handedOnElsewhere is whether r, a release's receipt, may be older than t,
+// the task moved in by mover: t names another owner than r, and the mover is
+// neither r's owner nor whoever released it, so it passed through other hands
+// after it left (another server, where it was handed on). Whoever released
+// it carries it back as it left; the owner is always the owner.
+func (r MovedRecord) handedOnElsewhere(t WorkstreamTask, mover PersonRef) bool {
+	same := func(a, b string) bool { return NormalizeHandle(a) == NormalizeHandle(b) }
+	owner := r.Task.Owner
+	if !r.Receipt || (t.Owner.Kind == owner.Kind && same(t.Owner.ID, owner.ID)) || same(mover.ID, r.ReleasedBy) {
+		return false
+	}
+	return owner.Kind != TaskOwnerPerson || !same(mover.ID, owner.ID)
+}
+
+// movedThread is base, the server's own thread of a moved task, with each line
+// of moved (the document's thread) whose id it lacks after it, in order. as,
+// when set, is who the lines are from: each arrives as their plain comment,
+// with its words, so a line written on the way is kept and none of them poses
+// as a review, a decision, an answer or anyone else's word; one with no
+// words carries nothing anyone wrote.
+func movedThread(base, moved []WorkstreamTaskEvent, as *PersonRef) []WorkstreamTaskEvent {
+	out := slices.Clone(base)
+	seen := map[string]bool{}
+	for _, e := range base {
+		seen[e.ID] = true
+	}
+	for _, e := range moved {
+		if seen[e.ID] {
+			continue
+		}
+		seen[e.ID] = true
+		if as != nil {
+			text := strings.TrimSpace(e.Text)
+			if text == "" {
+				text = strings.TrimSpace(strings.TrimSpace(e.Question) + " " + strings.TrimSpace(e.Answer))
+			}
+			if text == "" {
+				continue
+			}
+			e = WorkstreamTaskEvent{ID: e.ID, Task: e.Task, At: e.At, By: TaskEventBy{Kind: TaskByPerson, ID: as.ID, Name: as.Name},
+				Kind: TaskEventComment, Text: text}
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // MovedIn is t, a task moved into a project from another place (a place
@@ -367,15 +420,33 @@ type MovedRecord struct {
 //
 // From anyone, one of the server's own questions does not arrive: release
 // refuses one, so a document carrying one wrote it (ErrMovedServerAsk).
+//
+// NOTHING ANYONE WROTE IS LOST ON THE WAY (review round 7 of PR 3170): the
+// record's thread replaced the document's, so a steward's honest round trip,
+// or anyone's of an Everyone's task, dropped every line written while it was
+// away. Now the record's thread is the base and each line it lacks follows
+// (movedThread): from the owner as written, from anyone else as the mover's
+// own plain comment. A doer changed on the way is refused only on Afi's work
+// reviewed where it left or where it arrives, on a person's task; from
+// another server, only a person other than its owner, or an agent, doing
+// Afi's work where it would be reviewed. A receipt the task may have
+// outgrown, handed on elsewhere (handedOnElsewhere), is judged as from
+// another server, keeping the receipt's thread too.
 func MovedIn(t WorkstreamTask, events []WorkstreamTaskEvent, mover PersonRef, record *MovedRecord, to ReviewPlace) (WorkstreamTask, []WorkstreamTaskEvent, error) {
 	if ServerAskOpen(t) {
 		return t, events, TaskRefused(ErrMovedServerAsk)
+	}
+	if record != nil && record.handedOnElsewhere(t, mover) {
+		return MovedIn(t, movedThread(record.Events, events, nil), mover, nil, to)
 	}
 	owner := t.Owner
 	if record != nil {
 		owner = record.Task.Owner
 	}
 	if mover.ID != "" && owner.Kind == TaskOwnerPerson && NormalizeHandle(owner.ID) == NormalizeHandle(mover.ID) {
+		if record != nil {
+			events = movedThread(record.Events, events, nil)
+		}
 		return t, events, nil
 	}
 	if record != nil {
@@ -389,8 +460,13 @@ func MovedIn(t WorkstreamTask, events []WorkstreamTaskEvent, mover PersonRef, re
 				t.Assumed[i].OverturnedBy = kept.Assumed[j].OverturnedBy
 			}
 		}
-		events = slices.Clone(record.Events)
-		if !sameDoer(t.DoneBy, kept.DoneBy) {
+		events = movedThread(record.Events, events, &mover)
+		// Whether the doer it left with would be reviewed where it arrives,
+		// for the owner the server kept.
+		left := t
+		left.DoneBy, left.Owner = kept.DoneBy, owner
+		if !sameDoer(t.DoneBy, kept.DoneBy) && owner.Kind == TaskOwnerPerson &&
+			(ReviewsAgentWork(kept, record.From.Rules, record.From.People) || ReviewsAgentWork(left, to.Rules, to.People)) {
 			return t, events, TaskRefused(ErrMovedDoer)
 		}
 		if ReviewsAgentWork(kept, record.From.Rules, record.From.People) && (!ReviewsAgentWork(t, to.Rules, to.People) || !to.OwnerEdits) {
@@ -403,7 +479,8 @@ func MovedIn(t WorkstreamTask, events []WorkstreamTaskEvent, mover PersonRef, re
 		t.CreatedBy, t.Undoable, t.AnsweredBy = mover, nil, nil
 		afi := t
 		afi.DoneBy = TaskDoneBy{Kind: TaskByAfi}
-		if t.DoneBy.Kind != TaskByAfi && ReviewsAgentWork(afi, to.Rules, to.People) {
+		byOwner := t.DoneBy.Kind == TaskByPerson && NormalizeHandle(t.DoneBy.ID) == NormalizeHandle(t.Owner.ID)
+		if t.DoneBy.Kind != TaskByAfi && !byOwner && ReviewsAgentWork(afi, to.Rules, to.People) {
 			return t, events, TaskRefused(ErrMovedDoer)
 		}
 	}

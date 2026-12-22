@@ -114,7 +114,7 @@ func (h *Handler) taskPlaceTransfer(w http.ResponseWriter, r *http.Request) {
 			return factory.TaskRefused(factory.ErrMovedServerAsk)
 		}
 		return nil
-	}, func(record *store.TaskTransferPayload) error {
+	}, func(record *store.TaskRecord) error {
 		// The document is the client's: from anyone but the task's owner it
 		// arrives as this server last kept it (factory.MovedIn), reviewed
 		// where it was reviewed, it may not make Afi's work done, and its
@@ -122,11 +122,22 @@ func (h *Handler) taskPlaceTransfer(w http.ResponseWriter, r *http.Request) {
 		t := &req.Payload.Task
 		var kept *factory.MovedRecord
 		if record != nil {
-			from, err := h.reviewPlaceOf(record.Task.WS)
+			from, left, found, err := h.reviewPlaceOf(record.Task.WS)
 			if err != nil {
 				return err
 			}
-			kept = &factory.MovedRecord{Task: record.Task, Events: record.Events, From: from}
+			// A RECORD IS ONLY FOR WHOEVER COULD READ IT (review round 7 of
+			// PR 3170): a released task's receipt, thread and all, was adopted
+			// by a mover who could never open its project, whose copy then
+			// kept its owner from bringing it back. Now that move is answered
+			// as for no task at all, and keeps nothing.
+			if !mayReadRecord(v, record, left, found) {
+				return store.ErrTaskGone
+			}
+			if record.Held {
+				return factory.TaskRefused(factory.ErrMovedStillHere)
+			}
+			kept = &factory.MovedRecord{Task: record.Task, Events: record.Events, From: from, Receipt: !record.Kept, ReleasedBy: record.ReleasedBy}
 		}
 		to := factory.ReviewPlace{Rules: ws.RulesOrDefault(), People: people, OwnerEdits: h.ownerEdits(t.Owner, ws)}
 		admitted, events, err := factory.MovedIn(*t, req.Payload.Events, mover, kept, to)
@@ -152,17 +163,31 @@ func (h *Handler) taskPlaceTransfer(w http.ResponseWriter, r *http.Request) {
 }
 
 // reviewPlaceOf is the project id as factory.CheckMoveTo reads where a task
-// left: its rules and its number of people. A project gone since is read as
-// one that reviews every finished Afi task, so its going spares none.
-func (h *Handler) reviewPlaceOf(id string) (factory.ReviewPlace, error) {
+// left: its rules and its number of people, with the project itself (found).
+// A project gone since is read as one that reviews every finished Afi task,
+// so its going spares none.
+func (h *Handler) reviewPlaceOf(id string) (factory.ReviewPlace, factory.OrgWorkstream, bool, error) {
 	from, found, err := h.config.Store.Workstream(id)
 	if err != nil {
-		return factory.ReviewPlace{}, err
+		return factory.ReviewPlace{}, from, false, err
 	}
 	if !found {
-		return factory.ReviewPlace{Rules: factory.WorkstreamRules{AcceptsAgentWork: factory.AcceptsAgentWorkOwner}}, nil
+		return factory.ReviewPlace{Rules: factory.WorkstreamRules{AcceptsAgentWork: factory.AcceptsAgentWorkOwner}}, from, false, nil
 	}
-	return factory.ReviewPlace{Rules: from.RulesOrDefault(), People: len(h.wsPeopleNames(from)), OwnerEdits: true}, nil
+	return factory.ReviewPlace{Rules: from.RulesOrDefault(), People: len(h.wsPeopleNames(from)), OwnerEdits: true}, from, true, nil
+}
+
+// mayReadRecord is whether v may have this server's record of a moved task:
+// they can see the project it is in or left (left, when found), or, that
+// project gone, they are the task's owner or released it.
+func mayReadRecord(v wsViewer, record *store.TaskRecord, left factory.OrgWorkstream, found bool) bool {
+	if found {
+		return v.canSee(left)
+	}
+	me := factory.NormalizeHandle(v.Handle)
+	owner := record.Task.Owner
+	return me != "" && ((owner.Kind == factory.TaskOwnerPerson && factory.NormalizeHandle(owner.ID) == me) ||
+		(!record.Kept && factory.NormalizeHandle(record.ReleasedBy) == me))
 }
 
 // ownerEdits is whether owner, a task's owner, may edit ws: always, for a task
