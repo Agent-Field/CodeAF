@@ -857,5 +857,31 @@ func (a *Agent) applyAnswer(answer Answer) {
 	if answer.From == "" {
 		answer.From = answerFromHome
 	}
-	_ = a.ResolveQuestion(answer)
+	// A CREW CARD IS NEVER ANSWERED FROM THE DOORSTEP, and the resolver is
+	// told this answer came from it ([Agent.resolveQuestion] says why).
+	_, _ = a.resolveQuestion(answer, true)
+}
+
+// crewCardNamed reports whether answer names a crew card ([Question.Crew])
+// that is still waiting, by its id or its ref, whatever lane it names.
+func (a *Agent) crewCardNamed(answer Answer) bool {
+	ref := strings.TrimSpace(answer.Ref)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// A wait marked a crew card when it was registered, before its card is
+	// banked ([Agent.askConsent]).
+	for id, token := range a.crewConsent {
+		if (answer.ID != 0 && id == answer.ID) || (ref != "" && token == ref) {
+			return true
+		}
+	}
+	for _, q := range a.questionWords {
+		if q.Crew == nil {
+			continue
+		}
+		if (answer.ID != 0 && q.ID == answer.ID) || (ref != "" && q.Token() == ref) {
+			return true
+		}
+	}
+	return false
 }

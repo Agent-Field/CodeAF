@@ -539,6 +539,7 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 		return nil, errors.New("who does a task and its place in its group are changed in Tasks here, not from a conversation: say what to change, and the person changes it in Tasks")
 	}
 	decidedLine := ""
+	reviewed, unreviewable := false, false
 	id := strings.TrimSpace(a.Task)
 	t, err := d.task(ctx, id)
 	if err != nil {
@@ -636,6 +637,13 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 	// DONE CARRIES A HAND-OFF NOTE. The next task's run starts with it, so a
 	// task an agent calls done without one is refused in words the model can
 	// act on; the run's own clean ending (finishTaskRun) writes one for it.
+	// ASK OR SAY DONE, NOT BOTH (review of PR 3170): done ends the task and
+	// closes every question on it, so the two together lost the question and
+	// skipped the task owner's Accept. Nothing is kept, so the question can be
+	// sent again on its own.
+	if a.State != nil && *a.State == factory.TaskDone && a.Ask != nil {
+		return nil, errors.New(factory.ErrAskOrDone)
+	}
 	if a.State != nil && *a.State == factory.TaskDone && strings.TrimSpace(firstNonEmpty(derefString(a.Handoff), t.Handoff)) == "" {
 		return nil, errors.New("set handoff with done: two to four lines on what you made, what you assumed, and what the next task should know")
 	}
@@ -652,6 +660,50 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 			}
 		}
 		p["results"] = rs
+	}
+	// AFI'S DONE IS CHECKED, THEN REVIEWED (design note Fix 2): an empty or
+	// unwritten document is refused in words the run can act on
+	// (deliverableOf), and where the project reviews Afi's work
+	// (factory.ReviewsAgentWork) the done becomes an Ask for the task owner's
+	// Accept, with the hand-off and results kept beside it. The run ends as it would have;
+	// only the owner's Accept makes the task done.
+	if a.State != nil && *a.State == factory.TaskDone {
+		results := t.Results
+		if rs, ok := p["results"].([]factory.TaskResult); ok {
+			results = rs
+		}
+		files, waiting, err := d.deliverableOf(ctx, results)
+		if err != nil {
+			return nil, err
+		}
+		ws, err := d.Workstream(ctx)
+		if err != nil {
+			return nil, err
+		}
+		reviews := factory.ReviewsAgentWork(t, ws.RulesOrDefault(), len(d.h.wsPeopleNames(ws)))
+		// A task still waiting on a question is not done by Afi's word where
+		// its work is reviewed: done there would clear the question and skip
+		// the owner's Accept.
+		pausedOnDecision := slices.ContainsFunc(factory.OpenAsks(t), func(x factory.TaskAsk) bool { return x.Against != nil })
+		if reviews && t.State == factory.TaskNeeds && !pausedOnDecision { // a decision pause keeps the route's own refusal
+			return nil, errors.New("this task waits on an open question; say it is done once that is answered")
+		}
+		if reviews && t.State != factory.TaskNeeds {
+			handoff := t.Handoff
+			if h, ok := p["handoff"].(string); ok && h != "" {
+				handoff = h
+			}
+			delete(p, "state")
+			delete(p, "state_reason")
+			p["ask"] = factory.ReviewAsk(t, handoff, files, waiting, strconv.FormatInt(time.Now().UnixNano(), 36))
+			reviewed = true
+			// AN OWNER WHO CANNOT EDIT HERE CANNOT REVIEW (review round 6 of
+			// PR 3170): one lowered while Afi worked was skipped by the
+			// lowering's hand-on, which ends only reviews already open, and
+			// Afi's done then raised a review nobody could answer. It ends as
+			// that hand-on ends one, once it is raised (endReviewNobodyCanAnswer).
+			unreviewable = t.Owner.Kind == factory.TaskOwnerPerson && !d.h.viewerOf(t.Owner.ID).canWrite(ws)
+		}
 	}
 	if a.Ask != nil {
 		if len(a.Ask.Options) == 0 || len(a.Ask.Options) > 4 {
@@ -843,7 +895,23 @@ func (d *agentDoor) wsTaskUpdate(ctx context.Context, args json.RawMessage) (any
 			return nil, err
 		}
 	}
+	if unreviewable {
+		owner := firstNonEmpty(t.Owner.Name, t.Owner.ID)
+		if t, err = d.h.endReviewNobodyCanAnswer(ctx, d, t); err != nil {
+			return nil, err
+		}
+		if !factory.InReview(t) {
+			holder := "whoever picks it up"
+			if t.Owner.Kind == factory.TaskOwnerPerson {
+				holder = firstNonEmpty(t.Owner.Name, t.Owner.ID)
+			}
+			return map[string]any{"said": fmt.Sprintf("%s can no longer review %q, so it is back in Up next for %s to finish. Your work and hand-off are kept with it. Stop here.", owner, t.Title, holder), "task": taskBrief(t)}, nil
+		}
+	}
 	said := fmt.Sprintf("Changed %q.", t.Title)
+	if reviewed {
+		said = fmt.Sprintf("%q now waits for %s to accept it; it is not done until they do. Your work and hand-off are kept with it. Stop here: if they send it back, their words come to you as your next instructions.", t.Title, firstNonEmpty(t.Owner.Name, t.Owner.ID, "its owner"))
+	}
 	if decidedLine != "" {
 		said += " Your Ask was not raised: this workstream lets Afi decide that kind without asking, so it is listed under Assumed as " +
 			strconv.Quote(decidedLine) + ". Carry on with your recommended answer."
@@ -1253,17 +1321,28 @@ func (d *agentDoor) wsFileCreate(ctx context.Context, args json.RawMessage) (any
 		return nil, err
 	}
 	if id := strings.TrimSpace(a.File); id != "" {
+		if err := d.runMayRewrite(ctx, id); err != nil {
+			return nil, err
+		}
 		return d.rewriteDocument(ctx, id, a.Markdown)
 	}
 	name, err := agentWords(a.Name, "name", 200)
 	if err != nil {
 		return nil, err
 	}
-	// What a task's run makes is made by that task, unless the agent named
-	// another.
-	fromTask := firstNonEmpty(strings.TrimSpace(a.FromTask), d.runTask)
-	if a.Kind == factory.FileFolder {
-		fromTask = strings.TrimSpace(a.FromTask)
+	// What a task's run makes is made by that task. A RUN WRITES FOR ITS OWN
+	// TASK (review of PR 3170): it took the from_task it was given first, so
+	// a run could file its words as another task's result, or rewrite another
+	// task's document by giving its name. A chat that is not a task's run
+	// names the task it works for, as its person asks.
+	fromTask := strings.TrimSpace(a.FromTask)
+	if d.runTask != "" {
+		if fromTask != "" && fromTask != d.runTask {
+			return nil, fmt.Errorf("this run makes files for its own task %s only: leave from_task out", d.runTask)
+		}
+		if a.Kind != factory.FileFolder {
+			fromTask = d.runTask
+		}
 	}
 	body := api.FileNew{Kind: firstNonEmpty(a.Kind, factory.FileDocument), Name: name, Folder: a.Folder, FromTask: fromTask, FromChat: d.chat,
 		MadeBy: &factory.FileMaker{Kind: factory.MakerAfi, Name: "Afi"}}
@@ -1275,6 +1354,29 @@ func (d *agentDoor) wsFileCreate(ctx context.Context, args json.RawMessage) (any
 		body.URL = strings.TrimSpace(a.URL)
 	default:
 		return nil, errors.New("invalid arguments: kind is document, folder or link")
+	}
+	// ONE CURRENT RESULT A TASK (walkthrough #60; design note Fix 1, point 3).
+	// A task's run that makes a document under the name of one the task
+	// already made rewrites that one: a Send back once left two documents with
+	// one title, told apart only by when they were edited, and the reviewer's
+	// task was handed neither. The earlier words stay in its history.
+	if body.Kind == factory.FileDocument && fromTask != "" {
+		same, found, err := d.taskDocumentNamed(ctx, fromTask, name)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			if !same.AgentMayEdit() {
+				return nil, fmt.Errorf("this task already made the document %q (file %s) and a person has edited it since: change it with ws_file_suggest, or give a different document another name", same.Name, same.ID)
+			}
+			if _, err := d.rewriteDocument(ctx, same.ID, a.Markdown); err != nil {
+				return nil, err
+			}
+			if fresh, _, err := d.fileOf(ctx, same.ID, false); err == nil {
+				same = fresh
+			}
+			return map[string]any{"said": fmt.Sprintf("Rewrote the document %q this task already made, rather than making a second with the same name.", same.Name), "file": fileBrief(same)}, nil
+		}
 	}
 	raw, err := d.call(ctx, d.h.createWorkstreamFile, http.MethodPost, "/v1/workstreams/"+d.id+"/files", nil, body, -1)
 	if err != nil {
@@ -1288,6 +1390,54 @@ func (d *agentDoor) wsFileCreate(ctx context.Context, args json.RawMessage) (any
 		d.wrote.note(f.ID)
 	}
 	return map[string]any{"said": fmt.Sprintf("Made the %s %q; everyone in the workstream sees it.", f.Kind, f.Name), "file": fileBrief(f)}, nil
+}
+
+// taskDocumentNamed is the live document task made under name, if any: the
+// one most recently changed when there are several (made before this rule).
+func (d *agentDoor) taskDocumentNamed(ctx context.Context, task, name string) (factory.WorkstreamFile, bool, error) {
+	all, err := d.files(ctx, "")
+	if err != nil {
+		return factory.WorkstreamFile{}, false, err
+	}
+	var out factory.WorkstreamFile
+	found := false
+	for _, f := range all.Files {
+		if f.Kind != factory.FileDocument || f.PageID == "" || f.DeletedAt != nil || f.FromTask != task ||
+			!strings.EqualFold(strings.TrimSpace(f.Name), strings.TrimSpace(name)) {
+			continue
+		}
+		if !found || f.ChangedAt.After(out.ChangedAt) {
+			out, found = f, true
+		}
+	}
+	return out, found, nil
+}
+
+// runMayRewrite is whether this door may rewrite document id by its file:
+// any a chat may; a task's run only its own task's, or one the task's brief
+// names as an input (the person pointed the run at it). Another task's
+// document is that task's result, changed by suggestion.
+func (d *agentDoor) runMayRewrite(ctx context.Context, id string) error {
+	if d.runTask == "" {
+		return nil
+	}
+	f, _, err := d.fileOf(ctx, id, false)
+	if err != nil {
+		return err
+	}
+	if f.FromTask == d.runTask {
+		return nil
+	}
+	t, err := d.task(ctx, d.runTask)
+	if err != nil {
+		return err
+	}
+	if t.Brief != nil && slices.ContainsFunc(t.Brief.Inputs, func(in factory.TaskBriefInput) bool {
+		return in.Kind == factory.TaskInputFile && in.ID == f.ID
+	}) {
+		return nil
+	}
+	return fmt.Errorf("this run rewrites only the documents its own task %s made and the ones its brief names: change %q with ws_file_suggest", d.runTask, f.Name)
 }
 
 // rewriteDocument rewrites a document the agent made that no person has

@@ -46,6 +46,30 @@ const (
 // OrderAskPrefix is the id of a run's own "Run … now?" Ask: "order:<run>".
 const OrderAskPrefix = "order:"
 
+// ServerOrderPrefix prefixes the id of a standing order the server runs; an
+// order a person's desk runs has an id of the desk's own.
+const ServerOrderPrefix = "or_"
+
+// ServerOrderTask is whether t is a run of a standing order the server runs,
+// whose "Run … now?" Ask (OrderAskPrefix) only the server raises and whose
+// answer the server acts on. A run of an order a person's desk runs is asked
+// by that desk.
+func ServerOrderTask(t WorkstreamTask) bool {
+	return t.CameFrom.Kind == TaskByOrder && strings.HasPrefix(t.CameFrom.OrderID, ServerOrderPrefix)
+}
+
+// ClientCameFrom refuses where a client says a task it makes came from: never
+// a run of an order the server runs (review round 4 of PR 3170). Such a run
+// is the server's own, and is not reviewed (ReviewsAgentWork), so anyone who
+// edits could say Afi's work on a task they made for someone else came from
+// one, and it was never reviewed.
+func ClientCameFrom(c *TaskCameFrom) error {
+	if c != nil && c.Kind == TaskByOrder && strings.HasPrefix(c.OrderID, ServerOrderPrefix) {
+		return TaskInvalid("a run of one of this project's automations is made by the automation; send the task without it")
+	}
+	return nil
+}
+
 // OrderGroupPrefix is the id of an order's group in Tasks: "order:<id>".
 const OrderGroupPrefix = "order:"
 

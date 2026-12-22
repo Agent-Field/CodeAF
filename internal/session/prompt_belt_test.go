@@ -195,6 +195,18 @@ var beltShapes = []beltShape{{
 		buildShippedConversation(t, config)
 		config.MinimalContext = true
 	},
+}, {
+	// AN APP CONVERSATION KEPT OFF THIS COMPUTER (tools_app_only.go): the
+	// shipping door with the mark, whose belt is the app's tools alone and
+	// whose page is its own ([appToolsOnlyPage]). It is built with no app
+	// attached, so an app's own tool never joins the engine's universe of
+	// tool names that other laws classify; tools_app_only_test.go holds the
+	// same shape with an app's tools on it.
+	name: "an app conversation kept off this computer",
+	build: func(t *testing.T, config *Config) {
+		buildShippedConversation(t, config)
+		config.AppToolsOnly = true
+	},
 }}
 
 // systemTextOf is what an agent's message[0] is rebuilt from
@@ -409,8 +421,10 @@ func TestEveryConditionalToolThePageNamesHasAFragment(t *testing.T) {
 		// its own ([blindersPage]), written for its one fixed belt and held to
 		// it by the forward law above, so the tools that belt leaves off make
 		// no sentence on the shared page conditional: the shared page is never
-		// shown with that belt.
-		if agentConfigFor(t, shape).minimalContext() {
+		// shown with that belt. AN APP CONVERSATION KEPT OFF THIS COMPUTER is
+		// the same case: its page is [appToolsOnlyPage], and it names no
+		// engine tool at all.
+		if config := agentConfigFor(t, shape); config.minimalContext() || config.mayAppToolsOnly() {
 			continue
 		}
 		minted := beltShapeAgent(t, shape)

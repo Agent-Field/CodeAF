@@ -226,6 +226,8 @@ history when the originating conversation is archived. The write
 | `agents.set_effort` | `{effort, id}` | `agentResult` |
 | `agents.set_model` | `{automatic, id, model}` | `agentResult` |
 | `agents.set_models` | `{fallback, id, main}` | `agentResult` |
+| `agents.set_app_tools_only` | `{agent_id}` | `AppToolsOnlySet` |
+| `agents.set_off_computer` | `{agent_id}` | `OffComputerSet` |
 | `agents.set_scope` | `{id, scope}` | `AgentScope` |
 | `agents.set_workstream` | `{id, workstream}` | `AgentWorkstream` |
 | `agents.since` | `{after, id}` | `Since` |
@@ -245,6 +247,123 @@ shape and limits as `agents.send`'s `reads` and is kept on the first entry, so
 a new chat reports what the app read for its first references, as an existing
 chat does. The field applies only to chats on this computer. It is refused with
 `org`. Invalid reads refuse the create before anything is made.
+
+Hello `agents.create.app_tools_only` adds `app_tools_only` to `agents.create`.
+`true` keeps the new agent off this computer at its first open and every later
+one: its tools are the app's own (`agents.tools_set`) and none of the engine's,
+so it has no shell, no file or folder tool and nothing that runs here, and its
+system prompt says so without naming a folder. The engine keeps the mark by
+agent id. A private task chat (titled `Afi: private task chat`, or kept as one)
+opens this way without the mark. The field is refused with `org`. The desktop
+sets it on its Afi conversations.
+
+What the mark keeps out: a marked conversation never starts a task, a quick
+task or a hand-over (no route judge, no move of a reply into a task, which
+answers `engine` with the reason), every agent it makes inherits the mark,
+and a member its crew manager starts is created marked. No other door starts
+work here for it either, whichever mark it carries: `session.actions` shows
+`task.start` and `program.start` unavailable with the words `this conversation
+is kept off this computer, so it starts no work here: start the work as a task
+in the project that holds its files`, and `session.act` refuses both with
+`bad_params` and those words before anything is claimed (`memory.remember`
+stays). The same words refuse a task started any other way (`/task`, with an
+effort, on a paired computer, over a workspace set), a program, a planner run,
+a saved harness or sub-harness, and a task, run, part or waiting task carried
+on, done again, released, recovered or brought here; `processes.actions` shows
+a command's `rerun` unavailable with `unsupported` and `processes.rerun`
+refuses it. Its saved harnesses, sub-harnesses and programs are taken away
+when it opens, so no offer card is raised for a harness's cues and `/harness`
+finds none. Stopping, holding, dismissing and landing what already ran stay
+open. Its system prompt
+names no folder, shell or state folder, it is told of no attached place, and
+its memory shows only the person's own lines. A file attached to one of its
+messages is sent as words, never as a path: a text file's first 200,000
+characters (one paste's bound, within the message's 400,000), with a line
+saying when it was cut, under its plain file name; a picture rides as the
+picture it is; anything else (not text, a folder, gone) is a short note that it
+cannot be read here. When the engine cannot read the mark it opens nothing and
+answers `engine`, rather than open the agent with its whole belt.
+
+Hello `agents.set_app_tools_only` serves `agents.set_app_tools_only
+{agent_id}`, which marks an agent made before the word existed, so the desktop
+can keep an older Afi conversation off this computer before it reuses it. It
+answers `{agent_id, app_tools_only: true}`; marking a marked agent again gives
+the same answer and changes nothing. It keeps the mark first, so every later
+open is off the computer; a conversation held open with its whole belt is then
+closed and opened again with the app's tools alone. One answering right now
+answers `busy` with the mark kept: ask again when its reply ends. It is
+refused with `bad_params` for an organization's chat (as `agents.create`
+refuses `app_tools_only` with `org`) and for a chat another computer holds,
+and `not_found` for an unknown id. Agent rows and opens (`Agent`) carry
+`app_tools_only: true` for a marked agent; it is omitted for an ordinary agent
+and when the mark could not be read.
+
+Hello `agents.off_computer` is the wider mark the desktop's home Afi (the Afi
+tab) is made with (owner, 2026-12-20). One word covers four halves:
+`agents.create` and `crews.root.start` take `off_computer: true` (the root
+start applies it to a manager it makes; a manager already there is returned as
+it is); `agents.set_off_computer {agent_id}` marks an agent made before, with
+`agents.set_app_tools_only`'s answers (`{agent_id, off_computer: true}`, the
+same answer again changes nothing, `busy` with the mark kept, `bad_params` for
+an organization's chat or a chat another computer holds, `not_found`); and
+agent rows and opens carry `off_computer: true` for an agent kept off this
+computer by either mark (an `app_tools_only` agent says both). `agents.create`
+refuses `off_computer` with `org` (`bad_params`). The engine keeps the mark in
+the app's state file and reads it at every open. The belt is the app's tools,
+`ask`, memory (`search_memories`, `remember`, `forget`, `search_conversations`
+and the person's knowledge), the web (`web_search`, `web_fetch`, through the
+search and reader services), the person's accounts (`services`, `use_service`
+and each connected account's own tools) and the team verbs a crew manager is
+given; never a shell, a file or folder tool, a task, a quick task, a skill or
+anything that runs a program here. A custom MCP server started from a command
+on this computer is left out of `services` and refused by `use_service`,
+because asking it what it serves starts it. Its page names no folder, shell
+or data folder and says what it can reach. Every agent it starts carries the
+mark: a crew member its manager starts, a route worker, a moved turn. Attached
+files reach it as their words, as for `app_tools_only`. An agent marked both
+ways is app-tools-only, the narrower. Its words reach a crew member that can
+use this computer only after the person approves each delivery on a permission
+ask carrying `crew_reach` (asks methods).
+
+An agent kept off this computer by either mark is opened in the engine's own
+process or not at all: it is never joined in another codeaf window that holds
+its conversation, because a join keeps that window's belt. While another window
+holds it, an open answers `conflict` ("this conversation is open in another
+codeaf window, and the app keeps it off this computer, so it opens it only
+here; close it there, then open it again"). The marks a held conversation was
+opened under count only for an open the engine built itself, so
+`agents.set_app_tools_only` and `agents.set_off_computer` open a joined
+conversation again here, and answer `conflict` while the other window still
+holds it. They answer `conflict` too, with the mark kept, for an agent the
+engine does not hold while another codeaf window or a host does ("this
+conversation is open in another codeaf window, which can still use this
+computer; it is kept off this computer once that window lets it go"). Until
+that window lets it go, its rows and opens omit the mark and a kept agent's
+crew asks before its words reach it, since the engine cannot read the belt
+that window gave it; the same holds when the engine let it go to open it
+again and that open was refused.
+
+A conversation the engine holds with a wider belt than its marks now say (the
+`busy` answer of `agents.set_app_tools_only` or `agents.set_off_computer` keeps
+the mark while the reply runs) is said as the belt it has: its rows, opens and
+`agent.changed` omit the mark it does not have yet, so a desk that asks again
+until a row says the mark keeps asking, and a kept agent's crew asks before
+its words reach it. The engine opens it again with its marks when its reply
+ends, and before any turn the app starts on it (a send, a retry, a queued
+message). It is not opened again while a turn, a compaction or an adopted
+steer runs, or a task, quick task or process it waits on still runs: the mark
+answers `busy` then (for the work: "this conversation has work running; it is
+kept off this computer from now on, and opened again that way when that work
+ends"), a send answers `busy`, a queued message stays queued, and it is opened again
+when that work or compaction ends. Only work that moves without the person holds it:
+a task running, one queued behind a slot, the machine or work that moves, and
+a quick task or process running. A task paused, interrupted, proposed, held,
+on your call or waiting on one of those does not. A crew's wake never opens a kept agent
+outside the app: when nothing holds it, the engine's door refuses an agent the
+app's state file keeps off this computer, one whose session is titled as a
+private task chat, one outside this codeaf home when this home keeps no app
+state file, or one whose marks it cannot read, and the traffic waits until
+the app opens it.
 
 The `agents.hosted` feature enables `agents.hosted_list` and the optional
 `org` connection ID on `agents.create`. The hosted list returns the caller's
@@ -538,6 +657,75 @@ the ask's Decline option with `asks.answer`, which refuses any `text` on a
 secret ask (`bad_params`) and so never carries the value. `keeps_for_s` is how long the engine
 keeps the value in a private file the agent's commands read (the model's own
 `request_secret`); absent, the value goes to its lane (a connection's key).
+
+A permission ask can carry `crew_reach: {kind, to: [{handle?, crew?}],
+text?}` (owner, 2026-12-21). An agent kept off this computer
+(`app_tools_only` or `off_computer`) raises it before a crew verb hands words
+to a crew member the person started themselves, which has neither mark and
+can use this computer: `team_send` (`kind` `note` or `directive`),
+`team_post` (`post`), `team_decide` (`answer`), `team_escalate`
+(`escalation`) and `team_raise` (`conflict`), and before `team_read` reads
+such a member's conversation (`read`, with no `text`). `to` names each such
+member with the crew it manages or is in; `text` is the exact words, whole.
+Members a kept agent starts carry its mark and are never asked about. The
+ask's `title` says what and to whom (`Send this to @web in harbor?`, `Read
+@web's conversation in harbor?`) and `detail` why. Its options are
+`allow_once` and `deny` alone, with no `scopes`, `always_ask` or `outside`:
+nothing is saved and the next delivery asks again. `allow_once` delivers it
+once; `deny` delivers nothing and tells the agent plainly that the person
+said no. If, after the yes, the delivery would reach a member that can use
+this computer and was not on the ask (one that joined while the person
+decided), nothing is delivered and the agent is told to try again, which asks
+again. With nobody to ask, nothing is delivered. The engine reads each
+member's marks from the app's state file when it asks; a mark it cannot read
+counts as a member that can use this computer. A question such an agent asks
+with `ask` goes to the person rather than up to a crew manager that can use
+this computer.
+
+The waiting event a crew manager that can use this computer reads of such an
+agent says only that it is waiting on the person, never the question's words.
+A kept manager's `team_start` of `kind` `team` that moves in a member that can
+use this computer raises the ask first (`kind` `note`, `text` the note the
+moved members read, which carries the new team's name and the brief's first
+line); `deny` makes no team. The team the members left reads only that each
+moved to a new team, never the name a kept manager chose. `team_start` refuses
+a team name over 60 characters for every manager, and move lines cut a longer
+name. An ask carrying `crew_reach` is answered only through a surface that
+shows it: no line left in the session folder's answers file settles it,
+whatever kind, ref or sender the line names. `use_service` with an id nobody has lists only the accounts such an agent
+may reach.
+
+A crew manager that can use this computer reads a kept member's question in
+neither its digest nor `team_status`: they say the member is asking the person
+in the app. A member whose mark cannot be read counts as kept there, and with
+no app in the engine's process the app's state file speaks for the marks. The
+name of a team a kept agent made is not drawn for such a manager either: a
+member of its crew that reports to that team reads `reports to another team`.
+A member moved into a crew (`members.move`) joins it then, with no
+start line, and reads nothing sent there before. A line to one member reaches
+the member it was sent to, under whatever handle it has when the line is read.
+
+Review round 6 put every word of team text that reaches a conversation that
+can use this computer through one door, whoever manages the crew: delivered
+lines, the digest and `team_status` (members, traffic, what waits on it, a
+packet's question, options, context, recommendation and trail), the role
+note's roster, refusals that name where a member reports, team names, start
+briefs, escalations and wake text. Words a conversation kept off this computer
+wrote, or one whose mark cannot be read, read as not shown unless the person
+approved those exact words on a `crew_reach` card, and nothing sent before the
+reader joined is shown; a conversation the person makes manager of a kept crew
+reads its traffic and open questions only so. The engine keeps a digest of
+each approved text in the profile's `teams/carded.txt`. A `team_escalate`
+card's `text` is the packet's whole words (its question, each party's context,
+its options, its recommendation and earlier hops) with the reason, and a packet
+changed while the person decided is not sent. A traffic line to several
+members carries `to_keys`, one conversation key per handle, and reaches each
+member it was written to by key; a codeaf line quoting a member's words
+carries `words_by`, that member's key. A start reaches only the member started
+for it. A start line its writer no longer manages when the app reads it is not
+carried out, and the writer is told. The maker of a team that is in no team now
+is read by its own marks. `team_read` of a kept member's conversation by a
+manager that can use this computer is an open owner decision and unchanged.
 
 ## attachments methods
 
@@ -891,6 +1079,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `factory.org_workstream_job_add` | `in.OrgWorkstreamJobParams` | `OrgWorkstream` |
 | `factory.org_workstream_job_remove` | `in.OrgWorkstreamJobParams` | `OrgWorkstream` |
 | `factory.org_workstream_unarchive` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
+| `factory.org_workstream_reopen` | `in.OrgWorkstreamParams` | `OrgWorkstream` |
 | `factory.org_workstream_files` | `in.OrgFilesParams` | `OrgWorkstreamFiles` |
 | `factory.org_workstream_file_create` | `in.OrgFileCreateParams` | `OrgWorkstreamFile` |
 | `factory.org_workstream_file_update` | `in.OrgFileUpdateParams` | `OrgWorkstreamFile` |
@@ -946,6 +1135,7 @@ A computer that serves paired phones announces `clients.manage` in `hello.featur
 | `org.chats.search` | `{connection, workstream, query}` | `api.OrgChatSearch` with hits in the caller’s own and explicitly shared project chats |
 | `factory.org_workstream_chat_project` | `{connection, id, chat, name}` | `OrgWorkstream` |
 | `factory.org_workstream_chat_always_off` | `{connection, id, chat, rev}` | `AgentChatAlwaysOff` |
+| `factory.org_workstream_chat_delete` | `{connection, id, chat, confirm}` | `{deleted: true}` (hello `org_chat_delete`): deletes the caller's own chat for good, offered where its row in `factory.org_workstream_chats` says `actions.delete` (the caller's own, idle, not always on or linked to a runner, task or automation, and none of its tasks running, up next or waiting); `confirm` must be true (`bad_params`). The server answers `not_found` for a chat that is not the caller's there, `forbidden` when the caller may not manage it or the project is archived, and `conflict` while its tasks still need it, while it is linked or while it runs |
 | `factory.org_workstream_chat_always_on` | `{connection, id, chat, name, instructions}` | `OrgAgent` |
 | `factory.org_workstream_chat_crew` | `{connection, id, chat, name, instructions, helper}` | `OrgAgent` |
 | `factory.org_myspace` | `in.OrgConn` | `{workstream, limit_usd, spent_usd, at_limit?}` |
@@ -1647,7 +1837,9 @@ suggestion's author (its `by`, a person, on one no agent made) may withdraw it w
 `comment`: an update that marks proposed edits `"dropped"` (with `decided_at`) and changes
 nothing else; anything more from a person without `edit` is `forbidden`. `factory.org_workstream_job_add` and `_job_remove {id, job}` keep which
 factory jobs (by number) belong to it, one workstream per job; the workstream answers
-`jobs`. `factory.org_workstream_unarchive {id}` brings an archived one back. The
+`jobs`. `factory.org_workstream_unarchive {id}` brings an archived one back, and
+`factory.org_workstream_reopen {id}` takes one marked done back to the stage it had
+(hello `org_workstream_reopen`, which the server's features list too). The
 workstream also answers `budget_usd` (set with `factory.org_workstream_update
 {budget_usd}`, negative clears) and `spend_usd`, the spend posted against it. A
 decision a patch leaves out is kept as `superseded`, never deleted. Every author is
@@ -2529,12 +2721,19 @@ group named without an id joins that workstream's group of the same name and kin
 `_task_update {ws, id, rev, ...change}` `PATCH If-Match: rev` (`edit`; rev 0 for a
 Factory task's first overlay) takes any of `title`, `request`, `owner` (send alone),
 `waiting_on` (same workstream, never itself, never a circle: 422), `due`, `group`
-(null clears), `state`, `state_reason`, `results`, `check`, `ask` (null clears) and
-`move_to` (another workstream, edit on both; the thread moves with it). Only the owner
-ticks a person task (`state` `done`). Stopping (`state` `stopped`) and `move_to` are the
+(null clears), `state`, `state_reason`, `results`, `check`, `ask` (null clears, except a
+review's: below) and `move_to` (another workstream, edit on both; the thread moves with
+it). Only the owner or the person doing it ticks a person task (`state` `done`).
+Stopping (`state` `stopped`) and `move_to` are the
 task owner's or whoever looks after the workstream's (its steward, or full access);
 anyone else gets 403 "only the task's owner or whoever looks after this workstream can
-stop or move it".
+stop or move it". `waiting_on`, `due` and `group` are the task owner's or whoever looks
+after the workstream's too (`org_task_stewards`, below); anyone else gets 403 "only the
+task's owner or whoever looks after the workstream changes its order and heading". A
+person who changes a task's `title`, `request` or `brief` without being its owner adds
+an `edited` event to its thread, whose `text` names what changed ("the brief", "the
+title and the brief"), so the owner sees who changed their task's words; the owner's own
+changes add none.
 
 | method | params in addition to `connection, ws` | result |
 |---|---|---|
@@ -2673,8 +2872,10 @@ change in `follows.changes` also carries `by`, who saved that version; an
 - Hello `workstream_task_transfer` advertises
   `workstream.tasks.transfer {ws,id,rev,owner_id}`. It sends
   `POST .../transfer` with If-Match and returns the task. The current owner or
-  an organization operator with edit and governance access can transfer it
-  to a member who can edit the workstream. The owner, revision, and handoff
+  whoever looks after the workstream (its steward, whoever may change its
+  people and rules, or an organization operator who governs it;
+  `org_task_stewards`) can transfer it to a member who can edit the
+  workstream; an agent or Afi never can. The owner, revision, and handoff
   line change in the same transaction. The legacy `owner` patch has the same
   permission checks. Legacy Everyone remains collective ownership for editors.
 - Hello `workstream_task_wont_do` advertises
@@ -2693,6 +2894,177 @@ change in `follows.changes` also carries `by`, who saved that version; an
 - Hello `workstream_task_spend` advertises optional `spend_usd` on task
   reads. It reports the settled task working-conversation spend or a visible
   Factory job's recorded lifetime spend, when a positive amount is known.
+- Hello `org_task_review` (also in the server's `/v1/features`; a desk draws
+  a review and its answers only where both say it) is REVIEW BEFORE DONE.
+  The workstream's `rules.accepts_agent_work` says who accepts Afi's finished
+  work: `""` or `"default"` (the default: the task's owner in a workstream of
+  more than one person, Afi itself for someone working alone), `"owner"`
+  (always the owner) or `"agent"` (Afi's done stands, as before). Only a task
+  Afi does with a person as its owner is reviewed, and never a Factory task or
+  a run of a standing order, whatever the rule says: the person who set the
+  order up already said what each run does. A run is one the order made: of an
+  order the server runs (`came_from.order_id` starts `or_`, which a client's
+  `_task_create` may not name: 422 "a run of one of this project's automations
+  is made by the automation; send the task without it"), or of an order a
+  person's desk runs that the task's owner made (`created_by` is its owner);
+  a task someone else made for the owner that says it came from an order is
+  reviewed. Where the
+  task is reviewed, Afi's done sets no state; the task gets an Ask to its
+  owner instead, with an id that starts `ask_review_`, the title "<doer>
+  finished. Accept the work?", Afi's hand-off and the brief's acceptance lines
+  in `detail`, the results in `files`, and the options `accept` (Accept,
+  recommended), `send_back` (Send back, with words) and `take_over` (Take it
+  over). It is answered with `_task_answer` by whoever may answer the task's
+  Ask, with one of those three options: words alone answer nothing in it and
+  are refused (422 "a review is answered Accept, Send back with what to
+  change, or Take it over"). Only the task's owner hands it to someone else
+  with `ask_hand`; anyone else who may hand an Ask on only gives it back to the
+  owner (403 "this work waits for its owner's review: only they hand it to
+  someone else"). Nor does anyone but the owner give the task a new owner
+  while the review is open, by the `owner` patch or `workstream.tasks.transfer`
+  (403 "this work waits for its owner's review: only they hand the task to
+  someone else"), since whoever owns the task answers its review; the owner
+  hands it to one person, who then reviews it, never to Everyone (403 "this
+  work waits for its owner's review: hand the task to one person, who then
+  reviews it"). A task in review is not moved to another place: a place
+  transfer's `release` or `inspect` of it is refused (403 "this work waits for
+  its owner's review: Accept, Send back or Take it over answers it"), as is
+  one of a task any other of the server's own questions waits on (403 "Answer
+  the question waiting on this task before moving it"). A task moved in
+  (`prepare`, `accept`) whose document says Afi's work is done, or that an
+  open question's `then` makes done, is refused where the project reviews
+  Afi's work to anyone but its owner (403 "Afi's work on this task goes to its
+  owner for review, so only they move it here done"), whatever its
+  `came_from`; a moved-in task in review is refused too, and every question on
+  a moved-in task is asked (`asked_at`) when it arrives. `accept` makes the task
+  done ("Accepted by <name>"), and only it releases what waits on the task;
+  when another question on the task is still open the Accept is kept on it, and
+  the last of them answered makes the task done. `send_back` runs Afi again
+  with the words as its instructions ("Sent back by <name>: <words>"), and is
+  refused (403 "another question on this task is still open; Send back once it
+  is answered, or Take it over") while another question is open. `take_over`
+  makes the owner the task's doer, `up_next`, as their own checkbox ("Taken
+  over by <name>"). The owner's `take_back` while the review is open is that
+  same answer: the thread records the review answered `take_over` and "Taken
+  over by <name>", never a review cleared. While the review is open the server refuses (403) a
+  `state` `done` from anyone, Afi's run included, a change of `done_by` ("…
+  Accept, Send back or Take it over first, then change who does it"),
+  `ask: null`, and any other question put in the review's place, and any other
+  `state` but `wont_do` (`stopped`, `running`, `up_next` and the rest: "this
+  work waits for its owner's review, so it cannot be stopped or restarted now:
+  Accept, Send back or Take it over answers it"), which would leave the review
+  open on a task no answer reaches; `wont_do`, by whoever may stop the task,
+  closes it and its review. The owner may still put the review off (Later:
+  the same Ask with a new `later_until`). A done that
+  carries a question is refused whoever sends it ("ask or say done, not both:
+  send the question on its own, and say done once it is answered"; 422 from
+  `_task_update` for `state` `done` beside `ask` or `add_ask`), and changes
+  nothing, so the question is asked on its own and never closed by the done.
+  Before the work reaches review, a `state` `done` on a task whose Afi work
+  the project reviews is the owner's alone: from anyone else, a bot of theirs
+  included, it is refused whatever the task's state (403 "Afi's work on this
+  task goes to its owner for review, so only they mark it done"), so nobody
+  skips the review or closes a question to the owner unanswered. Nor does
+  anyone else change its `done_by` away from Afi, whatever its state (403
+  "Afi's work on this task goes to its owner for review, so only they change
+  who does it"), which would let them tick it themselves; `wont_do` stays
+  theirs. The owner's `take_back`, with or without a review, leaves every
+  question still open to someone else going back to `up_next`, the owner's
+  checkbox, once answered.
+  A MOVE KEEPS THE REVIEW. From anyone but the task's owner (the owner this
+  server kept, when it kept the task), a task moved in by a place transfer
+  arrives with `came_from`, `created_by`, `undoable` and `answered_by` as this
+  server kept them in the project it left; from another server a `came_from`
+  of kind `order` is dropped, `created_by` is the mover, and no `undoable` or
+  `answered_by` comes with it. A `done_by` other than the one it left with is
+  refused (403 "only the task's owner changes who does it on the way: move it
+  as it is, then change who does it"); from another server, so is a person
+  other than its owner doing Afi's work where the project would review it.
+  `move_to` refuses a task in review (403 "this work waits for its owner's
+  review: Accept, Send back or Take it over answers it"); from anyone but the
+  owner it refuses Afi's work the project reviews going where it would not be
+  reviewed, or where its owner cannot edit (403 "Afi's work on this task goes
+  to its owner for review, so only they move it where they would not review
+  it"), and Afi's work arriving done where it is reviewed (403 "… so only they
+  move it here done"). A review's answer is never undone (`undo_answer`: 403
+  "a review's answer stands and is not undone"). When the owner of a task in
+  review is removed from the project, or stays and can no longer edit it, the
+  review ends as Take it over for whoever the task is handed to: it is their
+  checkbox, `up_next` (once any other open question is answered), and the
+  thread says "<owner> can no longer review Afi's work, so it is taken over by
+  <name>"; with nobody to take it, the task is Everyone's, `up_next`, still
+  Afi's to do. An owner lowered to view keeps their other tasks. An answer to
+  a task that changed after the server read it and before its write is
+  refused (409 "this task changed while you answered; read it again, then
+  answer") and keeps nothing.
+  ON ONE SERVER, ONLY A RELEASED TASK ARRIVES, AS IT LEFT. The server's record
+  of a moved-in task is found by its id alone, whatever `rev` the move names:
+  the task as one of its projects holds it, else as its latest `release` left
+  it. A `prepare` or `accept` of a task another of the server's projects still
+  holds, even deleted and waiting on Undo, is refused (403 "This task is still
+  in another project here. Move it from there."). From anyone but the task's
+  owner, a task the server has a record of also arrives with its thread
+  (`events`), `sent_back`, `stopped_by` and each `assumed` line's
+  `overturned_by` as the record has them, and Afi's work the project it left
+  reviews arrives only where it is reviewed and its owner can edit (403 "Afi's
+  work on this task goes to its owner for review, so only they move it where
+  they would not review it"); from another server, an agent or a person other
+  than its owner as `done_by`, on work the project would review, is refused
+  (403 "only the task's owner changes who does it on the way: …"). A moved-in task one of the server's
+  own questions waits on (a can't-do, a limit, a changed file, a decision's
+  exception and the rest) is refused whoever moves it (403 "Answer the
+  question waiting on this task before moving it"). When Afi says done on
+  work whose owner can no longer edit the project, the review it raises ends
+  at once as Take it over, as above, and the run is told so. Keep going on a
+  pause at the project's monthly limit lets paid work past it only with the
+  answer: an answer refused 409 keeps no approval.
+  A RECORD IS ONLY FOR WHOEVER COULD READ IT, AND NOTHING WRITTEN ON THE WAY
+  IS LOST. A `prepare` or `accept` whose record is in, or left, a project the
+  mover cannot see is refused as for no task at all (404 "task not found"),
+  never as one held there, and keeps nothing; that project gone, only the
+  task's owner or whoever released it may use the record. The record's thread
+  is kept, and each line of the document's `events` whose `id` it lacks
+  follows it: from the task's owner (the record's) as written, from anyone
+  else as the mover's own plain `comment` with the line's words, so none
+  stands as a review, a decision, an answer or another person's word. A
+  changed `done_by` is refused (403 as above) only on a task a person owns
+  whose Afi work is reviewed where it left or where it arrives; from another
+  server, only a person other than its `owner`, or an agent, doing Afi's work
+  where the project would review it, so its owner may do it. When the
+  document names another owner than a release's receipt and the mover is
+  neither that receipt's owner nor whoever released it, the task was handed
+  on elsewhere: it is judged as one from another server, with the receipt's
+  thread before the document's lines. A `token` names one transfer: sent again
+  for another project, task, `rev` or `person`, it is refused (412) and keeps
+  nothing. A task released and then refused where it was going is not lost:
+  send `release` again, to the project it left, under the same `token` to read
+  its receipt, then `prepare` and `accept` that under a new token back into
+  that project, or wherever else it may arrive.
+  The task's owner, and whoever released it, may always use the record, even
+  after losing the project it left: they hold its receipt already. AN IMPORT
+  IS A MOVE: each task `POST /v1/workstreams/import` brings along, with `to`
+  or as a new project, passes the same door in the import's own write, with
+  its own lines of `task_events` as its thread (the record, a project the
+  mover cannot see, a task still held here, the review, the doer, the
+  server's own questions, the thread, each answered as above). A refused
+  import keeps nothing: no task, file or line, no page of a `to` project and
+  no new project. The same import sent again is judged by the record it
+  first arrived with.
+  An older server marks Afi's work done at once.
+- Hello `org_task_stewards` (also in the server's `/v1/features`; a desk
+  offers these to a steward only where both say it) is a steward's controls
+  on a workstream's tasks. Whoever looks after the workstream (its steward,
+  whoever may change its people and rules, or an organization operator who
+  governs it) may, on a task someone else owns or does: change `waiting_on`,
+  `due` and `group` (its order, due date and milestone), so handing a task on
+  never takes its sequencing from the person who looks after the project;
+  mark a person's task done for the person doing it, which needs a
+  `state_reason` (422 "say why you mark it done for <name>" without one; the
+  thread reads "Marked done by <name>: <why>"); and give it a new owner
+  (`workstream.tasks.transfer`, the `owner` patch), except while its review
+  waits (`org_task_review`, above). An older server refuses the
+  first two to anyone but the task's owner (403) and a transfer to anyone but
+  the owner or an organization operator who looks after the project.
 
 TASKS START BY THEMSELVES WHEN THEIR WAITS CLEAR (hello
 `org_task_starts`; owner decisions 2026-11-17, 1): when a tick or a run's `done` finishes
@@ -2995,7 +3367,24 @@ An engine whose hello carries `org_workstream_decisions` adds Asks, views and de
 Ask; `asks` are its other open Asks, each `{..., decider: {id, name}}`, and the task is
 `needs` while any is open. Every Ask may carry `by` (who raised it, a thread `by`),
 `views` `[{by: {id, name}, text, at}]` (one per person, never the decider's) and
-`against` `{decision, text, by, why}` (the Ask the decision check raised); an option
+`against` `{decision, text, by, why}` (the Ask the decision check raised). These, and
+`then` (the state its answer leaves the task in), are the server's: a new Ask sent in
+`ask` or `add_ask` keeps none a client gives (its `by` is whoever sent it), the same
+Ask sent again (Later) keeps what it had, and an Ask a person or a bot sends may not
+take the id of one of the server's own questions (`ask_review_`, `ask_cant_`,
+`ask_team_review_`, `ask_invite_`, `ask_file_`, `ask_decision_`, `ask_limit_`,
+and `order:` on a run of a standing order the server runs, whose `came_from.order_id`
+starts `or_`; 422 "that id is one the server gives its own questions; send the
+question without an id"). A desk that runs its own order still asks its runs'
+`order:` question itself. One of the server's own questions sent again with its
+id is only put off: the stored question is kept whole and only its `later_until`
+is taken, so its title, options, `kind` and `reversible` stay as the server asked
+them. `asked_at` is the server's too: a new Ask is asked when the server receives
+it, whatever `asked_at` it carries, and the same Ask sent again keeps its own.
+One of the server's own questions is answered, not cleared or replaced: `ask: null`,
+or another question in its place, from anyone but the task's owner (or the server's
+own agent) is refused (403 "this question is answered, never cleared or replaced:
+only the task's owner may take it away"). An option
 may carry `decides`, the decision its answer records in one line. Under hello
 `workstream_task_ask_files` an Ask may also carry `files` (up to 5 workstream file
 ids it is about) and an option `picture` (the id of an uploaded image file that shows
@@ -3032,7 +3421,17 @@ takes `parent`, a task id in the same workstream (another is 422). Every task
 carries `parent` when it has one, set at creation and never changed. A
 one-task read carries `subtasks: [{id, title, state}]`, oldest first: the
 parent's live children the reader can see under the task list's own
-repository and hidden-task rules. Deleted children are absent.
+repository and hidden-task rules. Deleted children are absent. A SUBTASK
+STARTS WHERE ITS PARENT STANDS: made without `waiting_on`, it waits on what
+its parent waits on (leaving out a task archived since), and made with neither
+`request` nor a brief, it starts from its parent's: the request "Part of
+“<parent>”: <what the parent delivers>" and the parent's goal, inputs and
+constraints, never its deliverable or acceptance. Both stay the subtask's own
+to change. Its `request_by` is the less trusted of its parent's `title_by` and
+whoever wrote the parent's deliverable (Afi's, when there is one). `waiting_on:
+[]` makes a subtask that waits on nothing: the engine sends the empty list on
+(it is a pointer there, so `[]` and leaving it out differ), where it used to
+drop it.
 
 With hello `workstream_task_ask_quote`, an Ask (the task's `ask` or one of
 `asks`) may carry `quote: {text, kind, by?, id?, name?, at?}`: the words the
@@ -3566,7 +3965,14 @@ and its whole thread with who read and follows it, ending with a `handed` line
 "from <doer> to the Factory as job #<n>"; every task that waited on it waits on
 the job's task. Only the task's owner or whoever looks after the workstream may
 hand it (403), a task already a Factory job is 422, one that runs or is done is
-409, and a task not in the workstream is 404, each before the job is made. A
+409, and a task not in the workstream is 404, each before the job is made. A task
+waiting for its owner's review is refused to anyone (403 "this work waits for
+its owner's review: Accept, Send back or Take it over first, then change who
+does it"), and Afi's work the workstream would review is refused to anyone but
+the task's owner (403 "Afi's work on this task goes to its owner for review, so
+only they change who does it"): both before the job is made and again when the
+task gives way to it, where a review opened meanwhile keeps the task and the
+job stays as made. A
 factory whose `GET /v1/features` does not list `job_from_task` would make the job
 and leave the task beside it, so the engine refuses `from_task` to it as too old
 (`conflict` with reason `too_old`) before sending anything.
@@ -9107,7 +9513,7 @@ Entries for hello words added by lane w4. Append below this line only.
 - Hello `org_chat_local_turns` (announced once local turns run end to end,
   spend posted included; the desk shows "This computer" only then):
   `factory.org_chat_local_send {connection, id,
-  chat, text, approval?}` runs one turn of a `run_on` chat on this engine,
+  chat, text, approval?, workspace?, steer?}` runs one turn of a `run_on` chat on this engine,
   with the person's own model key and the chat's `model` (this computer's
   default when the chat names none). Before every quote and every run the
   engine reads the chat from `factory.org_workstream_chats` and its pane from
@@ -9128,7 +9534,61 @@ Entries for hello words added by lane w4. Append below this line only.
   /v1/workstreams/{id}/spend` (`factory.org_workstream_spend`) in the
   caller's name with `chat` and `Idempotency-Key: <approval>-<n>`, retried
   under the same key, so the workstream's budget, the space's limit and the
-  monthly caps count it.
+  monthly caps count it. A chat's agent runs here only when it is the
+  reader's own or one on the organization's list. Any other agent shared into
+  the project, one whose instructions an operator may read included, keeps its
+  instructions on the server, so its chat answers `local_cannot` (and the
+  engine `conflict`) "This chat’s agent is someone else’s, and its
+  instructions stay on the organization’s server. Start a chat on the server
+  with it, or choose your own agent or one on the organization’s list for a
+  chat on your computer."; the engine also refuses with those words an agent
+  whose instructions the server did not send it. A chat whose agent was
+  deleted answers `local_cannot` (and the engine `conflict`, even from a
+  server that does not say so: its row names the agent "An agent that was
+  deleted" with no handle) "This chat’s agent was deleted. Start a new chat to
+  keep working."
+- Hello `org_chat_local_workspace` (announced beside `org_chat_local_turns`):
+  a NEW CHAT RUNS IN THE PROJECT FOLDER ITS FIRST SEND NAMES. `workspace` is
+  an absolute folder on this computer. A new chat's send without one (a desk
+  older than this word sends none) runs in the folder a newer desk proposes
+  for the chat's project, made private if it is missing:
+  `<home>/WorkAF/Projects/Project-<16 hex>`, the hex being the start of the
+  sha256 of the JSON pair `[scope, project id]`, where scope is the JSON
+  triple `[the window's home key, the connection, the signed-in handle]`
+  (crates/core's project_folder.rs, the window's state/projectFolder.ts); a
+  chat whose project cannot be named so (no signed-in handle) runs in
+  `<home>/WorkAF/Projects/Chat-<16 hex>`, its own. No folder on that way may
+  be a link, so it is never the home folder; one that is answers `conflict`
+  and nothing runs. A send that names a folder refuses
+  the home folder, a disk's root, a disk mounted on a folder of its own
+  (`/Volumes/<disk>`, `/mnt/<disk>`: its device is not its parent's), the
+  folder home folders are in, any folder that holds the home folder (one of
+  its parents, or macOS's `/System/Volumes/Data`, which holds it under
+  another name), a system top-level folder (`/Applications`, `/Library`,
+  `/System`, `/System/Volumes`, `/Users`, `/Volumes`, `/private`, `/bin`,
+  `/etc`, `/home`, `/opt`, `/tmp`, `/usr`, `/var` and the like) or a link to
+  one (`conflict` "choose a project folder, not <folder>: it holds far more
+  than one project"); a path that is missing
+  or a file is `bad_params`. A chat that already runs keeps its folder and
+  ignores `workspace`; one kept from before folders were chosen runs in the
+  home folder. When a chat's kept folder is gone or is no longer a folder,
+  every send answers `folder_missing` "this chat's folder <folder> is missing:
+  put it back, or start a new chat in another folder" and nothing runs. An
+  estimate answers `workspace` (the folder the turn runs in), `home_folder`
+  (true when that is the home folder) and `terms`, an opaque fingerprint of
+  what the estimate covers (who is signed in, this computer, the model, the
+  folder, the agent's instructions and the key), so a desk shows where the
+  turn runs before it is approved. `steer: true` sends `text` into the chat's
+  running turn as a correction, held to that turn's approval. It takes no
+  `approval`: a steer that carries one, or one for a chat with no turn on this
+  computer yet, answers `conflict` "no running turn to steer"; one whose chat's
+  turn has ended answers `busy` "nothing is running to steer; send it as a
+  message". A desk names a folder and sends `workspace` only where hello says
+  `org_chat_local_workspace`. Where hello says only `org_chat_local_turns` (an
+  engine from before that word) it still offers a new chat on this computer,
+  sends no `workspace` and claims no folder, since that engine runs the chat in
+  its own folder as before; while hello's features are still unknown it sends
+  nothing.
 - Hello `org_chat_run_on_state`: `factory.org_chat_state_set {connection, id,
   chat, state}` (`POST /v1/workstreams/{id}/chats/{chat}/state {state}`) is a
   `run_on` chat's computer saying it is `working` or `idle`. The answer is
@@ -9158,7 +9618,7 @@ marked `in.OrgConn` carry `{connection, factory?}` as everywhere else.
 | `invites.inbox_remove` | `{link}` | `{}` (hello `invites.inbox`) |
 | `factory.access_decline` | `{link, caller}` | `FactoryAccess`: declines a saved invite (hello `invites.inbox`) |
 | `factory.agentfield_change_trigger` | `{factory, trigger, revision, viewer, remove?, changes?}` | `{factory, connection?}` (hello `factory.agentfield_change_trigger`) |
-| `factory.org_chat_local_send` | `{connection, id, chat, text, approval?}` | `{estimate?, agent?}`: a turn of an organization chat run on this computer (hello `org_chat_local_turns`) |
+| `factory.org_chat_local_send` | `{connection, id, chat, text, approval?, workspace?, steer?}` | `{estimate?, agent?, workspace?, home_folder?, terms?}`: a turn of an organization chat run on this computer (hello `org_chat_local_turns`; `workspace` and the folder rules, hello `org_chat_local_workspace`) |
 | `factory.org_chat_state_set` | `{connection, id, chat, state}` | `{state, ttl_s?}` (hello `org_chat_run_on_state`) |
 | `factory.org_person_role` | `{connection, handle, role}` | the member row; an administrator names a member admin or member (hello `org_person_roles`) |
 | `factory.org_recover_owner` | `{factory}` | `Empty` (hello `org_recover_owner`) |

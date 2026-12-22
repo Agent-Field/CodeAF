@@ -108,6 +108,14 @@ type WorkstreamRules struct {
 	// and rules and given to every task. They were kept as decisions, decided
 	// by whoever made the workstream (live test 2026-11-23 #14).
 	Said []string `json:"said,omitempty"`
+	// AcceptsAgentWork is who accepts Afi's finished work (design note Fix 2):
+	// "" is the default, its owner when the project has more than one person
+	// and Afi itself otherwise; AcceptsAgentWorkOwner always waits for the
+	// owner's Accept, AcceptsAgentWorkAgent never does ([ReviewsAgentWork]).
+	// An automation's runs are never reviewed, whatever it says.
+	// A write that leaves it empty keeps the kept setting, so "default" says
+	// the default on purpose, as "outward" does for the ask rule.
+	AcceptsAgentWork string `json:"accepts_agent_work,omitempty" jsonschema:"enum=,enum=default,enum=owner,enum=agent"`
 }
 
 // StampFactorySince sets next's [KeepsRunning.FactorySince] from before: kept
@@ -296,6 +304,13 @@ func CleanRules(r *WorkstreamRules) error {
 	case AsksBeforeSharedFile, AsksBeforeEveryTask:
 	default:
 		return errors.New(`the ask rule is "outward", "shared_file" or "every_task"`)
+	}
+	switch r.AcceptsAgentWork {
+	case "", AcceptsAgentWorkDefault:
+		r.AcceptsAgentWork = ""
+	case AcceptsAgentWorkOwner, AcceptsAgentWorkAgent:
+	default:
+		return errors.New(`who accepts Afi's work is "default", "owner" or "agent"`)
 	}
 	if r.FallbackAfterHours == int(TaskFallbackAfter/time.Hour) {
 		r.FallbackAfterHours = 0

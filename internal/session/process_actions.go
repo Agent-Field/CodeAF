@@ -79,7 +79,13 @@ type ProcessActions struct {
 type ProcessActionRefused struct {
 	Verb   string
 	Reason string
+	// cause, when set, is the refusal behind the reason, in its own words: a
+	// conversation kept off this computer's ([ErrOffComputerWork]).
+	cause error
 }
+
+// Unwrap is the refusal behind the reason, if one was kept.
+func (e *ProcessActionRefused) Unwrap() error { return e.cause }
 
 func (e *ProcessActionRefused) Error() string {
 	why := map[string]string{
@@ -95,9 +101,15 @@ func (e *ProcessActionRefused) Error() string {
 		ProcessRerunNoFolder:       "the folder it ran in was not kept",
 		ProcessRerunOtherFolder:    "it ran in another folder than this conversation's",
 		ProcessRerunFolderGone:     "the folder it ran in is gone",
+		// The one reason this engine gives it (rerunBlocked), read back here
+		// when the refusal crossed a wire without its cause.
+		ProcessActionUnsupported: "this conversation starts no work on this computer",
 	}[e.Reason]
 	if e.Verb == "rerun" && e.Reason == ProcessRerunUnknown {
 		why = "its ending was never seen, so it is not run again"
+	}
+	if e.cause != nil {
+		why = e.cause.Error()
 	}
 	if why == "" {
 		why = e.Reason
@@ -187,6 +199,11 @@ func (a *Agent) rerunBlocked(h processHold, running bool) string {
 	switch {
 	case running || (h.unknown == "" && !n.Over()):
 		return ProcessRerunRunning
+	// KEPT OFF THIS COMPUTER, NOTHING IS RUN AGAIN HERE (tools_off_computer.go).
+	// The word is the one a surface already draws for a verb this engine will
+	// not do; a new word would be one an older surface cannot read.
+	case a.config.keptOffComputer():
+		return ProcessActionUnsupported
 	case h.unknown != "":
 		return ProcessRerunUnknown
 	case n.Kind != JobKindCommand:
@@ -280,6 +297,11 @@ func (a *Agent) rerunUnder(ctx context.Context, h processHold) (JobNotice, error
 	defer a.endJournalWork()
 	if err := a.CheckWork(); err != nil {
 		return JobNotice{}, err
+	}
+	// A command run again runs here, so a conversation kept off this computer
+	// runs none (tools_off_computer.go); its facts say so too ([Agent.rerunBlocked]).
+	if err := a.config.offComputerWork(); err != nil {
+		return JobNotice{}, &ProcessActionRefused{Verb: "rerun", Reason: ProcessActionUnsupported, cause: err}
 	}
 	if err := ctx.Err(); err != nil {
 		return JobNotice{}, err

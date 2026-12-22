@@ -298,7 +298,7 @@ func runApp(args []string) error {
 	// person's Continue; it never carries on by itself (appinterrupted.go).
 	backend.interruptAfterQuit()
 	backend.startCloseWatch()
-	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", appwire.FeatureKnowledgeModelEffort, "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID, appwire.FeatureTaskWaiting, appwire.FeatureTaskRetriedAs, appwire.FeatureTasksRunsOn, appwire.FeatureTasksTimeline, appwire.FeatureAgentsCreateReads, appwire.FeatureTasksThinkingTokens, appwire.FeatureCrewsPeople, appwire.FeatureRolesSpend, appwire.FeatureMe, appwire.FeatureTurnToolMeaning}}, backend)
+	err := server.Serve(ctx, os.Stdin, appwire.Hello{Version: resolvedVersion(), PID: os.Getpid(), Home: home.Dir(), Features: []string{"agents.create.attachments", appwire.FeatureKnowledgeModelEffort, "crews.message.attachments", appwire.FeatureApprovalBatchDetails, appwire.FeatureTurnClientID, appwire.FeatureTaskWaiting, appwire.FeatureTaskRetriedAs, appwire.FeatureTasksRunsOn, appwire.FeatureTasksTimeline, appwire.FeatureAgentsCreateReads, appwire.FeatureAgentsCreateAppToolsOnly, appwire.FeatureTasksThinkingTokens, appwire.FeatureCrewsPeople, appwire.FeatureRolesSpend, appwire.FeatureMe, appwire.FeatureTurnToolMeaning}}, backend)
 	if backend.assembled.Load() {
 		// The process half every conversation shared, closed the way the pipe
 		// engine closes it once its conversation is gone (engine.go).
@@ -386,6 +386,12 @@ type appOpenAsk struct {
 	// HoldInterruptedWork opens a chat waiting for Continue without carrying
 	// on its recovered work ([session.Config.HoldInterruptedWork]).
 	HoldInterruptedWork bool
+	// AppToolsOnly opens the conversation off this computer, with the app's
+	// tools and none of the engine's ([session.Config.AppToolsOnly]).
+	AppToolsOnly bool
+	// OffComputer opens it off this computer with the person's accounts, the
+	// web and memory as well ([session.Config.OffComputer]).
+	OffComputer bool
 }
 
 // appConn is an opened conversation and the one way to give it back.
@@ -453,7 +459,7 @@ var appHostJoinWait = 5 * time.Second
 
 func appLaunchShape(ask appOpenAsk) *remote.LaunchShape {
 	clock := ask.ClockS
-	return &remote.LaunchShape{TeamListeningSince: ask.TeamListeningSince, Interactive: true, IntentNames: true, HandOverOnAsk: true, ProposalClockS: &clock, ChoiceClockS: clock, QuitGraceS: appQuitGraceS, LiveToolOutput: true, StandingOrders: true, QuickTasks: true}
+	return &remote.LaunchShape{TeamListeningSince: ask.TeamListeningSince, Interactive: true, IntentNames: true, HandOverOnAsk: true, ProposalClockS: &clock, ChoiceClockS: clock, QuitGraceS: appQuitGraceS, LiveToolOutput: true, StandingOrders: true, QuickTasks: true, AppToolsOnly: ask.AppToolsOnly, OffComputer: ask.OffComputer}
 }
 
 // appOpenInProcess opens a conversation for the app. A saved conversation that
@@ -609,6 +615,19 @@ func appOpenAssembled(hello remote.Hello, boot func(remote.Hello) (*remote.Engin
 // A nil launch leaves that engine's launch policy untouched for a naming ask.
 func appJoinExisting(ask appOpenAsk, launch *remote.LaunchShape) (*appConn, error) {
 	if ask.Transcript != "" && !ask.Minted {
+		// A CONVERSATION THE APP KEEPS OFF THIS COMPUTER IS NEVER JOINED OR
+		// LENT (review of 2026-12-21). A join keeps the belt of the window
+		// that opened it, because a join carries only a shell call's live
+		// output (engine.go's JoinedWith): an Afi conversation resumed in a
+		// terminal's codeaf would be held here with every engine hand while
+		// the app said it was kept off. It is opened in this process with its
+		// marks, or refused while another window holds it.
+		if ask.AppToolsOnly || ask.OffComputer {
+			if session.InUse(ask.Transcript) {
+				return nil, appwire.Errorf(appwire.CodeConflict, "%s", appKeptHeldElsewhere)
+			}
+			return nil, nil
+		}
 		// A JOIN CARRIES THE APP'S LAUNCH, and the engine applies what of it a
 		// conversation another window opened can carry (engine.go's JoinedWith).
 		hello := remote.Hello{Workspace: ask.Workspace, Session: ask.Transcript, Join: true, Launch: launch}
@@ -681,6 +700,10 @@ func appJoinExisting(ask appOpenAsk, launch *remote.LaunchShape) (*appConn, erro
 	}
 	return nil, nil
 }
+
+// appKeptHeldElsewhere is the refusal to open a conversation the app keeps
+// off this computer while another window holds it.
+const appKeptHeldElsewhere = "this conversation is open in another codeaf window, and the app keeps it off this computer, so it opens it only here; close it there, then open it again"
 
 // appDialStartingHost keeps the host's brief remove-to-listen grace while
 // bounding every connect and retry by the app's remaining join budget.
@@ -1078,6 +1101,9 @@ type appAgent struct {
 	heldKeyboard *appwire.LiveDriver
 	// crewHeld keeps an established crew hold due after its engine closes.
 	crewHeld bool
+	// openedReach is the marks the conversation held now was opened under
+	// (appapptoolsonly.go, appoffcomputer.go). Guarded by the backend's lock.
+	openedReach appReach
 	// What it has said to the person (appunread.go): repliedAt its last
 	// sealed answer and askedElsewhere the question another process is
 	// waiting on (its open asks here are [appBackend.openAsks]); and
@@ -1870,8 +1896,27 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 	if err != nil {
 		return appwire.Agent{}, nil, appEngineError(err)
 	}
+	// KEPT BEFORE THE AGENT CAN OPEN, so its first open is already off this
+	// computer and every later one is too (appapptoolsonly.go).
+	if ask.AppToolsOnly {
+		if err := b.keepAppToolsOnly(appAgentID(transcript)); err != nil {
+			return appwire.Agent{}, nil, appEngineError(err)
+		}
+	}
+	if ask.OffComputer {
+		if err := b.keepOffComputer(appAgentID(transcript)); err != nil {
+			return appwire.Agent{}, nil, appEngineError(err)
+		}
+	}
 	var view appwire.Agent
 	first := appFirst{clientID: ask.ClientID}
+	// A CONVERSATION KEPT OFF THIS COMPUTER IS SENT ITS FILES' WORDS, read
+	// here, outside every lock (appattach_offcomputer.go). The create carries
+	// no pictures, so every file is read as words or noted.
+	offWords := ""
+	if (ask.AppToolsOnly || ask.OffComputer) && len(kept) > 0 {
+		offWords = appOffComputerWords(resolved, text, kept, nil)
+	}
 	b.locked(func() {
 		// The attachments are numbered as staged ones are, so an id on the
 		// first entry is never one a later chip is given.
@@ -1880,6 +1925,9 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 			kept[i].view.ID = "at" + strconv.Itoa(a.attachN)
 		}
 		first.words = appAttachWords(text, kept)
+		if offWords != "" {
+			first.words = offWords
+		}
 		if prep.roleInstructions != "" {
 			first.words = "Saved role instructions:\n" + prep.roleInstructions + "\n\nFirst message and attachments:\n" + first.words
 		}
@@ -1940,6 +1988,8 @@ func (b *appBackend) createAgentHeld(prep appCreatePrep, minted string) (appwire
 		a.view.Workspace = resolved
 		a.view.Model = model
 		a.view.CreatedBy = createdBy
+		a.view.AppToolsOnly = ask.AppToolsOnly
+		a.view.OffComputer = ask.AppToolsOnly || ask.OffComputer
 		a.view.State = appwire.StateIdle
 		if first.words != "" {
 			// STARTING, NOT WORKING: no turn runs until the conversation is open,
@@ -2327,6 +2377,14 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 	}
 	_ = b.state.read(func(f *appStateFile) { ask.ClockS = f.clock() })
 	ask.HoldInterruptedWork = b.holdOpen(view.ID, transcript)
+	// AN UNREADABLE MARK OPENS NOTHING (appapptoolsonly.go): the agent may be
+	// one the app keeps off this computer, and opening it with the whole belt
+	// is the one wrong answer.
+	reach, err := b.reach(view.ID)
+	if err != nil {
+		return appwire.Agent{}, false, err
+	}
+	ask.AppToolsOnly, ask.OffComputer = reach.appToolsOnly, reach.offComputer
 	if boot != nil {
 		ask.Model, ask.Minted = boot.model, true
 		ask.firstQuote = boot.firstQuote
@@ -2348,7 +2406,7 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 	conn, err := b.open(ask)
 	if err != nil {
 		var wire *appwire.Error
-		if errors.As(err, &wire) && wire.Code == appwire.CodeUnreachable {
+		if errors.As(err, &wire) && (wire.Code == appwire.CodeUnreachable || wire.Code == appwire.CodeConflict) {
 			return appwire.Agent{}, false, wire
 		}
 		// Loopback errors may have crossed a codec and lost their Go type.
@@ -2358,6 +2416,16 @@ func (b *appBackend) ensureLocked(a *appAgent) (appwire.Agent, bool, error) {
 		}
 		return appwire.Agent{}, false, appEngineError(err)
 	}
+	// What this open's belt is, so agents.set_app_tools_only and
+	// agents.set_off_computer know whether a held conversation must be opened
+	// again (appapptoolsonly.go, appoffcomputer.go). ONLY AN OPEN THIS PROCESS
+	// BUILT carries the marks it asked for: a joined or lent conversation keeps
+	// the belt its own window gave it, whatever this ask said.
+	opened := appReach{}
+	if conn.Assembled {
+		opened = appReach{appToolsOnly: ask.AppToolsOnly, offComputer: ask.OffComputer}
+	}
+	b.locked(func() { a.openedReach = opened })
 	// Opening an agent that was closed or put away takes it out again.
 	b.unmarkTidy(view.ID)
 	if boot != nil && boot.budget != nil && *boot.budget > 0 {
@@ -2533,6 +2601,12 @@ func appAskOf(agent string, q session.Question) appwire.Ask {
 		ask.Kind, ask.Subkind = appwire.AskApproval, appwire.SubkindKeepRunning
 		ask.KeepRunning = appKeepFacts(q)
 	}
+	if q.Kind == session.QuestionConsent && q.Crew != nil {
+		// A CREW REACH IS ASKED EVERY TIME (session's team_reach.go): no saved
+		// rule answers it, so the card offers none to save.
+		ask.Scopes, ask.AlwaysAsk, ask.Outside = nil, "", ""
+		ask.CrewReach = appCrewReach(*q.Crew)
+	}
 	for _, option := range appOptionsOf(q) {
 		if option.id == appwire.OptionAlways && q.Kind == session.QuestionConsent && len(ask.Scopes) == 0 {
 			continue
@@ -2551,6 +2625,15 @@ func appAskOf(agent string, q session.Question) appwire.Ask {
 		}
 	}
 	return ask
+}
+
+// appCrewReach is a crew reach in the app's words.
+func appCrewReach(reach session.CrewReach) *appwire.CrewReach {
+	out := &appwire.CrewReach{Kind: reach.Kind, Text: reach.Text, To: make([]appwire.CrewReachTo, 0, len(reach.To))}
+	for _, to := range reach.To {
+		out.To = append(out.To, appwire.CrewReachTo{Handle: to.Handle, Crew: to.Crew})
+	}
+	return out
 }
 
 // appAskQuestionsOf is a question's several questions in the app's words,
@@ -3056,6 +3139,15 @@ func (b *appBackend) startLocked(a *appAgent, text, clientID string, shown *appS
 type appTurnStarter func(*appLive, string) (<-chan session.Event, error)
 
 func (b *appBackend) startTurnLocked(a *appAgent, text, clientID string, shown *appSending, start appTurnStarter) (uint64, error) {
+	// A HELD CONVERSATION OPENED WIDER THAN ITS MARK starts no turn before it
+	// is opened again with its marks (appoffcomputer.go).
+	if reopened, err := b.rebeltLocked(a); err != nil {
+		return 0, err
+	} else if reopened {
+		var view appwire.Agent
+		b.locked(func() { view = a.view })
+		b.emit.Emit(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
+	}
 	var projectTaskContext *appProjectTaskReader
 	if shown != nil && shown.projectTaskContext != nil {
 		projectTaskContext = shown.projectTaskContext
@@ -4012,6 +4104,9 @@ func (b *appBackend) workEvent(id string, live *appLive, event session.Event) {
 	case session.EventTaskUpdate, session.EventTaskProposal:
 		if event.Task != nil {
 			b.taskNotice(id, live, event.Task, event.Kind == session.EventTaskProposal)
+			if event.Kind == session.EventTaskUpdate && appTaskSettled(string(event.Task.State)) {
+				b.workSettled(id, live)
+			}
 		}
 	case session.EventTaskPhase:
 		if event.TaskPhase != nil {
@@ -4020,6 +4115,9 @@ func (b *appBackend) workEvent(id string, live *appLive, event session.Event) {
 	case session.EventJobUpdate:
 		if event.Job != nil {
 			b.processMoved(id, live, event.Job)
+			if event.Job.State != session.JobRunning {
+				b.workSettled(id, live)
+			}
 		}
 	case session.EventRenderUpdate:
 		if event.Render != nil {
@@ -4033,6 +4131,17 @@ func (b *appBackend) workEvent(id string, live *appLive, event session.Event) {
 		if event.Artifact != nil {
 			b.artifactCreated(id, live, *event.Artifact)
 		}
+	}
+}
+
+// workSettled is a task or process of agent id ending: a conversation held
+// wider than its mark for it is opened again with its mark once nothing else
+// keeps it (appoffcomputer.go).
+func (b *appBackend) workSettled(id string, live *appLive) {
+	var a *appAgent
+	b.locked(func() { a = b.agents[id] })
+	if a != nil {
+		b.rebeltSettled(a, live)
 	}
 }
 

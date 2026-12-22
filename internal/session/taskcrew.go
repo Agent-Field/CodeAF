@@ -331,6 +331,10 @@ func (a *Agent) RedoStronger(ctx context.Context, row uint64) (uint64, string, e
 	if err := a.CheckWork(); err != nil {
 		return 0, "", err
 	}
+	// Kept off this computer, nothing is done again here (tools_off_computer.go).
+	if err := a.config.offComputerWork(); err != nil {
+		return 0, "", err
+	}
 	var crew *taskCrew
 	if row == 0 {
 		row, crew = a.crews.latest()

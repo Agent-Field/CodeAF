@@ -74,6 +74,7 @@ type chatMeta struct {
 func (h *Handler) chatRoutes() {
 	h.read("/v1/workstreams/chat-counts", h.workChatCounts)
 	h.route("/v1/workstreams/{id}/chats", map[string]http.HandlerFunc{http.MethodGet: h.listAgentChats, http.MethodPost: h.createAgentChat})
+	h.route("/v1/workstreams/{id}/chats/{chat}/delete", map[string]http.HandlerFunc{http.MethodPost: h.deleteOwnChat})
 	h.route("/v1/workstreams/{id}/chats/{chat}/project", map[string]http.HandlerFunc{http.MethodPost: h.makeChatProject})
 	h.route("/v1/workstreams/{id}/chats/{chat}/always-on", map[string]http.HandlerFunc{http.MethodPost: h.switchChatAlwaysOn})
 	h.route("/v1/workstreams/{id}/chats/{chat}/always-off", map[string]http.HandlerFunc{http.MethodPost: h.switchChatAlwaysOff})
@@ -208,7 +209,7 @@ func chatMessageCount(entries []api.AgentEntry) int {
 }
 
 // myChats are person's chats in ws, newest change first.
-func (h *Handler) myChats(ws, person string, includeLiveTool bool) []api.AgentChat {
+func (h *Handler) myChats(ws, person string, forOwner bool) []api.AgentChat {
 	out := []api.AgentChat{}
 	if person == "" {
 		return out
@@ -232,21 +233,26 @@ func (h *Handler) myChats(ws, person string, includeLiveTool bool) []api.AgentCh
 		state := agent.state.State
 		messages := agent.messages
 		var liveTool string
-		if includeLiveTool {
+		var actions *api.AgentChatRowActions
+		if forOwner {
 			liveTool = liveChatTool(agent)
+			// These are only candidates. The listing also checks the caller's
+			// rights, any active tasks and the ownership of the chat.
+			actions = &api.AgentChatRowActions{Delete: agent.runEnded() && state == api.AgentIdle && !m.linked()}
 		}
 		h.agentDesk.mu.Unlock()
 		if m.RunOn != "" && h.runOnWorking(agentSeat{ws, person, e.Name()}) {
 			state = api.AgentWorking
 		}
 		row := api.AgentChat{ID: e.Name(), Title: m.Title, State: state, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LiveTool: liveTool, MessageCount: messages, DayCapUSD: m.DayCapUSD, Model: m.Model, RunOn: m.RunOn, Task: m.Task, Parts: parts(m)}
+		row.Actions = actions
 		if a, ok := alwaysOnChatAgent(agents, person, row.ID); ok {
 			row.Agent = &api.AgentRef{ID: a.ID, Name: a.Name, Handle: a.Handle}
 			row.AlwaysOn, row.AlwaysOnRev = true, chatModeRev(a)
 			row.Crew = a.Helper != ""
 		} else if m.Agent != "" {
 			// A deleted agent still names its chat, so the chat stays readable.
-			ref := api.AgentRef{ID: m.Agent, Name: "An agent that was deleted"}
+			ref := api.AgentRef{ID: m.Agent, Name: api.DeletedAgentName}
 			if a, ok := agents[m.Agent]; ok {
 				ref.Name, ref.Handle = a.Name, a.Handle
 			}
@@ -291,9 +297,18 @@ func (h *Handler) listAgentChats(w http.ResponseWriter, r *http.Request) {
 	me := h.orgActor(r)
 	canEdit := me != "" && v.Agent == nil && v.canWrite(ws) && ws.ArchivedAt == nil
 	canConvert := canEdit && h.spacesServed() && h.config.WorkstreamAgent != nil
-	chats := h.myChats(ws.ID, me, v.Agent == nil && !isBotCall(r))
+	owner := v.Agent == nil && !isBotCall(r) && me == v.Handle
+	chats := h.myChats(ws.ID, me, owner)
+	var deletable map[string]bool
+	if owner && canEdit && len(chats) != 0 {
+		deletable = h.deletableChats(ws, v)
+	}
 	for i := range chats {
-		chats[i].Actions = &api.AgentChatRowActions{AlwaysOff: canConvert && !ws.Space && !isBotCall(r) && chats[i].AlwaysOn}
+		chat := &chats[i]
+		chat.Actions = &api.AgentChatRowActions{
+			Delete:    chat.Actions != nil && chat.Actions.Delete && !chat.AlwaysOn && deletable[chat.ID],
+			AlwaysOff: canConvert && !ws.Space && !isBotCall(r) && chat.AlwaysOn,
+		}
 	}
 	others, hidden := h.othersChats(ws, me, v)
 	if v.Agent != nil || isBotCall(r) {

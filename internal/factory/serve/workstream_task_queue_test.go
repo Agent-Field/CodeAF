@@ -22,6 +22,7 @@ import (
 // task out of the queue, and Start on a waiting task is not a second start.
 func TestEightStartsRunThreeAtATimeAndTheRestWaitTheirTurn(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	afiAcceptsItsOwnWork(t, o, "santosh", path)
 	afi := factory.TaskDoneBy{Kind: factory.TaskByAfi}
 	var mu sync.Mutex
 	release := map[string]chan struct{}{}
@@ -150,6 +151,7 @@ func TestAFreePlaceGoesRoundTheWorkstreams(t *testing.T) {
 // what it was asked.
 func TestATaskWaitingForItsPlaceWaitsAgainAfterARestart(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	afiAcceptsItsOwnWork(t, o, "santosh", path)
 	wsID := strings.TrimPrefix(path, "/v1/workstreams/")
 	o.serverMode(t, func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error) { return AgentTurnEnd{}, nil })
 	tk := o.task(t, "santosh", path, api.TaskCreate{Title: "Waiting", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
@@ -188,6 +190,7 @@ func TestATaskWaitingForItsPlaceWaitsAgainAfterARestart(t *testing.T) {
 // The lease is what carries "answered" across the restart.
 func TestAnAnsweredRunWaitingForItsPlaceKeepsItsAnswerAcrossARestart(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	afiAcceptsItsOwnWork(t, o, "santosh", path)
 	wsID := strings.TrimPrefix(path, "/v1/workstreams/")
 	o.serverMode(t, func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error) {
 		d := turn.Door.(workDoor)

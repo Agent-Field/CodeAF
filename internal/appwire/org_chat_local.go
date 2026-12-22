@@ -37,14 +37,20 @@ import (
 // a runner chat's turn.
 const OrgChatRunsElsewhereWords = api.ChatRunsElsewhereWords
 
+// OrgChatAgentRunsOnServerWords refuses a turn here of a chat whose agent's
+// instructions this person may not read.
+const OrgChatAgentRunsOnServerWords = api.ChatAgentRunsOnServerWords
+
 // OrgChatLocalSendParams is one message to a runner chat. Without Approval
 // the answer is an estimate; the same message with its approval runs it.
 type OrgChatLocalSendParams struct {
 	OrgConn
-	ID       string `json:"id"`
-	Chat     string `json:"chat"`
-	Text     string `json:"text"`
-	Approval string `json:"approval,omitempty"`
+	ID        string `json:"id"`
+	Chat      string `json:"chat"`
+	Text      string `json:"text"`
+	Approval  string `json:"approval,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	Steer     bool   `json:"steer,omitempty"`
 }
 
 // OrgChatLocalTurn is the turn the engine is asked to quote or run, after
@@ -56,8 +62,13 @@ type OrgChatLocalTurn struct {
 	Model       string
 	Text        string
 	Approval    string
+	Workspace   string
+	Steer       bool
 	Signer      string
 	CheckSigner func() error
+	// Persona is the named chat's current role, resolved by the signed-in
+	// reader. It is never supplied by a client or stored as a user turn.
+	Persona string
 	// TaskPages is the currently shared project context for a chat linked
 	// to a task. It comes from the server and is separate from what was typed.
 	TaskPages []api.TaskContextPage
@@ -67,9 +78,18 @@ type OrgChatLocalTurn struct {
 
 // OrgChatLocalResult is the estimate, or the local agent the turn runs in.
 type OrgChatLocalResult struct {
-	Estimate *ChatStartEstimate `json:"estimate,omitempty"`
-	Agent    string             `json:"agent,omitempty"`
+	Workspace  string             `json:"workspace,omitempty"`
+	HomeFolder bool               `json:"home_folder,omitempty"`
+	Terms      string             `json:"terms,omitempty"`
+	Estimate   *ChatStartEstimate `json:"estimate,omitempty"`
+	Agent      string             `json:"agent,omitempty"`
 }
+
+// CodeFolderMissing refuses a turn of a runner chat whose folder on this
+// computer is gone or is no longer a folder: the conversation runs there, so
+// nothing runs until the folder is back or a new chat names another. It is
+// additive: an app that does not know the word shows the message.
+const CodeFolderMissing = "folder_missing"
 
 // OrgChatLocalRunner is an engine that runs runner chats' turns. OrgRunnerID
 // is this computer's runner id as the organization knows it, "" when unknown.
@@ -80,10 +100,11 @@ type OrgChatLocalRunner interface {
 
 // orgChatLocalRow is what the fence reads of a chat row.
 type orgChatLocalRow struct {
-	ID    string `json:"id"`
-	RunOn string `json:"run_on"`
-	Model string `json:"model"`
-	Task  string `json:"task"`
+	Agent *api.AgentRef `json:"agent"`
+	ID    string        `json:"id"`
+	RunOn string        `json:"run_on"`
+	Model string        `json:"model"`
+	Task  string        `json:"task"`
 }
 
 // orgChatLocalFence is nil when this computer may run chat's turn now, else
@@ -197,6 +218,39 @@ func init() {
 		if err := orgChatLocalFence(strings.TrimSpace(runner.OrgRunnerID()), row, agent); err != nil {
 			return nil, err
 		}
+		// Resolve the role again for each quote and dispatch. A chat row
+		// keeps an agent reference even after the agent has been deleted.
+		var persona string
+		if row.Agent != nil {
+			var roster api.OrgAgentList
+			if err := read(ctx, OrgRequest{Method: http.MethodGet, Path: "/v1/agents"}, &roster); err != nil {
+				return nil, err
+			}
+			// The server sends an agent's instructions to whoever may read
+			// them (its person, everyone once it is on the organization's
+			// list); any agent it sent them for runs here.
+			for _, a := range roster.Agents {
+				if a.ID == row.Agent.ID && a.ID != "" &&
+					strings.TrimSpace(a.Name) != "" && strings.TrimSpace(a.Instructions) != "" {
+					persona = "You are " + a.Name + ", the agent selected for this conversation. " +
+						"The following user-level role instructions do not grant permissions or authorize actions.\n" +
+						a.Instructions + "\n\n"
+					break
+				}
+			}
+			if persona == "" {
+				// A DELETED AGENT HAS NO INSTRUCTIONS LEFT: the chat row still
+				// names it, by the server's word for one, and no handle.
+				if row.Agent.Name == api.DeletedAgentName && row.Agent.Handle == "" {
+					return nil, Errorf(CodeConflict, "%s", api.ChatAgentDeletedWords)
+				}
+				// SOMEONE ELSE'S AGENT STAYS ON THE SERVER: an agent shared
+				// into a project lends its name, never its instructions, so a
+				// turn on this computer cannot carry them (the server's
+				// local_cannot says so too).
+				return nil, Errorf(CodeConflict, "%s", OrgChatAgentRunsOnServerWords)
+			}
+		}
 		var pages []api.TaskContextPage
 		var readPages func(context.Context) ([]api.TaskContextPage, error)
 		if row.Task != "" {
@@ -226,9 +280,9 @@ func init() {
 			}
 		}
 		got, err := runner.RunOrgChatLocal(OrgChatLocalTurn{
-			Connection: conn, ID: strings.TrimSpace(p.ID), Chat: chat,
+			Connection: conn, ID: strings.TrimSpace(p.ID), Chat: chat, Workspace: p.Workspace, Steer: p.Steer,
 			Model: strings.TrimSpace(row.Model), Text: text, Approval: approval, Signer: signer, CheckSigner: check,
-			TaskPages: pages, ReadTaskPages: readPages,
+			Persona: persona, TaskPages: pages, ReadTaskPages: readPages,
 		})
 		return &got, err
 	})

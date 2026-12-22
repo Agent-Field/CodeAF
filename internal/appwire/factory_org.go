@@ -51,6 +51,21 @@ const (
 	// Only the server changed: a client gates Rename on manage where hello and
 	// the server's features both say this word, and on edit elsewhere.
 	FeatureOrgRenameManage = api.FeatureOrgRenameManage
+	// FeatureOrgWorkstreamReopen says this engine forwards
+	// factory.org_workstream_reopen: a project marked done goes back to the
+	// stage it had (api.FeatureOrgWorkstreamReopen). A client offers Reopen
+	// where hello and the server's features both say this word.
+	FeatureOrgWorkstreamReopen = api.FeatureOrgWorkstreamReopen
+	// FeatureOrgTaskReview says this engine forwards a task's review before
+	// done: Afi's done waits for its owner's Accept, Send back or Take it over
+	// (api.FeatureOrgTaskReview). A client draws the review where hello and
+	// the server's features both say this word.
+	FeatureOrgTaskReview = api.FeatureOrgTaskReview
+	// FeatureOrgTaskStewards says this engine forwards a steward's controls on
+	// tasks: order, due and milestone, done for someone with a reason, and a
+	// new owner (api.FeatureOrgTaskStewards). A client offers them to a
+	// steward where hello and the server's features both say this word.
+	FeatureOrgTaskStewards = api.FeatureOrgTaskStewards
 )
 
 // OrgRequest is one built request to an organization's server: the method,
@@ -631,6 +646,9 @@ func withFactoryOrgFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureOrgWorkstreams)
 		hello = withFeature(hello, FeatureOrgWorkstreamsArchived)
 		hello = withFeature(hello, FeatureOrgRenameManage)
+		hello = withFeature(hello, FeatureOrgWorkstreamReopen)
+		hello = withFeature(hello, FeatureOrgTaskReview)
+		hello = withFeature(hello, FeatureOrgTaskStewards)
 		hello = withFeature(hello, "org_workstream_fold_undo")
 		hello = withFeature(hello, FeatureOrgRoles)
 		hello = withFeature(hello, FeatureOrgAgentRunner)

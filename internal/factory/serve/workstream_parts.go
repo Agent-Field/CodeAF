@@ -64,6 +64,7 @@ func (h *Handler) workstreamPartRoutes() {
 	}
 	h.route("/v1/workstreams/{id}/jobs/{job}", map[string]http.HandlerFunc{http.MethodPut: h.addWorkstreamJob, http.MethodDelete: h.removeWorkstreamJob})
 	h.route("/v1/workstreams/{id}/unarchive", map[string]http.HandlerFunc{http.MethodPost: h.unarchiveWorkstream})
+	h.route("/v1/workstreams/{id}/reopen", map[string]http.HandlerFunc{http.MethodPost: h.reopenWorkstream})
 	h.route("/v1/workstreams/{id}/spend", map[string]http.HandlerFunc{http.MethodPost: h.postWorkstreamSpend})
 }
 

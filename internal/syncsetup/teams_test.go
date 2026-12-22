@@ -449,7 +449,10 @@ func TestContinuingAChatKeepsItsLeaseDespiteDamagedTeamsAndLaterHeals(t *testing
 		t.Fatal(err)
 	}
 	work := workspaceOf(took.Taken.Cell.Root)
-	receiver, err := session.New(session.Config{TeamsPaired: func() bool { return MayTalk(h.b.Home) }, Workspace: work, Place: session.Place{Dir: took.Taken.Cell.Root, Workspace: work}, SessionFile: m.File, ProfileDir: h.b.Home, Model: "stub/chat", APIKey: "fixture", BaseURL: model.URL, System: "Continuation fixture"})
+	// Every crew member here can use this computer, as the app would say; with
+	// no answer the helper's words would be withheld.
+	reaches := func(teams.Member) (bool, error) { return true, nil }
+	receiver, err := session.New(session.Config{ReachesComputer: reaches, TeamsPaired: func() bool { return MayTalk(h.b.Home) }, Workspace: work, Place: session.Place{Dir: took.Taken.Cell.Root, Workspace: work}, SessionFile: m.File, ProfileDir: h.b.Home, Model: "stub/chat", APIKey: "fixture", BaseURL: model.URL, System: "Continuation fixture"})
 	if err != nil {
 		t.Fatal(err)
 	}

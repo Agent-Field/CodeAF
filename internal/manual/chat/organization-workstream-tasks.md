@@ -64,6 +64,26 @@ On an organization's server, when Afi starts a task, its first message already c
 
 When an agent finishes a task it leaves a **hand-off note**: two to four lines on what it made, what it assumed, and what the next task should know. Done without one is refused. A run that ends having written its work, without a note, gets "Made ... Afi left no note of its own on what to carry forward." The note is the first thing the next task's run reads about this one.
 
+## what earlier tasks handed on — From earlier tasks, Draft the brief reads it, comments become the hand-off
+
+A task that waits on others lists them under **From earlier tasks**, beside Files and canvases: each task with its state, its hand-off note and the files it made, each one click to open. The person doing the task sees the inputs a run is given. A hand-off note the Brief already shows is not repeated there.
+
+**Draft the brief** reads them too: each earlier task's state, its hand-off note and the text of up to two documents it made (tables included), and the titles of the tasks waiting on this one. The draft names what the work starts from, does not ask for that work again, and leaves later tasks' work to them, so a task followed by a Decide task does not make the decision.
+
+A person who marks their task done without writing a hand-off hands on what they said: their last three comments on the task become its hand-off ("Bob commented: “…”"), so a reviewer's caveat reaches the task waiting on the review. A hand-off they write is kept as written.
+
+When a task's run makes a document under the name of one the task already made, it rewrites that document instead of adding a second with the same name; the earlier words stay in its history. If a person has edited that document, the run changes it by suggestion or gives a new document another name.
+
+## subtasks — Add subtask, what a subtask waits on, what a parent hands on, All 2 subtasks are done
+
+**Add subtask** on a task makes a smaller task inside it. A new subtask waits on what its parent waits on, so it never reads Ready before its parent could start, and its doer sees those tasks in From earlier tasks. It starts from its parent's words: its request reads "Part of “<parent>”:" and what the parent delivers, and it keeps the parent's goal, inputs and constraints. Change its Waits on and its brief like any task's.
+
+A task with subtasks hands on what they made. A task that waits on it, its Draft the brief and its run read each subtask's hand-off note and files, and what the subtasks worked from (the tasks the parent waits on), each once. A decision after "Have Bob and Cat review" reads both reviews and the recommendation they reviewed.
+
+A parent stays open when its last subtask finishes: its owner signs it off. Its page says "All 2 subtasks are done" beside **Mark done**, and its owner's For you lists it in To do with the same words.
+
+When the plan Afi drafts for a new project names people to review or do a step ("Have Bob and Cat review"), it makes one task for each person, done by them, each waiting on what they review. A name that is nobody in the project stays on its row as "(not in this project)" until you pick who does it.
+
 ## the agent can't do a task — it asks you instead of failing: Paste what it needs, Do it myself (take it back), Drop it
 
 When the agent doing a task can't go on because an input is missing, or the task needs something it doesn't have (Afi on an organization's server has no web, so it can't open live store content), it doesn't mark the task Failed. It asks the task's owner. The task waits under Waiting on someone with the question "Can you give Afi what it needs?", its reason in its own words, and three answers:
@@ -130,7 +150,7 @@ An agent that asks a question stops until it is answered, so its task is not run
 
 ## change who does a task — Done by, offload to Afi, take it back, and Change the owner
 
-**Done by** is the first control under a task's title, before Owner, Due, Waiting on and Group, and Add task has the same choice. It lists You, the workstream's people (team members included), Afi and your chats in the workstream. Choosing Afi or a chat offloads the task: it starts at once when nothing it waits on is unfinished, otherwise when that is done. Choosing You takes it back: if an agent is running it, the agent stops and what it made stays in the task. The owner never changes when the doer does; **Owner** is its own control. Only the task's owner or whoever looks after the workstream changes Done by, anyone else is refused ("only the task's owner or whoever looks after the workstream changes who does it"). A done task is sent back first, and a Factory task is always its job's. Unfinished work goes back to Up next for its new doer. The thread gains one line, "Marco handed this from Afi to Lena", and a person who now does it finds it in their Inbox.
+**Done by** is the first control under a task's title, before Owner, Due, Waiting on and Group, and Add task has the same choice. It lists You, the workstream's people (team members included), Afi and your chats in the workstream. Choosing Afi or a chat offloads the task: it starts at once when nothing it waits on is unfinished, otherwise when that is done. Choosing You takes it back: if an agent is running it, the agent stops and what it made stays in the task. The owner never changes when the doer does; **Owner** is its own control. Only the task's owner or whoever looks after the workstream changes Done by, anyone else is refused ("only the task's owner or whoever looks after the workstream changes who does it"). A done task is sent back first, and a Factory task is always its job's. Unfinished work goes back to Up next for its new doer. The thread gains one line, "Marco handed this from Afi to Lena", and a person who now does it finds it in their Inbox. When someone other than the task's owner changes who does it, the owner is told in their activity ("Who does it changed on <title>", naming who did it).
 
 On an organization's workstream Done by can be changed only on a server new enough to keep it; on an older one it is shown and cannot be opened. A chat is offered there once the organization's chats run on its server.
 
@@ -140,12 +160,20 @@ When Afi makes a task it names who does it: Afi, a person in the workstream by n
 
 ## tick a person task, change the owner, move it to another workstream
 
-- Tick: a person's task is ticked by its owner or by the person doing it ("only the task's owner or the person doing it ticks it" otherwise). A task made for Marco, by you or by Add on Afi's cards, stays yours to answer for, and Marco ticks its checklist and marks it done, with no hand-over first. Ticking it unblocks the tasks that were waiting only on it: a person's task loses its "waiting on", and an Afi or chat task starts by itself (see *a workstream task starts automatically*) or, where it waits for a person's Start, stays in Up next with the line "Ready to start: <the ticked task> is done".
-- Change the owner: the **Owner** control under the title, or More › **Hand to someone**, which lists the workstream's other people. The current owner or an organization operator with edit and governance access can transfer ownership to a workstream member who can edit. The task keeps its current owner until the transfer succeeds. Refresh the task if its revision changed. A task always has one owner, so Add task and the Owner control never offer Everyone (a task made with owner Everyone before keeps it until handed on). The thread says "Handed to Marco", and Marco's Inbox row says "handed to you by Priya". Taking a task yourself is not a hand-over and says nothing. **Hand to someone** also updates **Done by** when the current owner is doing their own **Up next** task. On an older server, the new owner or steward can update **Done by** separately after the transfer.
+- Tick: a person's task is ticked by its owner or by the person doing it ("only the task's owner or the person doing it ticks it" otherwise). Whoever looks after the workstream can also close it for them (see *mark someone else's task done* below). A task made for Marco, by you or by Add on Afi's cards, stays yours to answer for, and Marco ticks its checklist and marks it done, with no hand-over first. Ticking it unblocks the tasks that were waiting only on it: a person's task loses its "waiting on", and an Afi or chat task starts by itself (see *a workstream task starts automatically*) or, where it waits for a person's Start, stays in Up next with the line "Ready to start: <the ticked task> is done".
+- Change the owner: see *hand a task to someone* below.
 - Move: More › **Move to another workstream** moves a task, with its whole conversation, to another workstream you can edit. Tasks that waited on it here stop waiting. Only the task's owner or whoever looks after the workstream moves it.
 - Send back: see *send a done task back* below.
 
 Reading tasks needs view on the workstream; adding, commenting, handing on and sending back need edit.
+
+## hand a task to someone — change the owner, Hand to someone, you keep following it
+
+Change a task's owner with the **Owner** control under the title, or More › **Hand to someone**, which lists the workstream's other people. The current owner or an organization operator with edit and governance access can transfer ownership to a workstream member who can edit. The task keeps its current owner until the transfer succeeds. Refresh the task if its revision changed. A task always has one owner, so Add task and the Owner control never offer Everyone (a task made with owner Everyone before keeps it until handed on). Handing it to someone else asks once first ("Marco will be accountable for this task. You keep following it."). The thread says "Handed to Marco", and Marco's Inbox row says "handed to you by Priya". Whoever handed it, and the person who owned it, follow it from then on, so its news still reaches them. Taking a task yourself is not a hand-over and says nothing. **Hand to someone** also updates **Done by** when the current owner is doing their own **Up next** task. On an older server, the new owner or steward can update **Done by** separately after the transfer.
+
+## mark someone else's task done — Mark done for Bob, a reason, someone is away, a blocked review
+
+When the person doing a task is away and other work waits on it, whoever looks after the workstream can close it for them on the record, rather than deleting what waits on it. On the task's More (⋯), **Mark done for Bob…** asks for the reason ("Decided without review: Bob is away") and **Mark done** saves it. Without a reason it is refused ("say why you mark it done for Bob"); anyone else is refused ("only the task's owner or the person doing it ticks it"). The thread says "Marked done by Abir: Decided without review: Bob is away", and what waited on it goes ahead as if it were ticked. The task's owner and the person doing it tick it as usual, with no reason.
 
 ## why can't I stop someone else's task — who can stop or move a task
 
@@ -159,6 +187,12 @@ When Afi, working a task on an organization's server, asks a question, its run e
 
 On a Personal workstream, Start and Send back hand the task to Afi's conversation (or the chat that does it). The conversation shows what you did, as your line: Start "Compare ways to move", Start all 3 tasks in "Move day", or Sent back "Compare ways to move": and your own reason. The fuller instruction the doer is given (the task, what was asked, mark it running and done) is not shown as a message from you.
 
+## Afi's work waits for your review — Ready for review, Accept, Send back, Take it over, and who accepts it
+
+In a project with more than one person, Afi's done on a task you own is not Done yet: the task shows "Ready for your review" (others see "Ready for review") and leads your Needs you under "Finished work to review". Its card says "Afi finished. Accept the work?", with Afi's hand-off and the brief's acceptance lines to check against. Accept marks it Done, and only then does what waits on it start. Send back asks what to change; your words go to Afi as its next instructions and it starts again. Take it over makes you its doer, in Up next. The thread keeps "Accepted by Ann", "Sent back by Ann: <why>" or "Taken over by Ann". Working alone, Afi's done stands. People and rules, "Who accepts Afi's work", changes this: "The owner, when others are here" (the default), "Always the owner", or "Afi itself" (its done always stands).
+
+Afi cannot call a task done on a document result it left empty, or on one it may edit while its own suggested edits there are not kept: it is told to write the document, or to keep the edits. On a document it may only suggest to, the review says which suggested edits still wait for you.
+
 ## send a done task back — Send back…, and what waits on it waits again
 
 A done task's view has a framed line under its facts, "Done by Lena on Nov 20 · Not right? Send it back with what to change. A comment does not reopen a task.", with "Send back…" (also in its More). It asks why, then puts the task back in Up next; "Send back" stays idle until you write why, and a send back with no reason is refused with "say why it goes back". Anyone who can edit may send work back, a reviewer included. The thread, the task and the doer's Inbox row read "Sent back by Priya: <why>". An Afi or chat task sent back starts again with the reason. Every done task has the line, whatever it made, files only included. A Factory task's Send back reopens its job, with the reason left in the thread; where the job cannot be reopened from here (an organization's Factory), the line says "The Factory's own view reopens its work." instead. A new goal is a new task.
@@ -167,7 +201,7 @@ When a done task is sent back or unticked, every task that waits on it waits aga
 
 ## waiting on — the only way to order tasks, no circles
 
-A task can wait on other tasks of the same workstream. That is the only ordering tool: no start dates. A task cannot wait on itself, on a task of another workstream, or in a circle ("that would make tasks wait on each other in a circle"). Only the owner changes what a task waits on and its due date.
+A task can wait on other tasks of the same workstream. That is the only ordering tool: no start dates. A task cannot wait on itself, on a task of another workstream, or in a circle ("that would make tasks wait on each other in a circle"). Only the task's owner or whoever looks after the workstream changes what a task waits on, its due date and its heading; anyone else is refused ("only the task's owner or whoever looks after the workstream changes its order and heading"). Handing a task to someone else never takes this away from whoever looks after the workstream.
 
 ## a plan — five or more tasks from one request wait for Start (Start all) and Change the plan
 
@@ -317,7 +351,7 @@ To change what a task asks for instead, edit its request; to have it done again 
 
 ## due date — pick any day; change it on the task
 
-A task can carry one due date, any day at all. Add task's Due opens a month with Today, Tomorrow and In a week above it; the arrows on the month move between months, and the keyboard moves a day or a week with the arrows and a month with Page Up and Page Down. On the task view its owner presses **Due** in the fact controls under the title to change or clear it. A missed date reads "Due Nov 21 · 2 days late".
+A task can carry one due date, any day at all. Add task's Due opens a month with Today, Tomorrow and In a week above it; the arrows on the month move between months, and the keyboard moves a day or a week with the arrows and a month with Page Up and Page Down. On the task view its owner, or whoever looks after the workstream, presses **Due** in the fact controls under the title to change or clear it. A missed date reads "Due Nov 21 · 2 days late".
 
 ## set what a task waits on — the Waiting on row, Change, Wait on a task
 

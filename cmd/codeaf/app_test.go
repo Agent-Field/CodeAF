@@ -104,6 +104,11 @@ func TestAppCommandAnswersHelloPingCrewsAndUnknownMethod(t *testing.T) {
 	if hello["event"] != "hello" || hello["seq"] != float64(1) || data["contract"] != float64(appwire.Contract) || data["home"] != state || data["pid"] != float64(os.Getpid()) {
 		t.Fatalf("hello = %v", hello)
 	}
+	// An app that does not see the word would give its Afi conversations the
+	// whole belt, so the engine that keeps them off the computer says it does.
+	if features, _ := data["features"].([]any); !slices.Contains(features, any(appwire.FeatureAgentsCreateAppToolsOnly)) {
+		t.Fatalf("hello does not offer %s: %v", appwire.FeatureAgentsCreateAppToolsOnly, data["features"])
+	}
 
 	send(`{"id":1,"method":"ping"}`)
 	if got := next(); got["id"] != float64(1) || got["result"] == nil {

@@ -194,3 +194,71 @@ func TestARunnerChatReportsItsWorkingState(t *testing.T) {
 	o.do(t, "santosh", "POST", p+"/chats/"+plain.ID+"/state", -1, api.ChatRunOnState{State: api.AgentWorking}, 409, nil)
 	o.do(t, "abir", "POST", p+"/chats/"+chat.ID+"/state", -1, api.ChatRunOnState{State: api.AgentWorking}, 404, nil)
 }
+
+// SOMEONE ELSE'S AGENT STAYS ON THE SERVER (review of PR 3170): an agent its
+// person shared into a project lends it a name, never its instructions, so a
+// chat with it on another person's computer could never run. local_cannot
+// says so before anything is quoted; a chat with the person's own agent, or
+// one on the organization's list, runs there.
+func TestARunnerChatWithSomeoneElsesAgentRunsOnlyOnTheServer(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	var turns []AgentTurn
+	o.driverMode(t, spaceRunner(0.1, &turns))
+	attachSessionRunner(t, o.h, o.tokens["santosh"], "santosh")
+	var runners api.Runners
+	o.do(t, "santosh", "GET", "/v1/runners", -1, nil, 200, &runners)
+	mine := api.ChatRunOnRunnerPrefix + runners.Runners[0].ID
+	theirs := o.agent(t, "abir", "Copywriter", "Write short, plain launch copy.")
+	o.do(t, "abir", "PUT", path+"/agents/"+theirs.ID, -1, nil, 200, nil)
+	own := o.agent(t, "santosh", "Tester", "Check the release.")
+	o.do(t, "santosh", "PUT", path+"/agents/"+own.ID, -1, nil, 200, nil)
+	local := func(agent string) string {
+		t.Helper()
+		var chat api.AgentChat
+		o.do(t, "santosh", "POST", path+"/chats", -1, api.AgentChatNew{Title: "Local", RunOn: mine, Agent: agent}, 201, &chat)
+		var pane api.WorkstreamAgent
+		o.do(t, "santosh", "GET", path+"/agent?chat="+chat.ID, -1, nil, 200, &pane)
+		if pane.Cannot != chatRunsElsewhereWords || pane.LocalCannot == nil {
+			t.Fatalf("the pane of a chat with %s = %+v", agent, pane)
+		}
+		return *pane.LocalCannot
+	}
+	if got := local(theirs.ID); got != api.ChatAgentRunsOnServerWords {
+		t.Fatalf("someone else's agent on this computer: local_cannot %q", got)
+	}
+	if got := local(own.ID); got != "" {
+		t.Fatalf("the person's own agent: local_cannot %q", got)
+	}
+}
+
+// A CHAT WHOSE OWN AGENT WAS DELETED IS TOLD SO, not that the agent is
+// someone else's: local_cannot skipped an agent it could not find, so the
+// engine's roster check said "someone else's" about the person's own agent.
+func TestARunnerChatWhoseAgentWasDeletedSaysSo(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	var turns []AgentTurn
+	o.driverMode(t, spaceRunner(0.1, &turns))
+	attachSessionRunner(t, o.h, o.tokens["santosh"], "santosh")
+	var runners api.Runners
+	o.do(t, "santosh", "GET", "/v1/runners", -1, nil, 200, &runners)
+	own := o.agent(t, "santosh", "Tester", "Check the release.")
+	o.do(t, "santosh", "PUT", path+"/agents/"+own.ID, -1, nil, 200, nil)
+	var chat api.AgentChat
+	o.do(t, "santosh", "POST", path+"/chats", -1, api.AgentChatNew{Title: "Local", RunOn: api.ChatRunOnRunnerPrefix + runners.Runners[0].ID, Agent: own.ID}, 201, &chat)
+	o.do(t, "santosh", "DELETE", "/v1/agents/"+own.ID, -1, nil, 204, nil)
+	var pane api.WorkstreamAgent
+	o.do(t, "santosh", "GET", path+"/agent?chat="+chat.ID, -1, nil, 200, &pane)
+	if pane.LocalCannot == nil {
+		t.Fatal("a chat whose agent was deleted: no local_cannot")
+	}
+	if *pane.LocalCannot != api.ChatAgentDeletedWords {
+		t.Fatalf("a chat whose agent was deleted: local_cannot %q", *pane.LocalCannot)
+	}
+	var list api.AgentChatList
+	o.do(t, "santosh", "GET", path+"/chats", -1, nil, 200, &list)
+	for _, row := range list.Chats {
+		if row.ID == chat.ID && (row.Agent == nil || row.Agent.Name != api.DeletedAgentName || row.Agent.Handle != "") {
+			t.Fatalf("the chat row names its deleted agent %+v", row.Agent)
+		}
+	}
+}

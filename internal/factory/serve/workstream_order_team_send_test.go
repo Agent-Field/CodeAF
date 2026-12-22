@@ -17,7 +17,7 @@ func TestAReviewedWeeklyStatusReachesTheTeamsInbox(t *testing.T) {
 	o := newWSOrg(t)
 	ws := o.create(t, "abir", api.WorkstreamNew{Name: "Webhook reliability", Owner: &api.WorkstreamOwner{Kind: "team", ID: "tm_platform"}})
 	path := "/v1/workstreams/" + ws.ID
-	came := factory.TaskCameFrom{Kind: factory.TaskByOrder, OrderID: "or_weekly", Name: "Every Friday at 16:00", Run: 3}
+	came := factory.TaskCameFrom{Kind: factory.TaskByOrder, OrderID: "weekly", Name: "Every Friday at 16:00", Run: 3}
 	run := o.task(t, "abir", path, api.TaskCreate{Title: "Weekly status", Request: "Draft this week's team status.", CameFrom: &came, DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir"}})
 	plain := o.task(t, "abir", path, api.TaskCreate{Title: "Not an order", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir"}})
 	draft := map[string]any{"text": "This week: retries shipped, two incidents closed."}

@@ -21,6 +21,7 @@ import (
 // model error that may pass is tried once more before the task fails.
 func TestARunAtItsLimitAsksTheOwnerInsteadOfOverrunningOrFailing(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	afiAcceptsItsOwnWork(t, o, "santosh", path)
 	afi := factory.TaskDoneBy{Kind: factory.TaskByAfi}
 	wall, retry := taskWallMost, taskRetryAfter
 	taskWallMost, taskRetryAfter = 300*time.Millisecond, 10*time.Millisecond

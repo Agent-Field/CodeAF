@@ -17,6 +17,7 @@ import (
 // never stops, and the receipt says the limit was passed.
 func TestProjectAtCapChoiceStopsAsksOrKeepsGoing(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	afiAcceptsItsOwnWork(t, o, "santosh", path)
 	afi := factory.TaskDoneBy{Kind: factory.TaskByAfi}
 	o.serverMode(t, func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error) {
 		if turn.Task == nil {

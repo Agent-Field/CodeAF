@@ -105,7 +105,7 @@ func Read(tool, result string) []Reference {
 	switch tool {
 	case "work_tasks", "work_task_add", "work_task_do", "ws_tasks", "ws_task_create", "ws_task_update", "ws_task_conflict":
 		kind = "task"
-	case "work_files", "ws_files", "ws_file_read", "ws_file_create":
+	case "work_files", "work_file_read", "ws_files", "ws_file_read", "ws_file_create":
 		kind = "file"
 	case "work_workstreams":
 		kind = "workstream"
@@ -141,7 +141,7 @@ func Read(tool, result string) []Reference {
 		rows = []resultRow{data.Task}
 	case "work_files", "ws_files":
 		rows = data.Files
-	case "ws_file_read":
+	case "work_file_read", "ws_file_read":
 		rows = []resultRow{data.resultRow}
 	case "ws_file_create":
 		rows = []resultRow{data.File}

@@ -634,3 +634,18 @@ func TestOrganizeCanvasRechecksDestinationGrantAtCommit(t *testing.T) {
 		t.Fatalf("canvas moved despite expiry: %+v, %v", got, err)
 	}
 }
+
+// A new project's Overview is empty until someone writes it, and is not a file
+// until then (walkthrough #10, #62: "Files 1" on a new project, and an empty
+// page credited "Made by you").
+func TestAnUnwrittenOverviewIsNotAFile(t *testing.T) {
+	o := newWSOrg(t)
+	ws := o.create(t, "santosh", api.WorkstreamNew{Name: "Pantry"})
+	var list api.WorkstreamFiles
+	o.do(t, "santosh", "GET", "/v1/workstreams/"+ws.ID+"/files", -1, nil, 200, &list)
+	for _, f := range list.Files {
+		if f.Name == "Overview" {
+			t.Fatalf("an unwritten Overview is listed as a file: %+v", list.Files)
+		}
+	}
+}

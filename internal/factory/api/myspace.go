@@ -211,6 +211,19 @@ const (
 // this sentence.
 const ChatRunsElsewhereWords = "This chat runs on your computer. Open it there to talk to it."
 
+// ChatAgentRunsOnServerWords is a run_on chat's local_cannot when its agent
+// is someone else's and not on the organization's list: that agent lends a
+// project its name, never its instructions, so it runs only on the server.
+const ChatAgentRunsOnServerWords = "This chat’s agent is someone else’s, and its instructions stay on the organization’s server. Start a chat on the server with it, or choose your own agent or one on the organization’s list for a chat on your computer."
+
+// ChatAgentDeletedWords is a run_on chat's local_cannot when its agent was
+// deleted: there are no instructions left to run it with, here or anywhere.
+const ChatAgentDeletedWords = "This chat’s agent was deleted. Start a new chat to keep working."
+
+// DeletedAgentName is the name a chat row gives an agent that was deleted
+// (its ref keeps the id and no handle), so the chat stays readable.
+const DeletedAgentName = "An agent that was deleted"
+
 // AgentChatsMost is how many chats one person keeps in one workstream.
 const AgentChatsMost = 500
 
@@ -231,6 +244,7 @@ type AgentChatActions struct {
 }
 
 type AgentChatRowActions struct {
+	Delete    bool `json:"delete,omitempty"`
 	AlwaysOff bool `json:"always_off"`
 }
 

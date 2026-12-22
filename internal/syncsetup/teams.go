@@ -642,7 +642,11 @@ func (p *teamTraffic) Values() (map[string]string, error) {
 		lines := append([]teams.Entry(nil), cached.lines...)
 		for i := range lines {
 			e := &lines[i]
-			e.Member, e.FromKey, e.ToKey = portable(e.Member), portable(e.FromKey), portable(e.ToKey)
+			e.Member, e.FromKey, e.ToKey, e.WordsBy = portable(e.Member), portable(e.FromKey), portable(e.ToKey), portable(e.WordsBy)
+			e.ToKeys = append([]string(nil), e.ToKeys...)
+			for j := range e.ToKeys {
+				e.ToKeys[j] = portable(e.ToKeys[j])
+			}
 		}
 		// Translation can lengthen keys, so bound again on their encoded form.
 		for len(lines) > 0 {
@@ -742,7 +746,11 @@ func (p *teamTraffic) Apply(values map[string]string) (err error) {
 				}
 				return m.realized(teams.Member{Key: key}).Key
 			}
-			e.Member, e.FromKey, e.ToKey = realized(e.Member), realized(e.FromKey), realized(e.ToKey)
+			e.Member, e.FromKey, e.ToKey, e.WordsBy = realized(e.Member), realized(e.FromKey), realized(e.ToKey), realized(e.WordsBy)
+			e.ToKeys = append([]string(nil), e.ToKeys...)
+			for j := range e.ToKeys {
+				e.ToKeys[j] = realized(e.ToKeys[j])
+			}
 			byTeam[id] = append(byTeam[id], e)
 		}
 	}

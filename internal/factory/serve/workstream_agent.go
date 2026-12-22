@@ -526,7 +526,8 @@ func (h *Handler) agentCannotOn(ws factory.OrgWorkstream, v wsViewer, chat strin
 
 // localCannot is what stops a turn in a chat run on its person's computer
 // (chat_run_on.go), "" when nothing does: the project's archive and pause,
-// task eligibility, and spending limits. Hello org_chat_run_on_caps.
+// an agent whose instructions stay on the server, task eligibility, and
+// spending limits. Hello org_chat_run_on_caps.
 func (h *Handler) localCannot(r *http.Request, ws factory.OrgWorkstream, person, chat string) string {
 	switch {
 	case ws.ArchivedAt != nil:
@@ -538,6 +539,23 @@ func (h *Handler) localCannot(r *http.Request, ws factory.OrgWorkstream, person,
 	meta, ok := readChatMeta(h.chatDir(ws.ID, person, chat))
 	if !ok {
 		return unreadable
+	}
+	if meta.Agent != "" {
+		// Someone else's agent off the organization's list lends this
+		// project its name, never its instructions: this person's computer
+		// cannot run it. A deleted one has none left to lend, and saying it
+		// is someone else's would send the person looking for its owner.
+		agents, err := h.config.Store.OrgAgents()
+		if err != nil {
+			return unreadable
+		}
+		a, ok := agents[meta.Agent]
+		switch {
+		case !ok:
+			return api.ChatAgentDeletedWords
+		case !agentUsableBy(person, a):
+			return api.ChatAgentRunsOnServerWords
+		}
 	}
 	if meta.Task != "" {
 		switch err := h.taskChatEligibility(r, ws, person, meta.Task); err {
@@ -1046,7 +1064,7 @@ func (h *Handler) runAgentTurn(ctx context.Context, run AgentTurn) {
 	case stopped != "":
 		h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryNote, Text: "Stopped.", By: stopped, Turn: run.Turn})
 	case err != nil && ctx.Err() == nil:
-		h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryNote, Text: "The agent could not finish: " + err.Error(), Turn: run.Turn})
+		h.addAgentEntry(seat, api.AgentEntry{Kind: api.AgentEntryNote, Text: "The agent could not finish: " + appFailureWords(err.Error()), Turn: run.Turn})
 	}
 	if end.USD > 0 && run.Planning == nil {
 		h.postAgentSpend(run, end.USD)

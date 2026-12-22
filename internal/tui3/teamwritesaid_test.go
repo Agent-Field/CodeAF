@@ -128,6 +128,15 @@ func TestARefusedOrganizeIsNeverSaidToBeOrganized(t *testing.T) {
 		case !refuse && !strings.Contains(frame, "Organized"):
 			t.Fatalf("a taken Organize did not say so:\n%s", frame)
 		}
+		// Each member Organize puts in a team joins it then: the team's
+		// earlier traffic is not handed to it (review round 5).
+		for _, tm := range a.wall.teams {
+			for _, m := range tm.Members {
+				if !refuse && tm.Name == "sorted" && m.JoinedAt.IsZero() {
+					t.Fatalf("Organize put %s in %s with no joining moment", m.Key, tm.Name)
+				}
+			}
+		}
 	}
 }
 

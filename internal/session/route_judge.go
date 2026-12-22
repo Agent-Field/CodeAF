@@ -377,6 +377,19 @@ type judgeRuling struct {
 // applied, because [nameAhead.release] is (taskname.go).
 func (r judgeRuling) release() { r.ahead.release() }
 
+// The app can send a full brief, project or private thread for reference
+// alongside the person's question. Neither handing that context to another
+// worker nor handing off just the question without it is appropriate. Leave
+// these turns with the foreground assistant. Explicit tool calls and requests
+// to move work to a task still follow their usual approval paths.
+func (u userMessage) routableAsk() string {
+	asked := u.text()
+	if u.person != nil && u.person.Text != nil && strings.TrimSpace(*u.person.Text) != strings.TrimSpace(asked) {
+		return ""
+	}
+	return asked
+}
+
 // readRouteJudge is this file's whole READING of a finished turn, made once from
 // [Agent.judgeAhead] when the model has answered without a tool call.
 //
@@ -399,8 +412,9 @@ func (a *Agent) readRouteJudge(ctx context.Context, user userMessage, usedTools 
 	}
 	// THE GATES ARE THE START'S GATES, in the order they are cheapest to fail.
 	// Work started in a session nobody is watching is a model call spent on a
-	// surprise nobody will see, and a node has no surface at all.
-	if !a.config.AskConsent || a.config.InTask {
+	// surprise nobody will see, and a node has no surface at all. A
+	// conversation kept off this computer starts none ([Agent.judgeAhead]).
+	if !a.config.AskConsent || a.config.InTask || a.config.keptOffComputer() {
 		return judgeRuling{}
 	}
 	// WHAT THE JUDGE IS SHOWN AS THE ASK, and this is the one gate the goal owner
@@ -424,7 +438,7 @@ func (a *Agent) readRouteJudge(ctx context.Context, user userMessage, usedTools 
 	// reading all along on this road. EVERYTHING ELSE STILL STANDS: the word
 	// floor, the gap, the cheap screen, the mastermind confirm, and both of them
 	// having to say yes.
-	asked := user.text()
+	asked := user.routableAsk()
 	if user.empty() || user.wake || user.authored {
 		steward := a.steward()
 		if steward == nil {
@@ -660,7 +674,10 @@ type judgeRace struct {
 // NOTHING UNDER HERE HAS AN EFFECT. What comes back is a [judgeRuling], and the
 // turn is what spends it ([Agent.applyRouteJudge]).
 func (a *Agent) judgeAhead(ctx context.Context, user userMessage, usedTools bool, answer string) *judgeRace {
-	if usedTools || !a.config.AskConsent || a.config.InTask || a.config.minimalContext() {
+	// A CONVERSATION KEPT OFF THIS COMPUTER STARTS NO WORK (tools_app_only.go):
+	// a task's worker runs here, and a words-only turn is exactly the one that
+	// would pass every gate after this one.
+	if usedTools || !a.config.AskConsent || a.config.InTask || a.config.minimalContext() || a.config.keptOffComputer() {
 		return nil
 	}
 	return &judgeRace{reading: readBeside(ctx, func(judgeCtx context.Context) judgeRuling {
@@ -914,7 +931,9 @@ func (r *routeRace) end() {
 // one turn's worth of judgement.
 func (a *Agent) routeAhead(ctx context.Context, user userMessage) *routeRace {
 	// A BLINDERS RUN IS NOT ROUTED ANYWHERE (minimal.go): the turn is the work.
-	if a.config.minimalContext() {
+	// Nor is a conversation kept off this computer (tools_app_only.go,
+	// tools_off_computer.go): the work it would be routed to runs here.
+	if a.config.minimalContext() || a.config.keptOffComputer() {
 		return nil
 	}
 	// THE TURN COUNTER MOVES HERE, AND HERE ONLY. It counts turns of
@@ -954,15 +973,7 @@ func (a *Agent) routeAhead(ctx context.Context, user userMessage) *routeRace {
 		// the only place that message can be looked at, so it is left to it.
 		return nil
 	}
-	asked := user.text()
-	if said := strings.TrimSpace(user.said); said != "" {
-		// AND ONLY THEIR HALF OF IT. What the model reads is sometimes the
-		// person's sentence with words the SESSION wrote beside it — the plan
-		// digest is one (plandigest.go) — and [userMessage.said] is the half
-		// they typed. A judge shown those words would be judging the session's
-		// own, which is the same law the wake check above keeps.
-		asked = said
-	}
+	asked := user.routableAsk()
 	// THE FLOOR IS THE ASK. A trivial verb is never worth a raced yes, and
 	// a yes here only pulls the checkpoint's first mark forward — which is
 	// still a look a one-command turn must not pay for.
@@ -1173,6 +1184,13 @@ func (a *Agent) launchRouteTask(hub *eventHub, verdict routeVerdict, title strin
 // launchRouteTaskTold is [Agent.launchRouteTask], saying the told-after line
 // only when tell is set: a hand-over has already said its own.
 func (a *Agent) launchRouteTaskTold(hub *eventHub, verdict routeVerdict, title string, drawn drawnDivision, ahead *nameAhead, tell bool) (string, uint64) {
+	// THE LAST DOOR FOR A CONVERSATION KEPT OFF THIS COMPUTER (tools_app_only.go).
+	// Every road into here is shut for one further up; this one stands in case
+	// a new road forgets, because the node it would start works on this
+	// computer.
+	if a.config.keptOffComputer() {
+		return "", 0
+	}
 	// THE LAST LINE OF THE FLOOR (spawnfloor.go). Both roads into this function
 	// already return above on a one-command ask; a reserved id for work that
 	// must not start would be the floor leaking a node number into a conversation

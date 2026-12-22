@@ -680,7 +680,7 @@ func (h *Handler) taskTurnRunning(ws, task string) bool {
 // nothing, or ended on an error, is failed with why in plain words.
 func (h *Handler) finishTaskRun(door *agentDoor, task string, generation int, err error) {
 	if err != nil {
-		h.failEndedTask(taskRunKey{door.id, task}, generation, "Afi could not finish: "+cutRunes(err.Error(), 300))
+		h.failEndedTask(taskRunKey{door.id, task}, generation, "Afi could not finish: "+cutRunes(appFailureWords(err.Error()), 300))
 		return
 	}
 	ctx := context.Background()

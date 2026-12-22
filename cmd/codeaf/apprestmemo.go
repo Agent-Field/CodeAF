@@ -495,15 +495,20 @@ func (b *appBackend) letRestingGo(a *appAgent) bool {
 
 // appLiveWorkSettled re-reads work under the admission gate. Foreground state and
 // an earlier list say nothing about a just-admitted background task or job.
+//
+// SETTLED MEANS NOTHING MOVES WITHOUT THE PERSON (review round 5): a task
+// running, one queued behind a slot, the machine or work that moves, a quick
+// task or a process running. A task paused, interrupted, proposed, held, on
+// your call, waiting on one of those, or in a word this build does not know
+// waits for the person, and keeping the conversation busy on it kept a
+// conversation marked while held from ever being opened again with its mark.
 func appLiveWorkSettled(live *appLive) bool {
 	tasks, err := live.conn.Conv.AppTasks()
 	if err != nil {
 		return false
 	}
-	for _, task := range tasks {
-		if !appTaskSettled(task.State) && task.State != "your_call" {
-			return false
-		}
+	if appTasksMove(tasks) {
+		return false
 	}
 	quicks, err := live.conn.Conv.AppQuickTasks()
 	if err != nil {
@@ -524,4 +529,61 @@ func appLiveWorkSettled(live *appLive) bool {
 		}
 	}
 	return true
+}
+
+// appTasksMove reports whether any of tasks moves without the person: one
+// running or landing, or one waiting that is queued behind a slot, the
+// machine or a rate limit (its Waiting says so), on a task that moves or
+// that the list does not hold, or on tasks all done, so about to start; and
+// a task-graph node queued with nothing to wait on (review round 6), which
+// starts at its turn.
+func appTasksMove(tasks []session.AppTaskView) bool {
+	byID := make(map[string]session.AppTaskView, len(tasks))
+	for _, task := range tasks {
+		byID[task.ID] = task
+	}
+	moving := map[string]bool{}
+	var moves func(id string, seen map[string]bool) bool
+	moves = func(id string, seen map[string]bool) bool {
+		if done, ok := moving[id]; ok {
+			return done
+		}
+		task, ok := byID[id]
+		if !ok {
+			// A dependency the list does not hold may be about to start it.
+			return true
+		}
+		if seen[id] {
+			return false
+		}
+		seen[id] = true
+		answer := false
+		switch task.State {
+		case "running", "landing":
+			answer = true
+		case "waiting":
+			if task.Queued || strings.TrimSpace(task.Waiting) != "" {
+				answer = true
+				break
+			}
+			// Every dependency done is a task about to start.
+			done := len(task.Waits) > 0
+			for _, dep := range task.Waits {
+				if moves(dep, seen) {
+					answer = true
+					break
+				}
+				done = done && byID[dep].State == "done"
+			}
+			answer = answer || done
+		}
+		moving[id] = answer
+		return answer
+	}
+	for _, task := range tasks {
+		if moves(task.ID, map[string]bool{}) {
+			return true
+		}
+	}
+	return false
 }

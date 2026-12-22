@@ -915,6 +915,15 @@ type LaunchShape struct {
 	// LiveToolOutput sends a model's shell output as it arrives
 	// ([session.Config.LiveToolOutput]); the desktop app sets it.
 	LiveToolOutput bool `json:"liveToolOutput,omitempty"`
+	// AppToolsOnly keeps the conversation off this computer: its tools are
+	// the app's own and none of the engine's ([session.Config.AppToolsOnly]);
+	// the desktop app asks for it on its Afi conversations.
+	AppToolsOnly bool `json:"appToolsOnly,omitempty"`
+	// OffComputer keeps the conversation off this computer with the person's
+	// accounts, the web and memory beside the app's tools
+	// ([session.Config.OffComputer]); the desktop app asks for it on its home
+	// Afi. AppToolsOnly is the narrower and wins when both are set.
+	OffComputer bool `json:"offComputer,omitempty"`
 
 	Yolo      bool    `json:"yolo,omitempty"`
 	NoCompact bool    `json:"noCompact,omitempty"`

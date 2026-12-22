@@ -3,6 +3,7 @@ package factory
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -87,6 +88,12 @@ const (
 	TaskEventHanded      = "handed"
 	TaskEventMoved       = "moved"
 	TaskEventChecked     = "checked"
+	// TaskEventEdited is a person's change to what a task asks (its title,
+	// request or brief) when they are not its owner: the owner sees who
+	// changed their task's words, and the task's last activity moves (usability
+	// walkthrough 2026-12-19, #50: Bob rewrote Ann's brief and nothing said so).
+	// Its text names what changed: "the brief", "the title and the brief".
+	TaskEventEdited = "edited"
 	// TaskEventMade is the one line a long piece of an agent's output leaves
 	// on the thread once it has been kept as a document: its File is the
 	// document, and the line reads as its name with Open (build spec v2, P1).
@@ -535,6 +542,51 @@ func cutWords(s string, most int) string {
 	return s
 }
 
+// HandoffCommentsMost is how many of a person's last comments on a task
+// become its hand-off when they mark it done without writing one.
+const HandoffCommentsMost = 3
+
+// HandoffFromComments is the hand-off note a person's task carries when it is
+// marked done without one: the last HandoffCommentsMost comments its doer
+// left on it, oldest first, cut to TaskHandoffMost. A REVIEWER'S VERDICT
+// TRAVELS (walkthrough #74; design note Fix 1, point 5): Bob commented a
+// pricing caveat on his review and marked it done, and the Decide task that
+// waited on it never saw the caveat. The hand-off is what the next task's
+// run, Brief and "From earlier tasks" read. Empty when the doer is not a
+// person or left no comment.
+func HandoffFromComments(t WorkstreamTask, thread []WorkstreamTaskEvent) string {
+	if t.DoneBy.Kind != TaskByPerson || t.DoneBy.ID == "" {
+		return ""
+	}
+	doer := NormalizeHandle(t.DoneBy.ID)
+	var said []string
+	for _, e := range thread {
+		if e.Task != t.ID || e.Kind != TaskEventComment || e.By.Kind != TaskByPerson || NormalizeHandle(e.By.ID) != doer {
+			continue
+		}
+		if text := strings.Join(strings.Fields(e.Text), " "); text != "" {
+			said = append(said, "“"+text+"”")
+		}
+	}
+	if len(said) == 0 {
+		return ""
+	}
+	if len(said) > HandoffCommentsMost {
+		said = said[len(said)-HandoffCommentsMost:]
+	}
+	name := firstNonEmpty(strings.TrimSpace(t.DoneBy.Name), t.DoneBy.ID)
+	return cutWords(name+" commented: "+strings.Join(said, " "), TaskHandoffMost)
+}
+
+// CommentHandoff is whether h is a hand-off [HandoffFromComments] made
+// ("<name> commented: “…”"). A later done makes it again from the comments as
+// they stand then, so a task reopened and finished again hands on what was
+// said since; a hand-off someone wrote is kept as written.
+func CommentHandoff(h string) bool {
+	name, rest, ok := strings.Cut(h, " commented: “")
+	return ok && strings.TrimSpace(name) != "" && !strings.ContainsAny(name, "“”\n") && rest != ""
+}
+
 // WorkstreamTask is one task.
 // TaskRetryAttempt keeps the approval and the outcome it superseded.
 type TaskRetryAttempt struct {
@@ -709,6 +761,86 @@ func SubtasksOf(id string, all []WorkstreamTask) []TaskChild {
 		}
 	}
 	return out
+}
+
+// SubtaskWaits is what a new subtask of p waits on by default: what p waits
+// on, among the tasks of all, leaving out any archived since. A subtask made
+// under work that waits on something waits on it too, so it never reads
+// Ready before its parent could start, and its doer sees what the parent was
+// given ("From earlier tasks"); an archived task is put away, and a new task
+// that waited on it would show it back in the plan.
+func SubtaskWaits(p WorkstreamTask, all []WorkstreamTask) []string {
+	out := []string{}
+	for _, id := range p.WaitingOn {
+		if slices.ContainsFunc(all, func(o WorkstreamTask) bool { return o.ID == id && o.ArchivedAt == "" }) && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// subtaskStartMost is the most of its parent's words a subtask's starting
+// request carries, in runes.
+const subtaskStartMost = 600
+
+// SubtaskStart is the request and brief a subtask made with neither starts
+// from: "Part of “<parent>”:" and what its parent delivers (its brief's
+// deliverable, else its request), and the parent's goal, inputs and
+// constraints, which hold for every part of it. Its own deliverable and
+// acceptance are left for whoever writes them: a part is not the whole.
+func SubtaskStart(p WorkstreamTask) (string, *TaskBrief) {
+	what := ""
+	if p.Brief != nil {
+		what = p.Brief.Deliverable
+	}
+	if strings.TrimSpace(what) == "" {
+		what = p.Request
+	}
+	what = strings.Join(strings.Fields(what), " ")
+	if r := []rune(what); len(r) > subtaskStartMost {
+		cut := string(r[:subtaskStartMost])
+		if i := strings.LastIndexByte(cut, ' '); i > len(cut)/2 {
+			cut = cut[:i]
+		}
+		what = cut + "…"
+	}
+	request := "Part of “" + p.Title + "”."
+	if what != "" {
+		request = "Part of “" + p.Title + "”: " + what
+	}
+	if p.Brief == nil {
+		return request, nil
+	}
+	b := &TaskBrief{Goal: p.Brief.Goal, Inputs: slices.Clone(p.Brief.Inputs), Constraints: slices.Clone(p.Brief.Constraints)}
+	if b.IsEmpty() {
+		b = nil
+	}
+	return request, b
+}
+
+// SubtaskStartBy is who wrote the words SubtaskStart lends a subtask of p:
+// the less trusted of whoever wrote p's title, which the request quotes, and
+// whoever wrote what it delivers. A brief records no writer, so its
+// deliverable counts as Afi's; p's request keeps its own writer. A subtask's
+// starting request is never more trusted than that (a person's words are the
+// only ones its run's web_fetch may follow an address in).
+func SubtaskStartBy(p WorkstreamTask) string {
+	what := p.RequestBy
+	if p.Brief != nil && strings.TrimSpace(p.Brief.Deliverable) != "" {
+		what = TaskByAfi
+	}
+	return LessTrusted(p.TitleBy, what)
+}
+
+// LessTrusted is the less trusted of two writers of the same words (a task's
+// TitleBy or RequestBy): a person only when both are. A subtask's starting
+// request is its parent's words, so it keeps its parent's writer whenever
+// that one is not a person, however it was made.
+func LessTrusted(a, b string) string {
+	if a != TaskByPerson {
+		return a
+	}
+	return b
 }
 
 // TaskQueue is a started task's place in its workstream's queue.
@@ -971,6 +1103,15 @@ func MayTick(t WorkstreamTask, a TaskActor) bool {
 	return a.owns(t) || (a.Edit && a.Handle != "" && NormalizeHandle(t.DoneBy.ID) == a.Handle)
 }
 
+// MayCloseFor is whether a may mark t done for the person doing it, with a
+// reason: whoever looks after the workstream, as for its order and who does
+// it. A chain blocked on someone away is closed deliberately and on the
+// record, never by deleting what waits on it (usability walkthrough
+// 2026-12-19, #64).
+func MayCloseFor(t WorkstreamTask, a TaskActor) bool {
+	return t.DoneBy.Kind == TaskByPerson && a.Edit && a.Govern
+}
+
 // askToDecider routes a new Ask that names its decider to that decider. The
 // task's own Ask is its owner's, so an "ask" naming someone else is raised as
 // one of the task's Asks to them (add_ask), and one naming the owner stays the
@@ -1137,10 +1278,23 @@ func NewTask(ws, id string, in TaskCreate, by PersonRef, defaultOwner TaskOwner,
 		t.Group = &g
 	}
 	if parent := strings.TrimSpace(in.Parent); parent != "" {
-		if !slices.ContainsFunc(all, func(o WorkstreamTask) bool { return o.ID == parent }) {
+		at := slices.IndexFunc(all, func(o WorkstreamTask) bool { return o.ID == parent })
+		if at < 0 {
 			return t, TaskInvalid("a subtask's parent is a task in the same workstream")
 		}
 		t.Parent = parent
+		// A SUBTASK STARTS WHERE ITS PARENT STANDS (usability walkthrough
+		// 2026-12-20, reports 3 and 4). Two reviews made under a review that
+		// waited on a recommendation each read Ready with nothing to wait on
+		// and an empty brief. Unless the create says otherwise, a subtask
+		// waits on what its parent waits on and starts from its parent's
+		// brief; both stay the subtask's own to change.
+		if in.WaitingOn == nil {
+			t.WaitingOn = SubtaskWaits(all[at], all)
+		}
+		if t.Request == "" && t.Brief == nil {
+			t.Request, t.Brief = SubtaskStart(all[at])
+		}
 	}
 	if len(in.Checklist) > 0 {
 		lines := make([]TaskCheckItem, 0, len(in.Checklist))
@@ -1260,9 +1414,46 @@ func checkDoneBy(d TaskDoneBy) error {
 	return nil
 }
 
+// namedOwner is whether a is t's owner by name. A task owned by Everyone has
+// none, so each person's change to its words is on the record.
+func namedOwner(t WorkstreamTask, a TaskActor) bool {
+	return t.Owner.Kind != TaskOwnerEveryone && a.Handle != "" && NormalizeHandle(t.Owner.ID) == a.Handle
+}
+
+// editedWords names what changed between before and after of a task's words,
+// for an edited event: "the brief", "the title and the brief"; "" when nothing did.
+func editedWords(before, after WorkstreamTask) string {
+	var parts []string
+	if before.Title != after.Title {
+		parts = append(parts, "the title")
+	}
+	if before.Request != after.Request {
+		parts = append(parts, "the request")
+	}
+	if !reflect.DeepEqual(before.Brief, after.Brief) {
+		parts = append(parts, "the brief")
+	}
+	switch len(parts) {
+	case 0:
+		return ""
+	case 1:
+		return parts[0]
+	}
+	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
+}
+
 // MayChangeDoer is whether a may change who does t: its owner, or whoever
 // looks after the workstream (org-space DESIGN §4.5).
 func MayChangeDoer(t WorkstreamTask, a TaskActor) bool {
+	return a.owns(t) || (a.Edit && a.Govern)
+}
+
+// MayOrder is whether a may change t's place in the plan (what it waits on,
+// its due date, its milestone): its owner, or whoever looks after the
+// workstream, as for who does it. Handing a task to someone must not take its
+// sequencing away from the person who looks after the project (usability
+// walkthrough 2026-12-19, #34/#35).
+func MayOrder(t WorkstreamTask, a TaskActor) bool {
 	return a.owns(t) || (a.Edit && a.Govern)
 }
 
@@ -1377,6 +1568,11 @@ type TaskPatch struct {
 	// owner (W02). Archiving keeps the task, its thread and results; it only
 	// stamps ArchivedAt, and restoring clears it.
 	Archived *bool `json:"archived,omitempty"`
+	// Reviewed is the server's word, never a client's: whether the project
+	// reviews this task's Afi work (ReviewsAgentWork). There only the task's
+	// owner marks it done (ErrReviewedDone) or takes it off Afi
+	// (ErrReviewedDoer).
+	Reviewed bool `json:"-"`
 }
 
 // TaskArchivable is whether t may be archived: it has finished, one way or
@@ -1421,8 +1617,10 @@ type TaskChange struct {
 // caller moves the task between workstreams. newID makes event ids.
 //
 // Who may change what (DESIGN "What a task contains"): the title and request,
-// its owner and whoever asked; owner transfers are authorized by the server;
-// the order (waiting on, due date) and its heading, the owner; the results and
+// its owner and whoever asked; owner transfers are authorized by the server
+// (the owner or whoever looks after the workstream);
+// the order (waiting on, due date) and its heading, the owner or whoever looks
+// after the workstream (MayOrder); the results and
 // the check line, whoever does the work, which on a server is anyone who
 // edits; the state of a person task, its owner alone.
 func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all []WorkstreamTask, newID func() string, now time.Time) (TaskChange, error) {
@@ -1433,6 +1631,11 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		return TaskChange{}, ErrTaskNotStopper
 	}
 	p = askToDecider(t, p)
+	if p.State != nil && *p.State == TaskDone && (p.Ask != nil || p.AddAsk != nil) {
+		// Done closes every question on the task, so a question sent with it
+		// was lost, and with it the task owner's Accept of Afi's work.
+		return TaskChange{}, TaskInvalid(ErrAskOrDone)
+	}
 	stamp := now.UTC().Format(time.RFC3339Nano)
 	before := t
 	asker := a.Handle != "" && NormalizeHandle(t.CreatedBy.ID) == a.Handle
@@ -1466,9 +1669,17 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 			}
 			t.Brief = brief
 		}
+		if by.Kind == TaskByPerson && !namedOwner(t, a) {
+			if what := editedWords(before, t); what != "" {
+				event(TaskEventEdited, what)
+			}
+		}
 	}
 	if p.Owner != nil && *p.Owner != t.Owner {
 		if err := checkOwner(*p.Owner); err != nil {
+			return TaskChange{}, err
+		}
+		if err := ReviewOwnerChange(before, a.Handle, *p.Owner); err != nil {
 			return TaskChange{}, err
 		}
 		t.Owner = *p.Owner
@@ -1506,6 +1717,17 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 			return TaskChange{}, TaskRefused("this task is done: send it back first, then change who does it")
 		}
 		from := DoerWords(t.DoneBy)
+		// TAKE IT BACK DURING A REVIEW IS ITS TAKE IT OVER (review round 3
+		// of PR 3170): the review was cleared, unanswered, by the Inbox's
+		// Take it back on work waiting for its owner. A review is answered,
+		// never cleared, so the owner's take back is recorded as their answer
+		// to it, in the thread as Take it over is.
+		review, own := TaskAsk{}, false
+		if t.Ask != nil && IsReviewAsk(*t.Ask) {
+			review, own = *t.Ask, true
+		} else if i := slices.IndexFunc(t.Asks, IsReviewAsk); i >= 0 {
+			review = t.Asks[i]
+		}
 		t.DoneBy = TaskDoneBy{Kind: TaskByPerson, ID: NormalizeHandle(t.Owner.ID), Name: firstNonEmpty(t.Owner.Name, t.Owner.ID)}
 		// The agent's own Ask goes with it: nobody is left to act on its
 		// answer. A person's Ask stays, and the task keeps waiting on it.
@@ -1520,7 +1742,33 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		if t.Ask != nil || len(t.Asks) > 0 {
 			t.State = TaskNeeds
 		}
-		event(TaskEventHanded, firstNonEmpty(by.Name, by.ID)+" took it back from "+from+". What it made stays")
+		// THE OWNER'S CHECKBOX, IN UP NEXT ONCE WHAT IS STILL ASKED IS
+		// ANSWERED, with a review or without (review round 4 of PR 3170): a
+		// person's question kept the "then" it had while Afi worked, so its
+		// answer set the owner's own task running with nothing behind it.
+		if t.Ask != nil {
+			ask := *t.Ask
+			ask.Then = TaskUpNext
+			t.Ask = &ask
+		}
+		for i := range t.Asks {
+			t.Asks[i].Then = TaskUpNext
+		}
+		if review.ID == "" {
+			event(TaskEventHanded, firstNonEmpty(by.Name, by.ID)+" took it back from "+from+". What it made stays")
+		} else {
+			who := PersonRef{ID: a.Handle, Name: by.Name}
+			if own {
+				t.AnsweredBy = &who
+			}
+			said := "Take it over"
+			if k := slices.IndexFunc(review.Options, func(o TaskAskOption) bool { return o.ID == ReviewTakeOver }); k >= 0 {
+				said = review.Options[k].Label
+			}
+			events = append(events, WorkstreamTaskEvent{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventAnswered, Text: review.Title + " · " + said,
+				Option: ReviewTakeOver, Question: review.Title, Answer: said, AskID: review.ID})
+			event(TaskEventState, reviewLine(review, ReviewTakeOver, "", who))
+		}
 	}
 	if p.DoneBy != nil && *p.DoneBy != t.DoneBy {
 		// CHANGE WHO DOES IT (org-space DESIGN §4.5). The brief, the results
@@ -1539,6 +1787,18 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 			return TaskChange{}, TaskRefused("this task is running: stop it, then hand it to someone else")
 		case t.State == TaskDone:
 			return TaskChange{}, TaskRefused("this task is done: send it back first, then change who does it")
+		case InReview(before):
+			// The review is the owner's: a new doer would leave Send back
+			// running with nothing behind it and Accept marking their task
+			// done on Afi's work. Take it over ends the review first.
+			return TaskChange{}, TaskRefused(ErrInReviewDoer)
+		case p.Reviewed && before.DoneBy.Kind == TaskByAfi && d.Kind != TaskByAfi && !a.owns(before):
+			// NOR DOES ANYONE BUT ITS OWNER TAKE AFI'S WORK OFF IT BEFORE THE
+			// REVIEW (review round 4 of PR 3170): whoever looked after the
+			// project made themselves its doer, then ticked it, or marked it
+			// done for themselves, and the owner never accepted Afi's work.
+			// Won't do stays theirs, as Stop does.
+			return TaskChange{}, TaskRefused(ErrReviewedDoer)
 		}
 		if err := checkDoneBy(d); err != nil {
 			return TaskChange{}, err
@@ -1554,8 +1814,8 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		}
 	}
 	if p.WaitingOn != nil || p.Due != nil || p.Group != nil || p.ClearGroup {
-		if !a.owns(t) {
-			return TaskChange{}, TaskRefused("only the task's owner changes its order and heading")
+		if !MayOrder(t, a) {
+			return TaskChange{}, TaskRefused("only the task's owner or whoever looks after the workstream changes its order and heading")
 		}
 		if p.WaitingOn != nil {
 			t.WaitingOn = cleanIDs(*p.WaitingOn)
@@ -1611,17 +1871,63 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 	if p.Handoff != nil {
 		t.Handoff = cutWords(strings.TrimSpace(*p.Handoff), TaskHandoffMost)
 	}
+	if t.Ask != nil && IsReviewAsk(*t.Ask) && (p.ClearAsk || p.Ask != nil) {
+		// A REVIEW IS ANSWERED, NEVER CLEARED OR REPLACED (review of PR 3170):
+		// "ask": null, or another question in its place, let anyone who edits
+		// then mark Afi's work done without its owner's Accept. Only
+		// AnswerTask, by whoever may answer the review, closes it. Its owner
+		// may still put it off (Later, the same Ask with a new later_until),
+		// and Afi's own door may raise a fresh review in its place when its
+		// run says done again.
+		switch {
+		case p.ClearAsk:
+			return TaskChange{}, TaskRefused(ErrInReview)
+		case p.Ask.ID == t.Ask.ID:
+			ask := *t.Ask
+			ask.LaterUntil = p.Ask.LaterUntil
+			p.Ask = &ask
+		case !IsReviewAsk(*p.Ask) || by.Kind == TaskByPerson:
+			return TaskChange{}, TaskRefused(ErrInReview)
+		}
+	}
+	if t.Ask != nil && (p.ClearAsk || (p.Ask != nil && p.Ask.ID != t.Ask.ID)) && isServerAsk(t, t.Ask.ID) &&
+		by.Kind != TaskByAfi && !a.owns(t) {
+		// THE SERVER'S QUESTION IS ANSWERED, NOT CLEARED OR REPLACED, by
+		// anyone but the task's owner (review round 4 of PR 3170): "ask": null
+		// left a can't-do, file or limit question's task waiting on nothing,
+		// and a look-alike in its place, with a new id, set the task running
+		// on its answer. The server's own agent door still raises a fresh one.
+		return TaskChange{}, TaskRefused(ErrServerAskKept)
+	}
 	if p.ClearAsk {
 		t.Ask = nil
 	} else if p.Ask != nil {
 		ask := *p.Ask
-		if t.Ask != nil && t.Ask.ID == ask.ID && !a.owns(t) && ask.LaterUntil != t.Ask.LaterUntil {
+		same := t.Ask != nil && t.Ask.ID == ask.ID
+		if same && isServerAsk(t, ask.ID) {
+			// THE SERVER'S OWN QUESTION SENT AGAIN IS PUT OFF, NEVER REWRITTEN
+			// (review round 3 of PR 3170): anyone who edits relabelled the
+			// options, kind, reversibility or title of a can't-do, limit or
+			// file question on someone else's task, or back-dated it past the
+			// stand-in's wait. As for a review, only Later is taken.
+			kept := *t.Ask
+			kept.LaterUntil = ask.LaterUntil
+			ask = kept
+		}
+		if same && !a.owns(t) && ask.LaterUntil != t.Ask.LaterUntil {
 			return TaskChange{}, ErrTaskNotAnswerer
+		}
+		var kept *TaskAsk
+		if same {
+			kept = t.Ask
+		}
+		if err := serverAskFields(t, &ask, kept, by); err != nil {
+			return TaskChange{}, err
 		}
 		if err := checkAsk(&ask, stamp); err != nil {
 			return TaskChange{}, err
 		}
-		if ask.By == nil && (t.Ask == nil || t.Ask.ID != ask.ID) {
+		if ask.By == nil && !same {
 			b := by
 			ask.By = &b
 		}
@@ -1633,6 +1939,9 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 	}
 	if p.AddAsk != nil {
 		ask := *p.AddAsk
+		if err := serverAskFields(t, &ask, nil, by); err != nil {
+			return TaskChange{}, err
+		}
 		if ask.Decider == nil || strings.TrimSpace(ask.Decider.ID) == "" {
 			return TaskChange{}, TaskInvalid("an Ask names its one decider")
 		}
@@ -1716,6 +2025,13 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		switch {
 		case to.ID == "":
 			return TaskChange{}, TaskInvalid("an Ask is handed to one person")
+		case IsReviewAsk(ask) && !a.owns(t) && to.ID != NormalizeHandle(t.Owner.ID):
+			// A REVIEW IS ITS OWNER'S TO HAND ON (review round 3 of PR
+			// 3170): whoever looked after the project handed a review that
+			// was the task owner's to themselves and accepted Afi's work.
+			// Only the owner gives their review to someone else; anyone else
+			// who may hand it on only gives it back to the owner.
+			return TaskChange{}, TaskRefused(ErrReviewHand)
 		case to.ID == NormalizeHandle(AskDecider(t, ask).ID):
 			return TaskChange{}, TaskInvalid(firstNonEmpty(to.Name, to.ID) + " already decides this Ask")
 		}
@@ -1740,6 +2056,11 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 		}
 		ans := t.Undoable[k]
 		switch {
+		case IsReviewAsk(ans.Ask):
+			// A REVIEW'S ANSWER STANDS (review round 5 of PR 3170): a moved-in
+			// document carried an answered review as undoable, and its undo
+			// opened the review for whoever wrote the entry to decide.
+			return TaskChange{}, TaskRefused(ErrReviewUndo)
 		case NormalizeHandle(ans.By.ID) != a.Handle:
 			return TaskChange{}, TaskRefused("only " + firstNonEmpty(ans.By.Name, ans.By.ID) + " can undo their answer")
 		case t.State == TaskDone:
@@ -1847,11 +2168,39 @@ func ApplyPatch(t WorkstreamTask, p TaskPatch, a TaskActor, by TaskEventBy, all 
 			((*p.State == TaskWontDo || before.State == TaskWontDo) && !MayStop(before, a)) {
 			return TaskChange{}, ErrTaskNotStopper
 		}
-		if t.DoneBy.Kind == TaskByPerson && !MayTick(t, a) && !back {
+		closedFor := *p.State == TaskDone && t.DoneBy.Kind == TaskByPerson && !MayTick(t, a) && MayCloseFor(t, a)
+		if closedFor && why == "" {
+			return TaskChange{}, TaskInvalid("say why you mark it done for " + firstNonEmpty(t.DoneBy.Name, t.DoneBy.ID))
+		}
+		if t.DoneBy.Kind == TaskByPerson && !MayTick(t, a) && !back && !closedFor {
 			return TaskChange{}, TaskRefused("only the task's owner or the person doing it ticks it")
 		}
+		// REVIEWED WORK IS DONE BY ITS ACCEPT ALONE: a plain done would clear
+		// the review and release what waits on the task, by its doer saying
+		// done again or by anyone who edits. Nor does it stop, run or go back
+		// to up next while the review waits (review of PR 3170): the review
+		// stayed open on a task no longer waiting on it, where no answer
+		// reaches it (AnswerTask answers only a task that waits). Won't do
+		// closes it, its review with it.
+		//
+		// NOR DOES ANYONE BUT ITS OWNER MARK REVIEWED WORK DONE BEFORE IT IS
+		// IN REVIEW (review round 3 of PR 3170): anyone who edits marked the
+		// owner's Afi task done from running, up next, stopped, failed or
+		// waiting on the owner's answer, with no review and the question
+		// cleared unanswered. The agent's own door already turns its done into
+		// the review; the owner's own done stays theirs.
+		switch {
+		case *p.State == TaskDone && InReview(before):
+			return TaskChange{}, TaskRefused(ErrInReview)
+		case *p.State != TaskWontDo && InReview(before):
+			return TaskChange{}, TaskRefused(ErrInReviewState)
+		case *p.State == TaskDone && p.Reviewed && before.DoneBy.Kind == TaskByAfi && !a.owns(before):
+			return TaskChange{}, TaskRefused(ErrReviewedDone)
+		}
 		t.State = *p.State
-		if back {
+		if closedFor {
+			event(TaskEventState, "Marked done by "+firstNonEmpty(by.Name, by.ID)+": "+why)
+		} else if back {
 			words := "Sent back by " + by.Name
 			if why != "" {
 				words += ": " + why
@@ -1963,6 +2312,50 @@ func validState(s string) bool {
 		return true
 	}
 	return false
+}
+
+// serverAskIDs prefix the questions only the server raises. Their answers
+// accept work, take it over, stop it, hand it to someone else, let a run go
+// past its limit or record an exception to a decision (AnswerTask, and the
+// server's own answer doors), so an Ask a person or a bot sends never takes
+// one of their ids. The server's own agent door (TaskByAfi) raises a review
+// and a can't-do Ask through ApplyPatch.
+var serverAskIDs = []string{ReviewAskID, CantDoAskID, TeamReviewAskID, InviteChaseAskID, FileChangedAskID, ConflictAskID, LimitAskID}
+
+// isServerAsk is whether id, on t, is one of the server's own questions: one
+// of serverAskIDs, or the "Run … now?" of a run of an order the server runs
+// (ServerOrderTask). A desk that runs its own order asks its runs' question
+// itself, so on its runs that id stays the desk's.
+func isServerAsk(t WorkstreamTask, id string) bool {
+	if strings.HasPrefix(id, OrderAskPrefix) && ServerOrderTask(t) {
+		return true
+	}
+	return slices.ContainsFunc(serverAskIDs, func(prefix string) bool { return strings.HasPrefix(id, prefix) })
+}
+
+// serverAskFields keeps what only the server says about an Ask a client sent
+// (review of PR 3170): who raised it, where its answer leaves the task, the
+// decision it goes against and the views others gave on it. A client's own
+// then and by were kept, so anyone who edits could raise an Ask whose answer,
+// by whoever it named, marked someone else's task done, and say someone else
+// had raised it. The same Ask sent again (kept, as when it is put off till
+// later) keeps what the server gave it; a new one has none of them, and one
+// from anyone but the server's own agent never takes an id of the server's
+// own questions.
+//
+// WHEN IT WAS ASKED IS THE SERVER'S TOO: a new Ask is asked now, and the same
+// one sent again keeps its time, so nobody back-dates a question past the
+// stand-in's wait (Standin.Covers).
+func serverAskFields(t WorkstreamTask, ask *TaskAsk, kept *TaskAsk, by TaskEventBy) error {
+	if kept != nil {
+		ask.By, ask.Then, ask.Against, ask.Views, ask.AskedAt = kept.By, kept.Then, kept.Against, kept.Views, kept.AskedAt
+		return nil
+	}
+	ask.By, ask.Then, ask.Against, ask.Views, ask.AskedAt = nil, "", nil, nil, ""
+	if by.Kind != TaskByAfi && isServerAsk(t, ask.ID) {
+		return TaskInvalid("that id is one the server gives its own questions; send the question without an id")
+	}
+	return nil
 }
 
 func checkAsk(a *TaskAsk, stamp string) error {
@@ -2094,6 +2487,13 @@ func AnswerTask(t WorkstreamTask, askID, option, words string, a TaskActor, by T
 	if chose == "" && words == "" {
 		return TaskChange{}, TaskInvalid("an answer is one of the question's answers, or words")
 	}
+	if opt == nil && IsReviewAsk(ask) {
+		// A REVIEW IS ANSWERED BY ONE OF ITS THREE (review round 3 of PR
+		// 3170): words alone answered nothing in it, yet the task ran again,
+		// Afi restarted with no "Sent back by" line, past the refusal of a
+		// Send back while another question is open.
+		return TaskChange{}, TaskInvalid(ErrReviewWords)
+	}
 	stamp := now.UTC().Format(time.RFC3339Nano)
 	text := ask.Title + " · " + strings.TrimSpace(strings.Join(nonEmpty(chose, words), " · "))
 	who := PersonRef{ID: a.Handle, Name: by.Name}
@@ -2131,8 +2531,23 @@ func AnswerTask(t WorkstreamTask, askID, option, words string, a TaskActor, by T
 	if IsTeamReviewAsk(ask) {
 		t = answerTeamReview(t, option)
 	}
+	if IsReviewAsk(ask) {
+		if option == ReviewSendBack && (t.Ask != nil || len(t.Asks) > 0) {
+			// Its words are for Afi's next run, which waits on the other
+			// question: kept here, they would be lost to that answer.
+			return TaskChange{}, TaskRefused("another question on this task is still open; Send back once it is answered, or Take it over")
+		}
+		t = answerReview(t, option, who, now)
+	}
+	if t.State == TaskDone && t.DoneAt == "" {
+		// Done by an answer: an Accept kept on the last open question.
+		t.DoneAt, t.Undoable = stamp, nil
+	}
 	t.Rev, t.UpdatedAt = t.Rev+1, stamp
 	ch := TaskChange{Task: t, Events: []WorkstreamTaskEvent{{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventAnswered, Text: text, Option: option, Question: ask.Title, Answer: strings.TrimSpace(strings.Join(nonEmpty(chose, words), " · "))}}}
+	if line := reviewLine(ask, option, words, who); line != "" {
+		ch.Events = append(ch.Events, WorkstreamTaskEvent{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventState, Text: line})
+	}
 	d, kept := answerDecision(t, ask, opt, words, who, "dc_"+newID(), now)
 	if kept {
 		ch.Decisions = append(ch.Decisions, d)
@@ -2141,7 +2556,7 @@ func AnswerTask(t WorkstreamTask, askID, option, words string, a TaskActor, by T
 	// them) is not taken back by a click, even on a reversible Ask: its plain
 	// buttons stay undoable, it does not.
 	wordsAnswer := opt != nil && opt.Words
-	if (ask.Reversible && !wordsAnswer || AskFromPerson(ask)) && t.State != TaskDone {
+	if (ask.Reversible && !wordsAnswer || AskFromPerson(ask)) && t.State != TaskDone && !IsReviewAsk(ask) {
 		// A REVERSIBLE ASK'S ANSWER CAN BE UNDONE FROM ITS TASK: kept here
 		// with the decision it made, so the undo withdraws exactly that one.
 		// So can the answer to a person's question: it lets nothing happen by
@@ -2693,9 +3108,15 @@ func HandOn(t WorkstreamTask, removed map[string]bool, to, name string, by TaskE
 	}
 	changed := false
 	stamp := now.UTC().Format(time.RFC3339Nano)
+	ended := ""
 	if t.Owner.Kind == TaskOwnerPerson && removed[NormalizeHandle(t.Owner.ID)] {
+		left := firstNonEmpty(t.Owner.Name, t.Owner.ID)
+		review := InReview(t)
 		t.Owner, changed = owner, true
 		t.HandedBy, t.HandedAt = handedBy(t.Owner, by), handedAt(t.Owner, by, stamp)
+		if review {
+			t, ended = endLostReview(t, left, to, owner.Name)
+		}
 	}
 	if to != "" && t.DoneBy.Kind == TaskByPerson && removed[NormalizeHandle(t.DoneBy.ID)] {
 		t.DoneBy, changed = TaskDoneBy{Kind: TaskByPerson, ID: to, Name: owner.Name}, true
@@ -2704,7 +3125,49 @@ func HandOn(t WorkstreamTask, removed map[string]bool, to, name string, by TaskE
 		return t, nil, false
 	}
 	t.Rev, t.UpdatedAt = t.Rev+1, stamp
-	return t, []WorkstreamTaskEvent{{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventHanded, Text: "Handed to " + ownerWords(owner)}}, true
+	events := []WorkstreamTaskEvent{{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventHanded, Text: "Handed to " + ownerWords(owner)}}
+	if ended != "" {
+		events = append(events, WorkstreamTaskEvent{ID: newID(), Task: t.ID, At: stamp, By: by, Kind: TaskEventState, Text: ended})
+	}
+	return t, events, true
+}
+
+// endLostReview ends the review of t, whose owner (left) can no longer edit
+// its project, as Take it over by `to`, who now holds the task (name), and
+// answers the thread's line. A REVIEW IS NOT PASSED ON FOR ACCEPTANCE (review
+// round 5 of PR 3170): whoever looked after the project removed the task's
+// owner, or lowered them to view, was handed the open review with the task and
+// accepted Afi's work. Now the work goes back to not done, in Up next, and
+// whoever takes the task does it themselves. Nobody to take it leaves Afi as
+// its doer, in Up next, for whoever picks it up.
+func endLostReview(t WorkstreamTask, left, to, name string) (WorkstreamTask, string) {
+	if t.Ask != nil && IsReviewAsk(*t.Ask) {
+		t.Ask = nil
+	}
+	t.Asks = slices.DeleteFunc(slices.Clone(t.Asks), IsReviewAsk)
+	if len(t.Asks) == 0 {
+		t.Asks = nil
+	}
+	line := left + " can no longer review Afi's work, so it is back in Up next"
+	if to != "" {
+		t.DoneBy = TaskDoneBy{Kind: TaskByPerson, ID: to, Name: firstNonEmpty(name, to)}
+		line = left + " can no longer review Afi's work, so it is taken over by " + firstNonEmpty(name, to)
+	}
+	if t.Ask == nil && len(t.Asks) == 0 {
+		t.State = TaskUpNext
+		return t, line
+	}
+	// Another question still open keeps the task waiting; its answer leaves
+	// it in Up next, as Take it over does (answerReview).
+	if t.Ask != nil {
+		ask := *t.Ask
+		ask.Then = TaskUpNext
+		t.Ask = &ask
+	}
+	for i := range t.Asks {
+		t.Asks[i].Then = TaskUpNext
+	}
+	return t, line
 }
 
 // TaskRequest is a request into a workstream: what is wanted, and the work
@@ -2839,6 +3302,10 @@ func IsCantDoAsk(ask TaskAsk) bool { return strings.HasPrefix(ask.ID, CantDoAskI
 
 // FileChangedAskID prefixes the Ask a changed file puts on a running task.
 const FileChangedAskID = "ask_file_"
+
+// LimitAskID prefixes the Ask a run's pause at a spending, step or time
+// limit puts to the task's owner (the server's workstream_task_limits.go).
+const LimitAskID = "ask_limit_"
 
 // FlagForFile marks a RUNNING task whose agent read `file` before someone
 // changed it (DESIGN: "Marco's running task is flagged because a file it read

@@ -29,6 +29,7 @@ import "encoding/json"
 //	PUT    /v1/workstreams/{id}/jobs/{job}               -> Workstream; the job leaves any other workstream
 //	DELETE /v1/workstreams/{id}/jobs/{job}               -> Workstream
 //	POST   /v1/workstreams/{id}/unarchive                -> Workstream
+//	POST   /v1/workstreams/{id}/reopen                   -> Workstream; a done one goes back to the stage it had
 //	POST   /v1/workstreams/{id}/spend  Idempotency-Key   WorkstreamSpendNew -> WorkstreamSpend
 //
 // A wake and a suggestion are the desk's own objects: the server keeps them as

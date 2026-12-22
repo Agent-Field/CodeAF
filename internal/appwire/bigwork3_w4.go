@@ -69,6 +69,28 @@ func init() {
 	})
 }
 
+// FeatureOrgChatLocalWorkspace says factory.org_chat_local_send runs a chat's
+// turns in a project folder the desk names: a new chat's send carries
+// workspace (an absolute folder; never none, the home folder, a disk's root
+// or a system folder), the estimate answers the folder it will run in
+// (workspace, home_folder for a chat kept in the home folder) and terms, and
+// a chat whose kept folder is gone answers folder_missing. A new chat whose
+// send carries no workspace (a desk older than this word) runs in its
+// project's own folder under WorkAF/Projects in the home folder, made if it is
+// missing, as the desk would propose it; it is never refused for that, nor run
+// in the home folder itself.
+const FeatureOrgChatLocalWorkspace = "org_chat_local_workspace"
+
+func init() {
+	bigWork3Hooks = append(bigWork3Hooks, func(hello Hello, e Engine) Hello {
+		_, org := e.(FactoryOrg)
+		if _, runs := e.(OrgChatLocalRunner); org && runs {
+			hello = withFeature(hello, FeatureOrgChatLocalWorkspace)
+		}
+		return hello
+	})
+}
+
 // FeatureOrgChatRunOnState says factory.org_chat_state_set exists: a runner
 // chat's computer says it is working or idle, and its rows read that.
 const FeatureOrgChatRunOnState = "org_chat_run_on_state"

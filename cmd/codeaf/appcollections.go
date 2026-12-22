@@ -34,7 +34,6 @@ import (
 	"github.com/Agent-Field/codeaf/internal/appwire"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/redact"
-	"github.com/Agent-Field/codeaf/internal/teams"
 	"github.com/Agent-Field/codeaf/internal/workspace"
 )
 
@@ -615,7 +614,7 @@ func (r *collectionResolver) conversation(id string) (appwire.Agent, *appwire.Ta
 		if row, found := appRowOnDisk(id); found && !row.DeletionPending {
 			// Permanent deletion retains metadata, but its lifetime marker
 			// prevents the saved folder from becoming a live target again.
-			if _, err := os.Stat(filepath.Join(row.Dir, teams.ConversationDeletedFile)); errors.Is(err, fs.ErrNotExist) {
+			if deleted, err := appConversationMarkedDeleted(row.Dir); err == nil && !deleted {
 				a = appRowView(row)
 			}
 		}

@@ -22,6 +22,7 @@ import (
 // wrote behind it, which makes it Done.
 func TestARunAnAnswerStartedIsNotFailedForEndingOnAReply(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	afiAcceptsItsOwnWork(t, o, "santosh", path)
 	afi := factory.TaskDoneBy{Kind: factory.TaskByAfi}
 
 	var mu sync.Mutex

@@ -52,6 +52,10 @@ func (a *Agent) ContinueTask(id uint64, words string) error {
 	if err := a.CheckWork(); err != nil {
 		return err
 	}
+	// Kept off this computer, nothing is run again here (tools_off_computer.go).
+	if err := a.config.offComputerWork(); err != nil {
+		return err
+	}
 	node := a.taskNode(id)
 	if node == nil {
 		return fmt.Errorf("no task %d in this session", id)
@@ -69,6 +73,10 @@ func (a *Agent) RetryTask(id uint64) error {
 	}
 	defer a.endJournalWork()
 	if err := a.CheckWork(); err != nil {
+		return err
+	}
+	// Kept off this computer, nothing is run again here (tools_off_computer.go).
+	if err := a.config.offComputerWork(); err != nil {
 		return err
 	}
 	node := a.taskNode(id)

@@ -21,8 +21,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,7 +63,11 @@ func orgLocalKey(t appwire.OrgChatLocalTurn) string {
 // A priced turn may lose documents while it runs. Newly shared or edited
 // documents need another quote, even if the current model has budget left.
 func orgLocalEvidenceReader(t appwire.OrgChatLocalTurn) func(context.Context) string {
+	persona := t.Persona
 	if t.ReadTaskPages == nil || len(t.TaskPages) == 0 {
+		if persona != "" {
+			return func(context.Context) string { return persona }
+		}
 		return nil
 	}
 	fingerprint := func(page api.TaskContextPage) [32]byte {
@@ -84,7 +91,7 @@ func orgLocalEvidenceReader(t appwire.OrgChatLocalTurn) func(context.Context) st
 		defer cancel()
 		pages, err := read(ctx)
 		if err != nil {
-			return ""
+			return persona
 		}
 		var stillShared []api.TaskContextPage
 		for _, page := range pages {
@@ -92,14 +99,146 @@ func orgLocalEvidenceReader(t appwire.OrgChatLocalTurn) func(context.Context) st
 				stillShared = append(stillShared, expected.approved)
 			}
 		}
-		return renderProjectEvidence(stillShared)
+		return persona + renderProjectEvidence(stillShared)
 	}
 }
 
 // The durable receipt names the message and signer, independently of the
 // evidence fingerprint that limits its first dispatch.
 func orgLocalDigest(t appwire.OrgChatLocalTurn, model string) [32]byte {
-	return sha256.Sum256([]byte("org-chat-local\x00" + orgLocalKey(t) + "\x00" + t.Signer + "\x00" + model + "\x00" + t.Text))
+	return sha256.Sum256([]byte("org-chat-local\x00" + orgLocalKey(t) + "\x00" + t.Signer + "\x00" + model + "\x00" + t.Workspace + "\x00" + t.Text))
+}
+
+// Include the local billing credential in an opaque per-chat fingerprint.
+// The credential never leaves this process. No fingerprint grants a send:
+// the caller must still return a fresh, one-use quote every time.
+func orgLocalTerms(t appwire.OrgChatLocalTurn, model, runner, credential string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{
+		"own-openrouter-key-v1", orgLocalKey(t), t.Signer, runner, model, t.Workspace, t.Persona, credential,
+	}, "\x00"))))
+}
+
+// orgLocalFolder is the folder a runner chat's turn runs in, and whether it
+// is the home folder. A NEW CHAT NAMES ITS OWN PROJECT FOLDER, or is given its
+// project's default one when its desk sends none ([orgLocalTurnFolder]): never
+// none, never the home folder, a disk's root, the folder home folders are in or one
+// of the system's own top-level folders, and never a file. A chat that runs
+// already keeps its folder (resumed): its home folder is kept and said
+// (home_folder), and a folder that is gone is said as such (folder_missing).
+func orgLocalFolder(path string, resumed bool) (string, bool, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", false, err
+	}
+	path = strings.TrimSpace(path)
+	if resumed && path == "" {
+		// An agent kept before folders were chosen ran in the home folder.
+		path = home
+	}
+	if !filepath.IsAbs(path) {
+		return "", false, appwire.Errorf(appwire.CodeConflict, "choose a local project folder before sending")
+	}
+	folder := filepath.Clean(path)
+	dir, err := os.Stat(folder)
+	switch {
+	case err != nil && resumed && errors.Is(err, fs.ErrNotExist):
+		return "", false, appwire.Errorf(appwire.CodeFolderMissing, "this chat's folder %s is missing: put it back, or start a new chat in another folder", folder)
+	case err != nil && errors.Is(err, fs.ErrNotExist):
+		return "", false, appwire.Errorf(appwire.CodeBadParams, "the folder %s does not exist; choose another", folder)
+	case err != nil:
+		return "", false, appwire.Errorf(appwire.CodeConflict, "this computer cannot open %s: %v", folder, err)
+	case !dir.IsDir() && resumed:
+		return "", false, appwire.Errorf(appwire.CodeFolderMissing, "this chat's folder %s is no longer a folder: put it back, or start a new chat in another folder", folder)
+	case !dir.IsDir():
+		return "", false, appwire.Errorf(appwire.CodeBadParams, "%s is a file; choose a project folder", folder)
+	}
+	root, err := os.Stat(home)
+	if err != nil {
+		return "", false, err
+	}
+	isHome := os.SameFile(root, dir)
+	switch {
+	case isHome && !resumed:
+		return "", false, appwire.Errorf(appwire.CodeConflict, "choose a project folder other than your home folder")
+	case !isHome && orgLocalTooBroad(folder, dir, home):
+		return "", false, appwire.Errorf(appwire.CodeConflict, "choose a project folder, not %s: it holds far more than one project", folder)
+	}
+	return folder, isHome, nil
+}
+
+// orgLocalSystemFolders are the top-level folders of macOS and Linux that
+// hold the system, other people or other disks, never one project. macOS's
+// volume folders are named too: its data volume shares the system volume's
+// device number, so the mount test cannot see it.
+var orgLocalSystemFolders = []string{
+	"/", "/Applications", "/Library", "/System", "/Users", "/Volumes", "/private", "/cores",
+	"/System/Volumes", "/System/Volumes/Data",
+	"/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/media", "/mnt", "/opt", "/proc",
+	"/root", "/run", "/sbin", "/snap", "/srv", "/sys", "/tmp", "/usr", "/var",
+}
+
+// orgLocalTooBroad is whether folder (dir, as read) is a disk's root, a disk
+// mounted on another folder, the folder home folders are in, a folder that
+// holds the home folder, or one of orgLocalSystemFolders, by the folder itself
+// rather than its spelling, so a link to one is refused too.
+func orgLocalTooBroad(folder string, dir fs.FileInfo, home string) bool {
+	if filepath.Dir(folder) == folder {
+		return true
+	}
+	for _, broad := range append([]string{filepath.Dir(home)}, orgLocalSystemFolders...) {
+		if info, err := os.Stat(broad); err == nil && os.SameFile(info, dir) {
+			return true
+		}
+	}
+	return orgLocalMountPoint(folder, dir) || orgLocalHoldsHome(folder, dir, home)
+}
+
+// orgLocalMountPoint is whether folder (dir, as read) is where a disk is
+// mounted (/Volumes/<disk>, /mnt/<disk>, /media/<you>/<disk>): its device is
+// not its parent's. A link is read where it leads.
+func orgLocalMountPoint(folder string, dir fs.FileInfo) bool {
+	real, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		return false
+	}
+	parent := filepath.Dir(real)
+	if parent == real {
+		return true
+	}
+	above, err := os.Stat(parent)
+	if err != nil {
+		return false
+	}
+	device, _, _, known := appFileIdentity(dir)
+	parentDevice, _, _, parentKnown := appFileIdentity(above)
+	return known && parentKnown && device != parentDevice
+}
+
+// orgLocalHoldsHome is whether folder (dir, as read) holds the home folder:
+// it is one of the home folder's own parents, or the home folder is in it
+// under another name, as macOS's data volume (/System/Volumes/Data) holds
+// every home folder again under its own Users folder.
+func orgLocalHoldsHome(folder string, dir fs.FileInfo, home string) bool {
+	self, err := os.Stat(home)
+	if err != nil {
+		return false
+	}
+	for above := filepath.Dir(home); ; above = filepath.Dir(above) {
+		if info, err := os.Stat(above); err == nil && os.SameFile(info, dir) {
+			return true
+		}
+		if filepath.Dir(above) == above {
+			break
+		}
+	}
+	parts := strings.Split(strings.Trim(filepath.ToSlash(filepath.Clean(home)), "/"), "/")
+	for i := range parts {
+		inside := filepath.Join(append([]string{folder}, parts[i:]...)...)
+		if info, err := os.Lstat(inside); err == nil && os.SameFile(info, self) {
+			return true
+		}
+	}
+	return false
 }
 
 // RunOrgChatLocal quotes a runner chat's turn, or runs it on its approval.
@@ -116,10 +255,60 @@ func (b *appBackend) RunOrgChatLocal(t appwire.OrgChatLocalTurn) (appwire.OrgCha
 	if t.CheckSigner == nil || t.Signer == "" {
 		return appwire.OrgChatLocalResult{}, appwire.Errorf(appwire.CodeConflict, "confirm who is signed in before sending in this chat")
 	}
-	projectContext := privateProjectEvidence(t.TaskPages)
+	key := orgLocalKey(t)
+	var agent string
+	if err := b.state.read(func(f *appStateFile) { agent = f.OrgLocalChats[key] }); err != nil {
+		return appwire.OrgChatLocalResult{}, err
+	}
+	if agent != "" {
+		a, err := b.find(agent)
+		var wire *appwire.Error
+		switch {
+		case err == nil:
+			b.locked(func() { t.Workspace = a.view.Workspace })
+		case errors.As(err, &wire) && wire.Code == appwire.CodeNotFound:
+			agent = ""
+		default:
+			return appwire.OrgChatLocalResult{}, err
+		}
+	}
+	// A correction belongs to the already approved turn, never a new send.
+	// The session keeps that turn's ceiling even on late delivery.
+	if t.Steer {
+		if agent == "" || t.Approval != "" {
+			return appwire.OrgChatLocalResult{}, appwire.Errorf(appwire.CodeConflict, "no running turn to steer")
+		}
+		if err := t.CheckSigner(); err != nil {
+			return appwire.OrgChatLocalResult{}, err
+		}
+		if err := b.Steer(agent, t.Text, ""); err != nil {
+			return appwire.OrgChatLocalResult{}, err
+		}
+		return appwire.OrgChatLocalResult{Agent: agent}, nil
+	}
+	// A NEW CHAT A DESK SENDS NO FOLDER FOR RUNS IN ITS PROJECT'S OWN FOLDER, the
+	// one the newer desk proposes, never the home folder
+	// (app_org_chat_default_folder.go). It is the same folder for the quote and
+	// the approval, which are both bound to it.
+	named, err := orgLocalTurnFolder(t, agent != "")
+	if err != nil {
+		return appwire.OrgChatLocalResult{}, err
+	}
+	folder, home, err := orgLocalFolder(named, agent != "")
+	if err != nil {
+		return appwire.OrgChatLocalResult{}, err
+	}
+	t.Workspace = folder
+	_, sources, err := b.modelRows()
+	if err != nil {
+		return appwire.OrgChatLocalResult{}, err
+	}
+	service, _ := sources.For(model)
+	terms := orgLocalTerms(t, model, b.OrgRunnerID(), service.Key)
+	projectContext := t.Persona + privateProjectEvidence(t.TaskPages)
 	priced := appwire.ChatStartParams{Model: model, Text: t.Text + projectContext}
 	digest := orgLocalDigest(t, model)
-	evidence := sha256.Sum256([]byte(projectContext))
+	evidence := sha256.Sum256([]byte(terms + "\x00" + agent + "\x00" + projectContext))
 	if err := t.CheckSigner(); err != nil {
 		return appwire.OrgChatLocalResult{}, err
 	}
@@ -132,7 +321,7 @@ func (b *appBackend) RunOrgChatLocal(t appwire.OrgChatLocalTurn) (appwire.OrgCha
 			return appwire.OrgChatLocalResult{}, err
 		}
 		estimate, err := b.keepChatQuoteWithEvidence(digest, evidence, usd)
-		return appwire.OrgChatLocalResult{Estimate: estimate}, err
+		return appwire.OrgChatLocalResult{Estimate: estimate, Terms: terms, Workspace: folder, HomeFolder: home}, err
 	}
 
 	quote, err := b.takeChatQuote(t.Approval, digest, evidence)
@@ -161,9 +350,6 @@ func (b *appBackend) RunOrgChatLocal(t appwire.OrgChatLocalTurn) (appwire.OrgCha
 	// settles, in the person's name, with the chat's id.
 	budget.SaveSpend = (&orgSpendPoster{key: t.Approval, post: b.postOrgChatSpend(t.Connection, t.ID, t.Chat)}).save
 
-	key := orgLocalKey(t)
-	var agent string
-	_ = b.state.read(func(f *appStateFile) { agent = f.OrgLocalChats[key] })
 	if agent != "" {
 		release := holdTurnQuote(budget, readProject, t.CheckSigner)
 		_, err := b.SendWith(agent, t.Text, t.Approval, nil)
@@ -179,16 +365,13 @@ func (b *appBackend) RunOrgChatLocal(t appwire.OrgChatLocalTurn) (appwire.OrgCha
 			return appwire.OrgChatLocalResult{Agent: agent}, nil
 		}
 		release()
-		var wire *appwire.Error
-		if !errors.As(err, &wire) || wire.Code != appwire.CodeNotFound {
-			return appwire.OrgChatLocalResult{}, err
-		}
-		// The local agent was deleted here: the chat starts a new one.
+		// If the agent was just deleted, re-quote the new folder and agent.
+		return appwire.OrgChatLocalResult{}, err
 	}
 	// The new agent submits its first turn asynchronously. Leave the
 	// context with its one-shot approval until the local submit takes it.
 	release := holdTurnQuote(budget, readProject, t.CheckSigner)
-	made, err := b.createRemoteChat(appwire.CreateAsk{Model: model, Text: t.Text, ClientID: t.Approval}, nil, budget)
+	made, err := b.createRemoteChat(appwire.CreateAsk{Model: model, Text: t.Text, ClientID: t.Approval, Workspace: folder}, nil, budget)
 	if err != nil {
 		release()
 		return appwire.OrgChatLocalResult{}, err

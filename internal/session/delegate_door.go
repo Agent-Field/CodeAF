@@ -439,6 +439,11 @@ func (a *Agent) StartDelegate(ctx context.Context, name, brief string) (uint64, 
 	if err := a.CheckWork(); err != nil {
 		return 0, "", "", err
 	}
+	// A program works in a folder here, so a conversation kept off this
+	// computer hands it nothing (tools_off_computer.go).
+	if err := a.config.offComputerWork(); err != nil {
+		return 0, "", "", err
+	}
 	brief = strings.TrimSpace(brief)
 	program, err := a.delegateFor(name)
 	if brief == "" && err == nil {

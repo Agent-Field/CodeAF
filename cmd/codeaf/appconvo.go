@@ -525,6 +525,26 @@ func (b *appBackend) MoveQueued(agent, id string, to int) ([]appwire.Queued, err
 func (b *appBackend) sendQueued(a *appAgent, live *appLive) {
 	a.gate.Lock()
 	defer a.gate.Unlock()
+	// A HELD CONVERSATION OPENED WIDER THAN ITS MARK is opened again with its
+	// marks as soon as its reply ends (appoffcomputer.go), and what is queued
+	// goes to the conversation opened that way.
+	var current bool
+	b.locked(func() { current = a.live == live })
+	if current {
+		reopened, err := b.rebeltLocked(a)
+		if err != nil {
+			// NOTHING QUEUED IS TAKEN while it is not opened again: it is
+			// still held for work it waits on, which reopens it when it
+			// settles ([appBackend.rebeltSettled]), or it could not be opened,
+			// and the next open sends what waits.
+			return
+		}
+		if reopened {
+			var view appwire.Agent
+			b.locked(func() { view, live = a.view, a.live })
+			b.emit.Emit(appwire.EventAgentChanged, appwire.AgentChanged{Agent: view})
+		}
+	}
 	if err := b.workAllowed(a); err != nil {
 		return
 	}
@@ -555,7 +575,7 @@ func (b *appBackend) sendQueued(a *appAgent, live *appLive) {
 	}
 	if _, err := b.sendLocked(a, next.text, next.clientID, shown); err != nil {
 		var refusal *appwire.Error
-		if errors.As(err, &refusal) && refusal.Code == appwire.CodeConflict {
+		if errors.As(err, &refusal) && (refusal.Code == appwire.CodeConflict || refusal.Code == appwire.CodeBusy) {
 			b.locked(func() {
 				a.queue = append([]appQueued{next}, a.queue...)
 				queued = appQueuedOf(a.queue)
@@ -1183,8 +1203,9 @@ func (b *appBackend) StatFiles(agent string, paths []string) ([]appwire.FileStat
 // reading of an attachment, shared by a chip staged with attachments.add and a
 // source named on agents.create. present says a file must be there now — a
 // create has no chip to show a missing file on, so it refuses one instead.
-// A file is read no further than its stat: the model is sent its path, and
-// reads it with its own tools.
+// A file is read no further than its stat: an ordinary conversation is sent
+// its path and reads it with its own tools, and one kept off this computer is
+// sent its words when the message goes (appattach_offcomputer.go).
 func (b *appBackend) prepareAttach(workspace string, changed map[string]appwire.FileChange, attachment appwire.Attachment, text string, present bool) (appAttach, error) {
 	// WHAT AN ATTACHMENT WAS MEASURED AS OR KEPT FROM IS THE ENGINE'S TO SAY: a
 	// staged ordinary attachment never carries media facts a caller wrote.
@@ -1605,7 +1626,17 @@ func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, 
 	if err := appAttachChars(kept); err != nil {
 		return 0, nil, err
 	}
+	var first bool
+	b.locked(func() { first = a.users == 0 })
 	said := message.Text
+	if first && (strings.TrimSpace(message.Text) != "" || len(kept) > 0) {
+		if instructions := b.firstRoleInstructions(agent); instructions != "" {
+			message.Text = "Saved role instructions:\n" + instructions + "\n\nFirst message and attachments:\n" + message.Text
+			if message.Said == nil {
+				message.Said = &said
+			}
+		}
+	}
 	if message.Said != nil {
 		said = *message.Said
 	}
@@ -1618,8 +1649,8 @@ func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, 
 	}
 	// THE PICTURES ARE RESOLVED AND CHECKED WHOLE BEFORE THE CONVERSATION IS
 	// OPENED: a message the engine would refuse leaves every chip staged.
-	var workspace string
-	b.locked(func() { workspace = a.view.Workspace })
+	var workspace, agentID string
+	b.locked(func() { workspace, agentID = a.view.Workspace, a.view.ID })
 	composed, err := appComposedOf(workspace, kept, message.Submission)
 	if err != nil {
 		return 0, nil, err
@@ -1642,8 +1673,17 @@ func (b *appBackend) sendMessageFor(agent string, message appwire.AgentMessage, 
 		}
 		shown.projectTaskContext = projectContext
 	}
+	words := appAttachWords(message.Text, kept)
+	if len(kept) > 0 {
+		// A CONVERSATION KEPT OFF THIS COMPUTER IS SENT A FILE'S WORDS AND
+		// NEVER ITS PATH (appattach_offcomputer.go); a mark that cannot be read
+		// is taken as kept, so a path is never sent on a doubt.
+		if r, err := b.reach(agentID); r.kept() || err != nil {
+			words = appOffComputerWords(workspace, message.Text, kept, appPictureIDs(composed))
+		}
+	}
 	attempted := b.referenceAttempt(kept)
-	turn, err := b.sendLocked(a, appAttributed(message.From, appAttachWords(message.Text, kept)), message.ClientID, shown)
+	turn, err := b.sendLocked(a, appAttributed(message.From, words), message.ClientID, shown)
 	if err != nil {
 		b.referenceRefused(attempted, err)
 		return 0, nil, err

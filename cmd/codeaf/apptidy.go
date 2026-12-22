@@ -450,6 +450,17 @@ func (b *appBackend) dress(view *appwire.Agent) {
 // agent.changed works out in the same step it is said in (appInboxTap.Emit).
 func (b *appBackend) dressState(view *appwire.Agent) {
 	view.Crews = b.crewsOf(view.ID)
+	// Whether it is kept off this computer, as the app's state file says
+	// (appapptoolsonly.go); the desktop's panel says so only of one that is.
+	// off_computer is said of either mark, so one field answers "can it
+	// reach this computer" (appoffcomputer.go).
+	// A HELD CONVERSATION OPENED WIDER THAN ITS MARK SAYS THE BELT IT HAS
+	// (appoffcomputer.go's heldReach), so the desk asks for the mark again.
+	reach, err := b.heldReach(view.ID)
+	if err != nil {
+		reach = appReach{}
+	}
+	view.AppToolsOnly, view.OffComputer = reach.appToolsOnly, reach.kept()
 	// Its own budget as the app's file keeps it (appbudget.go); the open
 	// conversation's own reading is agents.budget.get's, never a list's.
 	if budget, err := b.budgetRecord(view.ID); err == nil {

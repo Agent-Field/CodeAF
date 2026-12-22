@@ -74,6 +74,11 @@ type fakeHub struct {
 	// "service tool arguments", so a test can watch that the SERVICE'S own
 	// name for the tool went back out rather than the belt's.
 	servedCalls []string
+	// servedLocal makes that account one that runs as a program on this
+	// computer, and servedAsked counts every time it was asked what it brings,
+	// which for such an account is starting the program.
+	servedLocal bool
+	servedAsked int
 
 	// states is what the person has said about a capability, keyed
 	// "service/capability". Empty is nobody having said anything, which reads
@@ -236,6 +241,7 @@ func servedHub(served []connect.MCPTool) *fakeHub {
 func (h *fakeHub) MCPTools(ctx context.Context, service string) ([]connect.MCPTool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.servedAsked++
 	if h.servedErr != nil {
 		return nil, h.servedErr
 	}
@@ -318,7 +324,9 @@ func (h *fakeHub) Services() []connectStatus {
 		services = append(services, datadogStatus(h.blankConnected))
 	}
 	if h.servedService {
-		services = append(services, notionStatus(h.servedConnected))
+		served := notionStatus(h.servedConnected)
+		served.Local = h.servedLocal
+		services = append(services, served)
 	}
 	return services
 }

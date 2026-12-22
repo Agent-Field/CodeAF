@@ -687,14 +687,24 @@ func TestACollectionReadNeverOpensAHeldBlankToResolveItsChildren(t *testing.T) {
 }
 
 func TestAPermanentlyDeletedConversationStaysDeletedInItsCollection(t *testing.T) {
-	for _, pending := range []bool{false, true} {
-		name := "completed deletion"
-		if pending {
-			name = "pending deletion"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		cell, pending bool
+	}{
+		{name: "completed deletion"},
+		{name: "pending deletion", pending: true},
+		{name: "completed cell deletion", cell: true},
+		{name: "pending cell deletion", cell: true, pending: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			root, bucket := collectionKeepEnvironment(t)
+			t.Cleanup(teams.Close)
 			const id = "deleted-agent"
+			if tc.cell {
+				if err := os.MkdirAll(filepath.Join(bucket, id, ".cell"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
 			dir := writeV3Session(t, bucket, id, "saved notes", time.Date(2026, 10, 29, 9, 0, 0, 0, time.UTC))
 			meta, err := session.LoadMeta(dir)
 			if err != nil {
@@ -721,12 +731,13 @@ func TestAPermanentlyDeletedConversationStaysDeletedInItsCollection(t *testing.T
 			}
 
 			transcript := session.Place{Dir: dir}.Transcript()
-			if pending {
+			journalDir := filepath.Dir(transcript)
+			if tc.pending {
 				// A staged deletion keeps its cleanup receipt and pending journal.
-				if err := os.WriteFile(filepath.Join(dir, ".delete-task-cleanup.json"), []byte("{}"), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(journalDir, ".delete-task-cleanup.json"), []byte("{}"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(dir, teams.ConversationDeletedFile), []byte("deleted\n"), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(journalDir, teams.ConversationDeletedFile), []byte("deleted\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.Rename(transcript, transcript+".delete-pending"); err != nil {
@@ -743,7 +754,7 @@ func TestAPermanentlyDeletedConversationStaysDeletedInItsCollection(t *testing.T
 			if _, err := os.Stat(transcript); !os.IsNotExist(err) {
 				t.Fatalf("permanent deletion kept the transcript: %v", err)
 			}
-			if _, err := os.Stat(filepath.Join(dir, teams.ConversationDeletedFile)); err != nil {
+			if _, err := os.Stat(filepath.Join(journalDir, teams.ConversationDeletedFile)); err != nil {
 				t.Fatalf("permanent deletion lost its lifetime marker: %v", err)
 			}
 			if saved, err := session.LoadMeta(dir); err != nil || saved.ID != id || saved.Title != meta.Title {

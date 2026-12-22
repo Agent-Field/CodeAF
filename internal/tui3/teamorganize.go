@@ -498,6 +498,11 @@ func (a *app) wallOrganizeApply() {
 			continue
 		}
 		members := teamFromTabs(p.name, a.wallTabsFor(p.keys, nil), now).Members
+		// Each joins now: a team's earlier traffic is not handed to it
+		// ([teamstore.Member.JoinedAt]).
+		for k := range members {
+			members[k].JoinedAt = now
+		}
 		i := teamIndex(a.wall.teams, p.team)
 		if p.team == "" {
 			i = teamNamed(a.wall.teams, p.name)

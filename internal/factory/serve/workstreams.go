@@ -527,6 +527,26 @@ func (h *Handler) saveNewWorkstream(w http.ResponseWriter, r *http.Request, ws f
 	if visibility == acl.Org {
 		grant = orgDefaultGrant(v.acc.rules(), Ref{Kind: ItemWorkstream, ID: ws.ID}, ws.CreatedAt)
 	}
+	// An import's tasks are checked at the move door before anything is
+	// kept, in the project they would arrive in: this person's earlier import
+	// of the same project when there is one (as the write below finds it),
+	// else the new one.
+	if imported && pkg.To == "" {
+		target := ws
+		all, err := h.config.Store.Workstreams()
+		if h.failed(w, err) {
+			return
+		}
+		for _, cur := range all {
+			if cur.ArchivedAt == nil && cur.FromLocalID == ws.FromLocalID && cur.ImportedBy == ws.ImportedBy {
+				target = cur
+				break
+			}
+		}
+		if !h.importWorkstreamContents(w, target, v, pkg, true) {
+			return
+		}
+	}
 	var receipts []store.TurnCreation
 	var sourceRev int
 	if call, agent := agentCallOf(r); agent {
@@ -589,13 +609,13 @@ func (h *Handler) saveNewWorkstream(w http.ResponseWriter, r *http.Request, ws f
 		return
 	}
 	if again != nil {
-		if !h.importWorkstreamContents(w, *again, v, pkg) {
+		if !h.importWorkstreamContents(w, *again, v, pkg, false) {
 			return
 		}
 		h.writeWorkstream(w, r, http.StatusOK, *again, v)
 		return
 	}
-	if !h.importWorkstreamContents(w, saved[ws.ID], v, pkg) {
+	if !h.importWorkstreamContents(w, saved[ws.ID], v, pkg, false) {
 		return
 	}
 	verb := "created workstream"
@@ -678,7 +698,7 @@ func (h *Handler) patchWorkstream(w http.ResponseWriter, r *http.Request) {
 			cur.Purpose = *body.Purpose
 		}
 		if body.Stage != nil {
-			cur.Stage = *body.Stage
+			cur.Stage, cur.DoneFrom = *body.Stage, doneFrom(before, *body.Stage)
 		}
 		if body.ReviewOn != nil {
 			on := strings.TrimSpace(*body.ReviewOn)

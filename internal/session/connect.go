@@ -88,6 +88,11 @@ type connectStatus struct {
 	// Allowances are the named reads a key proved at connect time, each
 	// "read" or "refused" (internal/connect/key_allowance.go).
 	Allowances map[string]string
+	// Local says the account runs as a program on this computer (a custom
+	// MCP server started from a command): asking it what it serves starts
+	// that program, so a conversation kept off this computer never asks
+	// (tools_off_computer.go).
+	Local bool
 }
 
 // allows reports whether this key proved the named read.
@@ -192,6 +197,7 @@ func asConnectStatus(status connect.Status) connectStatus {
 		Auth:      status.Auth,
 		Address:   status.Address,
 		Blank:     status.Blank,
+		Local:     status.Local,
 
 		Allowances: status.Allowances,
 	}
@@ -587,6 +593,12 @@ func (a *Agent) beltDefinitions() []ai.ToolDefinition {
 //
 // An empty answer means everything asked for was already there.
 func (a *Agent) armFamily(tools []bare.Tool) ([]string, error) {
+	// A CONVERSATION KEPT OFF THIS COMPUTER TAKES ITS TEAM VERBS AND NOTHING
+	// ELSE through this door (tools_app_only.go), whichever door called it.
+	tools = a.appToolsOnlyArmable(tools)
+	// One kept off it with its accounts takes those and its team verbs
+	// (tools_off_computer.go).
+	tools = a.offComputerArmable(tools)
 	a.armMu.Lock()
 	defer a.armMu.Unlock()
 
@@ -675,7 +687,9 @@ func (a *Agent) NoteConnected(service, account string) {
 	if _, err := a.armFamily(tools); err != nil {
 		return
 	}
-	a.enqueueAmbientNote(connectedNote(status.Name, account, len(tools) > 0))
+	// A conversation kept off this computer takes none of the family
+	// (tools_app_only.go), so its note must not promise the tools arrived.
+	a.enqueueAmbientNote(connectedNote(status.Name, account, len(tools) > 0 && !a.config.mayAppToolsOnly()))
 }
 
 // noteServed is [Agent.NoteConnected] for an account whose tools have to be

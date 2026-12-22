@@ -158,6 +158,7 @@ func TestATasksWorkingConversationIsSharedAndItsOwnerSteersIt(t *testing.T) {
 func TestADoneTaskIsRevisedNotReopened(t *testing.T) {
 	o := newWSOrg(t)
 	_, _, pricing, _ := o.orgScene(t)
+	afiAcceptsItsOwnWork(t, o, "mia", "/v1/workstreams/"+pricing.ID)
 	ctx := context.Background()
 	mia := &agentDoor{h: o.h, id: pricing.ID, asker: "mia"}
 	line, err := mia.Work(ctx, "ws_task_create", json.RawMessage(`{"title":"Pricing copy","request":"Write the pricing page copy.","goal":"Visitors understand the three plans","deliverable":"The page copy in Files","acceptance":["Names all three plans","Under 200 words"]}`))

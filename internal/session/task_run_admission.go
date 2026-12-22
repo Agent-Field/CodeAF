@@ -4,6 +4,20 @@ import "github.com/Agent-Field/codeaf/internal/router"
 
 // A request waiting for the start lock belongs to the admission epoch in which
 // it arrived. A later explicit Submit cannot revive a request cut by Stop.
+// runRoadAdmissionEpoch admits a start onto the run road, as
+// beltAdmissionEpoch does, and refuses one for a conversation kept off this
+// computer (tools_off_computer.go). Every door into the road refuses such a
+// conversation first; this stands for a road that forgets, before a store is
+// seeded or a copy cut, because the worker it would start is built fresh,
+// with a shell. Landing and resolving what already ran admit through
+// beltAdmissionEpoch alone, so they stay open.
+func (a *Agent) runRoadAdmissionEpoch() (uint64, error) {
+	if err := a.config.offComputerWork(); err != nil {
+		return 0, err
+	}
+	return a.beltAdmissionEpoch()
+}
+
 func (a *Agent) beltAdmissionEpoch() (uint64, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

@@ -1881,6 +1881,15 @@ type Config struct {
 	TeamComputers func(context.Context, []teams.Member) (map[string]string, error)
 	// TeamsPaired checks the live pairing gate without importing relay setup.
 	TeamsPaired func() bool
+	// ReachesComputer says whether a team member's conversation can reach this
+	// computer: false only for one an app keeps off it by either mark. A
+	// conversation kept off this computer asks it before a crew verb hands such
+	// a member words or reads its conversation (team_reach.go): nil, or an
+	// error, reads as true there, so a mark that cannot be read never lets
+	// words through unasked. One that can use this computer asks it before its
+	// digest or any crew text quotes a member's words ([Agent.keptWordsFor]): nil,
+	// or an error, reads as kept there, so the words stay back.
+	ReachesComputer func(teams.Member) (bool, error)
 
 	// failures is the tally the piece of work this agent belongs to keeps of its
 	// own failures (internal/taxonomy). A worker built for a task node carries
@@ -2673,6 +2682,24 @@ type Config struct {
 
 	// ClientTools is the door onto tools an app attached to this conversation. Nil is no door.
 	ClientTools ClientToolDoor
+
+	// AppToolsOnly is a conversation an app keeps away from this computer
+	// (tools_app_only.go): its belt is the app's own tools and nothing of
+	// the engine's, so it has no shell, no file or folder hand, no task or
+	// program that runs here, and its page says so. The desktop's Afi
+	// conversations are opened this way (hello agents.create.app_tools_only).
+	AppToolsOnly bool
+
+	// OffComputer is a conversation an app keeps away from this computer that
+	// still reaches past it (tools_off_computer.go): its belt is the app's own
+	// tools, the person's connected accounts, the web, memory and the team
+	// verbs a crew manager is given, and never a shell, a file or folder hand,
+	// or anything that runs a program here. Every door that would start work
+	// on this computer is shut, as for AppToolsOnly, and every agent it starts
+	// carries the mark. AppToolsOnly is the narrower of the two and wins when
+	// both are set. The desktop's home Afi is opened this way (hello
+	// agents.off_computer).
+	OffComputer bool
 
 	// ownWork says the page is composed for a conversation told only about its
 	// own work (scope.go). Only the agent sets it, from the scope it last read,
@@ -4092,6 +4119,11 @@ type Agent struct {
 	// (consent.go).
 	consentSeq uint64
 	consent    map[uint64]chan consentAnswer
+	// crewConsent is the token of each consent wait in consent that is a crew
+	// card ([Question.Crew]), by id, marked when the wait is registered and
+	// before the card is raised, so the answers file can never settle one in
+	// between ([Agent.crewCardNamed]).
+	crewConsent map[uint64]string
 	// consentMemo is the "don't ask me again for this tool" answer, for this
 	// agent's life only. It is never persisted — a session-scoped answer that
 	// outlived the session would be a settings change nobody made.

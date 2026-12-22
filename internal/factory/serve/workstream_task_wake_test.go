@@ -20,6 +20,7 @@ import (
 // refused and the task stays up next (live use, L1 F5 / L4 B6).
 func TestAStartOnTheServerWakesAfiAndOnlyThenSaysRunning(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	afiAcceptsItsOwnWork(t, o, "santosh", path)
 	afi := factory.TaskDoneBy{Kind: factory.TaskByAfi}
 
 	alone := o.task(t, "santosh", path, api.TaskCreate{Title: "Draft the notes", Request: "Two paragraphs.", DoneBy: afi})

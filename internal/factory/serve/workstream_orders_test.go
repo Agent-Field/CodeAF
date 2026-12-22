@@ -192,6 +192,36 @@ func TestAnOrdersRunStartsAloneWithinStartWithoutAsking(t *testing.T) {
 	o.h.stopTaskTurn(ws.ID, tasks[0].ID)
 }
 
+// AN AUTOMATION'S RUN IS NOT REVIEWED (review of PR 3170): in a project of
+// more than one person, Afi's done on a run an order made stands, as the
+// person who set the automation up already said what each run does; every
+// scheduled run used to wait on an Accept.
+func TestAnOrdersRunIsDoneWithoutAReview(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	o.serverMode(t, func(ctx context.Context, turn AgentTurn) (AgentTurnEnd, error) {
+		<-ctx.Done()
+		return AgentTurnEnd{}, nil
+	})
+	var ws api.Workstream
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &ws)
+	rules := ws.Rules
+	rules.StartWithoutAskingUSD = 2
+	o.do(t, "santosh", "PATCH", path, ws.Rev, api.WorkstreamPatch{Rules: &rules}, 200, nil)
+	o.do(t, "santosh", "POST", path+"/orders", -1, api.WorkstreamOrderNew{When: "every 0 9 * * 1", Does: "Draft This week in Pantry.", BudgetPerRunUSD: 1}, 201, nil)
+	o.h.runDueOrders(time.Now().Add(8 * 24 * time.Hour))
+	tasks := o.tasks(t, "santosh", path)
+	if len(tasks) != 1 || tasks[0].CameFrom.Kind != factory.TaskByOrder {
+		t.Fatalf("the run's task = %+v", tasks)
+	}
+	run := tasks[0]
+	defer o.h.stopTaskTurn(ws.ID, run.ID)
+	door := &agentDoor{h: o.h, id: ws.ID, asker: "santosh", runTask: run.ID}
+	agentWork(t, door, "ws_task_update", `{"task":"`+run.ID+`","state":"done","handoff":"This week is drafted."}`)
+	if got := taskIn(t, o, path, run.ID); got.State != factory.TaskDone || got.Ask != nil {
+		t.Fatalf("Afi's done on an automation's run is %s with %+v", got.State, got.Ask)
+	}
+}
+
 func waitFor(t *testing.T, ok func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

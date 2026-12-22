@@ -171,7 +171,7 @@ func (h *Handler) createWorkstreamOrder(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	now := h.clock()
-	made, err := factory.NewWorkstreamOrder(ws.ID, h.newTaskID("or_")(), body, factory.PersonRef{ID: v.Handle, Name: h.personNames()(v.Handle)}, now)
+	made, err := factory.NewWorkstreamOrder(ws.ID, h.newTaskID(factory.ServerOrderPrefix)(), body, factory.PersonRef{ID: v.Handle, Name: h.personNames()(v.Handle)}, now)
 	if h.taskRefused(w, err) {
 		return
 	}
@@ -674,7 +674,7 @@ func orderRunAsk(o factory.WorkstreamOrder, now time.Time) *factory.TaskAsk {
 // why. Any other answer, or an order's task a desk made, is left as it is.
 func orderAnswer(t *factory.WorkstreamTask, askID, option string) (wake bool) {
 	if t.CameFrom.Kind != factory.TaskByOrder || t.DoneBy.Kind != factory.TaskByAfi || !strings.HasPrefix(askID, factory.OrderAskPrefix) ||
-		strings.TrimPrefix(askID, factory.OrderAskPrefix) != strconv.FormatInt(t.CameFrom.Run, 10) || !strings.HasPrefix(t.CameFrom.OrderID, "or_") {
+		strings.TrimPrefix(askID, factory.OrderAskPrefix) != strconv.FormatInt(t.CameFrom.Run, 10) || !factory.ServerOrderTask(*t) {
 		return false
 	}
 	switch option {

@@ -90,7 +90,9 @@ func TestOnlyTheOwnerTicksAPersonTaskAndTheTickReleasesWhatWaits(t *testing.T) {
 	interviews := o.task(t, "santosh", path, api.TaskCreate{Title: "Run five user interviews", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir", Name: "abir"},
 		Owner: &factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "abir", Name: "abir"}})
 	summary := o.task(t, "santosh", path, api.TaskCreate{Title: "Summarize the interviews", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}, WaitingOn: []string{interviews.ID}})
-	o.do(t, "santosh", "PATCH", path+"/tasks/"+interviews.ID, interviews.Rev, map[string]any{"state": "done"}, 403, nil)
+	// The workstream's steward may mark it done for abir only with a reason
+	// (walkthrough #64); a bare tick from them is refused and asks for one.
+	o.do(t, "santosh", "PATCH", path+"/tasks/"+interviews.ID, interviews.Rev, map[string]any{"state": "done"}, 422, nil)
 	var ticked api.WorkstreamTask
 	o.do(t, "abir", "PATCH", path+"/tasks/"+interviews.ID, interviews.Rev, map[string]any{"state": "done"}, 200, &ticked)
 	if ticked.State != factory.TaskDone {
@@ -293,6 +295,131 @@ func TestTaskTransferChecksOwnerRecipientAndRevision(t *testing.T) {
 	}
 }
 
+// HANDING A TASK OVER KEEPS ITS HANDER IN VIEW, AND ITS OWNER HEARS OF A NEW
+// DOER (usability walkthrough 2026-12-19, #36 and #54). santosh hands his task
+// to abir and keeps following it; when santosh, who looks after the project,
+// then gives abir's task to himself to do, abir is told who did it. abir's own
+// change tells nobody. The project lets Afi's done stand: where it reviews
+// Afi's work, only abir takes his task off Afi (factory.ErrReviewedDoer).
+func TestHandingOverKeepsTheHanderFollowingAndTellsTheOwnerOfANewDoer(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	var ws api.Workstream
+	o.do(t, "santosh", "GET", path, -1, nil, 200, &ws)
+	rules := ws.Rules
+	rules.AcceptsAgentWork = factory.AcceptsAgentWorkAgent
+	o.do(t, "santosh", "PATCH", path, ws.Rev, map[string]any{"rules": rules}, 200, nil)
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Write the recommendation", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	url := path + "/tasks/" + task.ID
+	o.do(t, "santosh", "POST", url+"/transfer", task.Rev, map[string]string{"owner_id": "abir"}, 200, &task)
+	following := func(who string) bool {
+		t.Helper()
+		for _, x := range o.tasks(t, who, path) {
+			if x.ID == task.ID {
+				return x.Following
+			}
+		}
+		t.Fatalf("%s cannot read the task", who)
+		return false
+	}
+	if !following("santosh") {
+		t.Fatal("santosh handed the task over and stopped following it")
+	}
+	if following("abir") {
+		t.Fatal("abir follows the task handed to him: it is his, so its news reaches him anyway")
+	}
+
+	const title = "Who does it changed on Write the recommendation"
+	o.do(t, "santosh", "PATCH", url, task.Rev, map[string]any{"done_by": factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "santosh", Name: "santosh"}}, 200, &task)
+	told, unread := noticesTitled(o.activityOf(t, "abir"), title)
+	if len(told) != 1 || unread != 1 || !strings.Contains(told[0].Preview, "handed this from Afi to") {
+		t.Fatalf("abir was told %+v", told)
+	}
+	o.do(t, "abir", "PATCH", url, task.Rev, map[string]any{"done_by": factory.TaskDoneBy{Kind: factory.TaskByAfi}}, 200, &task)
+	if told, _ = noticesTitled(o.activityOf(t, "abir"), title); len(told) != 1 {
+		t.Fatalf("abir was told of his own change: %+v", told)
+	}
+	if told, _ = noticesTitled(o.activityOf(t, "santosh"), title); len(told) != 0 {
+		t.Fatalf("santosh, who does not own it, was told: %+v", told)
+	}
+}
+
+// A PERSON WHO COMMENTS FOLLOWS THE TASK (usability walkthrough 2026-12-19,
+// #63): abir comments on santosh's task and from then on follows it, so the
+// reply to his comment reaches him.
+func TestCommentingFollowsTheTask(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	task := o.task(t, "santosh", path, api.TaskCreate{Title: "Write the recommendation", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	following := func(who string) bool {
+		t.Helper()
+		for _, x := range o.tasks(t, who, path) {
+			if x.ID == task.ID {
+				return x.Following
+			}
+		}
+		t.Fatalf("%s cannot read the task", who)
+		return false
+	}
+	if following("abir") {
+		t.Fatal("abir follows a task he has not touched")
+	}
+	o.do(t, "abir", "POST", path+"/tasks/"+task.ID+"/comment", -1, map[string]string{"text": "Which plan do we compare against?"}, 201, nil)
+	if !following("abir") {
+		t.Fatal("abir commented and does not follow the task, so the reply would not reach him")
+	}
+	o.do(t, "santosh", "POST", path+"/tasks/"+task.ID+"/comment", -1, map[string]string{"text": "The team plan."}, 201, nil)
+	if following("santosh") {
+		t.Fatal("santosh follows his own task: its news reaches him anyway")
+	}
+}
+
+// Walkthrough #74: Bob's review comment never reached the Decide task. A
+// person who marks their task done without a hand-off hands on what they
+// said on it; a hand-off they write is kept as written.
+func TestMarkingAPersonsTaskDoneHandsOnTheirComments(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	abir := factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir", Name: "abir"}
+	rev := func(id string) int {
+		t.Helper()
+		for _, x := range o.tasks(t, "santosh", path) {
+			if x.ID == id {
+				return x.Rev
+			}
+		}
+		t.Fatalf("no task %s", id)
+		return 0
+	}
+	review := o.task(t, "santosh", path, api.TaskCreate{Title: "Review the recommendation", DoneBy: abir})
+	url := path + "/tasks/" + review.ID
+	o.do(t, "abir", "POST", url+"/comment", -1, map[string]string{"text": "Fine, but the team plan costs more."}, 201, nil)
+	o.do(t, "abir", "PATCH", url, rev(review.ID), map[string]any{"state": factory.TaskDone}, 200, &review)
+	if !strings.Contains(review.Handoff, "commented: “Fine, but the team plan costs more.”") {
+		t.Fatalf("the review's hand-off is %q", review.Handoff)
+	}
+
+	// Reopened and finished again, it hands on what was said since (review
+	// of PR 3170): the first verdict no longer stands for the second.
+	o.do(t, "abir", "PATCH", url, rev(review.ID), map[string]any{"state": factory.TaskUpNext}, 200, &review)
+	o.do(t, "abir", "POST", url+"/comment", -1, map[string]string{"text": "Second look: the team plan is fine after all."}, 201, nil)
+	o.do(t, "abir", "PATCH", url, rev(review.ID), map[string]any{"state": factory.TaskDone}, 200, &review)
+	if !strings.Contains(review.Handoff, "“Second look: the team plan is fine after all.”") {
+		t.Fatalf("the review finished again hands on %q", review.Handoff)
+	}
+
+	written := o.task(t, "santosh", path, api.TaskCreate{Title: "Check the numbers", DoneBy: abir})
+	wurl := path + "/tasks/" + written.ID
+	o.do(t, "abir", "POST", wurl+"/comment", -1, map[string]string{"text": "Two typos."}, 201, nil)
+	o.do(t, "abir", "PATCH", wurl, rev(written.ID), map[string]any{"state": factory.TaskDone, "handoff": "All checked."}, 200, &written)
+	if written.Handoff != "All checked." {
+		t.Fatalf("a written hand-off became %q", written.Handoff)
+	}
+	// A written hand-off is kept when the task is finished again.
+	o.do(t, "abir", "PATCH", wurl, rev(written.ID), map[string]any{"state": factory.TaskUpNext}, 200, &written)
+	o.do(t, "abir", "PATCH", wurl, rev(written.ID), map[string]any{"state": factory.TaskDone}, 200, &written)
+	if written.Handoff != "All checked." {
+		t.Fatalf("a written hand-off finished again became %q", written.Handoff)
+	}
+}
+
 // A comment that starts a named agent's paid turn needs Edit, as the estimate
 // it is approved from does: Comment alone adds words and spends nothing.
 func TestCanCommentCannotStartAnAgentTurnFromAComment(t *testing.T) {
@@ -362,4 +489,23 @@ func TestCanCommentPostsAPlainCommentAndNothingMore(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(refused), "not comment") {
 		t.Fatalf("view's refusal = %v", refused)
 	}
+}
+
+// Whoever looks after the workstream may give a task a new owner, as its owner
+// may (owner decision, 20 Dec 2026): the project's owner handed a task to abir
+// and could not take it back or pass it on. Someone who only edits may not.
+func TestWhoeverLooksAfterTheWorkstreamReassignsATasksOwner(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	made := o.task(t, "santosh", path, api.TaskCreate{Title: "Write the recommendation", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi},
+		Owner: &factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "abir", Name: "abir"}})
+	if made.Owner.ID != "abir" {
+		t.Fatalf("made %+v", made.Owner)
+	}
+	var back api.WorkstreamTask
+	o.do(t, "santosh", "PATCH", path+"/tasks/"+made.ID, made.Rev, map[string]any{"owner": factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "santosh"}}, 200, &back)
+	if back.Owner.ID != "santosh" {
+		t.Fatalf("the steward's reassignment left owner %+v", back.Owner)
+	}
+	mine := o.task(t, "santosh", path, api.TaskCreate{Title: "Decide", DoneBy: factory.TaskDoneBy{Kind: factory.TaskByAfi}})
+	o.do(t, "abir", "PATCH", path+"/tasks/"+mine.ID, mine.Rev, map[string]any{"owner": factory.TaskOwner{Kind: factory.TaskOwnerPerson, ID: "abir"}}, 403, nil)
 }

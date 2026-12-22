@@ -164,6 +164,7 @@ func withFactoryOrgMySpaceFeature(hello Hello, e Engine) Hello {
 		hello = withFeature(hello, FeatureProjectFactoryPolicy)
 		hello = withFeature(hello, FeatureProjectProofRouting)
 		hello = withFeature(hello, FeatureOrgChatTransitions)
+		hello = withFeature(hello, "org_chat_delete")
 		hello = withFeature(hello, api.FeatureChatAlwaysOff)
 		hello = withFeature(hello, api.FeatureWorkChatCounts)
 		hello = withFeature(hello, FeatureChatHiddenCount)

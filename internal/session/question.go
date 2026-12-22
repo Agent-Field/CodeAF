@@ -811,6 +811,11 @@ type Question struct {
 	// surface draws its command, folder and check from the card itself rather
 	// than from Head and Reason. Nil on every other question.
 	Keep *KeepNotice `json:"keep,omitempty"`
+	// Crew is what a crew verb would hand conversations that can reach this
+	// computer, from one kept off it (team_reach.go): who, in which crew, and
+	// the exact words, so a surface shows them whole. Nil on every other
+	// question.
+	Crew *CrewReach `json:"crew,omitempty"`
 	// Deadline is when a clock takes the question, and it is ZERO ON EVERY
 	// QUESTION THAT HAS NO CLOCK — which is all of them but the task proposal
 	// today. A WAIT THAT ENDED IS NOT A NO (consent.go): what a deadline does is
@@ -2010,8 +2015,28 @@ func (a *Agent) ResolveQuestion(answer Answer) error {
 // ResolveQuestionWithOutcome returns the question when this call settled it.
 // An already-settled answer or a clarification has no question outcome.
 func (a *Agent) ResolveQuestionWithOutcome(answer Answer) (Question, error) {
+	return a.resolveQuestion(answer, false)
+}
+
+// errCrewCardFromDoorstep refuses an answer from the answers file to a crew card.
+var errCrewCardFromDoorstep = errors.New("a card that lets a kept conversation reach this computer is answered only where it is shown")
+
+// resolveQuestion is [Agent.ResolveQuestionWithOutcome] with where the answer
+// came from: doorstep is true for a line read from the answers file.
+func (a *Agent) resolveQuestion(answer Answer, doorstep bool) (Question, error) {
 	if child, original, ok := a.discussionAnswer(answer); ok {
-		return child.ResolveQuestionWithOutcome(original)
+		return child.resolveQuestion(original, doorstep)
+	}
+	// A CREW CARD IS NEVER ANSWERED FROM THE DOORSTEP (team_reach.go), and the
+	// refusal is here, in the resolver, so no lane, kind or ref an answers-file
+	// line names can get round it. The card is the person letting a
+	// conversation kept off this computer reach one that is not, and anything
+	// that can write the session folder (the shell of the very conversation the
+	// words would reach among them) could write a yes there. It matches by id
+	// and by ref, whatever the kind, because the consent lane settles by id
+	// alone. A line's own From is not trusted to say it came from elsewhere.
+	if (doorstep || answer.From == answerFromHome) && a.crewCardNamed(answer) {
+		return Question{}, errCrewCardFromDoorstep
 	}
 	if answer.Clarify {
 		return Question{}, a.clarifyQuestion(answer)

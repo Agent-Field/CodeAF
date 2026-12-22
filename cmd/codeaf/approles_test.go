@@ -198,3 +198,33 @@ func TestRoleBuildNeedsAnUnspentApprovalForItsEstimate(t *testing.T) {
 		t.Fatalf("role charges were not retained once each: %+v", ledger.Totals)
 	}
 }
+
+func TestPersonalRoleSessionWaitsForFirstMessage(t *testing.T) {
+	rec := newAppRecorder()
+	conv := &fakeConversation{script: []session.Event{{Kind: session.EventTurnDone}}}
+	var mu sync.Mutex
+	var opens, releases int
+	b := newFakeBackend(rec, fakeOpener(conv, &opens, &releases, &mu))
+	b.profileDir = t.TempDir()
+	defer b.Close()
+	got, err := b.RoleCreate(appwire.RoleCreate{Name: "Tester", Instructions: "Check the release."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := b.RoleStart(appwire.RoleStart{ID: got.Role.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agent.State != appwire.StateIdle {
+		t.Fatalf("role started spending before Send: %s", agent.State)
+	}
+	if _, err = b.SendWith(agent.ID, "What is your name?", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitFor(t, 5*time.Second, appTurnDone)
+	conv.mu.Lock()
+	defer conv.mu.Unlock()
+	if len(conv.texts) != 1 || !strings.Contains(conv.texts[0], "Tester") || !strings.Contains(conv.texts[0], "Check the release.") || !strings.Contains(conv.texts[0], "What is your name?") {
+		t.Fatalf("role instructions missing: %q", conv.texts)
+	}
+}

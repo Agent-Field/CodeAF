@@ -60,6 +60,10 @@ func (h *Handler) workstreamTaskRoutes() {
 
 var errTaskAnswered = errors.New("this question was already answered")
 
+// errTaskChangedSince refuses an answer worked out on a task that changed
+// before it could be kept.
+var errTaskChangedSince = errors.New("this task changed while you answered; read it again, then answer")
+
 // ── who the caller is to the rules ──
 
 func taskActor(v Viewer, ws factory.OrgWorkstream) factory.TaskActor {
@@ -380,7 +384,7 @@ func (h *Handler) taskRefused(w http.ResponseWriter, err error) bool {
 		h.fail(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, errBotRun):
 		h.fail(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, errTaskAnswered), errors.Is(err, factory.ErrTaskNoAsk), errors.Is(err, factory.ErrTaskOfferGone),
+	case errors.Is(err, errTaskAnswered), errors.Is(err, errTaskChangedSince), errors.Is(err, factory.ErrTaskNoAsk), errors.Is(err, factory.ErrTaskOfferGone),
 		errors.Is(err, factory.ErrTaskUndoOver), errors.Is(err, errTaskDeleteUndoOver), errors.Is(err, factory.ErrTaskFactoryState), wakeRefused(err):
 		h.fail(w, http.StatusConflict, err.Error())
 	case errors.As(err, new(factory.TaskInvalid)):
@@ -439,6 +443,9 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusUnprocessableEntity, "a Factory task is its job: add the job to the workstream instead")
 		return
 	}
+	if h.taskRefused(w, factory.ClientCameFrom(body.CameFrom)) {
+		return
+	}
 	if body.DoneBy.Kind == factory.TaskByAgent || body.DoneBy.Kind == factory.TaskByCrew {
 		d, err := h.checkDoer(ws, body.DoneBy)
 		if h.taskRefused(w, err) {
@@ -468,6 +475,12 @@ func (h *Handler) createWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		// Who wrote its words: a person, or an agent through its door, or
 		// (by its own word, which only lowers trust) a desk's Afi.
 		factory.StampWords(&made, factory.WordsAuthor(wordsKind(r), body.WordsBy))
+		// A subtask's starting request is its parent's words (SubtaskStart):
+		// never more trusted than whoever wrote them there, its title and its
+		// brief's deliverable included (factory.SubtaskStartBy).
+		if p, ok := findTask(all, made.Parent); ok && made.Parent != "" && strings.TrimSpace(body.Request) == "" && made.Request != "" {
+			made.RequestBy = factory.LessTrusted(made.RequestBy, factory.SubtaskStartBy(p))
+		}
 		if made.State != factory.TaskRunning {
 			if err := tw.Put(made, 0); err != nil {
 				return err
@@ -698,6 +711,16 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	if h.failed(w, err) {
 		return
 	}
+	// Whether this project reviews Afi's work is the server's to say
+	// (factory.ReviewsAgentWork): where it does, only the task's owner marks
+	// Afi's work done (factory.ErrReviewedDone).
+	people, targetPeople := 0, 0
+	if (p.State != nil && *p.State == factory.TaskDone) || p.DoneBy != nil || target.ID != "" {
+		people = len(h.wsPeopleNames(ws))
+	}
+	if target.ID != "" {
+		targetPeople = len(h.wsPeopleNames(target))
+	}
 	err = h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
 		all, err := readTasksIn(tw, ws, jobs)
 		if err != nil {
@@ -710,6 +733,7 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if t.Rev != rev {
 			return store.ErrTaskStale
 		}
+		p.Reviewed = ((p.State != nil && *p.State == factory.TaskDone) || p.DoneBy != nil) && factory.ReviewsAgentWork(t, ws.RulesOrDefault(), people)
 		// Check the stored questions, including any hidden from this agent.
 		if byAgent && factory.BypassesPendingDecision(t, p) {
 			return factory.TaskRefused("wait for the pending decision before changing this task's state or replacing its question")
@@ -744,6 +768,33 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		out, err = factory.ApplyPatch(t, p, actor, by, all, h.newTaskID("te_"), now)
 		if err != nil {
 			return err
+		}
+		if target.ID != "" {
+			// A move does not take Afi's work out of review by the task's
+			// owner (factory.CheckMoveTo): a task in review stays, and anyone
+			// but its owner moves it only where it is reviewed as it was.
+			if factory.InReview(t) {
+				return factory.TaskRefused(factory.ErrInReview)
+			}
+			if err := factory.CheckMoveTo(out.Task, v.Handle,
+				factory.ReviewPlace{Rules: ws.RulesOrDefault(), People: people, OwnerEdits: true},
+				factory.ReviewPlace{Rules: target.RulesOrDefault(), People: targetPeople, OwnerEdits: h.ownerEdits(out.Task.Owner, target)}); err != nil {
+				return err
+			}
+		}
+		// A person who marks their task done without a hand-off hands on
+		// what they said on it (factory.HandoffFromComments, walkthrough
+		// #74): a reviewer's verdict reaches the task waiting on the review.
+		// Each done says it again, so a task reopened and finished again
+		// hands on what was said since (review of PR 3170); a hand-off
+		// someone wrote is kept (factory.CommentHandoff).
+		if t.State != factory.TaskDone && out.Task.State == factory.TaskDone && p.Handoff == nil &&
+			(strings.TrimSpace(out.Task.Handoff) == "" || factory.CommentHandoff(out.Task.Handoff)) {
+			thread, err := tw.Events(ws.ID, tid)
+			if err != nil {
+				return err
+			}
+			out.Task.Handoff = factory.HandoffFromComments(out.Task, thread)
 		}
 		wasRunning = t.State == factory.TaskRunning
 		// A person's start wakes the doer before the task may say running
@@ -827,6 +878,16 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		if err := tw.Append(ws.ID, out.Events...); err != nil {
 			return err
 		}
+		if out.Task.Owner != t.Owner {
+			// HANDING A TASK OVER KEEPS ITS HANDER IN VIEW (usability walkthrough
+			// 2026-12-19, #36): whoever handed it, and the person who owned it,
+			// follow it from here, so its news still reaches them.
+			for _, who := range handedFollowers(t.Owner, out.Task.Owner, by) {
+				if err := tw.Follow(ws.ID, tid, who, now); err != nil {
+					return err
+				}
+			}
+		}
 		if wake {
 			// Last, with the write still open: a doer that cannot take the
 			// task leaves nothing kept, and the run's own first write waits
@@ -882,15 +943,45 @@ func (h *Handler) patchWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusOK, h.taskForClient(r, nameTask(h.personNames(), out.Task)))
 }
 
+// handedFollowers is who follows a task whose owner changed from `from` to
+// `to` by `by`: the person who handed it and the person who owned it, each
+// once, never the new owner (it is theirs) and never an agent.
+func handedFollowers(from, to factory.TaskOwner, by factory.TaskEventBy) []string {
+	var out []string
+	add := func(handle string) {
+		handle = factory.NormalizeHandle(handle)
+		if handle == "" || slices.Contains(out, handle) ||
+			(to.Kind == factory.TaskOwnerPerson && handle == factory.NormalizeHandle(to.ID)) {
+			return
+		}
+		out = append(out, handle)
+	}
+	if by.Kind == factory.TaskByPerson {
+		add(by.ID)
+	}
+	if from.Kind == factory.TaskOwnerPerson {
+		add(from.ID)
+	}
+	return out
+}
+
 // checkTaskTransfer is shared by the transfer route and the legacy owner patch.
 func (h *Handler) checkTaskTransfer(r *http.Request, ws factory.OrgWorkstream, v Viewer, t factory.WorkstreamTask, to *factory.TaskOwner) error {
 	_, agent := agentCallOf(r)
 	_, afi := afiCallOf(r)
 	owns := t.Owner.Kind == factory.TaskOwnerEveryone ||
 		(t.Owner.Kind == factory.TaskOwnerPerson && factory.NormalizeHandle(t.Owner.ID) == v.Handle)
-	admin := v.Operator && v.canGovern(ws)
+	// Whoever looks after the workstream (its steward, whoever may change its
+	// people and rules, an operator who governs it) may reassign any of its
+	// tasks, as they may stop or move them (owner decision, 20 Dec 2026).
+	admin := v.canGovern(ws)
 	if agent || afi || (!owns && !admin) {
 		return factory.ErrTaskNotOwner
+	}
+	// A task in review is its owner's alone to hand on, and to one person
+	// (factory.ReviewOwnerChange): whoever owns the task answers its review.
+	if err := factory.ReviewOwnerChange(t, v.Handle, *to); err != nil {
+		return err
 	}
 	if to.Kind == factory.TaskOwnerEveryone && r.Method == http.MethodPatch {
 		*to = factory.TaskOwner{Kind: factory.TaskOwnerEveryone}
@@ -977,12 +1068,11 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 		change.Decisions = nil
 	}
 	// A project that asks its owner at its monthly limit: Keep going from
-	// someone who can change it lets paid work go on this month.
-	if limit && body.Option == limitKeepGoing && isProjectCapAsk(asked) {
-		if h.failed(w, h.approvePastLimit(r, ws, v)) {
-			return
-		}
-	}
+	// someone who can change it lets paid work go on this month. It is kept
+	// in the answer's own write, so an answer refused there keeps none of it
+	// (review round 6 of PR 3170).
+	approves := limit && body.Option == limitKeepGoing && isProjectCapAsk(asked) && v.Agent == nil && !isBotCall(r)
+	var approved *factory.OrgWorkstream
 	// A delegated approval covers the answer only. An Afi task can keep
 	// that answer and wait for the person to start any paid continuation.
 	if delegated && change.Task.DoneBy.Kind == factory.TaskByAfi && change.Task.State == factory.TaskRunning {
@@ -1006,11 +1096,16 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	// What the task waits on may be a Factory job, which is read from the
 	// jobs, not the task file.
 	var jobs map[int]factory.Item
-	if len(t.WaitingOn) > 0 {
+	// AN ACCEPTED REVIEW IS A DONE (design note Fix 2): what waited on the
+	// task is released in this write, as a person's Mark done releases it,
+	// read against the jobs too since a task may wait on one as well.
+	accepted := t.State != factory.TaskDone && change.Task.State == factory.TaskDone
+	if len(t.WaitingOn) > 0 || accepted {
 		if jobs, err = h.workstreamJobs(r, ws); h.failed(w, err) {
 			return
 		}
 	}
+	var released, autoStarted []factory.WorkstreamTask
 	err = h.config.Store.EditWorkstreamTasks(func(tw store.TaskWrite) error {
 		kept, err := tw.Tasks(ws.ID)
 		if err != nil {
@@ -1064,8 +1159,44 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 			if _, _, open := factory.FindAsk(cur, asked.ID); !found || !open {
 				return errTaskAnswered
 			}
+			// THE ANSWER IS MADE ON THE TASK AS READ (review round 5 of PR
+			// 3170): kept over a change made since, a hand-off racing an
+			// Accept was lost under it. A task changed since is read again.
+			if cur.Rev != t.Rev {
+				return errTaskChangedSince
+			}
 			if err := tw.Put(change.Task, cur.Rev); err != nil {
 				return err
+			}
+			if approves {
+				// Before the run starts in this write: the run reads the
+				// limit only once this write is kept.
+				saved, changed, err := tw.ApprovePastLimit(ws.ID, now.Format(scopeMonth), v.canWrite)
+				if err != nil {
+					return err
+				}
+				if changed {
+					approved = &saved
+				}
+			}
+			if accepted {
+				all, err := readTasksIn(tw, ws, jobs)
+				if err != nil {
+					return err
+				}
+				all = slices.Clone(all)
+				if i := slices.IndexFunc(all, func(o factory.WorkstreamTask) bool { return o.ID == change.Task.ID }); i >= 0 {
+					all[i] = change.Task
+				}
+				released = factory.Released(t.ID, all, by, h.newTaskID("te_"), now)
+				if len(released) > 0 {
+					started, lines, err := h.startReleased(tw, ws, change.Task, released, all, by, v.Handle, h.newTaskID("te_"))
+					autoStarted = started
+					if err != nil {
+						return err
+					}
+					change.Events = append(change.Events, lines...)
+				}
 			}
 		}
 		if err := tw.Append(ws.ID, change.Events...); err != nil {
@@ -1089,8 +1220,19 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	if wake && err != nil && !wakeRefused(err) {
 		h.stopTaskTurn(ws.ID, t.ID)
 	}
+	if err != nil {
+		// Nothing of the write was kept, so nothing it started may run.
+		for _, s := range autoStarted {
+			h.stopTaskTurn(ws.ID, s.ID)
+		}
+		released = nil
+	}
 	if h.taskRefused(w, err) {
 		return
+	}
+	if approved != nil {
+		h.recordWorkstream(r, ws.ID, "set monthly spending cap", "let paid work go past the limit this month")
+		_ = h.publishWorkstreamPart(*approved, api.PartSpend, "", h.orgActor(r), approved.Rev, false)
 	}
 	h.recordWorkstream(r, ws.ID, "answered task", t.ID)
 	h.keepDecisions(r, ws.ID, v, change.Decisions)
@@ -1098,7 +1240,7 @@ func (h *Handler) answerWorkstreamTask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		fresh = change.Task
 	}
-	h.publishTasks(ws, h.orgActor(r), fresh)
+	h.publishTasks(ws, h.orgActor(r), append([]factory.WorkstreamTask{fresh}, released...)...)
 	if _, job := factory.IsJobTask(t.ID); !job && change.Task.DoneBy.Kind == factory.TaskByAfi && change.Task.State == factory.TaskRunning {
 		// The last Ask is answered: Afi goes on with the answer in hand.
 		h.resumeTaskRun(ws, change.Task, v.Handle, answeredWords(change.Task, asked, answerLine(asked, body), by.Name), personTyped(r, body.Text))
@@ -1307,7 +1449,18 @@ func (h *Handler) commentWorkstreamTask(w http.ResponseWriter, r *http.Request) 
 				return err
 			}
 		}
-		return tw.Append(ws.ID, out.Events...)
+		if err := tw.Append(ws.ID, out.Events...); err != nil {
+			return err
+		}
+		// A PERSON WHO COMMENTS FOLLOWS THE TASK (usability walkthrough
+		// 2026-12-19, #63): the reply to their comment reaches them. One who
+		// follows already keeps their place; the owner does not follow their
+		// own task, whose news reaches them anyway (as on a hand-over).
+		owner := out.Task.Owner.Kind == factory.TaskOwnerPerson && factory.NormalizeHandle(out.Task.Owner.ID) == factory.NormalizeHandle(ev.By.ID)
+		if ev.Kind == factory.TaskEventComment && ev.By.Kind == factory.TaskByPerson && !owner {
+			return tw.Follow(ws.ID, tid, ev.By.ID, now)
+		}
+		return nil
 	}
 	if turn.agent == "" {
 		err = h.config.Store.EditWorkstreamTasks(write)

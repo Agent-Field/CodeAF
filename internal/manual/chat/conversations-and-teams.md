@@ -421,6 +421,7 @@ remain and you can retry. A local owner without the safe deletion stop capabilit
 `This conversation cannot be safely stopped for deletion`. Symlinked task records that point elsewhere are refused before deletion.
 
 After deletion has been committed, a durable cleanup receipt survives any filesystem failure.
+Recovery covers both ordinary folders and conversations stored in cells.
 The next local start retries those receipts through the same scope and ownership checks. Home
 keeps a `(deletion incomplete)` row until cleanup finishes, even if its journal has already gone.
 Open that row or use `x` to retry deletion; it cannot reopen the deleted conversation. Pending
@@ -623,6 +624,67 @@ Use the local transcript's sharing action and choose an organization member.
 The copy contains the saved messages from you and Afi at the time you share.
 The copy is read-only and you can revoke it. The upload can contain up to 200
 messages and must fit within 1 MiB.
+
+## Can Afi look at files on my computer? The Afi tab, Afi's panel, task chats and project files
+
+No. Afi's conversations in the desktop app (the Afi tab, the Afi panel on a
+task or a project, and a task's private chat) have no shell, no file or folder
+tool and nothing that runs on this computer. They never search your disk, so they never
+make macOS ask for Desktop, Documents, Downloads or another folder. The panel's
+"What I can see here" says so: "Files on this computer, unless you attach
+them."
+
+Afi reads a project's files through the app: `work_files` lists them and
+`work_file_read` reads one. A document reads as its text with its comments, a
+text upload reads 40,000 characters at a time, and a link reads as its
+address. A file of your own reaches Afi only when you attach it to a message:
+Afi is sent the file's words under its own name (up to 200,000 characters, and
+told when the file is longer), a picture as the picture, and for anything else
+a note that it cannot be read here. Your folders and the file's place on disk
+are never sent. Work that needs a folder on this computer belongs in an
+ordinary chat started in that folder.
+
+These conversations also start no task on this computer: Afi does not hand a
+reply over to a task, and moving one into a task is refused with the reason.
+A crew member such a conversation's manager starts is kept off this computer
+too. An Afi conversation from an older version of the app is kept off it the
+next time you use it.
+
+The Afi tab keeps more than the panel does. It still reads and sends your
+mail and calendar through the accounts you connected, searches the web and
+reads pages through codeaf's reader, and remembers what you told it, and it
+still starts and directs crews. Those crews are kept off this computer too.
+A connector that runs as a program on this computer (a custom MCP server
+started from a command) is not offered to it. Coding, fixing tests or editing
+files on this computer goes as a Factory job, or as a task or an ordinary chat
+in the project that holds the files; Afi says so when you ask it for one.
+
+### Afi and a crew you started yourself
+
+A crew you started yourself can use this computer, so Afi asks you first, each
+time, before its words reach one of its members. When Afi would message such a
+member (`team_send`), post to its manager (`team_post`), answer or send up a
+question (`team_decide`, `team_escalate`), raise a conflict (`team_raise`) or
+read a member's conversation (`team_read`), a permission card shows in Afi's
+chat: who it reaches and in which crew ("Send this to @web in harbor?"), and
+the exact words. Approve sends it once. Deny sends nothing, and Afi is told you
+said no. Nothing is remembered: the next message asks again, and the card has
+no "always". If someone joins the crew while you decide, nothing is sent and
+Afi asks again. A question Afi asks comes to you rather than to such a crew's
+manager. Crews Afi starts itself are kept off this computer like Afi, so it
+messages them without asking. The same holds for Afi's panel and task chats,
+and for any agent kept off this computer.
+
+Afi adds to a crew it runs only a saved conversation that is kept off this
+computer too (`team_add`). Its list of saved conversations names each by id
+and title, never by where it is saved, and its search reads titles. A
+conversation you started yourself joins one of Afi's crews only when you add
+it in the app, and each message Afi sends it then asks you first.
+
+The app opens a conversation kept off this computer only in its own engine.
+If one is open in a terminal's codeaf, where it has the terminal's tools, the
+app does not join it there: it says the conversation is open in another
+window. Close it there, then open it in the app.
 
 ## Hand a chat to Factory
 

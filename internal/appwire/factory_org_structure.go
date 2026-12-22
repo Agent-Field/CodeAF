@@ -66,6 +66,11 @@ type OrgWorkstreamRules struct {
 	// FallbackAfterHours is how long an Ask waits on its decider before
 	// Fallback answers it too: 0 or 24 is a day; 12, 48 and 72 are offered.
 	FallbackAfterHours int `json:"fallback_after_hours,omitempty"`
+	// AcceptsAgentWork is who accepts Afi's finished work: "" or "default"
+	// (its owner where more than one person is in the project), "owner"
+	// (always) or "agent" (its done stands). The app sends "default" to choose
+	// the default again: absent, the server keeps what it has.
+	AcceptsAgentWork string `json:"accepts_agent_work,omitempty" enum:",default,owner,agent"`
 	// Exceptions are the kinds of question Afi decides without asking here;
 	// NotNow the suggested kinds the steward turned down. Absent, the server
 	// keeps what it has; an empty list clears it.

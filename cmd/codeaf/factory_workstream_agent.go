@@ -30,6 +30,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/catalog"
@@ -332,6 +334,7 @@ func factoryAgentConsume(events <-chan session.Event, turn serve.AgentTurn, afte
 		begun[e.CallID] = b
 	}
 	var failed error
+	retried := ""
 	live := !afterFallThrough
 	for e := range events {
 		if !live {
@@ -357,10 +360,28 @@ func factoryAgentConsume(events <-chan session.Event, turn serve.AgentTurn, afte
 			if e.Err != nil {
 				failed = e.Err
 			}
+		case session.EventRetrying:
+			// The attempt is void: what it streamed was never Afi's reply, so
+			// it is dropped, not said. The task says the model is being asked
+			// again, once for each new sentence, so a run that keeps retrying
+			// after a cut is not read as working on quietly (walkthrough #55).
+			said.Reset()
+			if text := strings.TrimSpace(e.Text); text != "" && text != retried {
+				retried = text
+				turn.Step(api.AgentEntryNote, retryLine(text), "", false)
+			}
 		}
 	}
 	say()
 	return failed
+}
+
+// retryLine is a retry's sentence as a line of the task: the session writes it
+// lower-case to sit under a reply ("the reply was cut short — asking again");
+// alone on a task it starts a sentence.
+func retryLine(text string) string {
+	r, n := utf8.DecodeRuneInString(text)
+	return string(unicode.ToUpper(r)) + text[n:]
 }
 
 // factoryAgentStepMeaning is an ended step's meaning, read from its call by

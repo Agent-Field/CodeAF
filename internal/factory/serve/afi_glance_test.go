@@ -142,4 +142,8 @@ func TestAfiGlanceRunningIsAnAgentAndNeedsYouIsYourAsk(t *testing.T) {
 	if g.Counts.NeedsYou != 2 {
 		t.Fatalf("needs you = %d, want 2 (the Ask handed to cat is cat's)", g.Counts.NeedsYou)
 	}
+	// Walkthrough #67: cat owns none of these, but the Ask handed to her is hers.
+	if c := afiGlanceOf("cat", now, loc, tasks, nil); c.Counts.NeedsYou != 1 || len(c.NeedsYouBy) != 1 || c.NeedsYouBy[0].Count != 1 || c.Counts.Running != 0 {
+		t.Fatalf("cat's glance = %+v, want the one Ask handed to her and nothing of ann's", c.Counts)
+	}
 }

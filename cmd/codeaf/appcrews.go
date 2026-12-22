@@ -904,7 +904,23 @@ func (b *appBackend) crewAct(run *appCrewRun, read appCrewRead, t teamstore.Team
 		}
 		_ = b.Stop(agent)
 	case teamstore.KindStart:
-		manager, ok := t.Member(t.Manager)
+		// THE START IS ITS WRITER'S, and so are the marks it starts with
+		// (review round 6): the log stamped the manager that wrote the line
+		// ([teamstore.Entry.FromKey]), and a start the person's change of
+		// manager overtook is not carried out, since the new member would take
+		// the new manager's marks with the old one's brief. A line written
+		// before writers were stamped is the manager's.
+		writer := strings.TrimSpace(e.FromKey)
+		if writer == "" {
+			writer = t.Manager
+		}
+		if writer != t.Manager {
+			if was, ok := t.Member(writer); ok && b.isHeld(appMemberAgent(was)) {
+				b.crewNote(was, "did not start @"+strings.TrimSpace(e.To)+": you are no longer this crew's manager")
+			}
+			return
+		}
+		manager, ok := t.Member(writer)
 		if !ok || !b.isHeld(appMemberAgent(manager)) {
 			return
 		}
@@ -1019,7 +1035,17 @@ func (b *appBackend) crewStart(t teamstore.Team, manager teamstore.Member, e tea
 	if model == "" {
 		model = pending.Model
 	}
-	agent, err := b.CreateAgent(appwire.CreateAsk{Workspace: where, Model: model, CreatedBy: createdBy})
+	// A MEMBER A MANAGER KEPT OFF THIS COMPUTER STARTS IS KEPT OFF IT TOO, by
+	// the manager's own mark (appapptoolsonly.go, appoffcomputer.go): the
+	// manager's team verbs reach nothing here themselves, and a member with
+	// the whole belt would be its hands on the computer. A mark that cannot be
+	// read starts nobody.
+	reach, err := b.reach(appMemberAgent(manager))
+	if err != nil {
+		b.crewNote(manager, "could not start @"+handle+": "+err.Error())
+		return err
+	}
+	agent, err := b.CreateAgent(appwire.CreateAsk{Workspace: where, Model: model, CreatedBy: createdBy, AppToolsOnly: reach.appToolsOnly, OffComputer: reach.offComputer})
 	if err != nil {
 		b.crewNote(manager, "could not start @"+handle+": "+err.Error())
 		return err

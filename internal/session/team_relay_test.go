@@ -303,7 +303,7 @@ func TestSessionTeamHistoryStopsWithEffectiveSharing(t *testing.T) {
 		if err != nil || failed {
 			t.Fatal(status, failed, err)
 		}
-		for _, got := range []string{status, a.teamDigest(f.profile), mentionTeamBlock(f.profile, f.manager, "harbor", time.Now(), a.teamsSharing())} {
+		for _, got := range []string{status, a.teamDigest(f.profile), mentionTeamBlock(f.profile, f.manager, "harbor", time.Now(), a.teamsSharing(), a.keptWordsFor(nil, time.Time{}))} {
 			if strings.Contains(got, "foreign history") != tc.want {
 				t.Fatalf("paired=%v choice=%s history=%s", tc.paired, tc.choice, got)
 			}

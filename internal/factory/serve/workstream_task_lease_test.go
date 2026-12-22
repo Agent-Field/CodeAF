@@ -26,6 +26,7 @@ import (
 // server is up is "Didn't report back".
 func TestARunCutOffByARestartIsInterruptedThenResumesOnce(t *testing.T) {
 	o, path := taskOrg(t, "edit")
+	afiAcceptsItsOwnWork(t, o, "santosh", path)
 	afi := factory.TaskDoneBy{Kind: factory.TaskByAfi}
 	wsID := strings.TrimPrefix(path, "/v1/workstreams/")
 

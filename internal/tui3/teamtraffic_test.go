@@ -563,6 +563,11 @@ func TestUntitledManagerGetsFallbackHandle(t *testing.T) {
 	if m.Handle == "" {
 		t.Fatalf("manager has empty handle: %+v", m)
 	}
+	// It joins when it is made manager: the team's earlier traffic is not
+	// handed to it (review round 5).
+	if m.JoinedAt.IsZero() {
+		t.Fatalf("the new manager carries no joining moment: %+v", m)
+	}
 	if err := teamstore.ValidHandle(m.Handle); err != nil {
 		t.Fatalf("fallback handle %q is invalid: %v", m.Handle, err)
 	}

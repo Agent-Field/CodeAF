@@ -264,6 +264,18 @@ type Agent struct {
 	// CreatedBy is who started it: "person", or the id of the agent or app
 	// that did. Absent for an agent made before this was kept.
 	CreatedBy string `json:"created_by,omitempty"`
+	// AppToolsOnly says the engine keeps it off this computer at every open
+	// (agents.create's app_tools_only, agents.set_app_tools_only, or a
+	// private task chat): its tools are the app's own and none of the
+	// engine's. Absent is an ordinary agent, or one whose mark could not be
+	// read just now.
+	AppToolsOnly bool `json:"app_tools_only,omitempty"`
+	// OffComputer says the engine keeps it off this computer at every open,
+	// by either mark (hello agents.off_computer): true for an app-tools-only
+	// agent too, so a reader asking "can it reach this computer" reads one
+	// field. Absent is an ordinary agent, or one whose mark could not be read
+	// just now.
+	OffComputer bool `json:"off_computer,omitempty"`
 }
 
 // AgentApproval is the gate a conversation stands at. Posture is the resolved
@@ -531,10 +543,33 @@ type Ask struct {
 	// exact command and folder, its one check, the proposed policy, and the
 	// fixed timings it will run under.
 	KeepRunning *KeepRunning `json:"keep_running,omitempty"`
+	// CrewReach is, on a permission ask only, what an agent kept off this
+	// computer would hand crew members that can reach it, or read of theirs:
+	// who, in which crew, and the exact words. Its options are allow_once and
+	// deny alone, and the answer lasts this once.
+	CrewReach *CrewReach `json:"crew_reach,omitempty"`
 	// Asked is when the question was first put, by its own record (a
 	// proposal's, a run's), so an ask said again after a restart keeps its
 	// time for unread. It is the engine's own and never on the wire.
 	Asked time.Time `json:"-"`
+}
+
+// CrewReach is one crew verb's delivery from an agent kept off this computer
+// (app_tools_only or off_computer) to crew members the person started
+// themselves, which can reach it. Kind is what it hands them (note,
+// directive, post, answer, escalation, conflict), or read for a read of a
+// member's conversation; Text is the exact words, whole, absent for a read.
+type CrewReach struct {
+	Kind string        `json:"kind" enum:"note,directive,post,answer,escalation,conflict,read"`
+	To   []CrewReachTo `json:"to"`
+	Text string        `json:"text,omitempty"`
+}
+
+// CrewReachTo is one member a [CrewReach] reaches: its handle, without the @,
+// and the crew it manages or is in.
+type CrewReachTo struct {
+	Handle string `json:"handle,omitempty"`
+	Crew   string `json:"crew,omitempty"`
 }
 
 // AskItem is one of an ask's several questions. AllowOther is always
@@ -1462,10 +1497,28 @@ type CreateAsk struct {
 	// acting for the person names itself, such as "afi:<agent id>"
 	// ([CheckCreatedBy]).
 	CreatedBy string `json:"created_by,omitempty"`
+	// AppToolsOnly keeps the new agent off this computer, at this open and
+	// every later one (hello agents.create.app_tools_only): its tools are the
+	// app's own and none of the engine's, so it has no shell and no file or
+	// folder hand, and nothing it does can make the computer ask the person
+	// for a folder. Absent is an ordinary agent.
+	AppToolsOnly bool `json:"app_tools_only,omitempty"`
+	// OffComputer keeps the new agent off this computer at this open and
+	// every later one while it keeps the person's accounts, the web and
+	// memory beside the app's tools (hello agents.off_computer): no shell, no
+	// file or folder hand, nothing that runs a program here, and every agent
+	// it starts kept off too. With AppToolsOnly the narrower belt wins.
+	// Absent is an ordinary agent.
+	OffComputer bool `json:"off_computer,omitempty"`
 }
 
 // FeatureAgentsCreateReads says agents.create takes reads for its first message.
 const FeatureAgentsCreateReads = "agents.create.reads"
+
+// FeatureAgentsCreateAppToolsOnly says agents.create keeps an agent off this
+// computer when asked ([CreateAsk.AppToolsOnly]). An app that does not see it
+// is talking to an engine that would give the agent its whole belt.
+const FeatureAgentsCreateAppToolsOnly = "agents.create.app_tools_only"
 
 // CreatedByPerson is the origin of work the person started themselves.
 const CreatedByPerson = "person"

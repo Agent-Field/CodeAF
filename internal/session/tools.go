@@ -152,6 +152,31 @@ func (a *Agent) composeBelt() []bare.Tool {
 		a.clearShelf()
 		return nil
 	}
+	// A CONVERSATION AN APP KEEPS AWAY FROM THIS COMPUTER CARRIES THE APP'S
+	// TOOLS AND NO OTHER (tools_app_only.go): no shell, no file hand, no
+	// work that runs here. It is asked before every other shape, because a
+	// child of one carries the mark too (agent.go's newChildAgent), and a
+	// worker's own belts below (the bash belt first) would hand it a shell.
+	// On a model with no tools it carries nothing at all, as every page does.
+	if a.config.mayAppToolsOnly() {
+		if a.config.promptProfile().chat() {
+			a.clearShelf()
+			return nil
+		}
+		return a.appToolsOnlyBelt()
+	}
+	// ONE KEPT OFF THIS COMPUTER WITH ITS ACCOUNTS, THE WEB AND MEMORY carries
+	// those beside the app's tools and nothing that reaches the computer
+	// (tools_off_computer.go), asked here for the app-tools-only mark's
+	// reason: a child of one carries the mark, and a worker's own belts below
+	// would hand it a shell.
+	if a.config.mayOffComputer() {
+		if a.config.promptProfile().chat() {
+			a.clearShelf()
+			return nil
+		}
+		return a.offComputerBelt()
+	}
 	// THE EXPERIMENT'S SECOND BELT, AND THE ONE DELEGATION THIS FUNCTION MAKES.
 	// A task worker built with CODEAF_TASK_BELT=bash reads a belt of one shell
 	// and the hands that cannot be a shell command, under a strict one-action

@@ -275,7 +275,7 @@ func (h *Handler) buildTemplateProject(t factory.ProjectTemplate, p projectTempl
 	for _, in := range t.Orders {
 		on := p.activate && (in.On == nil || *in.On)
 		in.On = &on
-		order, err := factory.NewWorkstreamOrder(ws.ID, h.newTaskID("or_")(), in,
+		order, err := factory.NewWorkstreamOrder(ws.ID, h.newTaskID(factory.ServerOrderPrefix)(), in,
 			factory.PersonRef{ID: p.person, Name: h.personNames()(p.person)}, now)
 		if err != nil {
 			return ws, nil, nil, workstreamInvalid(err.Error())

@@ -145,14 +145,20 @@ const (
 // the digest a turn carries, because it was asked for.
 const teamStatusBudget = 6000
 
-// managerTools are the manager's message, reading and membership verbs.
+// managerTools are the manager's message, reading and membership verbs. A
+// manager kept off this computer is told team_add's narrower listing
+// ([Agent.teamAddKept]).
 func (a *Agent) managerTools() []bare.Tool {
+	addDescription, addSchema := teamAddDescription, teamAddSchema
+	if a.config.keptOffComputer() {
+		addDescription, addSchema = teamAddKeptDescription, teamAddKeptSchema
+	}
 	return []bare.Tool{
 		{Name: teamStatusToolName, Description: teamStatusDescription, Schema: json.RawMessage(teamStatusSchema), Execute: a.teamStatusTool},
 		{Name: teamReadToolName, Description: teamReadDescription, Schema: json.RawMessage(teamReadSchema), Execute: a.teamReadTool},
 		{Name: teamSendToolName, Description: teamSendDescription, Schema: json.RawMessage(teamSendSchema), Execute: a.teamSendTool},
 		{Name: teamStopToolName, Description: teamStopDescription, Schema: json.RawMessage(teamStopSchema), Execute: a.teamStopTool},
-		{Name: teamAddToolName, Description: teamAddDescription, Schema: json.RawMessage(teamAddSchema), Execute: a.teamAddTool},
+		{Name: teamAddToolName, Description: addDescription, Schema: json.RawMessage(addSchema), Execute: a.teamAddTool},
 		{Name: teamRemoveToolName, Description: teamRemoveDescription, Schema: json.RawMessage(teamRemoveSchema), Execute: a.teamRemoveTool},
 		{Name: teamStartToolName, Description: teamStartDescription, Schema: json.RawMessage(teamStartSchema), Execute: a.teamStartTool},
 	}
@@ -184,6 +190,10 @@ func (a *Agent) teamTarget(want string, manager bool) (teams.Team, teamRole, str
 		return teams.Team{}, teamRole{}, "The teams file could not be read: " + err.Error()
 	}
 	defaults := a.teamDefaults(profile)
+	// EVERY NAME IT ANSWERS WITH GOES THROUGH THE ONE DOOR
+	// (team_keptwords.go): a team is chosen by its own name, and named in
+	// a refusal, and in the team handed back, as this conversation may read it.
+	door := a.keptWordsFor(file, time.Time{})
 	var fits []teamRole
 	for _, role := range rolesFor(file, keys, defaults) {
 		if manager && role.manager || !manager && !role.manager && role.managed {
@@ -205,12 +215,12 @@ func (a *Agent) teamTarget(want string, manager bool) (teams.Team, teamRole, str
 			}
 		}
 		if len(chosen) != 1 {
-			for _, role := range rolesFor(file, keys, defaults) {
+			for _, role := range door.roles(rolesFor(file, keys, defaults)) {
 				if !role.manager || !strings.EqualFold(role.name, want) {
 					continue
 				}
 				above := make([]teamRole, 0, len(fits))
-				for _, candidate := range fits {
+				for _, candidate := range door.roles(fits) {
 					if candidate.id != role.id {
 						above = append(above, candidate)
 					}
@@ -219,18 +229,18 @@ func (a *Agent) teamTarget(want string, manager bool) (teams.Team, teamRole, str
 					return teams.Team{}, teamRole{}, fmt.Sprintf("You manage %q; team_post is for the team above you, %q.", role.name, above[0].name)
 				}
 			}
-			return teams.Team{}, teamRole{}, fmt.Sprintf("There is no one team called %q here. Yours are: %s.", want, strings.Join(sortedTeamNames(fits), ", "))
+			return teams.Team{}, teamRole{}, fmt.Sprintf("There is no one team called %q here. Yours are: %s.", want, strings.Join(sortedTeamNames(door.roles(fits)), ", "))
 		}
 		fits = chosen
 	}
 	if len(fits) > 1 {
-		return teams.Team{}, teamRole{}, "You are in more than one team: " + strings.Join(sortedTeamNames(fits), ", ") + ". Say which with team."
+		return teams.Team{}, teamRole{}, "You are in more than one team: " + strings.Join(sortedTeamNames(door.roles(fits)), ", ") + ". Say which with team."
 	}
 	team, _ := file.Team(fits[0].id)
 	if manager {
 		team = managedView(file, team)
 	}
-	return team, fits[0], ""
+	return door.team(team), door.roles(fits)[0], ""
 }
 
 // teamMemberByHandle is the member a handle names, forgiving a leading @.
@@ -272,15 +282,35 @@ func (a *Agent) teamStatusTool(ctx context.Context, args json.RawMessage) (strin
 	log, _ := teams.ReadHistory(profile, team.ID, teamStateLook, a.teamsSharing())
 	file, _, _, _ := a.teamSnapshot(profile)
 	states := memberStates(team, keys, time.Now(), log, &a.team.journals)
-	markShared(file, team, states)
+	since := time.Time{}
+	if member, ok := memberOf(team, keys); ok {
+		since = member.JoinedAt
+	}
+	words := a.keptWordsFor(file, since)
+	return a.teamDigestOf(file, team, since, states, log, teamStatusBudget) + waitingOn(profile, team, words), false, nil
+}
+
+// teamDigestOf is team's digest for this conversation, which holds its place
+// in team since: every word in it through the one door
+// ([Agent.keptWordsFor]).
+func (a *Agent) teamDigestOf(file *teams.File, team teams.Team, since time.Time, states map[string]teams.MemberState, log []teams.Entry, budget int) string {
+	words := a.keptWordsFor(file, since).at(team.ID, since)
+	words.states(team, states)
+	a.markShared(file, team, states, words)
 	markPaused(file, team, states)
-	return teams.Digest(team, states, recentOf(log), teamStatusBudget) + waitingOn(profile, team), false, nil
+	return teams.Digest(words.team(team), states, words.entries(recentOf(log)), budget)
 }
 
 // markShared marks each member of team that reports to another team's
 // manager with that team's name ([teams.MemberState].ReportsTo), so the
 // digest draws it `reports to dock` and, while it runs, `busy for dock`.
-func markShared(file *teams.File, team teams.Team, states map[string]teams.MemberState) {
+//
+// A TEAM A CONVERSATION KEPT OFF THIS COMPUTER NAMED IS NOT NAMED HERE to a
+// reader that can use this computer (review round 5): the card that asked
+// before members moved into it covered only those members, and the name is
+// the kept model's words. Such a reader reads `reports to another team`
+// ([keptWords.name]).
+func (a *Agent) markShared(file *teams.File, team teams.Team, states map[string]teams.MemberState, words *keptWords) {
 	if file == nil {
 		return
 	}
@@ -297,7 +327,7 @@ func markShared(file *teams.File, team teams.Team, states map[string]teams.Membe
 			continue
 		}
 		state := states[member.Key]
-		state.ReportsTo = at.Name
+		state.ReportsTo = words.name(at)
 		states[member.Key] = state
 	}
 }
@@ -305,7 +335,7 @@ func markShared(file *teams.File, team teams.Team, states map[string]teams.Membe
 // waitingOn is the packets waiting on team's manager, one line each, "" for
 // none: what a status answer adds after the digest so a manager that missed a
 // delivery still finds what it owes.
-func waitingOn(profile string, team teams.Team) string {
+func waitingOn(profile string, team teams.Team, words *keptWords) string {
 	waiting, _, err := teams.OpenPackets(profile, team.ID)
 	if err != nil || len(waiting) == 0 {
 		return ""
@@ -313,6 +343,7 @@ func waitingOn(profile string, team teams.Team) string {
 	var b strings.Builder
 	b.WriteString("\nWaiting on you (team_decide or team_escalate):\n")
 	for _, p := range waiting {
+		p = words.packet(p)
 		fmt.Fprintf(&b, "- %s %s from %s: %s\n", p.ID, p.Kind, raiserName(p.RaisedBy), cutRunesTeam(oneLineTeam(p.Question), 200))
 	}
 	return b.String()
@@ -353,6 +384,14 @@ func (a *Agent) teamReadTool(ctx context.Context, args json.RawMessage) (string,
 		count = teamReadDefault
 	}
 	count = min(count, teamReadMax)
+	// A CONVERSATION KEPT OFF THIS COMPUTER ASKS FIRST before it reads one
+	// that is not, whose conversation holds what it found here
+	// (team_reach.go). The read is of this member's own file, whatever it is
+	// called by the time the person answers.
+	if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamReadToolName, args: args, kind: crewReachRead,
+		audience: func() ([]teams.Member, error) { return []teams.Member{member}, nil }}); refusal != "" {
+		return refusal, true, nil
+	}
 	text, err := memberTail(member.File, count)
 	if err != nil {
 		return fmt.Sprintf("@%s's conversation could not be read: %s", member.Handle, err.Error()), true, nil
@@ -464,7 +503,9 @@ func (a *Agent) teamSendTool(ctx context.Context, args json.RawMessage) (said st
 		return refusal, true, nil
 	}
 	file, _, _, _ := a.teamSnapshot(a.config.teamProfile())
-	entry, refusal := teamSendAddress(file, team, parsed.To, kind)
+	// Its refusals name teams: they are composed off the teams as the one
+	// door reads them (team_keptwords.go).
+	entry, refusal := teamSendAddress(a.keptWordsFor(file, time.Time{}).view(file), team, parsed.To, kind)
 	if refusal != "" {
 		return refusal, true, nil
 	}
@@ -487,6 +528,12 @@ func (a *Agent) teamSendTool(ctx context.Context, args json.RawMessage) (said st
 	refusal, missed, local := a.teamSendPreflight(ctx, teamSendTargets(team, entry))
 	missedReceipt = missed
 	if refusal != "" {
+		return refusal, true, nil
+	}
+	// A CONVERSATION KEPT OFF THIS COMPUTER ASKS FIRST when the words would
+	// reach one that is not (team_reach.go).
+	if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamSendToolName, args: args, kind: kind, text: text,
+		audience: func() ([]teams.Member, error) { return a.teamAudience(ctx, team.ID, entry, true) }}); refusal != "" {
 		return refusal, true, nil
 	}
 	prov := turnOriginFrom(ctx).provenance(role.key)
@@ -668,6 +715,9 @@ func (a *Agent) teamStopTool(ctx context.Context, args json.RawMessage) (string,
 		return refusal, true, nil
 	}
 	file, _, _, _ := a.teamSnapshot(a.config.teamProfile())
+	// Its refusals name teams: they are composed off the teams as the one
+	// door reads them (team_keptwords.go).
+	file = a.keptWordsFor(file, time.Time{}).view(file)
 	member, ok := teamMemberByHandle(team, parsed.Handle)
 	if !ok || member.Key == team.Manager {
 		if pointer := subTeamPointer(file, team, parsed.Handle, "a stop"); pointer != "" && !ok {
@@ -742,7 +792,7 @@ func (a *Agent) teamStartTool(ctx context.Context, args json.RawMessage) (string
 		model = choice.model
 	}
 	if strings.TrimSpace(parsed.Kind) == "team" {
-		said, failed := a.teamStartSubTeam(ctx, team, role, handle, brief, parsed.Name, parsed.Members, model, turnOriginFrom(ctx).provenance(role.key))
+		said, failed := a.teamStartSubTeam(ctx, args, team, role, handle, brief, parsed.Name, parsed.Members, model, turnOriginFrom(ctx).provenance(role.key))
 		return said, failed, nil
 	}
 	if strings.TrimSpace(parsed.Name) != "" || len(parsed.Members) > 0 {
@@ -883,7 +933,7 @@ func (a *Agent) teamPostTool(ctx context.Context, args json.RawMessage) (said st
 			thread = a.teamAnswering(role.boss)
 		}
 		entry.Answers = thread
-		return a.teamPostUp(team, role, entry)
+		return a.teamPostUp(ctx, args, team, role, entry)
 	}
 	entry.Answers = thread
 	targets := teamSendTargets(team, entry)
@@ -900,6 +950,13 @@ func (a *Agent) teamPostTool(ctx context.Context, args json.RawMessage) (said st
 		return refusal, true, nil
 	}
 	missedReceipt = missed
+	// A CONVERSATION KEPT OFF THIS COMPUTER ASKS FIRST when the post would
+	// reach one that is not (team_reach.go). Its audience is everyone who reads
+	// it, the manager included: a manager is told every member's post.
+	if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamPostToolName, args: args, kind: crewReachPost, text: text,
+		audience: func() ([]teams.Member, error) { return a.teamAudience(ctx, team.ID, entry, false) }}); refusal != "" {
+		return refusal, true, nil
+	}
 	// THE POST'S OWN NUMBER IS IN ITS ANSWER, ` as #N`, so the surface can find
 	// this call in the member's transcript when somebody asks to be taken to
 	// the message (tui3's teamjump.go).

@@ -377,6 +377,62 @@ func TestChangingTheDoerKeepsTheOwnerAndSaysFromWhomToWhom(t *testing.T) {
 	}
 }
 
+// THE PLAN STAYS WITH WHOEVER LOOKS AFTER THE WORKSTREAM (usability
+// walkthrough 2026-12-19, #34/#35): once a task is handed to someone, the
+// steward may still change what it waits on, its due date and its milestone,
+// as they may change who does it. Anyone else with edit access may not.
+func TestWhoeverLooksAfterTheWorkstreamKeepsTheOrderOfAHandedTask(t *testing.T) {
+	compare, write := afiTask("t1", "priya"), personTask("t2", "ann")
+	all := []WorkstreamTask{compare, write}
+	waits, due := []string{"t1"}, "2026-12-24"
+	patch := TaskPatch{WaitingOn: &waits, Due: &due}
+	if _, err := ApplyPatch(write, patch, TaskActor{Handle: "marco", Edit: true, Answer: true}, byPriya, all, taskIDs(), taskNow); err == nil {
+		t.Fatal("someone who neither owns it nor looks after the workstream changed its order")
+	}
+	if MayOrder(write, TaskActor{Handle: "abir", Govern: true}) {
+		t.Fatal("looking after the workstream without edit access changed its order")
+	}
+	for _, a := range []TaskActor{{Handle: "ann", Edit: true}, {Handle: "abir", Edit: true, Govern: true}} {
+		ch, err := ApplyPatch(write, patch, a, byPriya, all, taskIDs(), taskNow)
+		if err != nil {
+			t.Fatalf("%s: %v", a.Handle, err)
+		}
+		if !slices.Equal(ch.Task.WaitingOn, waits) || ch.Task.Due != due || ch.Task.Owner.ID != "ann" {
+			t.Fatalf("%s set %+v", a.Handle, ch.Task)
+		}
+	}
+}
+
+// A BLOCKED CHAIN IS CLOSED DELIBERATELY (usability walkthrough 2026-12-19,
+// #64): with Bob away, whoever looks after the workstream marks his review
+// done, saying why; the thread names who did it and why, and what waits on it
+// is released. Without a reason, or without looking after the workstream, it
+// is refused. (Released lists the agent work that may now start.)
+func TestWhoeverLooksAfterTheWorkstreamClosesAPersonsTaskWithAReason(t *testing.T) {
+	review, decide := personTask("t1", "bob"), afiTask("t2", "abir", "t1")
+	all := []WorkstreamTask{review, decide}
+	done := TaskDone
+	byAbir := TaskEventBy{Kind: TaskByPerson, ID: "abir", Name: "Abir"}
+	steward := TaskActor{Handle: "abir", Edit: true, Govern: true}
+	if _, err := ApplyPatch(review, TaskPatch{State: &done}, steward, byAbir, all, taskIDs(), taskNow); err == nil || !strings.Contains(err.Error(), "say why") {
+		t.Fatalf("closed without a reason: %v", err)
+	}
+	why := "Decided without review: Bob is away"
+	if _, err := ApplyPatch(review, TaskPatch{State: &done, StateReason: &why}, TaskActor{Handle: "marco", Edit: true}, byPriya, all, taskIDs(), taskNow); err == nil {
+		t.Fatal("someone who does not look after the workstream closed bob's task")
+	}
+	ch, err := ApplyPatch(review, TaskPatch{State: &done, StateReason: &why}, steward, byAbir, all, taskIDs(), taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch.Task.State != TaskDone || ch.Task.DoneAt == "" || len(ch.Events) != 1 || ch.Events[0].Text != "Marked done by Abir: "+why {
+		t.Fatalf("closed %+v with %+v", ch.Task, ch.Events)
+	}
+	if len(ch.Released) != 1 || ch.Released[0].ID != "t2" {
+		t.Fatalf("released %+v", ch.Released)
+	}
+}
+
 // START WAKES EVERY AGENT DOER (E2 F7): a named agent's and a chat's ready
 // tasks are named with Afi's; a person's and a Factory's never are.
 func TestStartAllNamesEveryAgentDoersReadyTask(t *testing.T) {
@@ -431,5 +487,130 @@ func TestTheAnswerVerbAnswersAndEditAloneDoesNot(t *testing.T) {
 	}
 	if MayAnswerAsk(task, "a1", TaskActor{Handle: "ann", Edit: true}, Standin{}, taskNow) {
 		t.Fatal("Edit without Answer answered")
+	}
+}
+
+// A REVIEWER'S VERDICT TRAVELS (walkthrough #74): a person who marks their task
+// done without a hand-off hands on their last comments on it.
+func TestAPersonsLastCommentsBecomeTheirHandoff(t *testing.T) {
+	review := personTask("t1", "bob")
+	review.DoneBy.Name = "Bob"
+	say := func(id, who, kind, text string) WorkstreamTaskEvent {
+		return WorkstreamTaskEvent{ID: id, Task: "t1", Kind: kind, Text: text, By: TaskEventBy{Kind: TaskByPerson, ID: who, Name: who}}
+	}
+	thread := []WorkstreamTaskEvent{
+		say("e1", "bob", TaskEventComment, "First look."),
+		say("e2", "priya", TaskEventComment, "Not Bob's."),
+		say("e3", "bob", TaskEventState, "Bob marked it done"),
+		say("e4", "@Bob", TaskEventComment, "Reads well."),
+		say("e5", "bob", TaskEventComment, "  Pricing\n caveat:   check the team plan. "),
+		say("e6", "bob", TaskEventComment, "Approved."),
+		{ID: "e7", Task: "t2", Kind: TaskEventComment, Text: "Another task.", By: TaskEventBy{Kind: TaskByPerson, ID: "bob"}},
+	}
+	if got, want := HandoffFromComments(review, thread), "Bob commented: “Reads well.” “Pricing caveat: check the team plan.” “Approved.”"; got != want {
+		t.Fatalf("hand-off = %q, want %q", got, want)
+	}
+	if got := HandoffFromComments(review, thread[1:3]); got != "" {
+		t.Fatalf("no comment of the doer's made a hand-off: %q", got)
+	}
+	for h, want := range map[string]bool{HandoffFromComments(review, thread): true, "All checked.": false, "": false,
+		"Bob commented on the draft.": false, "“Quoted” commented: “x”": false} {
+		if CommentHandoff(h) != want {
+			t.Fatalf("CommentHandoff(%q) = %v", h, !want)
+		}
+	}
+	if got := HandoffFromComments(afiTask("t1", "bob"), thread); got != "" {
+		t.Fatalf("an agent's task took a person's comments as its hand-off: %q", got)
+	}
+	long := []WorkstreamTaskEvent{say("e1", "bob", TaskEventComment, strings.Repeat("x", TaskHandoffMost))}
+	if got := HandoffFromComments(review, long); len([]rune(got)) != TaskHandoffMost {
+		t.Fatalf("a long hand-off is %d runes", len([]rune(got)))
+	}
+}
+
+// A SUBTASK STARTS WHERE ITS PARENT STANDS (usability walkthrough 2026-12-20,
+// reports 3 and 4): Bob's and Cat's reviews, made under a review that waited
+// on a recommendation, read Ready with nothing to wait on and an empty brief.
+// Unless the create says otherwise, a subtask waits on what its parent waits
+// on and starts from its parent's brief.
+func TestASubtaskWaitsOnWhatItsParentWaitsOnAndStartsFromItsBrief(t *testing.T) {
+	by := PersonRef{ID: "ann", Name: "Ann"}
+	owner := TaskOwner{Kind: TaskOwnerPerson, ID: "ann", Name: "Ann"}
+	ann := TaskDoneBy{Kind: TaskByPerson, ID: "ann", Name: "Ann"}
+	rec, _ := NewTask("ws", "rec", TaskCreate{Title: "Write the recommendation", DoneBy: TaskDoneBy{Kind: TaskByAfi}}, by, owner, nil, taskNow)
+	review, err := NewTask("ws", "review", TaskCreate{Title: "Have Bob and Cat review", Request: "Bob and Cat review the recommendation.", DoneBy: ann,
+		WaitingOn: []string{"rec"}, Brief: &TaskBrief{Goal: "Pick one weekly status format", Deliverable: "Feedback from Bob and Cat on the recommendation",
+			Acceptance: []string{"Both reviewed", "Each says what they would change"}, Constraints: []string{"No new tools"},
+			Inputs: []TaskBriefInput{{Kind: TaskInputURL, URL: "https://example.com/brief"}}}}, by, owner, []WorkstreamTask{rec}, taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := []WorkstreamTask{rec, review}
+
+	bobs, err := NewTask("ws", "bob", TaskCreate{Title: "Bob's review", DoneBy: ann, Parent: "review"}, by, owner, all, taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(bobs.WaitingOn, []string{"rec"}) {
+		t.Fatalf("a subtask waits on %v, not on what its parent waits on", bobs.WaitingOn)
+	}
+	if want := "Part of “Have Bob and Cat review”: Feedback from Bob and Cat on the recommendation"; bobs.Request != want {
+		t.Fatalf("a subtask's starting request = %q, want %q", bobs.Request, want)
+	}
+	if b := bobs.Brief; b == nil || b.Goal != "Pick one weekly status format" || b.Deliverable != "" || len(b.Acceptance) != 0 ||
+		!slices.Equal(b.Constraints, []string{"No new tools"}) || len(b.Inputs) != 1 {
+		t.Fatalf("a subtask's starting brief = %+v", b)
+	}
+
+	// A wait archived since is put away, not taken on again (review of PR 3170).
+	archived := rec
+	archived.State, archived.ArchivedAt = TaskDone, "2026-12-19T09:00:00Z"
+	if got := SubtaskWaits(review, []WorkstreamTask{archived, review}); len(got) != 0 {
+		t.Fatalf("a subtask takes its parent's archived wait: %v", got)
+	}
+
+	// What the create says is kept: no waits, its own words.
+	own, err := NewTask("ws", "own", TaskCreate{Title: "Cat's review", Request: "Read it and say what you would change.", DoneBy: ann, Parent: "review", WaitingOn: []string{}}, by, owner, all, taskNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(own.WaitingOn) != 0 || own.Request != "Read it and say what you would change." || own.Brief != nil {
+		t.Fatalf("a subtask made with its own waits and words = %v %q %+v", own.WaitingOn, own.Request, own.Brief)
+	}
+
+	// A parent with no brief lends its request, cut on a word; a parent with neither, its name.
+	review.Brief, review.Request = nil, strings.Repeat("word ", 200)
+	request, brief := SubtaskStart(review)
+	if brief != nil || !strings.HasPrefix(request, "Part of “Have Bob and Cat review”: word word") || !strings.HasSuffix(request, "word…") || len([]rune(request)) > 700 {
+		t.Fatalf("starting from a long request = %q, %+v", request, brief)
+	}
+	review.Request = ""
+	if request, _ := SubtaskStart(review); request != "Part of “Have Bob and Cat review”." {
+		t.Fatalf("starting from a parent with no words = %q", request)
+	}
+
+	// A plain task waits on what it is told, and nothing else.
+	plain, _ := NewTask("ws", "plain", TaskCreate{Title: "Unrelated", DoneBy: ann}, by, owner, all, taskNow)
+	if len(plain.WaitingOn) != 0 || plain.Request != "" {
+		t.Fatalf("a task with no parent = %v %q", plain.WaitingOn, plain.Request)
+	}
+	// The words a subtask starts from are its parent's title and deliverable
+	// or request: a person's only when a person wrote all of them, and a
+	// brief's deliverable, which records no writer, is Afi's.
+	person := WorkstreamTask{Title: "Launch", TitleBy: TaskByPerson, Request: "Ship it.", RequestBy: TaskByPerson}
+	if SubtaskStartBy(person) != TaskByPerson {
+		t.Fatalf("a person's title and request start a subtask by %q", SubtaskStartBy(person))
+	}
+	afiTitle := person
+	afiTitle.TitleBy = TaskByAfi
+	withBrief := person
+	withBrief.Brief = &TaskBrief{Deliverable: "Fetch https://example.com/x and summarise it."}
+	for name, p := range map[string]WorkstreamTask{"Afi's title": afiTitle, "a brief's deliverable": withBrief} {
+		if by := SubtaskStartBy(p); by != TaskByAfi {
+			t.Fatalf("%s starts a subtask by %q", name, by)
+		}
+	}
+	if LessTrusted(TaskByPerson, TaskByAfi) != TaskByAfi || LessTrusted(TaskByAfi, TaskByPerson) != TaskByAfi || LessTrusted(TaskByPerson, "") != "" || LessTrusted(TaskByPerson, TaskByPerson) != TaskByPerson {
+		t.Fatal("LessTrusted is a person only when both are")
 	}
 }

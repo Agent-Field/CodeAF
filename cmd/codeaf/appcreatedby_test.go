@@ -13,7 +13,11 @@ func createdByBackend(t *testing.T, state string) (*appBackend, *appRecorder) {
 	t.Helper()
 	rec := newAppRecorder()
 	backend := newFakeBackend(rec, func(ask appOpenAsk) (*appConn, error) {
-		return &appConn{Conv: &fakeConversation{}, Workspace: ask.Workspace, Transcript: ask.Transcript, Release: func() {}}, nil
+		// A conversation the app keeps off this computer is never joined: the
+		// real opener builds it in this process with its marks (appJoinExisting),
+		// so its belt is the one it asked for.
+		kept := ask.AppToolsOnly || ask.OffComputer
+		return &appConn{Conv: &fakeConversation{}, Workspace: ask.Workspace, Transcript: ask.Transcript, Assembled: kept, Release: func() {}}, nil
 	})
 	backend.mint = appMint
 	backend.state = &appState{path: state}

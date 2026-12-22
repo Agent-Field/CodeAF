@@ -162,3 +162,79 @@ func TestAPacketSaysItsDecisionsAndInputsAreCompleteAndCurrent(t *testing.T) {
 		t.Errorf("a packet that left decisions out does not say %q:\n%s", want, packet)
 	}
 }
+
+// A DECISION AFTER A REVIEW STAGE STARTS WITH THE REVIEWS AND WHAT THEY
+// REVIEWED (usability walkthrough 2026-12-20, reports 2 and 10). The reviews
+// were subtasks of "Have Bob and Cat review", which made nothing itself; the
+// decision waited on that parent alone, and its run saw neither the reviews
+// nor the recommendation. Now a task with subtasks hands on each subtask's
+// hand-off and files, and the result of what it waits on, each once.
+func TestADecisionAfterAReviewStageReadsTheReviewsAndTheRecommendation(t *testing.T) {
+	o, path := taskOrg(t, "edit")
+	ctx := context.Background()
+	d := &agentDoor{h: o.h, id: strings.TrimPrefix(path, "/v1/workstreams/"), asker: "abir"}
+	work := func(tool, args string) map[string]any {
+		t.Helper()
+		line, err := d.Work(ctx, tool, json.RawMessage(args))
+		if err != nil {
+			t.Fatalf("%s %s: %v", tool, args, err)
+		}
+		var out map[string]any
+		_ = json.Unmarshal([]byte(line), &out)
+		return out
+	}
+	const brief = `"goal":"Pick one weekly status format","deliverable":"A document in Files","acceptance":["Names one format","Says why"]`
+	file := work("ws_file_create", `{"name":"Status format recommendation","markdown":"# Recommendation\n\nA shared page, filled in by Thursday."}`)
+	fileID := file["file"].(map[string]any)["id"].(string)
+	rec := work("ws_task_create", `{"title":"Write the recommendation","request":"Write it.",`+brief+`}`)["task"].(map[string]any)["id"].(string)
+	work("ws_task_update", `{"task":"`+rec+`","state":"running"}`)
+	work("ws_task_update", `{"task":"`+rec+`","state":"done","results":[{"file":"`+fileID+`"}],"handoff":"Recommends the shared page; email is the fallback."}`)
+
+	by := factory.TaskDoneBy{Kind: factory.TaskByPerson, ID: "abir"}
+	review := o.task(t, "abir", path, api.TaskCreate{Title: "Have Bob and Cat review", DoneBy: by, WaitingOn: []string{rec}})
+	done := func(id, handoff string) {
+		t.Helper()
+		var cur api.WorkstreamTask
+		o.do(t, "abir", "GET", path+"/tasks/"+id, -1, nil, 200, &cur)
+		patch := map[string]any{"state": "done"}
+		if handoff != "" {
+			patch["handoff"] = handoff
+		}
+		o.do(t, "abir", "PATCH", path+"/tasks/"+id, cur.Rev, patch, 200, nil)
+	}
+	bobs := o.task(t, "abir", path, api.TaskCreate{Title: "Bob's review", DoneBy: by, Parent: review.ID})
+	cats := o.task(t, "abir", path, api.TaskCreate{Title: "Cat's review", DoneBy: by, Parent: review.ID})
+	done(bobs.ID, "Email is asynchronous too: the table and the text disagree.")
+	o.do(t, "abir", "POST", path+"/tasks/"+cats.ID+"/comment", -1, map[string]string{"text": "The page works if someone owns it."}, 201, nil)
+	done(cats.ID, "")
+	done(review.ID, "")
+
+	decide := work("ws_task_create", `{"title":"Decide the format","request":"Decide.",`+brief+`,"waiting_on":["`+review.ID+`"]}`)["task"].(map[string]any)["id"].(string)
+	packed, used := o.h.taskPacket(ctx, d, decide, "Decide the format")
+	packet := packed.modelText()
+	for _, want := range []string{
+		`## Result of the task "Have Bob and Cat review" (waited on)`,
+		`## Result of the subtask "Bob's review" of "Have Bob and Cat review"`,
+		"Its hand-off note: Email is asynchronous too: the table and the text disagree.",
+		`## Result of the subtask "Cat's review" of "Have Bob and Cat review"`,
+		"The page works if someone owns it.",
+		`## Result of the task "Write the recommendation", which "Have Bob and Cat review" worked from`,
+		"Its hand-off note: Recommends the shared page; email is the fallback.",
+		"## Its result file: Status format recommendation",
+		"A shared page, filled in by Thursday.",
+	} {
+		if !strings.Contains(packet, want) {
+			t.Errorf("the decision's packet does not say %q:\n%s", want, packet)
+		}
+	}
+	if !strings.Contains(strings.Join(used, "|"), "Status format recommendation") {
+		t.Errorf("the packet names what it used as %v", used)
+	}
+
+	// A task the decision names itself is read once, as its own input.
+	both := work("ws_task_create", `{"title":"Decide again","request":"Decide.",`+brief+`,"waiting_on":["`+rec+`","`+review.ID+`"]}`)["task"].(map[string]any)["id"].(string)
+	packed, _ = o.h.taskPacket(ctx, d, both, "Decide again")
+	if n := strings.Count(packed.modelText(), "A shared page, filled in by Thursday."); n != 1 {
+		t.Errorf("the recommendation is read %d times:\n%s", n, packed.modelText())
+	}
+}

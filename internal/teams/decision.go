@@ -144,9 +144,13 @@ type Recommendation struct {
 
 // Hop is one escalation: from the decider it left to the one it went to.
 type Hop struct {
-	From   string    `json:"from"`
-	To     string    `json:"to"`
-	By     string    `json:"by"`
+	From string `json:"from"`
+	To   string `json:"to"`
+	By   string `json:"by"`
+	// ByKey is the escalating manager's conversation key when it sent the
+	// packet up, "" for the person and on hops written before it was: whose
+	// words Reason is.
+	ByKey  string    `json:"by_key,omitempty"`
 	Reason string    `json:"reason,omitempty"`
 	At     time.Time `json:"at"`
 }
@@ -203,6 +207,10 @@ type Packet struct {
 	State string `json:"state"`
 	// DecidedBy is the deciding manager's handle, or [Person].
 	DecidedBy string `json:"decided_by,omitempty"`
+	// DecidedByKey is the deciding manager's conversation key when it decided,
+	// "" for the person and on packets decided before it was written: whose
+	// words Decision and Reason are, whoever manages that team since.
+	DecidedByKey string `json:"decided_by_key,omitempty"`
 	// Decision is the chosen option's id, or the person's own words when none
 	// fitted.
 	Decision string `json:"decision,omitempty"`
@@ -251,6 +259,7 @@ type decisionEvent struct {
 	Packet   *Packet   `json:"packet,omitempty"`
 	ID       string    `json:"id,omitempty"`
 	By       string    `json:"by,omitempty"`
+	ByKey    string    `json:"by_key,omitempty"`
 	Decision string    `json:"decision,omitempty"`
 	To       string    `json:"to,omitempty"`
 	Reason   string    `json:"reason,omitempty"`
@@ -394,7 +403,7 @@ func decideLocked(profileDir, id, by, decision, reason string, prov Provenance, 
 				return err
 			}
 		}
-		out, e.By = p, who
+		out, e.By, e.ByKey = p, who, deciderKey(f, p, who)
 		return nil
 	})
 	if err != nil {
@@ -466,7 +475,7 @@ func escalateLocked(profileDir, id, by, to, reason string, prov Provenance) (Pac
 		if !ok {
 			return ErrNotDecider
 		}
-		e.By = who
+		e.By, e.ByKey = who, deciderKey(f, p, who)
 		if p.Team == Person {
 			return ErrSideways
 		}
@@ -528,6 +537,18 @@ func mayDecide(f *File, p Packet, by string) (string, bool) {
 		return m.Handle, true
 	}
 	return FromManager, true
+}
+
+// deciderKey is the conversation key of who decides p now, as [mayDecide]
+// answered who: the manager of the team it waits on, "" for the person.
+func deciderKey(f *File, p Packet, who string) string {
+	if who == Person {
+		return ""
+	}
+	if t, ok := f.Team(p.Team); ok {
+		return t.Manager
+	}
+	return ""
 }
 
 // involved is teams followed by every party's team: the logs a packet line
@@ -990,12 +1011,12 @@ func (f *folded) apply(e decisionEvent) {
 }
 
 func foldDecide(p Packet, e decisionEvent) Packet {
-	p.State, p.DecidedBy, p.Decision, p.Reason, p.At = PacketDecided, e.By, e.Decision, e.Reason, e.At
+	p.State, p.DecidedBy, p.DecidedByKey, p.Decision, p.Reason, p.At = PacketDecided, e.By, e.ByKey, e.Decision, e.Reason, e.At
 	return p
 }
 
 func foldEscalate(p Packet, e decisionEvent) Packet {
-	p.Trail = append(append([]Hop(nil), p.Trail...), Hop{From: p.Team, To: e.To, By: e.By, Reason: e.Reason, At: e.At})
+	p.Trail = append(append([]Hop(nil), p.Trail...), Hop{From: p.Team, To: e.To, By: e.By, ByKey: e.ByKey, Reason: e.Reason, At: e.At})
 	p.State, p.Team, p.Reason, p.At = PacketEscalated, e.To, e.Reason, e.At
 	return p
 }

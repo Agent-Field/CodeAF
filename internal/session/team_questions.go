@@ -148,6 +148,9 @@ func (a *Agent) askUp(ctx context.Context, q Question) (string, bool) {
 				}
 			}
 		}
+		if a.askPersonInstead(file, home.Team) {
+			return "", false
+		}
 		packet.Team, packet.Origin, packet.RaisedBy = home.Team, member.id, member.handle
 		packet.Parties = []teams.Party{{Key: member.key, Handle: member.handle, Team: member.id, Context: strings.TrimSpace(q.Reason)}}
 		prov := turnOriginFrom(ctx).provenance(member.key)
@@ -181,7 +184,7 @@ func (a *Agent) askUp(ctx context.Context, q Question) (string, bool) {
 		// up, home.go).
 		packet.Origin, packet.Team = manages.id, teams.Person
 		to := "the person's inbox (a decision card on the teams page)"
-		if hasHome && upThere && packet.Kind == teams.PacketQuestion {
+		if hasHome && upThere && packet.Kind == teams.PacketQuestion && !a.askPersonInstead(file, home.Team) {
 			packet.Team = home.Team
 			if team, ok := file.Team(home.Team); ok {
 				to = fmt.Sprintf("your own manager, the manager of %q", team.Name)
@@ -318,6 +321,15 @@ func (a *Agent) teamDecideTool(ctx context.Context, args json.RawMessage) (strin
 			answer = option.ID
 		}
 	}
+	// A CONVERSATION KEPT OFF THIS COMPUTER ASKS FIRST when the answer would
+	// reach an asker that is not (team_reach.go): the asker is handed it, and
+	// a conflict's parties are handed its ruling.
+	if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamDecideToolName, args: args, kind: crewReachAnswer,
+		text:     decidedWords(p, answer, strings.TrimSpace(parsed.Reason)),
+		words:    []string{answer, strings.TrimSpace(parsed.Reason)},
+		audience: func() ([]teams.Member, error) { return a.packetAudience(ctx, p, "") }}); refusal != "" {
+		return refusal, true, nil
+	}
 	decided, err := teams.DecideFrom(a.config.teamProfile(), p.ID, teams.FromManager, answer, strings.TrimSpace(parsed.Reason), turnOriginFrom(ctx).provenance(team.Manager))
 	if err != nil {
 		return "The decision could not be recorded: " + teamErrorWords(err), true, nil
@@ -360,10 +372,71 @@ func (a *Agent) teamEscalateTool(ctx context.Context, args json.RawMessage) (str
 			}
 		}
 	}
+	// A CONVERSATION KEPT OFF THIS COMPUTER ASKS FIRST when the reason would
+	// reach one that is not (team_reach.go): the asker is told it went up and
+	// why, and a manager above is handed the packet WHOLE, so the card shows
+	// the packet's words with the reason (review round 6), as team_raise's
+	// does, and the packet is read again after the yes: words that changed
+	// while the person decided are not sent.
+	if refusal := a.askBeforeReach(ctx, reachAsk{tool: teamEscalateToolName, args: args, kind: crewReachEscalation,
+		text: escalatedWords(p, reason), words: append(packetWords(p), reason),
+		audience: func() ([]teams.Member, error) { return a.packetAudience(ctx, p, to) },
+		fresh: func() string {
+			now, err := teams.PacketByID(profile, p.ID)
+			if err != nil || escalatedWords(now, reason) != escalatedWords(p, reason) {
+				return "Not sent: the packet changed while the person decided, so what the card showed is not what would go up. Try again to ask again."
+			}
+			return ""
+		}}); refusal != "" {
+		return refusal, true, nil
+	}
 	if _, err := teams.EscalateFrom(profile, p.ID, teams.FromManager, to, reason, turnOriginFrom(ctx).provenance(team.Manager)); err != nil {
 		return "The packet could not be sent up: " + teamErrorWords(err), true, nil
 	}
 	return fmt.Sprintf("Sent %s up to %s. Its asker is told it went up and is handed the answer when it is decided.", p.ID, where), false, nil
+}
+
+// packetWords is each piece of a packet that is read on its own: its
+// question, each side's context, each option's label and what happens, the
+// recommendation's reason, and each earlier escalation's reason.
+func packetWords(p teams.Packet) []string {
+	words := []string{p.Question}
+	for _, party := range p.Parties {
+		words = append(words, party.Context)
+	}
+	for _, option := range p.Options {
+		words = append(words, option.Label, option.Consequence)
+	}
+	if r := p.Recommendation; r != nil {
+		words = append(words, r.Reason)
+	}
+	for _, hop := range p.Trail {
+		words = append(words, hop.Reason)
+	}
+	return words
+}
+
+// escalatedWords is a packet as the manager above is handed it, with why it
+// goes up: what an escalation's card shows.
+func escalatedWords(p teams.Packet, reason string) string {
+	var contexts []string
+	for _, party := range p.Parties {
+		if context := strings.TrimSpace(party.Context); context != "" {
+			contexts = append(contexts, context)
+		}
+	}
+	var b strings.Builder
+	b.WriteString(raisedWords(p.Question, strings.Join(contexts, "\n\n"), p.Options))
+	if r := p.Recommendation; r != nil && strings.TrimSpace(r.Reason) != "" {
+		b.WriteString("\n\nRecommended: " + r.Option + ", because " + strings.TrimSpace(r.Reason))
+	}
+	for _, hop := range p.Trail {
+		if why := strings.TrimSpace(hop.Reason); why != "" {
+			b.WriteString("\n\nSent up before: " + why)
+		}
+	}
+	b.WriteString("\n\nWhy it goes up: " + reason)
+	return b.String()
 }
 
 // teamErrorWords is a store error as a sentence for the model.
@@ -419,11 +492,12 @@ const teamPacketText = 3000
 //     team on a Close ([closingDecidedLine]).
 //   - A MEMBER is told when its own question was answered (`◆ answered: …`)
 //     or sent up.
-func teamPacketLine(profile string, role teamRole, entry teams.Entry) (string, string) {
+func teamPacketLine(profile string, role teamRole, entry teams.Entry, words *keptWords) (string, string) {
 	p, ok := packetOf(profile, entry)
 	if !ok {
 		return "", ""
 	}
+	p = words.packet(p)
 	if closingDecided(role, entry, p) {
 		return closingDecidedLine(profile, p), p.ID
 	}

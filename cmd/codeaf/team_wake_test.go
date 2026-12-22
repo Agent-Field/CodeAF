@@ -12,6 +12,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/enginehost"
 	"github.com/Agent-Field/codeaf/internal/home"
 	"github.com/Agent-Field/codeaf/internal/remote"
+	"github.com/Agent-Field/codeaf/internal/session"
 	"github.com/Agent-Field/codeaf/internal/teams"
 )
 
@@ -61,7 +62,14 @@ func wakeEnvironment(t *testing.T, root string) (*recordingModel, string) {
 func managedTeamWith(t *testing.T, root, member, workspace string) string {
 	t.Helper()
 	teamID := teams.NewID()
-	manager := filepath.Join(root, "elsewhere", "manager.jsonl")
+	// The manager is a conversation of this codeaf home, closed, as an
+	// ordinary launch's is: every word a member reads goes through the one
+	// door (session's team_keptwords.go), which reads its writer's marks, and
+	// a conversation with no marks to read counts as kept off this computer.
+	manager := filepath.Join(home.Dir(), "places", "elsewhere", "b055b055", "transcript.jsonl")
+	if err := session.SaveMeta(filepath.Dir(manager), session.Meta{Workspace: workspace}); err != nil {
+		t.Fatalf("make the manager's conversation: %v", err)
+	}
 	err := teams.Update("", func(file *teams.File) error {
 		file.Teams = append(file.Teams, teams.Team{ID: teamID, Name: "harbor"})
 		for _, m := range []teams.Member{

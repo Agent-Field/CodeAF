@@ -105,6 +105,19 @@ func (a *Agent) newChildAgent(config Config) (*Agent, error) {
 	config.chatScript = false
 	config.googleData = &atomic.Bool{}
 	config.ClientTools = nil
+	// A CHILD OF A CONVERSATION KEPT OFF THIS COMPUTER IS KEPT OFF IT TOO
+	// (tools_app_only.go). The doors that start one are shut for such a
+	// conversation, and this is the floor under all of them: a worker, a
+	// checker or a node it builds carries no engine hand, so none can reach
+	// the computer the conversation was promised it could not.
+	if a.config.mayAppToolsOnly() {
+		config.AppToolsOnly = true
+	}
+	// And a child of one kept off it with its accounts, the web and memory
+	// (tools_off_computer.go) carries that mark, so its belt is that one.
+	if a.config.keptOffComputer() {
+		config.OffComputer = true
+	}
 	config.System = clientToolsWithoutSections(config.System)
 	if pair, ok := a.ConversationModelPair(); ok && config.ConversationModels == nil {
 		pair.Main = config.Model
@@ -151,6 +164,9 @@ func (a *Agent) newChildAgent(config Config) (*Agent, error) {
 func newAgent(config Config, client Completer) (*Agent, error) {
 	// A BLINDERS RUN OPENS ON A CONFIG WITH NOTHING ELSE IN IT (minimal.go).
 	config.applyMinimalContext()
+	// AND ONE KEPT OFF THIS COMPUTER OPENS WITH NO SAVED PROCEDURE OR PROGRAM
+	// THAT WOULD RUN HERE (tools_off_computer.go).
+	config.applyOffComputer()
 	if config.googleData == nil {
 		config.googleData = &atomic.Bool{}
 	}
@@ -2450,8 +2466,14 @@ func (a *Agent) startTurnLocked(ctx context.Context, user userMessage, watcher *
 				// a follow-up inheriting a cancelled one would end before it
 				// started. Interrupt and Close still reach it — both go through
 				// a.cancel, which this call replaces.
-				a.startTurnLocked(context.Background(), next.message, next.stream)
-			} else if completed && unanswered && !a.turnEndHeldLocked(drained) && a.wakeAnsweringLocked(drained.heard, drained.only, drained.answer) {
+				// A message queued as itself starts on its own context; only
+				// a correction that fell through keeps the finished turn's.
+				turn := context.Background()
+				if !next.own {
+					turn = followUpContext(ctx)
+				}
+				a.startTurnLocked(turn, next.message, next.stream)
+			} else if completed && unanswered && !a.turnEndHeldLocked(drained) && a.wakeAnsweringWithinLocked(drained.heard, drained.only, drained.answer, ctx) {
 				// SOMETHING LANDED IN THE LAST SECONDS OF THIS TURN. A task's
 				// note, or the person typing while the answer was still
 				// streaming: steering lands at a STEP boundary, and a turn whose
@@ -2586,7 +2608,7 @@ func (a *Agent) followUpMarked(text string, person *messagePresentation, mustCal
 	user.mustCall = mustCall
 	user.fromPerson = fromPerson
 	if a.running {
-		a.followups = append(a.followups, followUp{message: user, stream: stream})
+		a.followups = append(a.followups, followUp{message: user, stream: stream, own: true})
 		return stream.out, nil
 	}
 	if err := a.railBlockLocked(); err != nil {
@@ -2605,6 +2627,10 @@ func (a *Agent) followUpMarked(text string, person *messagePresentation, mustCal
 type followUp struct {
 	message userMessage
 	stream  *eventStream
+	// own is a message queued as itself ([Agent.FollowUp]), not a correction
+	// that fell through its turn: its turn starts on a context of its own,
+	// never the finished turn's quote, signer check or evidence reader.
+	own bool
 }
 
 // nextFollowUpLocked takes the next queued message, if a turn may start for it.
@@ -4944,6 +4970,20 @@ func (a *Agent) wakeLocked() bool { return a.wakeAnsweringLocked(false, "", fals
 // whether what it just drained was a line THE PERSON TYPED: the woken turn's
 // opening then says so ([userMessage.answersPerson]).
 func (a *Agent) wakeAnsweringLocked(answersPerson bool, answersMessage string, answer bool) bool {
+	return a.wakeAnsweringWithinLocked(answersPerson, answersMessage, answer, context.Background())
+}
+
+// A steer that lands too late can open another generation. Keep the original
+// quote, signer guard and evidence reader on those continuations. Ordinary
+// follow-ups keep an independent context as before.
+func followUpContext(ctx context.Context) context.Context {
+	if provider.QuoteBudgetFrom(ctx) != nil {
+		return context.WithoutCancel(ctx)
+	}
+	return context.Background()
+}
+
+func (a *Agent) wakeAnsweringWithinLocked(answersPerson bool, answersMessage string, answer bool, parent context.Context) bool {
 	switch gate, _ := a.wakeRefusalLocked(answersPerson, answer); gate {
 	case wakeGateOpen:
 	case wakeGateFactory:
@@ -5002,6 +5042,9 @@ func (a *Agent) wakeAnsweringLocked(answersPerson bool, answersMessage string, a
 	// window for itself once it is running ([Agent.runTurn], because the window's
 	// length is read off the Steward's own clock).
 	ctx := a.wokenTurnContext()
+	if provider.QuoteBudgetFrom(parent) != nil {
+		ctx = followUpContext(parent)
+	}
 	if wake, settle := a.settleWakeLocked(); settle {
 		ctx = withSettleWake(ctx, wake)
 	}

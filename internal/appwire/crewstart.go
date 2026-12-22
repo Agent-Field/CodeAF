@@ -81,6 +81,10 @@ type CrewStarter interface {
 type RootStartAsk struct {
 	Workspace string `json:"workspace,omitempty"`
 	Model     string `json:"model,omitempty"`
+	// OffComputer makes a manager this call starts with agents.create's
+	// off_computer (hello agents.off_computer). A manager already there is
+	// returned as it is: agents.set_off_computer marks one.
+	OffComputer bool `json:"off_computer,omitempty"`
 }
 
 // RootStartResult is crews.root.start's reply. Neither flag set means the root

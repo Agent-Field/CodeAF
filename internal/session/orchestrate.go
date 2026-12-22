@@ -126,6 +126,11 @@ func (a *Agent) RunOrchestrate(ctx context.Context, goal, model string, capDolla
 	if err := a.CheckWork(); err != nil {
 		return "", err
 	}
+	// Its workers work here, so a conversation kept off this computer starts
+	// no planner run (tools_off_computer.go).
+	if err := a.config.offComputerWork(); err != nil {
+		return "", err
+	}
 	if goal = strings.TrimSpace(goal); goal == "" {
 		return "", errors.New("an adaptive run needs a goal")
 	}
