@@ -2975,6 +2975,27 @@ change in `follows.changes` also carries `by`, who saved that version; an
   a task that changed after the server read it and before its write is
   refused (409 "this task changed while you answered; read it again, then
   answer") and keeps nothing.
+  ON ONE SERVER, ONLY A RELEASED TASK ARRIVES, AS IT LEFT. The server's record
+  of a moved-in task is found by its id alone, whatever `rev` the move names:
+  the task as one of its projects holds it, else as its latest `release` left
+  it. A `prepare` or `accept` of a task another of the server's projects still
+  holds, even deleted and waiting on Undo, is refused (403 "This task is still
+  in another project here. Move it from there."). From anyone but the task's
+  owner, a task the server has a record of also arrives with its thread
+  (`events`), `sent_back`, `stopped_by` and each `assumed` line's
+  `overturned_by` as the record has them, and Afi's work the project it left
+  reviews arrives only where it is reviewed and its owner can edit (403 "Afi's
+  work on this task goes to its owner for review, so only they move it where
+  they would not review it"); from another server, any `done_by` other than
+  Afi on work the project would review is refused (403 "only the task's owner
+  changes who does it on the way: …"). A moved-in task one of the server's
+  own questions waits on (a can't-do, a limit, a changed file, a decision's
+  exception and the rest) is refused whoever moves it (403 "Answer the
+  question waiting on this task before moving it"). When Afi says done on
+  work whose owner can no longer edit the project, the review it raises ends
+  at once as Take it over, as above, and the run is told so. Keep going on a
+  pause at the project's monthly limit lets paid work past it only with the
+  answer: an answer refused 409 keeps no approval.
   An older server marks Afi's work done at once.
 - Hello `org_task_stewards` (also in the server's `/v1/features`; a desk
   offers these to a steward only where both say it) is a steward's controls
