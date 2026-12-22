@@ -279,7 +279,7 @@ func (a *Agent) teamStatusTool(ctx context.Context, args json.RawMessage) (strin
 	file, _, _, _ := a.teamSnapshot(profile)
 	states := memberStates(team, keys, time.Now(), log, &a.team.journals)
 	a.withholdKeptQuestions(team, states)
-	markShared(file, team, states)
+	a.markShared(file, team, states)
 	markPaused(file, team, states)
 	return teams.Digest(team, states, recentOf(log), teamStatusBudget) + waitingOn(profile, team), false, nil
 }
@@ -287,7 +287,12 @@ func (a *Agent) teamStatusTool(ctx context.Context, args json.RawMessage) (strin
 // markShared marks each member of team that reports to another team's
 // manager with that team's name ([teams.MemberState].ReportsTo), so the
 // digest draws it `reports to dock` and, while it runs, `busy for dock`.
-func markShared(file *teams.File, team teams.Team, states map[string]teams.MemberState) {
+//
+// A TEAM A CONVERSATION KEPT OFF THIS COMPUTER NAMED IS NOT NAMED HERE to a
+// reader that can use this computer (review round 5): the card that asked
+// before members moved into it covered only those members, and the name is
+// the kept model's words. Such a reader reads `reports to another team`.
+func (a *Agent) markShared(file *teams.File, team teams.Team, states map[string]teams.MemberState) {
 	if file == nil {
 		return
 	}
@@ -305,8 +310,37 @@ func markShared(file *teams.File, team teams.Team, states map[string]teams.Membe
 		}
 		state := states[member.Key]
 		state.ReportsTo = at.Name
+		if a.keptNamed(file, at) {
+			state.ReportsTo = teamNamedKept
+		}
 		states[member.Key] = state
 	}
+}
+
+// teamNamedKept is what a reader that can use this computer is told in place
+// of the name of a team a conversation kept off this computer named.
+const teamNamedKept = "another team"
+
+// keptNamed reports whether t's name is kept from this conversation: it can
+// use this computer, and the conversation that made t is kept off it, or
+// cannot be read or found (fail safe). A team the person made, or one made
+// before its maker was kept, is named.
+func (a *Agent) keptNamed(file *teams.File, t teams.Team) bool {
+	if a.config.keptOffComputer() {
+		return false
+	}
+	maker := strings.TrimSpace(t.CreatedBy)
+	if maker == "" || maker == "person" {
+		return false
+	}
+	for _, other := range file.Teams {
+		for _, m := range other.Members {
+			if teams.ConversationName(m.Key) == maker || teams.ConversationName(m.File) == maker {
+				return a.config.memberKept(m)
+			}
+		}
+	}
+	return true
 }
 
 // waitingOn is the packets waiting on team's manager, one line each, "" for

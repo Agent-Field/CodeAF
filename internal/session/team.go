@@ -1352,7 +1352,7 @@ func (a *Agent) teamDigestWithSharing(profile string, sharing bool) string {
 		log, _ := teams.ReadHistory(profile, role.id, teamStateLook, sharing)
 		states := memberStates(team, keys, now, log, &a.team.journals)
 		a.withholdKeptQuestions(team, states)
-		markShared(file, team, states)
+		a.markShared(file, team, states)
 		markPaused(file, team, states)
 		parts = append(parts, teams.Digest(team, states, recentOf(log), teamDigestBudget))
 	}
