@@ -41,7 +41,7 @@ func (h *Handler) jobFromTaskRefused(w http.ResponseWriter, body api.NewJob, hom
 	return h.handRefused(w, factory.CheckHandToJob(t, taskActor(v, home), h.handReviewed(t, home)))
 }
 
-// handReviewed is whether Afi's work on t waits for its owner's review in
+// handReviewed is whether Afi's work on t waits for the task owner to accept it in
 // home.
 func (h *Handler) handReviewed(t factory.WorkstreamTask, home factory.OrgWorkstream) bool {
 	return factory.ReviewsAgentWork(t, home.RulesOrDefault(), len(h.wsPeopleNames(home)))
@@ -68,7 +68,7 @@ func (h *Handler) handTaskToJob(r *http.Request, home factory.OrgWorkstream, v V
 		return err
 	}
 	// Read before the write: the project's people, for whether Afi's work on
-	// the task waits for its owner's review.
+	// the task waits for the task owner to accept it.
 	people := len(h.wsPeopleNames(home))
 	reviewed := func(t factory.WorkstreamTask) bool { return factory.ReviewsAgentWork(t, home.RulesOrDefault(), people) }
 	var changed []factory.WorkstreamTask

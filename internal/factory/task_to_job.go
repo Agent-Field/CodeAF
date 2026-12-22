@@ -14,7 +14,7 @@ var ErrTaskBusyForJob = errors.New("this task is running or done: stop it or sen
 // CheckHandToJob says whether a may hand task t to a new Factory job: only
 // someone who may change who does it ([MayChangeDoer]), never a task that is
 // already a Factory job, and never while it runs or once it is done.
-// reviewed is whether Afi's work on t waits for its owner's review where it
+// reviewed is whether Afi's work on t waits for the task owner to accept it where it
 // is ([ReviewsAgentWork]).
 //
 // A JOB IS A NEW DOER (review round 8 of PR 3170): whoever looked after the
