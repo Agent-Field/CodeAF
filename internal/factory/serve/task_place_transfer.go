@@ -115,38 +115,7 @@ func (h *Handler) taskPlaceTransfer(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	}, func(record *store.TaskRecord) error {
-		// The document is the client's: from anyone but the task's owner it
-		// arrives as this server last kept it (factory.MovedIn), reviewed
-		// where it was reviewed, it may not make Afi's work done, and its
-		// questions are asked when they arrive.
-		t := &req.Payload.Task
-		var kept *factory.MovedRecord
-		if record != nil {
-			from, left, found, err := h.reviewPlaceOf(record.Task.WS)
-			if err != nil {
-				return err
-			}
-			// A RECORD IS ONLY FOR WHOEVER COULD READ IT (review round 7 of
-			// PR 3170): a released task's receipt, thread and all, was adopted
-			// by a mover who could never open its project, whose copy then
-			// kept its owner from bringing it back. Now that move is answered
-			// as for no task at all, and keeps nothing.
-			if !mayReadRecord(v, record, left, found) {
-				return store.ErrTaskGone
-			}
-			if record.Held {
-				return factory.TaskRefused(factory.ErrMovedStillHere)
-			}
-			kept = &factory.MovedRecord{Task: record.Task, Events: record.Events, From: from, Receipt: !record.Kept, ReleasedBy: record.ReleasedBy}
-		}
-		to := factory.ReviewPlace{Rules: ws.RulesOrDefault(), People: people, OwnerEdits: h.ownerEdits(t.Owner, ws)}
-		admitted, events, err := factory.MovedIn(*t, req.Payload.Events, mover, kept, to)
-		if err != nil {
-			return err
-		}
-		*t, req.Payload.Events = admitted, events
-		factory.StampMovedAsks(t, h.clock().UTC().Format(time.RFC3339Nano))
-		return nil
+		return h.admitMoved(v, mover, ws, people, record, &req.Payload.Task, &req.Payload.Events)
 	})
 	if h.taskRefused(w, err) {
 		return
@@ -160,6 +129,42 @@ func (h *Handler) taskPlaceTransfer(w http.ResponseWriter, r *http.Request) {
 		out.Events = h.taskEventsForClient(r, out.Events)
 	}
 	h.write(w, http.StatusOK, map[string]any{"payload": out})
+}
+
+// admitMoved is the move door, for a place transfer and an import alike: t,
+// with its thread, moved by v (mover) into ws, of people people, given this
+// server's own record of it (nil for none), as ws keeps it. The document is
+// the client's: from anyone but the task's owner it arrives as this server
+// last kept it (factory.MovedIn), reviewed where it was reviewed, it may not
+// make Afi's work done, and its questions are asked when they arrive.
+func (h *Handler) admitMoved(v wsViewer, mover factory.PersonRef, ws factory.OrgWorkstream, people int, record *store.TaskRecord, t *factory.WorkstreamTask, thread *[]factory.WorkstreamTaskEvent) error {
+	var kept *factory.MovedRecord
+	if record != nil {
+		from, left, found, err := h.reviewPlaceOf(record.Task.WS)
+		if err != nil {
+			return err
+		}
+		// A RECORD IS ONLY FOR WHOEVER COULD READ IT (review round 7 of PR
+		// 3170): a released task's receipt, thread and all, was adopted by a
+		// mover who could never open its project, whose copy then kept its
+		// owner from bringing it back. Now that move is answered as for no
+		// task at all, and keeps nothing.
+		if !mayReadRecord(v, record, left, found) {
+			return store.ErrTaskGone
+		}
+		if record.Held {
+			return factory.TaskRefused(factory.ErrMovedStillHere)
+		}
+		kept = &factory.MovedRecord{Task: record.Task, Events: record.Events, From: from, Receipt: !record.Kept, ReleasedBy: record.ReleasedBy}
+	}
+	to := factory.ReviewPlace{Rules: ws.RulesOrDefault(), People: people, OwnerEdits: h.ownerEdits(t.Owner, ws)}
+	admitted, events, err := factory.MovedIn(*t, *thread, mover, kept, to)
+	if err != nil {
+		return err
+	}
+	*t, *thread = admitted, events
+	factory.StampMovedAsks(t, h.clock().UTC().Format(time.RFC3339Nano))
+	return nil
 }
 
 // reviewPlaceOf is the project id as factory.CheckMoveTo reads where a task
@@ -178,11 +183,14 @@ func (h *Handler) reviewPlaceOf(id string) (factory.ReviewPlace, factory.OrgWork
 }
 
 // mayReadRecord is whether v may have this server's record of a moved task:
-// they can see the project it is in or left (left, when found), or, that
-// project gone, they are the task's owner or released it.
+// they can see the project it is in or left (left, when found), or they are
+// the task's owner, or released it. The owner and whoever released it hold
+// the receipt already, so losing the project since keeps neither from their
+// own task (review round 8 of PR 3170: an owner removed from the project it
+// left was answered 404 moving it).
 func mayReadRecord(v wsViewer, record *store.TaskRecord, left factory.OrgWorkstream, found bool) bool {
-	if found {
-		return v.canSee(left)
+	if found && v.canSee(left) {
+		return true
 	}
 	me := factory.NormalizeHandle(v.Handle)
 	owner := record.Task.Owner

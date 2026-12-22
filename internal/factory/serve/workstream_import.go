@@ -1,16 +1,23 @@
 package serve
 
 import (
+	"errors"
 	"fmt"
-	"github.com/Agent-Field/codeaf/internal/factory"
-	"github.com/Agent-Field/codeaf/internal/factory/api"
 	"net/http"
 	"strings"
+
+	"github.com/Agent-Field/codeaf/internal/factory"
+	"github.com/Agent-Field/codeaf/internal/factory/api"
+	"github.com/Agent-Field/codeaf/internal/factory/store"
 )
 
 // File metadata and task relationships travel with an import. A path on the
 // originating laptop never becomes an upload the organization cannot open.
-func (h *Handler) importWorkstreamContents(w http.ResponseWriter, ws factory.OrgWorkstream, v wsViewer, pkg *api.WorkstreamPackage) bool {
+//
+// Each task brought along goes through the move door (admitMoved) in the
+// import's own write, as a place transfer's does: an import is a move. dry
+// checks it all and keeps nothing; true is that all of it would arrive.
+func (h *Handler) importWorkstreamContents(w http.ResponseWriter, ws factory.OrgWorkstream, v wsViewer, pkg *api.WorkstreamPackage, dry bool) bool {
 	if pkg == nil {
 		return true
 	}
@@ -81,15 +88,42 @@ func (h *Handler) importWorkstreamContents(w http.ResponseWriter, ws factory.Org
 			return false
 		}
 	}
-	if h.failed(w, h.config.Store.ImportWorkstreamContents(ws.ID, files, pkg.Tasks, pkg.TaskEvents)) {
-		return false
+	// Read before the write: who moves them, and the project's people.
+	mover, people := factory.PersonRef{ID: v.Handle, Name: h.personNames()(v.Handle)}, len(h.wsPeopleNames(ws))
+	err := h.config.Store.ImportWorkstreamContents(ws.ID, files, pkg.Tasks, pkg.TaskEvents,
+		func(record *store.TaskRecord, t *factory.WorkstreamTask, thread *[]factory.WorkstreamTaskEvent) error {
+			return h.admitMoved(v, mover, ws, people, record, t, thread)
+		}, dry)
+	if dry && errors.Is(err, store.ErrImportChecked) {
+		return true
 	}
-	return true
+	return !h.taskRefused(w, err)
 }
 
 // Bringing a chat into an existing workstream uses the same package as a
 // whole-workstream import, limited by the desk to that chat's own work.
+//
+// Its tasks arrive first, through the move door, and its pages only once they
+// have, so an import the door refuses keeps nothing.
 func (h *Handler) bringWorkstreamContents(w http.ResponseWriter, r *http.Request, v wsViewer, pkg *api.WorkstreamPackage) {
+	into, found, err := h.config.Store.Workstream(pkg.To)
+	if h.failed(w, err) {
+		return
+	}
+	switch {
+	case !found || !v.canSee(into):
+		err = errWorkstreamGone
+	case !v.canGovern(into):
+		err = errWorkstreamNoWrite
+	case into.ArchivedAt != nil:
+		err = errWorkstreamArchived
+	}
+	if h.workstreamRefused(w, err) {
+		return
+	}
+	if !h.importWorkstreamContents(w, into, v, pkg, false) {
+		return
+	}
 	all, err := h.config.Store.EditWorkstreams(func(all factory.OrgWorkstreams) ([]string, error) {
 		ws, ok := all[pkg.To]
 		if !ok || !v.canSee(ws) {
@@ -124,9 +158,6 @@ func (h *Handler) bringWorkstreamContents(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ws := all[pkg.To]
-	if !h.importWorkstreamContents(w, ws, v, pkg) {
-		return
-	}
 	h.publishWorkstreams(api.EventWorkstreamChanged, h.orgActor(r), nil, ws)
 	h.writeWorkstream(w, r, http.StatusOK, ws, v)
 }

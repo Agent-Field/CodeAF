@@ -76,7 +76,7 @@ func (st *Store) TransferTask(ws, id, person string, req TaskPlaceTransfer, auth
 			if phase == "accepted" || (phase == "prepared" && req.Action == "prepare") {
 				return nil
 			}
-			record, err := movedRecord(tw, id, ws)
+			record, err := movedRecord(tw, id, ws, true)
 			if err != nil {
 				return err
 			}
@@ -190,11 +190,12 @@ type TaskRecord struct {
 // (another project's first), else as its latest release left it, with its
 // thread. nil when there is neither: the task comes from another server. The
 // revision a move names is the client's, so it never picks the record (review
-// round 6 of PR 3170).
-func movedRecord(tw TaskWrite, id, ws string) (*TaskRecord, error) {
+// round 6 of PR 3170). here is whether ws's own row counts: an import's retry
+// is judged by the record it first arrived with.
+func movedRecord(tw TaskWrite, id, ws string, here bool) (*TaskRecord, error) {
 	var kept int
 	var at, doc, by string
-	err := tw.tx.QueryRow(`SELECT ws, rev, doc FROM tasks WHERE id=? ORDER BY ws=? ASC, rowid DESC LIMIT 1`, id, ws).Scan(&at, &kept, &doc)
+	err := tw.tx.QueryRow(`SELECT ws, rev, doc FROM tasks WHERE id=? AND (? OR ws<>?) ORDER BY ws=? ASC, rowid DESC LIMIT 1`, id, here, ws, ws).Scan(&at, &kept, &doc)
 	switch {
 	case err == nil:
 		task, err := decodeWorkstreamTask(kept, doc)

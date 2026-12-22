@@ -3018,6 +3018,16 @@ change in `follows.changes` also carries `by`, who saved that version; an
   send `release` again, to the project it left, under the same `token` to read
   its receipt, then `prepare` and `accept` that under a new token back into
   that project, or wherever else it may arrive.
+  The task's owner, and whoever released it, may always use the record, even
+  after losing the project it left: they hold its receipt already. AN IMPORT
+  IS A MOVE: each task `POST /v1/workstreams/import` brings along, with `to`
+  or as a new project, passes the same door in the import's own write, with
+  its own lines of `task_events` as its thread (the record, a project the
+  mover cannot see, a task still held here, the review, the doer, the
+  server's own questions, the thread, each answered as above). A refused
+  import keeps nothing: no task, file or line, no page of a `to` project and
+  no new project. The same import sent again is judged by the record it
+  first arrived with.
   An older server marks Afi's work done at once.
 - Hello `org_task_stewards` (also in the server's `/v1/features`; a desk
   offers these to a steward only where both say it) is a steward's controls
@@ -3933,7 +3943,14 @@ and its whole thread with who read and follows it, ending with a `handed` line
 "from <doer> to the Factory as job #<n>"; every task that waited on it waits on
 the job's task. Only the task's owner or whoever looks after the workstream may
 hand it (403), a task already a Factory job is 422, one that runs or is done is
-409, and a task not in the workstream is 404, each before the job is made. A
+409, and a task not in the workstream is 404, each before the job is made. A task
+waiting for its owner's review is refused to anyone (403 "this work waits for
+its owner's review: Accept, Send back or Take it over first, then change who
+does it"), and Afi's work the workstream would review is refused to anyone but
+the task's owner (403 "Afi's work on this task goes to its owner for review, so
+only they change who does it"): both before the job is made and again when the
+task gives way to it, where a review opened meanwhile keeps the task and the
+job stays as made. A
 factory whose `GET /v1/features` does not list `job_from_task` would make the job
 and leave the task beside it, so the engine refuses `from_task` to it as too old
 (`conflict` with reason `too_old`) before sending anything.
