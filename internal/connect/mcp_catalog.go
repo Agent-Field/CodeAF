@@ -1,6 +1,6 @@
 package connect
 
-// The 28 tool servers this build ships, and where each one answers.
+// The 29 tool servers this build ships, and where each one answers.
 //
 // ── THIS FILE IS DATA ──
 //
@@ -293,6 +293,23 @@ func mcpCatalog() []mcpEntry {
 				Blurb:    "Hugging Face's own tools — your models, datasets and Spaces — signed in in your browser.",
 			},
 			address: "https://huggingface.co/mcp",
+		},
+		{
+			// https://docs.aimlapi.com/quickstart/mcp, read 2026-12-08:
+			// "Production | https://mcp.aimlapi.com/mcp". Its protected-resource
+			// document names https://auth.aimlapi.com/mcp-oauth, whose metadata
+			// publishes a registration_endpoint, so codeaf introduces itself
+			// the way it does everywhere else. Looking up models and checking
+			// the account are free; tool runs, chat, generation and embeddings
+			// are billed per run to the person's AI/ML API account. Nothing is
+			// connected until the person signs in.
+			service: Service{
+				ID:       "aimlapi",
+				Name:     "AI/ML API",
+				Category: categoryDeveloper,
+				Blurb:    "AI/ML API's own tools — web search, page reading, social and SEO data, and its AI models — signed in in your browser, paid per run from your AI/ML API balance.",
+			},
+			address: "https://mcp.aimlapi.com/mcp",
 		},
 		{
 			// https://posthog.com/docs/model-context-protocol, read

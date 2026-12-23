@@ -866,8 +866,12 @@ func listedOutcome(body []byte) (modelsource.Outcome, bool) {
 	if json.Unmarshal(body, &listing) != nil {
 		return modelsource.Outcome{}, false
 	}
-	outcome := modelsource.Outcome{Kind: modelsource.OutcomeConnected, Listed: true, Models: len(listing.Data)}
+	outcome := modelsource.Outcome{Kind: modelsource.OutcomeConnected, Listed: true}
 	for _, raw := range listing.Data {
+		if !catalog.ChatListingRow(raw) {
+			continue
+		}
+		outcome.Models++
 		var item struct {
 			ID string `json:"id"`
 		}
