@@ -19,6 +19,7 @@ import (
 // a live key or time passing for the reconciliation schedule.
 func receiptTestClient(t *testing.T, server *httptest.Server) *Client {
 	t.Helper()
+	isolateProvider(t)
 	client, err := NewClient(Config{
 		APIKey: "receipt-key", BaseURL: server.URL, Model: "sim/model",
 		HTTPClient: server.Client(),
@@ -26,9 +27,24 @@ func receiptTestClient(t *testing.T, server *httptest.Server) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.velocity = newVelocityLedger()
 	client.wait = func(context.Context, time.Duration) error { return nil }
 	return client
+}
+
+// A loopback port can be reused by a server that does have a receipt route.
+func TestReceiptRigForgetsAnEarlierRefusalAtTheSameAddress(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"data":{"total_cost":0.12,"tokens_prompt":11,"tokens_completion":3}}`)
+	}))
+	t.Cleanup(server.Close)
+	receiptRoutes.heard(server.URL, time.Now())
+	client := receiptTestClient(t, server)
+	results := make(chan Reconciled, 1)
+	ctx := WithReconcile(t.Context(), func(result Reconciled) { results <- result })
+	client.settle(ctx, "sim/model", &ai.Response{ID: "reused-address"}, "stalled", 0)
+	if got := receiptResult(t, results); !got.Found || got.Cost != 0.12 {
+		t.Fatalf("the new server's receipt was lost: %+v", got)
+	}
 }
 
 // receiptResultCeiling bounds how long a test waits for the receipt worker to

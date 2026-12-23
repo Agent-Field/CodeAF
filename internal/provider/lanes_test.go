@@ -112,6 +112,7 @@ func laneBelief(model, lane string, ttft, rate, perMillion float64) lanes.Belief
 // transport decides it is talking to a router at all.
 func stubbedRouter(t *testing.T) (*Client, *lanestub.Server, string) {
 	t.Helper()
+	isolateProvider(t)
 	const model = "openrouter/scripted-model"
 	server := lanestub.New(model,
 		lanestub.Lane{Name: "quicksilver", Profile: lanestub.Profile{
@@ -141,11 +142,36 @@ func stubbedRouter(t *testing.T) (*Client, *lanestub.Server, string) {
 	// send no `provider` object at all until something was pinned, which is
 	// exactly right for a plain endpoint and wrong for a router.
 	lanes.HeardPrefsCarried(server.URL())
-	// Its own strike ledger: the shared one is process-wide, and a lane another
-	// test in this package taught it about would arrive here as an order nobody
-	// in this test asked for.
-	client.velocity = newVelocityLedger()
 	return client, server, model
+}
+
+// A fresh registry can still read the previous router's endpoints from disk.
+// Leave that file in place and check each rig before it sends its first request.
+func TestRouterRigsStartWithoutCachedLanes(t *testing.T) {
+	forgetLanes(t)
+	_, _, model := stubbedRouter(t)
+	if err := lanes.Default().Sheet().Refresh(t.Context(), model); err != nil {
+		t.Fatal(err)
+	}
+	for _, rig := range []struct {
+		name string
+		open func(*testing.T)
+	}{
+		{"stubbed", func(t *testing.T) { stubbedRouter(t) }},
+		{"gated", func(t *testing.T) { gatedRouter(t, newRequestGate("held", false)) }},
+		{"refusing", func(t *testing.T) { refusingRouter(t) }},
+	} {
+		t.Run(rig.name, func(t *testing.T) {
+			lanes.Default().Reset()
+			if len(lanes.Default().Sheet().Rows(model)) == 0 {
+				t.Fatal("the previous router left no cached sheet to isolate")
+			}
+			rig.open(t)
+			if rows := lanes.Default().Sheet().Rows(model); len(rows) != 0 {
+				t.Fatalf("inherited %d lanes before the router published a sheet", len(rows))
+			}
+		})
+	}
 }
 
 // primed installs a ledger holding the three lanes and puts the registry back
@@ -949,6 +975,7 @@ func (g *requestGate) RoundTrip(request *http.Request) (*http.Response, error) {
 // gatedRouter is [stubbedRouter] with a barrier in front of the wire.
 func gatedRouter(t *testing.T, gate *requestGate) (*Client, *lanestub.Server, string) {
 	t.Helper()
+	isolateProvider(t)
 	const model = "openrouter/scripted-model"
 	server := lanestub.New(model,
 		lanestub.Lane{Name: "quicksilver", Profile: lanestub.Profile{
@@ -966,7 +993,6 @@ func gatedRouter(t *testing.T, gate *requestGate) (*Client, *lanestub.Server, st
 		t.Fatal(err)
 	}
 	lanes.HeardPrefsCarried(server.URL())
-	client.velocity = newVelocityLedger()
 	return client, server, model
 }
 
