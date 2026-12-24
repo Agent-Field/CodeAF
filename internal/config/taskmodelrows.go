@@ -872,7 +872,8 @@ func taskModelsValues(ctx context.Context, profileDir string, change TaskModelsC
 // there ([TaskModelsChange.Served]).
 func taskModelsPin(rows []TaskModelRow, providers []CrewProvider, served func(model, provider string) (string, bool), ref CrewPin, what string) (CrewPin, error) {
 	id := strings.TrimSpace(ref.Model)
-	if err := ValidateTierValue(id); err != nil {
+	// A free pool is a route, not a thinking level ([ParseCrewPin]).
+	if err := ValidateTierValue(strings.TrimSuffix(id, ":free")); err != nil {
 		return CrewPin{}, refuse("%s: %v", what, err)
 	}
 	provider := strings.ToLower(strings.TrimSpace(ref.Provider))
@@ -882,6 +883,14 @@ func taskModelsPin(rows []TaskModelRow, providers []CrewProvider, served func(mo
 		}
 	}
 	row, ok := taskRowFor(rows, pinBase(id), provider)
+	if crewroute.IsFree(pinBase(id)) {
+		// The rows are the paid models. A free pool is the default service's
+		// own route, and the pin names it or it would run on the paid one.
+		pool, listed := crewFreePool(pinBase(id))
+		_, ok = taskRowFor(rows, pinBase(id), modelsource.DefaultID)
+		ok = ok && listed && (provider == "" || provider == modelsource.DefaultID)
+		row.Model.ID = pool
+	}
 	if !ok && served != nil {
 		if listed, offered := served(pinBase(id), provider); offered {
 			return CrewPin{Model: listed, Provider: provider}, nil
@@ -894,6 +903,17 @@ func taskModelsPin(rows []TaskModelRow, providers []CrewProvider, served func(mo
 		return CrewPin{}, refuse("%s: %s is not a model %s lists", what, id, taskProviderName(providers, provider))
 	}
 	return CrewPin{Model: row.Model.ID, Provider: provider}, nil
+}
+
+// crewFreePool is a free pool's id as the catalog spells it.
+func crewFreePool(id string) (string, bool) {
+	id = stripCrewRoute(id)
+	for _, row := range crewCatalogRows() {
+		if strings.EqualFold(row.ID, id) {
+			return row.ID, true
+		}
+	}
+	return "", false
 }
 
 // taskProviderName is a provider as a refusal names it.
