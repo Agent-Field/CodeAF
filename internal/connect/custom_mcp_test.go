@@ -99,7 +99,7 @@ func TestCustomMCPStdioUsesSavedArgsAndEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := config.SaveMCPServer(profile, "", 0, config.MCPServerSpec{Name: "Stdio", Transport: "stdio", Access: "ask"})
+	saved, err := config.SaveMCPServer(profile, "", 0, config.MCPServerSpec{Name: "Stdio", Transport: "stdio", Access: "inherit"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,6 +107,9 @@ func TestCustomMCPStdioUsesSavedArgsAndEnv(t *testing.T) {
 		Args: []string{"-test.run=^TestCustomMCPStdioUsesSavedArgsAndEnv$", "--", "fixture-arg"}, Env: map[string]string{"MCP_FIXTURE": "stdio-secret"}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := m.CapabilityState(saved.ID, CapabilityAct); got != "inherit" {
+		t.Fatalf("custom server access = %q, want inherit", got)
 	}
 	enabled, err := m.SetCustomMCPTool(ctx, info.ID, info.Revision, "stdio_tool", true)
 	if err != nil {

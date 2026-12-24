@@ -245,6 +245,9 @@ func (m *Manager) CapabilityState(service, capability string) CapabilityState {
 		if err != nil || saved.Access == "off" {
 			return StateOff
 		}
+		if saved.Access == "inherit" {
+			return StateInherit
+		}
 		if saved.Access == "yes" {
 			return StateYes
 		}

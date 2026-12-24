@@ -24,7 +24,7 @@ type MCPServerSpec struct {
 	Name      string `json:"name"`
 	Address   string `json:"address"`
 	Transport string `json:"transport,omitempty" enum:"stdio"`
-	Access    string `json:"access" enum:"yes,ask,off"`
+	Access    string `json:"access" enum:"yes,ask,off,inherit"`
 }
 
 // MCPServer is one saved server configuration, independent of any sign-in.
@@ -67,9 +67,9 @@ func SaveMCPServer(profile, id string, rev int, spec MCPServerSpec) (MCPServer, 
 		return MCPServer{}, fmt.Errorf("%w: use an HTTPS endpoint or loopback HTTP, with no credentials, query or fragment", ErrMCPServerInvalid)
 	}
 	switch spec.Access {
-	case "yes", "ask", "off":
+	case "yes", "ask", "off", "inherit":
 	default:
-		return MCPServer{}, fmt.Errorf("%w: access must be yes, ask or off", ErrMCPServerInvalid)
+		return MCPServer{}, fmt.Errorf("%w: access must be yes, ask, off or inherit", ErrMCPServerInvalid)
 	}
 
 	saved := MCPServer{ID: id, Rev: rev + 1, MCPServerSpec: spec}

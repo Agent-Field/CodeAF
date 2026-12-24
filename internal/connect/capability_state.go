@@ -1,15 +1,13 @@
 package connect
 
-// CapabilityState is one of the three answers a person can give about a
-// capability. The words are the whole vocabulary of the feature: the panel
-// writes them, the disk keeps them, the gate reads them, and the mid-chat
-// "always" answer writes StateYes exactly as the panel does.
-//
-// They are a string rather than a number because they are written to a file a
-// person can open, and "yes" in that file says what 0 does not.
+// CapabilityState describes the approval setting for a capability.
+// Built-in accounts accept yes, ask and off. Custom MCP servers can also
+// leave the conversation's approval decision unchanged.
 type CapabilityState string
 
 const (
+	// StateInherit preserves the approval decision for a custom MCP server.
+	StateInherit CapabilityState = "inherit"
 	// StateYes is the person's named allow: this may run without asking.
 	StateYes CapabilityState = "yes"
 	// StateAsk puts the question before every call.
@@ -19,7 +17,7 @@ const (
 	StateOff CapabilityState = "off"
 )
 
-// valid reports whether a state is one of the three. Anything else — a word
+// valid reports whether a state is a built-in account choice. Anything else — a word
 // from a hand-edited file, a value from a caller that built one by hand — is
 // nonsense, and nonsense is never obeyed: it is refused on the way in and
 // ignored on the way out.
