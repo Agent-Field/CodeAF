@@ -456,6 +456,8 @@ func (c *Client) encodeRequest(request *ai.Request, knobs callKnobs) ([]byte, er
 	// the budget counts the text that actually goes out.
 	if len(scrubbed.Tools) == 0 && (knobs.relaxed.has(relaxTools) || c.publishesNoTools(model) || c.toolless.learned(model)) {
 		scrubbed.Messages = readableToolHistory(scrubbed.Messages)
+	} else {
+		scrubbed.Messages = groupToolResults(scrubbed.Messages)
 	}
 
 	// The dialect is resolved once per encode rather than cached on the client,
