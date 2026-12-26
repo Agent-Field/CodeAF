@@ -677,6 +677,10 @@ func truncateHeadNoLineLimit(content string, caps Caps) truncateHeadResult {
 // ── find tool ──────────────────────────────────────────────────────────────
 
 func newFindTool(cwd string, caps Caps) Tool {
+	return findTool(cwd, caps, false)
+}
+
+func findTool(cwd string, caps Caps, walkOnly bool) Tool {
 	caps = caps.resolve()
 	return Tool{
 		Name:        "find",
@@ -692,6 +696,9 @@ func newFindTool(cwd string, caps Caps) Tool {
 				return RejectArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 
+			if walkOnly {
+				return findByWalking(ctx, cwd, p.Pattern, p.Path, p.Limit, caps)
+			}
 			fdPath, err := exec.LookPath("fd")
 			if err != nil {
 				return findByWalking(ctx, cwd, p.Pattern, p.Path, p.Limit, caps)

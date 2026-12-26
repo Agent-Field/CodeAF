@@ -434,7 +434,7 @@ func usageForCommand(name string) string {
 // and report an exit code for how it went.
 func handsWork(name string) bool {
 	switch name {
-	case "do", "exec", "run":
+	case "do", "exec", "scout", "run":
 		return true
 	}
 	return false
@@ -557,7 +557,7 @@ func commandWords() []string {
 // programs this build carries are joined to it where it is read
 // ([commandWords]).
 var knownCommands = []string{
-	"chat", "resume", "pair", "serve", "devbox", "devices", "cluster", "org", "task", "do", "plan", "revise", "run", "exec",
+	"chat", "resume", "pair", "serve", "devbox", "devices", "cluster", "org", "task", "do", "plan", "revise", "run", "exec", "scout",
 	"show", "models", "pool", "notebook", "collections", "competence", "services", "browser", "patch",
 	"doc", "web", "image",
 	"doctor",
