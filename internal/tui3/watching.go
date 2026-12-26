@@ -265,13 +265,28 @@ func (a *app) watchFollowing() tea.Cmd {
 	if follow == nil {
 		return nil
 	}
+	// A tab can return to the same connection. Release the old reader on
+	// detach so it cannot consume the next report and discard it as stale.
+	if a.stops.followDone == nil {
+		a.stops.followDone = make(chan struct{})
+	}
+	done := a.stops.followDone
 	gen := a.convGen
 	return func() tea.Msg {
-		turn, ok := <-follow()
-		if !ok {
+		select {
+		case <-done:
 			return nil
+		default:
 		}
-		return followingMsg{turn: turn, gen: gen}
+		select {
+		case <-done:
+			return nil
+		case turn, ok := <-follow():
+			if !ok {
+				return nil
+			}
+			return followingMsg{turn: turn, gen: gen}
+		}
 	}
 }
 
