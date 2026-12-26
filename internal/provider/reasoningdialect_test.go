@@ -183,3 +183,68 @@ func TestReasoningEffortForCoversEveryLevel(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomEffortUsesAdvertisedLevel(t *testing.T) {
+	const model = "example-flash"
+	for _, tc := range []struct {
+		name, source    string
+		rung            effort.Rung
+		unified, native bool
+		levels          []Effort
+		want            string
+	}{
+		{"both", "custom", effort.Max, true, true, []Effort{"high", "max"}, "max"},
+		{"second connection", "custom-office", effort.XHigh, true, true, []Effort{"high", "xhigh", "max"}, "xhigh"},
+		{"native only", "custom", effort.Max, false, true, []Effort{"high", "max"}, "max"},
+		{"ordinary level", "custom", effort.Medium, true, true, []Effort{"medium", "high"}, "medium"},
+		{"auto", "custom", effort.None, true, true, []Effort{"high", "max"}, ""},
+		{"unknown levels", "custom", effort.Max, true, true, nil, "budget"},
+		{"unlisted level", "custom", effort.Max, true, true, []Effort{"high"}, "budget"},
+		{"unified only", "custom", effort.Max, true, false, []Effort{"max"}, "budget"},
+		{"no supported field", "custom", effort.Max, false, false, []Effort{"max"}, ""},
+		{"router", modelsource.DefaultID, effort.Max, true, true, []Effort{"max"}, "budget"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, recorded := newTestClient(t, Config{
+				Model: model, SourceID: tc.source, Direct: tc.source != modelsource.DefaultID,
+				SupportsParameter: func(id, parameter string) (bool, bool) {
+					if id != model {
+						return false, false
+					}
+					switch parameter {
+					case "reasoning":
+						return tc.unified, true
+					case "reasoning_effort":
+						return tc.native, true
+					}
+					return false, false
+				},
+				ReasoningProfile: func(id string) (ReasoningProfile, bool) {
+					return ReasoningProfile{Efforts: tc.levels}, id == model && tc.levels != nil
+				},
+			})
+			ctx := WithConfiguredEffortRung(t.Context(), tc.rung)
+			if _, err := client.CompleteWithMessages(ctx, userMessages("think")); err != nil {
+				t.Fatal(err)
+			}
+			body := recorded.body(0)
+			word, hasWord := body["reasoning_effort"]
+			obj, hasObj := body["reasoning"]
+			switch tc.want {
+			case "":
+				if hasWord || hasObj {
+					t.Fatalf("unexpected reasoning fields: %v", body)
+				}
+			case "budget":
+				r, _ := obj.(map[string]any)
+				if hasWord || r["max_tokens"] != float64(maxReasoningTokens) {
+					t.Fatalf("expected unified budget: %v", body)
+				}
+			default:
+				if hasObj || word != tc.want {
+					t.Fatalf("want reasoning_effort=%s only: %v", tc.want, body)
+				}
+			}
+		})
+	}
+}
