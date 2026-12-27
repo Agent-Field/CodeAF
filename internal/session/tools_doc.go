@@ -64,6 +64,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
 	"github.com/Agent-Field/codeaf/internal/pdfx"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/regularfile"
 )
 
 // DocumentParser is the one call read_document makes: a file in, its text out.
@@ -469,6 +470,16 @@ func ReadDocument(ctx context.Context, read DocumentRead) (DocumentAnswer, error
 	if err != nil || info.IsDir() {
 		return DocumentAnswer{}, fmt.Errorf("could not read %s", shown)
 	}
+	if !info.Mode().IsRegular() {
+		// A pipe, or a link to a device: refused here, before anything opens it.
+		opened, openErr := regularfile.Open(absolute)
+		if opened != nil {
+			_ = opened.Close()
+		}
+		if refusal := regularfile.Refusal(shown, openErr); refusal != "" {
+			return DocumentAnswer{}, errors.New(refusal)
+		}
+	}
 	if info.Size() > documentMaxBytes {
 		return DocumentAnswer{}, fmt.Errorf("%s is over the %dMB document limit", shown, documentMaxBytes>>20)
 	}
@@ -545,6 +556,9 @@ func ReadDocument(ctx context.Context, read DocumentRead) (DocumentAnswer, error
 	}
 
 	data, observed, err := readObservedMedia(absolute, documentMaxBytes)
+	if refusal := regularfile.Refusal(shown, err); refusal != "" {
+		return DocumentAnswer{}, errors.New(refusal)
+	}
 	if err != nil {
 		return DocumentAnswer{}, fmt.Errorf("could not read %s", shown)
 	}
@@ -867,7 +881,7 @@ func documentThin(text string) bool {
 // that opens with 8KB of clean UTF-8 and turns binary on page nine is one read
 // will still show, truncated, which is the outcome this sentence points at.
 func looksLikePlainText(absolute string) bool {
-	file, err := os.Open(absolute)
+	file, err := regularfile.Open(absolute)
 	if err != nil {
 		return false
 	}

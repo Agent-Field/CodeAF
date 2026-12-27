@@ -3,7 +3,8 @@ package session
 import (
 	"errors"
 	"io"
-	"os"
+
+	"github.com/Agent-Field/codeaf/internal/regularfile"
 )
 
 var errObservedMediaLarge = errors.New("the media file is over its read limit")
@@ -12,22 +13,12 @@ var errObservedMediaLarge = errors.New("the media file is over its read limit")
 // wait on them. A replacement during that wait must be changed, never shown as
 // the file whose description was recorded. A growing file is bounded on read.
 func readObservedMedia(path string, ceiling int64) ([]byte, MediaFact, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, MediaFact{}, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, MediaFact{}, errors.New("the media path is not a regular file")
-	}
-	if info.Size() > ceiling {
-		return nil, MediaFact{}, errObservedMediaLarge
-	}
-	file, err := os.Open(path)
+	file, err := regularfile.Open(path)
 	if err != nil {
 		return nil, MediaFact{}, err
 	}
 	defer file.Close()
-	info, err = file.Stat()
+	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, MediaFact{}, errors.New("the media file could not be inspected")
 	}
