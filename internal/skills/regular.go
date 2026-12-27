@@ -14,12 +14,14 @@ import (
 	"errors"
 	"io"
 	"os"
+
+	"github.com/Agent-Field/codeaf/internal/regularfile"
 )
 
 var (
 	// ErrNotRegular makes an unsafe file absent from discovery instead of
 	// offering a skill whose content could block the conversation.
-	ErrNotRegular = errors.New("not a regular file")
+	ErrNotRegular = regularfile.ErrNotRegular
 	// ErrTooLarge keeps plugin JSON from consuming an unbounded allocation.
 	ErrTooLarge = errors.New("file exceeds read limit")
 )
@@ -27,32 +29,9 @@ var (
 // Plugin metadata is all-or-nothing JSON, so a file above this bound is absent.
 const maxPluginJSONBytes = 1 << 20
 
-// OpenRegular opens only ordinary files, including links to ordinary files.
-// Stat rejects a pipe before open can block; Fstat checks the actual descriptor
-// after open because another process can replace the path between those calls.
-func OpenRegular(path string) (*os.File, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, ErrNotRegular
-	}
-	f, err := openNonblocking(path)
-	if err != nil {
-		return nil, err
-	}
-	info, err = f.Stat()
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		f.Close()
-		return nil, ErrNotRegular
-	}
-	return f, nil
-}
+// OpenRegular opens only ordinary files, including links to ordinary files;
+// the check lives in [regularfile.Open], shared with the worker's hands.
+func OpenRegular(path string) (*os.File, error) { return regularfile.Open(path) }
 
 // ReadRegularHead reads only the bounded head of an ordinary file. A SKILL.md
 // can have a long body, but its frontmatter is what discovery needs.

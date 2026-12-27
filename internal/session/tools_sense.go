@@ -59,6 +59,7 @@ import (
 	"github.com/Agent-Field/agentfield/sdk/go/ai"
 	"github.com/Agent-Field/codeaf/internal/exec/bare"
 	"github.com/Agent-Field/codeaf/internal/provider"
+	"github.com/Agent-Field/codeaf/internal/regularfile"
 )
 
 // senseSentence is what the senses add to pi's read description, after
@@ -145,7 +146,7 @@ func sniffSense(absolute string) senseType {
 	if entry, known := senseTypes[strings.ToLower(filepath.Ext(absolute))]; known {
 		return entry
 	}
-	file, err := os.Open(absolute)
+	file, err := regularfile.Open(absolute)
 	if err != nil {
 		return senseType{}
 	}
@@ -299,6 +300,9 @@ const (
 // A non-empty second return is the whole answer, worded like tools_doc.go's.
 func readSenseFile(absolute, shown, kindWord string, ceiling int) ([]byte, MediaFact, string) {
 	data, observed, err := readObservedMedia(absolute, int64(ceiling))
+	if refusal := regularfile.Refusal(shown, err); refusal != "" {
+		return nil, MediaFact{}, refusal
+	}
 	if errors.Is(err, errObservedMediaLarge) {
 		return nil, MediaFact{}, fmt.Sprintf("%s is over the %dMB %s limit", shown, ceiling>>20, kindWord)
 	}

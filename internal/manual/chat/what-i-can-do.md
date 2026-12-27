@@ -77,6 +77,11 @@ disk?" below for what comes back and what it costs.
 `read` cannot open a **directory**. It answers
 `Error reading file: read <path>: is a directory`. Use `ls` to list a directory.
 
+`read`, `edit` and `read_document` open only ordinary files, and links to ordinary
+files. A pipe, a socket, or a link to a device such as `/dev/zero` or `/dev/tty` is
+refused at once, in these words: `<path> is not a regular file (a pipe), so it was
+not read` (`a socket` or `a device` for the others).
+
 Over `--host`, `read`, `write`, `edit` and `ls` run on the other machine, inside the
 workspace shown for the session. A path in a task brief is read there too. A path the
 model names in its reply can be opened here: codeaf confirms it on the far disk and
@@ -764,7 +769,8 @@ Plain text gets sent back to the cheaper tool:
 It tries rungs in order and names the one that answered, e.g.
 `[read_document — local rung]`. A document over **25MB** is refused:
 `<path> is over the 25MB document limit`. A path it cannot open answers
-`could not read <path>`. With no API key on the session:
+`could not read <path>`; one that is a pipe or a link to a device answers
+`<path> is not a regular file (a pipe), so it was not read`. With no API key on the session:
 `the document rungs are out of reach: this session has no API key — read_document rides this session's own API key and base URL`.
 When every rung fails, each is named and the error points to `read` for local
 text extraction, e.g.

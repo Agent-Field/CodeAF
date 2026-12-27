@@ -24,9 +24,15 @@ import (
 	"github.com/Agent-Field/codeaf/internal/guard"
 	"github.com/Agent-Field/codeaf/internal/localfile"
 	"github.com/Agent-Field/codeaf/internal/processgroup"
+	"github.com/Agent-Field/codeaf/internal/regularfile"
 	"github.com/Agent-Field/codeaf/internal/shell"
 	"github.com/Agent-Field/codeaf/internal/textfile"
 )
+
+// readFileCeiling bounds what read and edit pull into memory from one file. A
+// path that is not an ordinary file is refused before this matters; the bound
+// is for an ordinary file that is enormous or growing as it is read.
+const readFileCeiling = 256 << 20
 
 // Tool is the shape every tool in this package wears, and the shape a
 // surface registers one under.
@@ -336,7 +342,10 @@ func readTool(cwd string, caps Caps) Tool {
 				return RejectArguments(ctx, "Invalid arguments: "+err.Error()), true, nil
 			}
 			absPath := resolveToCwd(p.Path, cwd)
-			data, err := os.ReadFile(absPath)
+			data, err := regularfile.ReadWhole(absPath, readFileCeiling)
+			if refusal := regularfile.Refusal(p.Path, err); refusal != "" {
+				return refusal, true, nil
+			}
 			if err != nil {
 				return "Error reading file: " + err.Error(), true, nil
 			}
@@ -923,7 +932,10 @@ func newEditTool(cwd string) Tool {
 				}
 
 				// Read the file.
-				rawContent, err := os.ReadFile(absPath)
+				rawContent, err := regularfile.ReadWhole(absPath, readFileCeiling)
+				if refusal := regularfile.Refusal(path, err); refusal != "" {
+					return refusal, true, nil
+				}
 				if err != nil {
 					return fmt.Sprintf("Could not process edit: %s. %s", path, err.Error()), true, nil
 				}
