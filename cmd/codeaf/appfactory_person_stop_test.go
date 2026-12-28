@@ -373,14 +373,18 @@ func TestFactoryPersonStopInFlightWakeAndPersonChat(t *testing.T) {
 			}
 			var before api.Job
 			s.must("factory.job", map[string]any{"factory": status.Factory, "job": it.ID}, &before)
-			s.must("factory.job_stop", map[string]any{"factory": status.Factory, "job": it.ID, "expect": map[string]any{"version": before.Version}}, &appwire.FactoryJobActed{})
 			var queued <-chan session.Event
 			if mode == "queued_person" {
-				queued, err = agent.Submit(context.Background(), "Why did this stop? Answer without doing any work.")
+				// Queue the question while the runner is still waiting on the
+				// model. Once Stop is saved, the budget watcher can end the
+				// turn even while the handler is blocked. Submit would then
+				// answer directly, with no wake for the test to read.
+				queued, err = agent.Submit(context.Background(), "Explain this job's status without doing any work.")
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
+			s.must("factory.job_stop", map[string]any{"factory": status.Factory, "job": it.ID, "expect": map[string]any{"version": before.Version}}, &appwire.FactoryJobActed{})
 			unblock()
 			var words strings.Builder
 			for event := range events {
