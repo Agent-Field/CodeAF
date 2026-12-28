@@ -1,7 +1,7 @@
 ---
 kind: internal
 title: The Factory stop test queues the person's question before the runner can finish
-pr: 99999
+pr: 3177
 surface: [factory]
 invalidates: []
 ---
