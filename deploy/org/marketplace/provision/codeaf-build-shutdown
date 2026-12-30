@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Drop the temporary qemu account after Packer has completed its last SSH command.
+set -euo pipefail
+loginctl terminate-user packer || true
+userdel -rf packer
+if getent group packer >/dev/null; then
+  groupdel packer
+fi
+for accounts in /etc/subuid /etc/subgid /etc/{passwd,shadow,group,gshadow}-; do
+  if [[ -f $accounts ]]; then
+    sed -i '/^packer:/d' "$accounts"
+  fi
+done
+if [[ -f /etc/sudoers.d/90-cloud-init-users ]]; then
+  sed -i '/^packer[[:space:]]/d' /etc/sudoers.d/90-cloud-init-users
+fi
+rm -f /usr/local/sbin/codeaf-build-shutdown
+journalctl --rotate
+journalctl --vacuum-time=1s
+find /var/log -type f -exec truncate -s 0 {} +
+sync
+systemctl poweroff

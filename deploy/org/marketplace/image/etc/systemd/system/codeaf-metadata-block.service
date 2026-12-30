@@ -1,0 +1,16 @@
+# Install the container metadata filter before the network and Docker start.
+[Unit]
+Description=Block forwarded cloud metadata access
+DefaultDependencies=no
+Before=network-pre.target docker.service shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/codeaf/metadata-block.nft
+ExecReload=/usr/sbin/nft -f /etc/codeaf/metadata-block.nft
+
+[Install]
+WantedBy=sysinit.target

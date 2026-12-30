@@ -1,0 +1,25 @@
+# Start the baked stack on each boot and wait for its default services.
+[Unit]
+Description=codeaf organization stack
+# The boot target may be reached while cloud-final and first boot finish.
+DefaultDependencies=no
+Requires=docker.service codeaf-firstboot.service
+After=basic.target docker.service codeaf-firstboot.service
+Before=shutdown.target
+Conflicts=shutdown.target
+ConditionPathExists=/opt/codeaf/images.lock.env
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/codeaf
+ExecStart=/usr/bin/docker compose --project-directory /opt/codeaf --env-file /opt/codeaf/.env --env-file /opt/codeaf/images.lock.env -f /opt/codeaf/compose.yaml -f /opt/codeaf/compose.marketplace.yaml up -d --remove-orphans --no-build --pull never
+ExecStartPost=/usr/local/sbin/codeaf-ready
+ExecStop=/usr/bin/docker compose --project-directory /opt/codeaf --env-file /opt/codeaf/.env --env-file /opt/codeaf/images.lock.env -f /opt/codeaf/compose.yaml -f /opt/codeaf/compose.marketplace.yaml --profile tls stop
+# The console can report readiness when no SSH key was installed for the buyer.
+StandardOutput=journal+console
+TimeoutStartSec=900
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

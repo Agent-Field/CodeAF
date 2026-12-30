@@ -1,0 +1,11 @@
+# Load this independent table before Docker can restore any containers.
+destroy table inet codeaf_metadata
+table inet codeaf_metadata {
+  chain forward {
+    type filter hook forward priority -150; policy accept;
+    ip daddr { 169.254.169.253, 169.254.169.254 } udp dport 53 counter accept
+    ip daddr { 169.254.169.253, 169.254.169.254 } tcp dport 53 counter accept
+    ip daddr 169.254.0.0/16 counter reject
+    ip6 daddr fd00:ec2::254 counter reject
+  }
+}

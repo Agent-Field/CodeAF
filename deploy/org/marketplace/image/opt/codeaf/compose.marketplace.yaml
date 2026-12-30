@@ -1,0 +1,37 @@
+# Use baked images and start the public proxy only when TLS is configured.
+x-baked: &baked
+  pull_policy: never
+  build: !reset null
+
+services:
+  codeaf: *baked
+  relay: *baked
+  agentfield: *baked
+  runner:
+    <<: *baked
+    environment:
+      # Registration must work before the instance has a provider model catalog.
+      ORG_MODEL: ""
+  swe-af: *baked
+  pr-af: *baked
+  sessionhost: *baked
+  modelstub: *baked
+  gitstub: *baked
+
+  caddy:
+    <<: *baked
+    image: ${CADDY_IMAGE:-caddy:2.11.9}
+    profiles: [tls]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:

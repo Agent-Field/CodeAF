@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Wait for all default services and retain the initial operator link for root.
+set -euo pipefail
+# shellcheck source=image/usr/local/lib/codeaf/common.sh
+source /usr/local/lib/codeaf/common.sh
+umask 077
+default_services=(codeaf relay agentfield runner swe-af pr-af)
+deadline=$((SECONDS + 780))
+while (( SECONDS < deadline )); do
+  rows=$(compose ps --format json)
+  if jq -se --arg services "${default_services[*]}" '
+    flatten as $rows | ($services | split(" ")) | all(. as $service |
+      any($rows[]; .Service == $service and .Health == "healthy"))
+  ' <<<"$rows" >/dev/null; then
+    if [[ ! -s $operator_file ]]; then
+      if link=$(COMPOSE=$CODEAF_COMPOSE /opt/codeaf/operator-link.sh 2>/dev/null); then
+        temporary=$(mktemp /root/.codeaf-operator-link.XXXXXXXX)
+        printf '%s\n' "$link" >"$temporary"
+        mv -f "$temporary" "$operator_file"
+      elif [[ ! -e /var/lib/codeaf/ready ]] && ! operator_claimed; then
+        sleep 5
+        continue
+      fi
+    fi
+    touch /var/lib/codeaf/ready
+    printf '%s\n' 'All six default codeaf services are healthy.'
+    exit 0
+  fi
+  sleep 5
+done
+compose ps
+printf '%s\n' 'The default codeaf services did not become healthy or no operator link was available.' >&2
+exit 1

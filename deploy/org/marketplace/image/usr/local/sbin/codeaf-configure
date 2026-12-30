@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Update the instance's local configuration and reconcile its running services.
+set -euo pipefail
+if [[ ${EUID} != 0 ]]; then
+  printf '%s\n' 'Run codeaf-configure with sudo.' >&2
+  exit 1
+fi
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+  exec python3 -B /usr/local/lib/codeaf/config.py --help
+fi
+systemctl start codeaf-firstboot.service
+exec 9>/var/lib/codeaf/configure.lock
+flock 9
+python3 -B /usr/local/lib/codeaf/config.py "$@"
+systemctl restart codeaf.service
