@@ -50,7 +50,7 @@ func TestAModelTheCatalogCannotWeighStillReachesThePicker(t *testing.T) {
 	 {"id":"motif-technologies/motif-3","name":"Motif-Technologies/Motif-3","context_window":262144,
 	  "capabilities":["chat","reasoning","tool_calling"],
 	  "reasoning_efforts":["none","high"],"reasoning_effort_default":"none"}]}`)
-	outcome, listed := listedOutcome(body)
+	outcome, listed := listedOutcome("aiand", body)
 	if !listed || !outcome.Listed {
 		t.Fatalf("a well-formed listing did not parse: %+v", outcome)
 	}

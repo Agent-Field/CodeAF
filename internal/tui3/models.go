@@ -118,6 +118,9 @@ type Model struct {
 	// Such a service has one road, so router lane facts and controls do not
 	// belong on its row.
 	Direct bool `json:"-"`
+
+	// sourceID identifies Ollama rows even when the connection has been renamed.
+	sourceID string
 }
 
 // The default filename is derived once so reading the default picker cache
@@ -170,7 +173,7 @@ func CachedModelsFor(source, base string) []Model {
 	} else if cached.Owner != owner {
 		return nil
 	}
-	return cleanModels(cached.Models)
+	return cleanModelsFrom(source, cached.Models)
 }
 
 // ── THE CACHE AS A FACT THE LOOP LEARNED ────────────────────────────────────
@@ -295,7 +298,7 @@ func WriteModelCache(models []Model) error {
 
 // WriteModelCacheFor replaces the cache for one service-and-base pair.
 func WriteModelCacheFor(source, base string, models []Model) error {
-	models = cleanModels(models)
+	models = cleanModelsFrom(source, models)
 	if len(models) == 0 {
 		// Refusing to write an empty list is what keeps a bad fetch from
 		// erasing a good cache.
@@ -347,10 +350,15 @@ func BuiltinModels() []Model {
 // order it arrived in. Order is meaning here — it is what an empty filter box
 // shows — so nothing is sorted.
 func cleanModels(models []Model) []Model {
+	return cleanModelsFrom("", models)
+}
+
+func cleanModelsFrom(source string, models []Model) []Model {
+	source = strings.TrimSpace(source)
 	seen := make(map[string]bool, len(models))
 	cleaned := make([]Model, 0, len(models))
 	for _, model := range models {
-		model.ID = strings.TrimSpace(model.ID)
+		model.ID = modelsource.ListedID(source, strings.TrimSpace(model.ID))
 		if model.ID == "" || seen[model.ID] {
 			continue
 		}

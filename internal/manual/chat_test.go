@@ -510,6 +510,8 @@ func TestTheChatManualAnswersTheQuestionsPeopleAsk(t *testing.T) {
 		{"why can't it make pictures any more", "services"},
 		{"how do I remove a key", "services"},
 		{"can I use ollama", "services"},
+		{"I can't select my ollama model that ends in latest", "services"},
+		{"why does my ollama model show without latest", "services"},
 		{"my local model keeps timing out", "services"},
 		{"ollama gives up after 2 minutes", "services"},
 		{"how do I make codeaf wait longer for a slow model", "services"},

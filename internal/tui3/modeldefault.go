@@ -3,6 +3,7 @@ package tui3
 import (
 	"strings"
 
+	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/roles"
 )
 
@@ -13,32 +14,51 @@ const noAvailableModelWord = "no available model · connect a provider or refres
 // Notice and connection rows never qualify, and a thinking level is kept only
 // when the model it belongs to is still available.
 func availableConversationModel(preferred string, rows []Model) (Model, bool) {
-	bare, _ := roles.SplitEffort(strings.TrimSpace(preferred))
-	var first Model
+	if row, ok := listedModel(preferred, rows); ok {
+		return row, true
+	}
 	for _, row := range rows {
-		if row.Unavailable || row.AddProvider || strings.TrimSpace(row.ID) == "" || !chatModel(row) {
-			continue
-		}
-		if first.ID == "" {
-			first = row
-		}
-		if strings.EqualFold(row.ID, bare) {
-			row.ID = strings.TrimSpace(preferred)
+		if availableChatRow(row) {
 			return row, true
 		}
 	}
-	return first, first.ID != ""
+	return Model{}, false
 }
 
 func (a *app) isAvailableModel(id string) bool {
-	model, ok := availableConversationModel(id, a.modelList())
-	return ok && strings.EqualFold(model.ID, strings.TrimSpace(id))
+	_, ok := listedModel(id, a.modelList())
+	return ok
 }
 
-// listedModel is the catalog row for id, and false when id is not listed.
+func availableChatRow(row Model) bool {
+	return !row.Unavailable && !row.AddProvider && strings.TrimSpace(row.ID) != "" && chatModel(row)
+}
+
+// listedModel returns the catalog's matched row, even if a saved Ollama id
+// still names the default tag that the listing leaves implicit.
 func listedModel(id string, rows []Model) (Model, bool) {
-	model, ok := availableConversationModel(id, rows)
-	return model, ok && strings.EqualFold(model.ID, strings.TrimSpace(id))
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return Model{}, false
+	}
+	bare, effort := roles.SplitEffort(id)
+	var legacy Model
+	for _, row := range rows {
+		if !availableChatRow(row) {
+			continue
+		}
+		if strings.EqualFold(row.ID, bare) {
+			row.ID = id
+			return row, true
+		}
+		if legacy.ID == "" && modelsource.MatchesLegacyLatest(row.sourceID, bare, row.ID) {
+			legacy = row
+		}
+	}
+	if legacy.ID != "" && effort != "" {
+		legacy.ID += ":" + effort
+	}
+	return legacy, legacy.ID != ""
 }
 
 // runOnlyModel is the model a conversation should run on. The saved choice

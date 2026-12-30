@@ -438,7 +438,7 @@ func fetchMedia(ctx context.Context, options Options, kind string) ([]Model, err
 			rows = append(rows, row)
 		}
 	}
-	rows = cleanModels(rows)
+	rows = cleanModels("", rows)
 	if len(rows) == 0 {
 		return nil, &statusError{status: "empty dedicated listing"}
 	}

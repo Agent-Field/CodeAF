@@ -15,6 +15,7 @@ import (
 	"github.com/Agent-Field/codeaf/internal/effort"
 	"github.com/Agent-Field/codeaf/internal/fuzzy"
 	"github.com/Agent-Field/codeaf/internal/lane"
+	"github.com/Agent-Field/codeaf/internal/modelsource"
 	"github.com/Agent-Field/codeaf/internal/session"
 )
 
@@ -2991,7 +2992,11 @@ func (a *app) modelsFor(keep modelFilter) []Model {
 			})
 			continue
 		}
+		ollama := strings.EqualFold(service.Source.ID, modelsource.OllamaID)
 		for _, model := range models {
+			if ollama {
+				model.sourceID = service.Source.ID
+			}
 			if order > 0 {
 				model.ID = service.Qualify(model.ID)
 				model.Direct = true
