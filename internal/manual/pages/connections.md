@@ -237,7 +237,7 @@ what it is about to call.
 
 ## Some accounts bring their own tools
 
-Airtable, Atlassian, Buildkite, Calendly, Canva, CircleCI, ClickUp, Cloudflare,
+Airtable, Atlassian, Buildkite, Calendly, Canva, CircleCI, Claude-Mem, ClickUp, Cloudflare,
 Datadog, GitLab, Grafana, Heroku, Hugging Face, Klaviyo, LaunchDarkly, Linear, Miro,
 Neon, Netlify, Notion, PayPal, PostHog, Postman, Railway, Sanity, Sentry,
 Supabase and Todoist sign in through a browser the way Google and Slack do, and then they do one
@@ -256,6 +256,7 @@ nothing to change here.
 | Calendly | `https://mcp.calendly.com` | your event types, availability and scheduled meetings |
 | Canva | `https://mcp.canva.com/mcp` | your designs, folders and brand kits |
 | CircleCI | `https://mcp.circleci.com/v1/mcp` | your pipelines, workflows and build logs |
+| Claude-Mem | `https://cmem.ai/api/mcp` | your coding memory, timelines and past decisions |
 | ClickUp | `https://mcp.clickup.com/mcp` | your tasks, lists and docs |
 | Cloudflare | `https://mcp.cloudflare.com/mcp` | your zones, DNS records and Workers |
 | Datadog | `https://mcp.<site>/v1/mcp` | your metrics, logs and monitors |
@@ -279,7 +280,7 @@ nothing to change here.
 | Supabase | `https://mcp.supabase.com/mcp` | your projects, tables and queries |
 | Todoist | `https://ai.todoist.net/mcp` | your tasks, projects and labels |
 
-**All 28 work with zero setup here.** GitLab may need its admin to turn its AI
+**All 29 work with zero setup here.** GitLab may need its admin to turn its AI
 features on first, and an Airtable enterprise account may need its admin to
 allow the connection first. Datadog asks which site the account is on before it
 opens, and a Datadog admin may restrict who may connect this way. Postman's EU

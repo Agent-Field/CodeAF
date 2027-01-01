@@ -17,12 +17,12 @@ var machineryWords = []string{
 	"mcp", "protocol", "server", "token", "client id", "registration",
 }
 
-// The 28, and the laws that hold for every one of them.
+// The 29, and the laws that hold for every one of them.
 func TestTheToolServersAreUsableAsTheyStand(t *testing.T) {
 	entries := mcpCatalog()
 	want := []string{
 		"airtable", "atlassian", "buildkite", "calendly", "canva", "circleci",
-		"clickup", "cloudflare", "datadog", "gitlab", "grafana", "heroku", "huggingface",
+		"claude-mem", "clickup", "cloudflare", "datadog", "gitlab", "grafana", "heroku", "huggingface",
 		"klaviyo", "launchdarkly", "linear", "miro", "neon", "netlify", "notion",
 		"paypal", "posthog", "postman", "railway", "sanity", "sentry", "supabase",
 		"todoist",
@@ -217,6 +217,7 @@ func TestTheAddressesAreTheOnesTheVendorsPublish(t *testing.T) {
 		"calendly":     "https://mcp.calendly.com",
 		"canva":        "https://mcp.canva.com/mcp",
 		"circleci":     "https://mcp.circleci.com/v1/mcp",
+		"claude-mem":   "https://cmem.ai/api/mcp",
 		"clickup":      "https://mcp.clickup.com/mcp",
 		"cloudflare":   "https://mcp.cloudflare.com/mcp",
 		"datadog":      "https://mcp.{{.site}}/v1/mcp",

@@ -1,6 +1,6 @@
 package connect
 
-// The 28 tool servers this build ships, and where each one answers.
+// The 29 tool servers this build ships, and where each one answers.
 //
 // ── THIS FILE IS DATA ──
 //
@@ -137,6 +137,18 @@ func mcpCatalog() []mcpEntry {
 				Blurb:    "GitLab's own tools — your projects, issues and merge requests — signed in in your browser. Your GitLab admin may have to turn its AI features on first.",
 			},
 			address: "https://gitlab.com/api/v4/mcp",
+		},
+		{
+			// https://cmem.ai/docs/claude, read 2027-01-01:
+			// "https://cmem.ai/api/mcp", signed in through the browser with
+			// dynamic client registration (https://cmem.ai/oauth/register).
+			service: Service{
+				ID:       "claude-mem",
+				Name:     "Claude-Mem",
+				Category: categoryDeveloper,
+				Blurb:    "Claude-Mem's own tools — your coding memory, timelines and past decisions — signed in in your browser.",
+			},
+			address: "https://cmem.ai/api/mcp",
 		},
 		{
 			// https://developers.cloudflare.com/agents/model-context-protocol/
